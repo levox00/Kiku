@@ -939,7 +939,14 @@ fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: 
     let engine = &s.brain_ui.view;
     let camera = engine.camera_at(view);
     let visible = engine.visible_nodes(view);
-    let labels: Vec<usize> = engine.label_nodes(view, LABEL_BUDGET).into_iter()
+    // Person names remain visible in the overview even at low zoom or when
+    // the ordinary label budget/display setting would suppress them.
+    let candidates = if s.brain_ui.level == FocusLevel::Overview {
+        visible.clone()
+    } else {
+        engine.label_nodes(view, LABEL_BUDGET)
+    };
+    let labels: Vec<usize> = candidates.into_iter()
         .filter(|&i| show_graph_label(&s.brain_ui.level, engine.nodes[i].kind))
         .collect();
     let pointer = if s.brain_ui.pointer_inside { Some(s.brain_ui.pointer) } else { None };
@@ -1345,8 +1352,10 @@ fn display_name(label: &str, kind: NodeKind) -> &str {
 }
 
 fn show_graph_label(level: &FocusLevel, kind: NodeKind) -> bool {
-    let _ = kind;
-    !matches!(level, FocusLevel::Overview)
+    match level {
+        FocusLevel::Overview => kind == NodeKind::Person,
+        FocusLevel::Person(_) | FocusLevel::Category(_, _) => !matches!(kind, NodeKind::Person | NodeKind::SelfNode),
+    }
 }
 
 fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
@@ -1375,15 +1384,20 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
         if s.brain_ui.memory_focus.as_deref() == Some(node.id.as_str()) { continue; }
         let screen = camera.screen(node.pos);
         let radius = engine.screen_radius(i, view);
-        let opacity = engine.node_alpha(i) * (0.6 + 0.4 * node.hot);
+        let is_overview_person = s.brain_ui.level == FocusLevel::Overview && node.kind == NodeKind::Person;
+        let opacity = if is_overview_person { engine.node_alpha(i).max(0.8) } else { engine.node_alpha(i) * (0.6 + 0.4 * node.hot) };
         let category_level = matches!(s.brain_ui.level, FocusLevel::Category(..));
-        let (width, style, lines) = match (category_level, node.kind) {
+        let (mut width, style, lines) = match (category_level, node.kind) {
             // Inside a category the stored text itself is the label.
             (true, NodeKind::Memory) => (210.0f32.min(view[0] - 16.0), type_::LABEL, 3),
             (_, NodeKind::Memory) => (140.0f32.min(view[0] - 8.0), micro(), 1),
             (_, NodeKind::Topic) => (140.0f32.min(view[0] - 8.0), micro(), 1),
             _ => (170.0f32.min(view[0] - 8.0), type_::LABEL, 1),
         };
+        if is_overview_person {
+            let estimated = display_name(&node.label, node.kind).chars().count().min(40) as f32 * 8.0 + 10.0;
+            width = width.min(estimated.max(38.0));
+        }
         let x = (screen[0] - width * 0.5).clamp(4.0, (view[0] - width - 4.0).max(4.0));
         // Alternate above/below a node when labels are tall, so neighbouring
         // readable labels do not stack on each other.
@@ -1391,14 +1405,21 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
         let below = screen[1] + radius + 3.0;
         let above = screen[1] - radius - 3.0 - lines as f32 * 16.0;
         let candidates = if prefer_above { [above, below] } else { [below, above] };
-        let Some(rect) = candidates
+        let rect = candidates
             .into_iter()
             .filter(|y| *y <= view[1] - 15.0 && *y + lines as f32 * 16.0 >= 0.0)
             .map(|y| [x, y, width, 15.0 * lines as f32])
             .find(|rect| !placed.iter().any(|other| overlap(other, rect, 2.0)))
-        else {
-            continue;
-        };
+            .or_else(|| if is_overview_person {
+                (1..=12).flat_map(|step| [below + step as f32 * 18.0, above - step as f32 * 18.0])
+                    .filter(|y| *y >= 0.0 && *y <= view[1] - 15.0)
+                    .map(|y| [x, y, width, 15.0])
+                    .find(|rect| !placed.iter().any(|other| overlap(other, rect, 2.0)))
+            } else { None })
+            // Never silently omit a visible person name in the overview.
+            // In especially dense layouts its label may overlap another one.
+            .or_else(|| is_overview_person.then(|| [x, below.clamp(0.0, (view[1] - 15.0).max(0.0)), width, 15.0]));
+        let Some(rect) = rect else { continue };
         let y = rect[1];
         let cap = if category_level && node.kind == NodeKind::Memory { 160 } else { 40 };
         let name = display_name(&node.label, node.kind);
@@ -2632,11 +2653,13 @@ mod presentation_tests {
 
     #[test]
     fn overview_only_labels_major_nodes_until_a_person_is_opened() {
-        assert!(!show_graph_label(&FocusLevel::Overview, NodeKind::Person));
+        assert!(show_graph_label(&FocusLevel::Overview, NodeKind::Person));
         assert!(!show_graph_label(&FocusLevel::Overview, NodeKind::SelfNode));
         assert!(!show_graph_label(&FocusLevel::Overview, NodeKind::Memory));
         assert!(!show_graph_label(&FocusLevel::Overview, NodeKind::Topic));
         assert!(show_graph_label(&FocusLevel::Person("person:Alex".into()), NodeKind::Memory));
+        assert!(!show_graph_label(&FocusLevel::Person("person:Alex".into()), NodeKind::Person));
+        assert!(!show_graph_label(&FocusLevel::Category("person:Alex".into(), "interests".into()), NodeKind::Person));
         assert_eq!(display_name("person:Alex", NodeKind::Person), "Alex");
     }
 }

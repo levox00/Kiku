@@ -10,7 +10,7 @@
 - The sidebar groups Overview, Call, Voices and Test Center under System; Models, Brain and Personality under Mind; Settings and Logs under App. Its pinned model-status shortcut opens **Test Center → Loaded models**.
 - Overview contains the current system, voice and model summaries. Models contains the model library and an expandable recommendation summary. Test Center switches between the voice speed test and loaded-model management, so each view stays focused.
 - Voices contains reference-recording and voice-description presets for compatible TTS models. Actions use compact intrinsic-width buttons; model selection remains separate from the test WAV.
-- Brain remains a graph workspace with point-based navigation. Its content is separate from the other scrolling pages.
+- Brain remains a graph workspace with point-based navigation. Person names are visible in the overview and hidden while browsing inside a person; detail labels remain available there. Its content is separate from the other scrolling pages.
 - The nav list and the content use separate scroll areas. The sidebar narrows below 860 px, and the status strip keeps the stack estimate visible at the minimum window width.
 
 ## Monochrome tokens
