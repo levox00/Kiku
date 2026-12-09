@@ -41,6 +41,7 @@ upstream.OnnxTtsRuntime._load_reference_audio = load_reference
 upstream._write_waveform_to_wav = lambda path, waveform, rate: str(path)
 tts = upstream.OnnxTtsRuntime(model_dir=str(model_dir), thread_count=2, output_dir=tempfile.gettempdir())
 for line in sys.stdin:
+    req = {}
     try:
         req = json.loads(line)
         result = tts.synthesize(text=req['text'], prompt_audio_path=req['path'],
@@ -52,6 +53,6 @@ for line in sys.stdin:
         if not len(audio):
             raise RuntimeError('MOSS produced empty audio')
         pcm = (np.clip(audio, -1, 1) * 32767).astype('<i2').tobytes()
-        print(json.dumps({'pcm':base64.b64encode(pcm).decode('ascii')}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'pcm':base64.b64encode(pcm).decode('ascii')}), flush=True)
     except Exception as exc:
-        print(json.dumps({'error':str(exc)[:250]}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'error':str(exc)[:250]}), flush=True)

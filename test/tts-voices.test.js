@@ -111,7 +111,7 @@ test('new English TTS models expose honest voice capabilities and use offline wo
     const spawnImpl=(exe,args,options)=>{
       const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.kill=()=>{p.killed=true;};
       const launch={exe,args,options,requests:[],p};launches.push(launch);
-      p.stdin.on('data',data=>{launch.requests.push(JSON.parse(String(data)));setImmediate(()=>p.stdout.write(JSON.stringify({pcm:Buffer.from([1,0,2,0]).toString('base64'),device:'cpu'})+'\n'));});
+      p.stdin.on('data',data=>{const req=JSON.parse(String(data));launch.requests.push(req);setImmediate(()=>p.stdout.write(JSON.stringify({id:req.id,pcm:Buffer.from([1,0,2,0]).toString('base64'),device:'cpu'})+'\n'));});
       return p;
     };
     const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'tts-python',chatterPython:'chatter-python',piperExe:'',spawnImpl});
@@ -132,7 +132,7 @@ test('new English TTS models expose honest voice capabilities and use offline wo
     assert.ok(Object.keys(launches[0].options.env).some(k=>k.toLowerCase()==='path'));
     delete process.env.KIKU_TEST_TOKEN;
     assert.equal(launches[0].exe,'tts-python');assert.match(launches[0].args[1],/kokoro_worker\.py$/);assert.equal(launches[0].args[3],'3');
-    assert.deepEqual(launches[0].requests,[{text:'Hello'}]);
+    assert.deepEqual(launches[0].requests,[{text:'Hello',id:1}]);
     assert.equal(voices.workerDevice,'cpu');
     mkdirSync(voices.dir,{recursive:true});writeFileSync(join(voices.dir,'ref.wav'),'fixture');
     voices.state.references.push({id:'c',file:'ref.wav',model:'chatterbox-turbo',name:'Female',text:''});
@@ -151,15 +151,41 @@ test('multilingual Qwen receives the requested language and leaves the voice des
   const root=mkdtempSync(join(tmpdir(),'kiku-qwen-language-'));
   try {
     let request;
-    const spawnImpl=()=>{const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.kill=()=>{};p.stdin.on('data',data=>{request=JSON.parse(String(data));setImmediate(()=>p.stdout.write(JSON.stringify({pcm:Buffer.from([1,0]).toString('base64')})+'\n'));});return p;};
+    const spawnImpl=()=>{const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.kill=()=>{};p.stdin.on('data',data=>{request=JSON.parse(String(data));setImmediate(()=>p.stdout.write(JSON.stringify({id:request.id,pcm:Buffer.from([1,0]).toString('base64')})+'\n'));});return p;};
     const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'test',qwenPython:'test',piperExe:'',spawnImpl});
     voices.available=()=>true;
     voices.savePrompt('qwen-design','Warm','A deep, calm voice.');voices.selectModel('qwen-design');
     for await(const _ of voices.synthesize('Guten Tag.',{language:'de'})) {}
-    assert.deepEqual(request,{text:'Guten Tag.',prompt:'A deep, calm voice.',language:'de'});
+    assert.deepEqual(request,{text:'Guten Tag.',prompt:'A deep, calm voice.',id:1,language:'de'});
     assert.ok(voices.view().models.find(m=>m.id==='qwen-design').languages.includes('de'));
     voices.selectModel('amy');
     await assert.rejects(async()=>{for await(const _ of voices.synthesize('Guten Tag.',{language:'de'})){}},/does not support/);
+    voices.stopWorker();
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+test('barge-in returns immediately, drains the old response, and reuses the same worker', async () => {
+  const root=mkdtempSync(join(tmpdir(),'kiku-tts-drain-'));
+  try {
+    const launches=[];
+    const spawnImpl=()=>{const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.killed=false;p.kill=()=>{p.killed=true;};p.requests=[];p.stdin.on('data',data=>p.requests.push(JSON.parse(String(data))));launches.push(p);return p;};
+    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'test',piperExe:'',spawnImpl});
+    voices.available=()=>true;voices.selectModel('kokoro-heart');
+    const collect=async(text,signal)=>{const chunks=[];for await(const chunk of voices.synthesize(text,{signal}))chunks.push(chunk);return Buffer.concat(chunks);};
+    const controller=new AbortController();const first=collect('First',controller.signal);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(launches.length,1);assert.equal(launches[0].requests.length,1);
+    controller.abort();await assert.rejects(first,/aborted/);
+    assert.equal(launches[0].killed,false);
+    const second=collect('Second');await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(launches[0].requests.length,1,'the next request waits for the old output to drain');
+    launches[0].stdout.write(JSON.stringify({id:999,pcm:'AQAA'})+'\n');
+    launches[0].stdout.write(JSON.stringify({id:1,pcm:'AQAA'})+'\n');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(launches[0].requests.length,2);
+    launches[0].stdout.write(JSON.stringify({id:2,pcm:Buffer.from([2,0]).toString('base64')})+'\n');
+    assert.deepEqual(await second,Buffer.from([2,0]));
+    assert.equal(launches.length,1);assert.equal(launches[0].killed,false);
     voices.stopWorker();
   } finally { rmSync(root,{recursive:true,force:true}); }
 });

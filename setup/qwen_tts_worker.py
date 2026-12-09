@@ -30,6 +30,7 @@ with contextlib.redirect_stdout(sys.stderr):
     tts = Qwen3TTSModel.from_pretrained(str(model_dir), device_map=device, dtype=dtype, attn_implementation='sdpa')
 
 for line in sys.stdin:
+    req = {}
     try:
         req = json.loads(line)
         languages = {'auto':'Auto', 'de':'German', 'en':'English', 'es':'Spanish', 'fr':'French', 'ja':'Japanese', 'ko':'Korean', 'pt':'Portuguese', 'ru':'Russian', 'zh':'Chinese'}
@@ -58,6 +59,6 @@ for line in sys.stdin:
         if not audio.size:
             raise RuntimeError('Qwen3-TTS returned no audio.')
         pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype('<i2').tobytes()
-        print(json.dumps({'pcm':base64.b64encode(pcm).decode('ascii'), 'device':device}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'pcm':base64.b64encode(pcm).decode('ascii'), 'device':device}), flush=True)
     except Exception as exc:
-        print(json.dumps({'error':str(exc)[:250]}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'error':str(exc)[:250]}), flush=True)

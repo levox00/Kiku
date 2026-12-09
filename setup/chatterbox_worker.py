@@ -22,6 +22,7 @@ with contextlib.redirect_stdout(sys.stderr):
         torch.set_num_threads(4)
     tts = ChatterboxTurboTTS.from_local(str(model_dir), device=device)
 for line in sys.stdin:
+    req = {}
     try:
         req = json.loads(line)
         with contextlib.redirect_stdout(sys.stderr), torch.inference_mode():
@@ -39,6 +40,6 @@ for line in sys.stdin:
         if not samples.size:
             raise RuntimeError('Chatterbox Turbo returned no audio.')
         pcm = (np.clip(samples,-1.0,1.0)*32767).astype('<i2').tobytes()
-        print(json.dumps({'pcm':base64.b64encode(pcm).decode('ascii'),'device':device}),flush=True)
+        print(json.dumps({'id':req.get('id'), 'pcm':base64.b64encode(pcm).decode('ascii'),'device':device}),flush=True)
     except Exception as exc:
-        print(json.dumps({'error':str(exc)[:250]}),flush=True)
+        print(json.dumps({'id':req.get('id'), 'error':str(exc)[:250]}),flush=True)

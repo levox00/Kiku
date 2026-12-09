@@ -22,6 +22,7 @@ if not config.validate():
     raise RuntimeError('ZipVoice model configuration is invalid')
 tts = sherpa_onnx.OfflineTts(config)
 for line in sys.stdin:
+    req = {}
     try:
         req = json.loads(line)
         samples, rate = sf.read(req['path'], dtype='float32', always_2d=True)
@@ -35,6 +36,6 @@ for line in sys.stdin:
         if not len(audio.samples) or audio.sample_rate != 24000:
             raise RuntimeError('ZipVoice produced invalid audio')
         pcm = (np.clip(np.asarray(audio.samples), -1, 1) * 32767).astype('<i2').tobytes()
-        print(json.dumps({'pcm':base64.b64encode(pcm).decode('ascii')}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'pcm':base64.b64encode(pcm).decode('ascii')}), flush=True)
     except Exception as exc:
-        print(json.dumps({'error':str(exc)[:250]}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'error':str(exc)[:250]}), flush=True)

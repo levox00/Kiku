@@ -22,6 +22,10 @@ export class TtsVoices {
     this.worker = null;
     this.workerDevice = null;
     this.workerErrorTail = '';
+    this.workerLines = null;
+    this.workerPendingCancel = null;
+    this.workerQueue = Promise.resolve();
+    this.workerRequestId = 0;
     this.transientWorker = null;
     this.transientWorkerModel = '';
     this.workerBusy = false;
@@ -149,7 +153,14 @@ export class TtsVoices {
     if (!this.state.promptPresets.some(p=>p.id===id&&p.model===model)) throw new Error('Voice description not found for this model.');
     this.state.activePrompts[model]=id;this.save();
   }
-  stopWorker() { this.stopAfterSentence = false; if (this.worker) { this.worker.kill(); this.worker = null; } this.workerDevice = null; }
+  stopWorker() {
+    this.stopAfterSentence = false;
+    const proc = this.worker;
+    this.worker = null; this.workerDevice = null;
+    this.workerPendingCancel?.();
+    this.workerLines?.close(); this.workerLines = null;
+    if (proc) { try { proc.kill(); } catch {} }
+  }
   async *synthesize(text, {signal, language='auto'} = {}) {
     // Capture the selection for the entire sentence, so changing a voice never
     // changes the sample rate half way through an utterance.
@@ -180,6 +191,24 @@ export class TtsVoices {
   }
   async generateReference(model, text, ref, signal, language='auto') {
     if (signal?.aborted) throw new Error('aborted');
+    // Keep a single in-flight request per worker. On cancellation the caller
+    // returns immediately, while the old reply is drained before the next job.
+    const job = this.workerQueue.catch(()=>{}).then(() => {
+      if (signal?.aborted) throw new Error('aborted');
+      return this.generateReferenceQueued(model, text, ref, language);
+    });
+    this.workerQueue = job.catch(()=>{});
+    if (!signal) return job;
+    return await new Promise((resolvePromise, reject) => {
+      let done=false;
+      const finish=(error,value)=>{if(done)return;done=true;signal.removeEventListener('abort',abort);if(error)reject(error);else resolvePromise(value);};
+      const abort=()=>finish(new Error('aborted'));
+      signal.addEventListener('abort',abort,{once:true});
+      if(signal.aborted)abort();
+      job.then(value=>finish(null,value),error=>finish(error));
+    });
+  }
+  async generateReferenceQueued(model, text, ref, language) {
     if (this.worker && this.workerModel !== model) this.stopWorker();
     if (!this.worker) {
       const spec=this.qwenSpec(model), kokoro=this.kokoroSpec(model), chatter=this.chatterSpec(model);
@@ -189,29 +218,35 @@ export class TtsVoices {
       this.workerModel = model;
       this.workerDevice = null;
       this.workerErrorTail = '';
+      this.workerLines = createInterface({input:proc.stdout});
       proc.stderr.on('data', data => { this.workerErrorTail = (this.workerErrorTail + String(data)).slice(-600); });
       proc.on('error', () => {});
-      proc.once('exit', () => { if (this.worker === proc) { this.worker = null; this.workerDevice = null; } });
+      proc.stdin.on('error', () => {});
+      proc.once('exit', () => { if (this.worker === proc) { this.worker = null; this.workerDevice = null; this.workerLines?.close(); this.workerLines = null; } });
     }
     const proc = this.worker;
+    const lines = this.workerLines;
+    const id = ++this.workerRequestId;
     return await new Promise((resolvePromise, reject) => {
-      const lines = createInterface({input:proc.stdout});
       let done = false;
       const finish = (error, value) => {
-        if (done) return; done = true; clearTimeout(timer); lines.close();
-        proc.off('exit', exited); proc.off('error', failed); signal?.removeEventListener('abort', abort);
+        if (done) return; done = true; clearTimeout(timer); lines.off('line', onLine);
+        proc.off('exit', exited); proc.off('error', failed);
+        if (this.workerPendingCancel === cancel) this.workerPendingCancel = null;
         if (error) reject(error); else resolvePromise(value);
       };
       const exited = () => { const detail=this.workerErrorTail.trim().split(/\r?\n/).at(-1)?.slice(0,200); finish(new Error(detail ? `Voice worker stopped: ${detail}` : 'Voice worker stopped. Check the model runtime.')); };
       const failed = e => finish(e);
-      const abort = () => { this.stopWorker(); finish(new Error('aborted')); };
-      const timer = setTimeout(() => { this.stopWorker(); finish(new Error('Reference voice timed out.')); }, 180000);
-      proc.once('exit', exited); proc.once('error', failed); signal?.addEventListener('abort', abort, {once:true});
-      lines.once('line', line => { try { const result = JSON.parse(line); if (result.error) finish(new Error(result.error)); else { this.workerDevice = result.device ?? 'cpu'; finish(null, Buffer.from(result.pcm,'base64')); } } catch (e) { finish(e); } });
-      proc.stdin.on('error', () => {});
+      const cancel = () => finish(new Error('Voice worker stopped.'));
+      const timer = setTimeout(() => { finish(new Error('Reference voice timed out.')); if (this.worker === proc) this.stopWorker(); }, 180000);
+      this.workerPendingCancel = cancel;
+      proc.once('exit', exited); proc.once('error', failed);
+      const onLine = line => { try { const result = JSON.parse(line); if (result.id !== id) return; if (result.error) finish(new Error(result.error)); else { this.workerDevice = result.device ?? 'cpu'; finish(null, Buffer.from(result.pcm,'base64')); } } catch (e) { finish(e); } };
+      lines.on('line', onLine);
       const request=this.kokoroSpec(model) ? {text} : this.qwenSpec(model)?.design ? {text, prompt:ref.text} : {text, path:join(this.dir,ref.file), transcript:ref.text};
+      request.id=id;
       if (this.qwenSpec(model)) request.language=language;
-      proc.stdin.write(JSON.stringify(request) + '\n');
+      try { proc.stdin.write(JSON.stringify(request) + '\n'); } catch (e) { finish(e); }
     });
   }
 }

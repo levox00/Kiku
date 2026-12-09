@@ -25,12 +25,13 @@ if not config.validate():
     raise RuntimeError('Kokoro model configuration is invalid.')
 tts = sherpa_onnx.OfflineTts(config)
 for line in sys.stdin:
+    req = {}
     try:
         req = json.loads(line)
         audio = tts.generate(req['text'], sid=sid, speed=1.0)
         if not len(audio.samples) or audio.sample_rate != 24000:
             raise RuntimeError('Kokoro produced invalid audio.')
         pcm = (np.clip(np.asarray(audio.samples), -1, 1) * 32767).astype('<i2').tobytes()
-        print(json.dumps({'pcm':base64.b64encode(pcm).decode('ascii'), 'device':'cpu'}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'pcm':base64.b64encode(pcm).decode('ascii'), 'device':'cpu'}), flush=True)
     except Exception as exc:
-        print(json.dumps({'error':str(exc)[:250]}), flush=True)
+        print(json.dumps({'id':req.get('id'), 'error':str(exc)[:250]}), flush=True)
