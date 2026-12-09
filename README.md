@@ -1,4 +1,11 @@
-# Kiku Discord Studio 0.3.0
+<p align="left"><img src="assets/kiku-mark.svg" alt="Kiku geometric mark" width="64" height="64"></p>
+
+# Kiku Discord Studio
+
+[![Windows](https://img.shields.io/badge/platform-Windows-555555)](#quick-start)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D%2022.13-555555)](#quick-start)
+[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](LICENSE)
+
 
 Kiku is a local Discord voice companion. Cascade mode uses separate speech
 recognition, dialogue and speech synthesis models; speech-to-speech models,
@@ -9,6 +16,15 @@ transcription and memory are described in [VOICE-MODELS.md](VOICE-MODELS.md).
 The Discord host is JavaScript and the interface is Rust/Rune. Some optional
 TTS, embedding and speech backends require Python and their own local runtimes.
 This project is under active development; compatibility varies by model.
+
+## At a glance
+
+- **Choose a voice architecture:** combine speech recognition, a dialogue model and text-to-speech in Cascade, or select a speech-to-speech model.
+- **Browse models locally:** see approximate VRAM per model and an always-visible estimate for the selected voice stack. Estimates include current GPU use and remaining unloaded models; they are not a guarantee of fit or model compatibility.
+- **Test a voice stack:** run speech recognition, dialogue and speech synthesis sequentially on a local WAV. This measures local processing, not end-to-end Discord network or recording latency. See [the speed test guide](control/docs/TEST_STUDIO.md).
+- **Explore memory:** use the Brain graph with local storage and separately configured memory and embedding components.
+
+The mark above is the project's original SVG logo. UI previews should be captured from a verified build with synthetic or anonymized data; the [repository maintenance skill](.agents/skills/kiku-github/SKILL.md) describes how to keep them current.
 
 ## Quick start
 
