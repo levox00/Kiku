@@ -2689,4 +2689,23 @@ mod presentation_tests {
         assert!(!show_graph_label(&FocusLevel::Category("person:Alex".into(), "interests".into()), NodeKind::Person));
         assert_eq!(display_name("person:Alex", NodeKind::Person), "Alex");
     }
+
+    #[test]
+    fn overview_renders_person_names_even_when_optional_labels_are_disabled() {
+        use crate::graph::{GraphData, NodeMeta};
+        fn scene(s: &State, _: &mut Cx<State>) -> El { graph_area(s,[800.0,600.0],false,false) }
+        let mut state=State::default();
+        let mut a=NodeMeta::new("person:a",NodeKind::Person);a.label="Alex".into();
+        let mut b=NodeMeta::new("person:b",NodeKind::Person);b.label="Sam".into();
+        state.brain_ui.view.sync(&GraphData{revision:1,nodes:vec![a,b],edges:vec![]});
+        state.brain_ui.view.nodes[0].pos=[-80.0,0.0];state.brain_ui.view.nodes[1].pos=[80.0,0.0];
+        state.brain_ui.view.display.labels=false;
+        let mut rt=rune::Runtime::new(state,scene,(800.0,600.0),rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("label-person:a").is_some());
+        assert!(rt.presented("label-person:b").is_some());
+        rt.update(|st,_|st.brain_ui.level=FocusLevel::Person("person:a".into()));rt.frame(1.0);
+        assert!(rt.presented("label-person:a").is_none());
+        assert!(rt.presented("label-person:b").is_none());
+    }
 }
