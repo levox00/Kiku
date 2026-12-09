@@ -1508,6 +1508,9 @@ fn ink_for(kind: NodeKind, alpha: f32) -> rune::Color {
 // -- overlays ---------------------------------------------------------------
 
 fn hover_tip(s: &State, view: [f32; 2]) -> El {
+    // Overview names are already rendered at their points; do not turn the
+    // newly visible names into a second inspector-style hover card.
+    if s.brain_ui.level == FocusLevel::Overview { return zero(); }
     let Some(id) = &s.brain_ui.view.hover else { return zero() };
     let Some(node) = s.brain_ui.view.node(id) else { return zero() };
     if !show_graph_label(&s.brain_ui.level, node.kind) { return zero(); }
