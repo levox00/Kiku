@@ -455,6 +455,30 @@ pub fn refresh(s: &mut State) {
     refresh_detail(s);
 }
 
+/// Do not keep previously authorized graph or detail data on screen after
+/// the service disconnects or announces a scope reset.
+pub fn invalidate_scope(s: &mut State) {
+    s.brain.invalidate_scope();
+    let camera=s.brain_ui.view.camera;
+    s.brain_ui.view=GraphView::new();
+    s.brain_ui.view.camera=camera;
+    s.brain_ui.level=FocusLevel::Overview;
+    s.brain_ui.level_pending=false;
+    s.brain_ui.memory_focus=None;
+    s.brain_ui.inspector_open=false;
+    s.brain_ui.inspector_for.clear();
+    s.brain_ui.context=None;
+    s.brain_ui.detail=None;
+    s.brain_ui.detail_for.clear();
+    s.brain_ui.activity.clear();
+    s.events.clear();
+    s.brain_ui.node_colors.clear();
+    s.brain_ui.graph_signature=None;
+    s.brain_ui.retry_at=None;
+    s.brain_ui.snapshot_tried=false;
+    s.brain_ui.force_snapshot=true;
+}
+
 fn refresh_snapshot(s: &mut State) {
     if !s.brain_ui.force_snapshot && !retry_ready(s) {
         return;

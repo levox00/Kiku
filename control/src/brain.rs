@@ -819,6 +819,19 @@ impl Reducer {
         self.resync = true;
     }
 
+    /// Drop scoped content before a permission recheck or reconnect.
+    pub fn invalidate_scope(&mut self) {
+        self.graph.nodes.clear();
+        self.graph.edges.clear();
+        self.graph.revision = 0;
+        self.events.clear();
+        self.seen.clear();
+        self.floor = 0;
+        self.since = 0;
+        self.snapshot_rev = 0;
+        self.resync = true;
+    }
+
     /// Replace the graph with a snapshot. The event log is kept for the activity feed.
     pub fn apply_snapshot(&mut self, value: &Value) -> bool {
         let Some(revision) = self.graph.apply_snapshot(value) else { return false };
@@ -874,6 +887,18 @@ mod tests {
 
     fn event(value: Value) -> BrainEvent {
         BrainEvent::from_json(&value).expect("parses")
+    }
+
+    #[test]
+    fn invalidation_discards_cached_scoped_graph_and_event_data() {
+        let mut reducer=Reducer::new();
+        assert!(reducer.apply_snapshot(&json!({"revision": 4, "nodes": [{"id":"person:1","kind":"person","label":"Private"}], "edges": []})));
+        reducer.push(event(json!({"seq":5,"kind":"person_changed","source":"brain-service"})));
+        reducer.invalidate_scope();
+        assert_eq!(reducer.graph().node_count(),0);
+        assert_eq!(reducer.len(),0);
+        assert_eq!(reducer.since(),0);
+        assert!(reducer.needs_resync());
     }
 
     #[test]

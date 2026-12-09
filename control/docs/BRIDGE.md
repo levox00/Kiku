@@ -51,6 +51,7 @@ a new call after unload.
 - Replay and polling use the same scoped service cursor as `/api/brain/snapshot` and `/api/brain/events`. The server polls at one-second intervals while a client is connected; a failed service request closes the stream so the client can reconnect.
 - Frames contain `id: <seq>`, `event: brain`, and a JSON object with the service's event fields plus its scope and `source: brain-service`. Events carry IDs, not memory text: the UI refreshes its authorized snapshot for changes.
 - Delivery pauses on socket backpressure and resumes on `drain`. Scope-filtered global sequence numbers can have gaps; a gap alone is not evidence of lost events.
+- On a stream disconnect or scope reset the UI discards cached scoped graph and detail data, then asks for a fresh authorized snapshot. A temporary disconnect can therefore briefly clear the graph.
 - The old JavaScript outbox remains in the project for legacy data but is not mixed into this service stream. Existing legacy memories are not automatically migrated by this change.
 
 ## Read-only sources (no bridge needed)

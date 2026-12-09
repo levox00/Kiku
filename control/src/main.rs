@@ -1034,8 +1034,9 @@ fn drain_brain(st: &mut State) -> bool {
     for msg in msgs {
         match msg {
             bridge::BrainMsg::Connected => st.brain_live = true,
-            bridge::BrainMsg::Disconnected => st.brain_live = false,
+            bridge::BrainMsg::Disconnected => { st.brain_live = false; brain_ui::invalidate_scope(st); },
             bridge::BrainMsg::Event(ev) => {
+                if matches!(ev.kind.as_str(), "scope_reset" | "ScopeReset") { brain_ui::invalidate_scope(st); }
                 if st.brain.push(ev.clone()) {
                     brain_ui::observe(st, &ev);
                     fresh = true;
