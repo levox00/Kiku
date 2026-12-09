@@ -210,6 +210,9 @@ struct State {
     model_loading: bool,
     model_last_error: String,
     model_job: serde_json::Value,
+    model_job_poll: f64,
+    model_job_unreachable: bool,
+    model_job_dismissed: u64,
     resident_models: serde_json::Value,
     resident_notice: String,
     test_center_view: TestCenterView,
@@ -318,6 +321,9 @@ impl Default for State {
             model_loading: false,
             model_last_error: String::new(),
             model_job: serde_json::Value::Null,
+            model_job_poll: -1.0e9,
+            model_job_unreachable: false,
+            model_job_dismissed: 0,
             resident_models: serde_json::Value::Null,
             resident_notice: String::new(),
             test_center_view: TestCenterView::default(),
@@ -524,16 +530,6 @@ fn refresh_models(st: &mut State) {
                     benchmark: m["benchmark"].clone(),
                 })
             }).collect();
-            if let Ok(job) = bridge::get("/api/models/jobs") {
-                let completed = st.model_job["running"].as_bool() == Some(true) && job["phase"].as_str() == Some("done");
-                st.model_job = job;
-                if completed {
-                    let action = st.model_job["action"].as_str().unwrap_or("").to_string();
-                    let id = st.model_job["id"].as_str().unwrap_or("").to_string();
-                    refresh_tts(st);
-                    if action == "load" && (id.starts_with("asr-") || id.starts_with("dialog-")) { set_recommend_anchor(st, &id); }
-                }
-            }
             // The bridge may embed the recommendation in the roster response.
             if st.preferred_model.is_empty() { if let Some(rec) = parse_recommend(&v["recommend"], pipeline_name(st.duplex)) {
                 st.recommend = Some(rec);
@@ -541,6 +537,24 @@ fn refresh_models(st: &mut State) {
             st.snap.error.clear();
         }
         Err(e) => { st.models_valid = false; st.snap.error = e; },
+    }
+}
+
+fn refresh_model_job(st: &mut State) {
+    if let Ok(job) = bridge::get("/api/models/jobs") {
+        st.model_job_unreachable = false;
+        if job["running"].as_bool() != Some(true) && job["finished"].as_u64().is_some_and(|at| at == st.model_job_dismissed) { return; }
+        let completed = st.model_job["running"].as_bool() == Some(true) && job["phase"].as_str() == Some("done");
+        st.model_job = job;
+        if completed {
+            let action = st.model_job["action"].as_str().unwrap_or("").to_string();
+            let id = st.model_job["id"].as_str().unwrap_or("").to_string();
+            refresh_models(st);
+            refresh_tts(st);
+            if action == "load" && (id.starts_with("asr-") || id.starts_with("dialog-")) { set_recommend_anchor(st, &id); }
+        }
+    } else if st.model_job["running"].as_bool() == Some(true) {
+        st.model_job_unreachable = true;
     }
 }
 
@@ -560,7 +574,7 @@ fn switch_model(st: &mut State, id: &str) {
 fn run_model_job(st: &mut State, action: &str, id: &str) {
     st.model_action_notice.clear();
     match bridge::post("/api/models/jobs", &serde_json::json!({"action": action, "id": id})) {
-        Ok(job) => { st.model_job = job; st.snap.error.clear(); }
+        Ok(job) => { st.model_job = job; st.model_job_poll = -1.0e9; st.model_job_unreachable = false; st.model_job_dismissed = 0; st.snap.error.clear(); }
         Err(e) => { st.model_action_notice = e.clone(); st.snap.error = e; },
     }
 }
@@ -1939,6 +1953,117 @@ fn model_action_button(label: &str, enabled: bool, action: impl Fn(&mut State) +
     button
 }
 
+fn download_fraction(job: &serde_json::Value) -> Option<f32> {
+    if job["phase"].as_str() == Some("done") { return Some(1.0); }
+    job["percent"].as_f64().filter(|n| n.is_finite()).map(|n| (n as f32).clamp(0.0, 1.0))
+}
+
+fn download_bytes(bytes: f64) -> String {
+    if bytes >= 1024.0 * 1024.0 * 1024.0 { format!("{:.2} GB", bytes / (1024.0 * 1024.0 * 1024.0)) }
+    else { format!("{:.1} MB", bytes.max(0.0) / (1024.0 * 1024.0)) }
+}
+
+fn download_phase(job: &serde_json::Value) -> &'static str {
+    match job["phase"].as_str().unwrap_or("") {
+        "done" => "Downloaded",
+        "error" => "Download failed",
+        "verify" | "installed" => "Checking files",
+        "runtime" => "Preparing runtime",
+        "download" if job["file"].as_str().is_some() => "Downloading",
+        _ => "Preparing download",
+    }
+}
+
+fn download_progress_bar(job: &serde_json::Value, animations: bool, key: String) -> El {
+    let progress = download_fraction(job);
+    let mut bar = row().key(key.clone()).role("progressbar")
+        .label(format!("{}: {}", job["label"].as_str().unwrap_or("Model"), download_phase(job)))
+        .range_value(progress.map(|p| p as f64 * 100.0).unwrap_or(f64::NAN), 0.0, 100.0)
+        .w_full().h(4.0).radius(2.0).fill(oklch(0.24, 0.0, 0.0)).clip_rounded(2.0);
+    if let Some(value) = progress {
+        let value=value.clamp(0.0,1.0);
+        if value > 0.0 {
+            let mut fill=el().key(format!("{key}-fill")).grow(value).h(4.0).radius(2.0).fill(ink());
+            if animations { fill=fill.motion(motion::SMOOTH); }
+            bar=bar.child(fill);
+        }
+        if value < 1.0 { bar=bar.child(el().grow(1.0-value).h(4.0)); }
+    } else {
+        let mut glint=el().w(44.0).h(4.0).radius(2.0).fill(oklch(0.72, 0.0, 0.0));
+        if animations { glint=glint.looping(LoopSpec::slide(1.8,[0.0,0.0],[90.0,0.0])); }
+        bar=bar.child(glint);
+    }
+    bar
+}
+
+fn download_detail(job: &serde_json::Value) -> String {
+    if job["phase"].as_str() == Some("error") { return job["error"].as_str().unwrap_or("Download failed. Try again.").to_string(); }
+    if job["phase"].as_str() == Some("done") { return "Ready to use".into(); }
+    let mut parts=Vec::new();
+    if let Some(received)=job["received"].as_f64().filter(|n|n.is_finite() && *n>=0.0) {
+        let mut size=download_bytes(received);
+        if let Some(total)=job["total"].as_f64().filter(|n|n.is_finite() && *n>0.0) { size.push_str(&format!(" / {}",download_bytes(total))); }
+        parts.push(size);
+    }
+    if let Some(speed)=job["bytesPerSecond"].as_f64().filter(|n|n.is_finite() && *n>0.0) { parts.push(format!("{}/s",download_bytes(speed))); }
+    if let (Some(index),Some(total))=(job["fileIndex"].as_u64(),job["fileCount"].as_u64()) { if total>1 { parts.push(format!("File {index}/{total}")); } }
+    parts.join(" · ")
+}
+
+fn same_download_family(job: &serde_json::Value, model: &ModelRow) -> bool {
+    if !show_download_rail(job) { return false; }
+    let id=job["id"].as_str().unwrap_or("");
+    if id==model.id { return true; }
+    matches!((model_family(id),model_family(&model.id)),(Some(a),Some(b)) if a.0==b.0)
+}
+
+fn download_card_status(s: &State, model: &ModelRow) -> El {
+    if !same_download_family(&s.model_job,model) { return el().size(0.0,0.0); }
+    let job=&s.model_job;
+    let phase=if s.model_job_unreachable { "Connection lost" } else { download_phase(job) };
+    let title=job["label"].as_str().unwrap_or("Model");
+    let percent=if job["phase"].as_str()==Some("error") { String::new() } else { download_fraction(job).map(|p|format!("{:.0}%",p*100.0)).unwrap_or_else(|| "…".into()) };
+    let detail=if s.model_job_unreachable { "Last known progress · reconnecting".into() } else { download_detail(job) };
+    let mut panel=col().key(format!("download-card-{}",model.id)).w_full().padding(8.0).gap(6.0).radius(7.0)
+        .fill(oklch(0.16,0.0,0.0)).border(1.0,rim())
+        .child(row().w_full().center().gap(6.0)
+            .child(text(format!("{phase} · {title}")).font(type_::LABEL).color(ink()).grow(1.0).min_w(0.0).max_lines(1).truncate())
+            .child(text(percent).font(type_::LABEL).color(muted())));
+    if job["phase"].as_str()!=Some("error") { panel=panel.child(download_progress_bar(job,s.animations,format!("download-card-bar-{}",model.id))); }
+    if !detail.is_empty() { panel=panel.child(text(detail).font(micro_tok()).color(muted()).w_full().max_lines(2).truncate()); }
+    panel
+}
+
+fn show_download_rail(job: &serde_json::Value) -> bool {
+    if job["action"].as_str()!=Some("download") { return false; }
+    if job["running"].as_bool()==Some(true) || job["phase"].as_str()==Some("error") { return true; }
+    if job["phase"].as_str()!=Some("done") { return false; }
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_millis() as u64).unwrap_or(0);
+    job["finished"].as_u64().is_some_and(|at|now.saturating_sub(at)<8000)
+}
+
+fn download_rail(s: &State) -> El {
+    let job=&s.model_job;
+    if !show_download_rail(job) { return el().size(0.0,0.0); }
+    let phase=if s.model_job_unreachable { "Connection lost" } else { download_phase(job) };
+    let label=job["label"].as_str().unwrap_or("Model");
+    let percent=if job["phase"].as_str()==Some("error") { String::new() } else { download_fraction(job).map(|p|format!("{:.0}%",p*100.0)).unwrap_or_else(|| "…".into()) };
+    let detail=if s.model_job_unreachable { "Last known progress · reconnecting".into() } else { download_detail(job) };
+    let mut heading=row().w_full().center().gap(8.0)
+        .child(text(format!("{phase} · {label}")).key("download-rail-title").font(type_::LABEL).color(ink()).grow(1.0).min_w(0.0).max_lines(1).truncate())
+        .child(text(detail).key("download-rail-detail").font(micro_tok()).color(muted()).grow(1.0).min_w(0.0).max_lines(1).truncate())
+        .child(text(percent).key("download-rail-percent").font(type_::LABEL).color(ink()));
+    if job["running"].as_bool()!=Some(true) {
+        heading=heading.child(pressable(el().size(20.0,20.0).radius(5.0).center().label("Dismiss download status")
+            .on_press(|st: &mut State| { st.model_job_dismissed=st.model_job["finished"].as_u64().unwrap_or(0);st.model_job=serde_json::Value::Null; })
+            .child(text("×").font(type_::LABEL).color(muted()))));
+    }
+    let mut rail=col().key("download-rail").w_full().px(14.0).py(7.0).gap(5.0).fill(panel()).border(1.0,line())
+        .transition(Transition::opacity()).child(heading);
+    if job["phase"].as_str()!=Some("error") { rail=rail.child(download_progress_bar(job,s.animations,"download-rail-bar".into())); }
+    rail
+}
+
 /// Stable model identity and separate download, use, and benchmark actions.
 fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool, pipeline: &str) -> El {
     let supported = matches!(m.support.as_str(), "supported" | "experimental");
@@ -2011,6 +2136,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         .fill(panel()).border(1.0, if m.active || m.loaded { rim() } else { line() })
         .child(heading).child(variants).child(status_line)
         .child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
+    if same_download_family(&s.model_job,m) { card=card.child(download_card_status(s,m)); }
     if m.runtime_ready == Some(false) {
         let hint = if m.id == "asr-parakeet-redux" { "Runtime missing · run setup/install-redux.ps1" }
             else if m.id == "tts-chatterbox-turbo" { "Runtime missing · see VOICE-MODELS.md" }
@@ -2252,7 +2378,7 @@ fn models_card(s: &State, columns: usize) -> El {
         .child(if s.model_last_error.is_empty() { el().size(0.0, 0.0) } else {
             text(s.model_last_error.clone()).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate()
         })
-        .child(if s.model_job["phase"].as_str().is_some() {
+        .child(if s.model_job["phase"].as_str().is_some() && s.model_job["action"].as_str()!=Some("download") {
             let phase = s.model_job["phase"].as_str().unwrap_or("");
             let label = s.model_job["label"].as_str().unwrap_or("Model");
             let detail = if phase == "error" { s.model_job["error"].as_str().unwrap_or("Operation failed.").to_string() }
@@ -3175,6 +3301,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(backdrop(s, cx.system_reduced_motion(), [width, height]))
         .child(col().w_full().h_full().min_h(0.0)
             .child(status_strip(s, width))
+            .child(download_rail(s))
             .child(status_notice(s))
             .child(row().w_full().grow(1.0).min_h(0.0)
                 .child(sidebar(s, compact))
@@ -3200,6 +3327,7 @@ fn initial() -> State {
     s.brain_stream = Some(bridge::BrainStream::start(0));
     refresh_status(&mut s);
     refresh_models(&mut s);
+    refresh_model_job(&mut s);
     refresh_resident(&mut s);
     refresh_events(&mut s);
     refresh_settings(&mut s);
@@ -3221,6 +3349,14 @@ fn initial() -> State {
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = smooth_pointer(s);
     changed |= poll_unload(s, now);
+    if s.model_job["running"].as_bool() == Some(true) {
+        if now - s.model_job_poll >= 0.5 {
+            s.model_job_poll = now;
+            refresh_model_job(s);
+            changed = true;
+        }
+        tx.wake_after(std::time::Duration::from_millis(250));
+    }
     if changed {
         tx.wake_after(std::time::Duration::from_millis(16));
     }
@@ -3241,7 +3377,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
         1 => refresh_power(s),
-        2 => { refresh_models(s); refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
+        2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }
     brain_ui::refresh(s);
@@ -3687,6 +3823,59 @@ mod status_tests {
         model.id="asr-parakeet-v3".into(); assert!(can_download(&model));
         model.support="blocked".into(); assert!(!can_download(&model));
         model.support="supported".into(); model.installed=true; assert!(!can_download(&model));
+    }
+
+    #[test]
+    fn download_progress_uses_real_total_and_handles_unknown_size() {
+        let job=serde_json::json!({"action":"download","phase":"download","running":true,"received":536870912u64,"total":1073741824u64,"percent":0.5,"bytesPerSecond":1048576,"fileIndex":2,"fileCount":4});
+        assert_eq!(download_fraction(&job),Some(0.5));
+        assert_eq!(download_detail(&job),"512.0 MB / 1.00 GB · 1.0 MB/s · File 2/4");
+        assert_eq!(download_phase(&serde_json::json!({"phase":"verify"})),"Checking files");
+        assert_eq!(download_fraction(&serde_json::json!({"percent":null})),None);
+        assert_eq!(download_fraction(&serde_json::json!({"phase":"done"})),Some(1.0));
+    }
+
+    #[test]
+    fn download_feedback_stays_in_family_card_and_global_rail() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            col().w_full().child(download_rail(s)).child(model_grid(s,s.models.iter(),true,"cascade",1))
+        }
+        let mut state=State::default();
+        for id in ["brain-qwen35-2b-q6","brain-qwen35-2b-q8","asr-a"] { state.models.push(variant(id,false,false)); }
+        state.model_job=serde_json::json!({"id":"brain-qwen35-2b-q8","label":"Qwen 2B Q8","action":"download","running":true,"phase":"download","percent":0.42,"received":42,"total":100});
+        let mut rt=rune::Runtime::new(state,scene,(760.0,720.0),rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("download-rail").is_some());
+        assert!(rt.presented("download-rail-bar").is_some());
+        assert!(rt.presented("download-card-brain-qwen35-2b-q6").is_some(),"a different selected quantization keeps the family download visible");
+        assert!(rt.presented("download-card-asr-a").is_none());
+    }
+
+    #[test]
+    fn download_rail_fits_narrow_windows_and_shows_actual_fraction() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El { download_rail(s) }
+        for width in [420.0, 700.0, 1100.0] {
+            let mut s=State::default(); s.animations=false;
+            s.model_job=serde_json::json!({"action":"download","id":"m","label":"A very long model name that must fit in the available space","running":true,"phase":"download","percent":0.42,"received":420,"total":1000});
+            let mut rt=rune::Runtime::new(s,scene,(width,100.0),rune::Env::new(true,1.0)); rt.frame(0.0);
+            let title=rt.presented("download-rail-title").unwrap().0;
+            let detail=rt.presented("download-rail-detail").unwrap().0;
+            let percent=rt.presented("download-rail-percent").unwrap().0;
+            let bar=rt.presented("download-rail-bar").unwrap().0;
+            let fill=rt.presented("download-rail-bar-fill").unwrap().0;
+            assert!(title[0]+title[2] <= detail[0]+1.0 && detail[0]+detail[2] <= percent[0]+1.0 && percent[0]+percent[2] <= width, "{width}: {title:?} {detail:?} {percent:?}");
+            assert!((fill[2]/bar[2]-0.42).abs()<0.02, "{width}: {fill:?} {bar:?}");
+        }
+    }
+
+    #[test]
+    fn download_rail_retains_failures_but_expires_successes() {
+        let error=serde_json::json!({"action":"download","running":false,"phase":"error","error":"Network failed"});
+        assert!(show_download_rail(&error));
+        assert_eq!(download_detail(&error),"Network failed");
+        let old=serde_json::json!({"action":"download","running":false,"phase":"done","finished":1});
+        assert!(!show_download_rail(&old));
+        assert!(!show_download_rail(&serde_json::json!({"action":"load","running":true})));
     }
 
     #[test]

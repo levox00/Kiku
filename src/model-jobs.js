@@ -26,7 +26,7 @@ export class ModelJobs {
     if (action === 'benchmark' && !this.extraModels.includes(model) && (!this.manager.client || this.manager.activeId !== id)) throw new Error('Load this model before benchmarking.');
     this.job = { action, id, label: model.label, running: true, phase: action, started: Date.now() };
     const job = this.job;
-    const progress = (p) => { if (this.job === job) Object.assign(job, p, { action, id, running: true }); };
+    const progress = (p) => { if (this.job === job) Object.assign(job, p, { action, id, running: true, ...(action === 'download' ? { label: model.label } : {}) }); };
     // Defer work until after the bridge replies, but reserve the job immediately.
     Promise.resolve().then(() => action === 'download' ? (this.extraModels.includes(model) ? this.installExtra(model, progress) : this.manager.install(id, { onProgress: progress })) : action === 'load' ? this.loadExtra(model) : action === 'disable' ? this.disableExtra(model) : this.benchmark(id))
       .then(result => { Object.assign(job, { running: false, phase: 'done', result: action === 'benchmark' ? result : null, finished: Date.now() }); })

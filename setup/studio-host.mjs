@@ -248,7 +248,7 @@ const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechE
 let testStudio, residentModels;
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active,blocked:()=>!!testStudio?.status().running||!!residentModels?.status().running});
 const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
-  installExtra:async(model,onProgress)=>{for(const file of model.files)await manager.downloadFile(model,file,{onProgress});return {installed:true};},
+  installExtra:async(model,onProgress)=>{await manager.downloadFiles(model,{onProgress});return {installed:true};},
   disableExtra:async(model)=>{if(model.role!=='embedding')throw new Error('Only embeddings can be disabled here.');return embedding.disable();},
   loadExtra:async(model)=>{if(model.role==='embedding')return embedding.load(model.id);if(model.role==='asr')return asrModels.load(model.id);if(model.role==='dialog'&&manager.client)await manager.unload();return textModels.load(model.id);},
   benchmark:async(id)=>{

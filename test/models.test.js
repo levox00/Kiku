@@ -77,6 +77,39 @@ test('downloadFile verifies SHA-256 and reuses a complete file', async (t) => {
   assert.equal(calls, 1);
 });
 
+test('multi-file download reports whole-model progress across reused and resumed files', async t => {
+  const root=await fixture(t),first=Buffer.from('abc'),second=Buffer.from('defghij');
+  const hash=data=>createHash('sha256').update(data).digest('hex');
+  const m={id:'fake',repo:'owner/repo',dir:'fake',files:[{name:'a.bin',size:first.length,sha256:hash(first)},{name:'b.bin',size:second.length,sha256:hash(second)}]};
+  await mkdir(join(root,'models','fake'),{recursive:true});
+  await writeFile(join(root,'models','fake','a.bin'),first);
+  await writeFile(join(root,'models','fake','b.bin.part'),second.subarray(0,2));
+  let range;
+  const mgr=new ModelManager({root,exe:'speech.exe',fetchImpl:async(_url,options)=>{range=options.headers.Range;return new Response(second.subarray(2),{status:206,headers:{'content-length':String(second.length-2)}});}});
+  const progress=[];await mgr.downloadFiles(m,{onProgress:p=>progress.push(p)});
+  assert.equal(range,'bytes=2-');
+  assert.ok(progress.some(p=>p.fileIndex===2&&p.received===5&&p.total===10));
+  assert.ok(progress.every((p,i)=>i===0||p.received>=progress[i-1].received));
+  assert.equal(progress.at(-1).phase,'verify');assert.equal(progress.at(-1).percent,1);
+  assert.deepEqual(await readFile(join(root,'models','fake','b.bin')),second);
+});
+
+test('unknown model size remains indeterminate instead of reporting a false percentage', async t => {
+  const root=await fixture(t),data=Buffer.from('payload');
+  const mgr=new ModelManager({root,exe:'speech.exe',fetchImpl:async()=>new Response(data)});
+  const progress=[];await mgr.downloadFiles({id:'fake',repo:'owner/repo',dir:'fake',files:[{name:'a.bin'}]},{onProgress:p=>progress.push(p)});
+  assert.ok(progress.length>0);assert.ok(progress.every(p=>p.percent===null&&p.total===null));
+  await assert.rejects(mgr.downloadFiles({id:'missing'}),/no downloadable files/i);
+});
+
+test('single-file progress uses the HTTP content length when catalog size is unknown', async t => {
+  const root=await fixture(t),data=Buffer.from('payload');
+  const mgr=new ModelManager({root,exe:'speech.exe',fetchImpl:async()=>new Response(data,{headers:{'content-length':String(data.length)}})});
+  const progress=[];await mgr.downloadFiles({id:'fake',repo:'owner/repo',dir:'fake',files:[{name:'a.bin'}]},{onProgress:p=>progress.push(p)});
+  assert.ok(progress.some(p=>p.total===data.length&&p.percent===0));
+  assert.equal(progress.at(-1).percent,1);
+});
+
 test('corrupt download is rejected and never published', async (t) => {
   const root = await fixture(t);
   const data = Buffer.from('payload');

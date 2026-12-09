@@ -337,8 +337,10 @@ export class ModelManager {
     await mkdir(dirname(dest), { recursive: true });
     if (existsSync(dest)) {
       if (!f.size || statSync(dest).size === f.size) {
+        const existing = statSync(dest).size;
+        this.progress(onProgress, 'verify', { id:m.id, file:f.name, received:existing, total:f.size || existing, percent:1, bytesPerSecond:0 });
         if (f.sha256 && (await this.hashFile(dest)) !== f.sha256) throw new UserError(`${f.name} exists but failed SHA-256 verification. Move or remove the damaged file before retrying.`);
-        return { skipped: true, path: dest };
+        return { skipped: true, path: dest, bytes:existing };
       }
       throw new UserError(`${f.name} already exists with an unexpected size. Move or remove it before retrying.`);
     }
@@ -348,9 +350,11 @@ export class ModelManager {
     let res = await this.fetch(url, { redirect: 'follow', signal, headers: { ...(this.hfToken ? { Authorization: `Bearer ${this.hfToken}` } : {}), ...(offset ? { Range: `bytes=${offset}-` } : {}) } });
     if (offset && res.status !== 206) { offset = 0; await rm(part, { force: true }); res = await this.fetch(url, { redirect: 'follow', signal, headers: this.hfToken ? { Authorization: `Bearer ${this.hfToken}` } : {} }); }
     if (!res.ok) throw new UserError(`Download failed (HTTP ${res.status}) for ${f.name}.`);
-    const total = offset + Number(res.headers.get('content-length') ?? 0);
+    const length = Number(res.headers.get('content-length') ?? 0);
+    const total = f.size || (length > 0 ? offset + length : null);
     const fh = await open(part, offset ? 'a' : 'w');
-    let received = offset, last = 0, lastBytes = received, speed = 0;
+    let received = offset, last = Date.now(), lastBytes = received, speed = 0;
+    this.progress(onProgress, 'download', { id:m.id, file:f.name, received, total, percent:total ? received / total : null, bytesPerSecond:0 });
     try {
       for await (const chunk of res.body) {
         let at = 0;
@@ -361,15 +365,37 @@ export class ModelManager {
         }
         received += chunk.length;
         const now = Date.now();
-        if (now - last > 1200) { speed = (received - lastBytes) / ((now - last) / 1000); last = now; lastBytes = received; this.progress(onProgress, 'download', { id: m.id, file: f.name, received, total, percent: total ? received / total : 0, speed, bytesPerSecond: speed }); }
+        if (now - last > 500) { speed = (received - lastBytes) / ((now - last) / 1000); last = now; lastBytes = received; this.progress(onProgress, 'download', { id: m.id, file: f.name, received, total, percent: total ? received / total : null, speed, bytesPerSecond: speed }); }
       }
     } finally { await fh.close(); }
-    this.progress(onProgress, 'download', { id: m.id, file: f.name, received, total, percent: 1, speed });
     if (f.size && received !== f.size) { await rm(part, { force: true }); throw new UserError(`${f.name} download is incomplete (${received}/${f.size} bytes). Try again; resumable data was kept only when the size matched.`); }
+    this.progress(onProgress, 'verify', { id: m.id, file: f.name, received, total, percent: total ? received / total : null, bytesPerSecond: 0 });
     const digest = f.sha256 ? await this.hashFile(part) : null;
     if (f.sha256 && digest !== f.sha256) { await rm(part, { force: true }); throw new UserError(`${f.name} failed SHA-256 verification (received ${digest}). Retry the download.`); }
     await rename(part, dest);
     return { path: dest, bytes: received };
+  }
+  async downloadFiles(m, { onProgress, signal } = {}) {
+    ensure(Array.isArray(m.files) && m.files.length > 0, 'This model has no downloadable files.');
+    const files = m.files;
+    const knownTotal = files.length > 0 && files.every(f => Number.isFinite(f.size) && f.size > 0);
+    const total = knownTotal ? files.reduce((sum, f) => sum + f.size, 0) : null;
+    let completed = 0;
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+      const report = p => {
+        const received = completed + (Number(p.received) || 0);
+        // If only the last file remains, its HTTP length completes the total.
+        const effectiveTotal = total ?? (index === files.length - 1 && p.total > 0 ? completed + p.total : null);
+        this.progress(onProgress, p.phase, { id:m.id, file:file.name, fileIndex:index+1, fileCount:files.length,
+          received, total:effectiveTotal, percent:effectiveTotal ? Math.min(1,received/effectiveTotal) : null,
+          currentFileReceived:p.received ?? null, currentFileTotal:p.total ?? null,
+          bytesPerSecond:p.bytesPerSecond ?? 0 });
+      };
+      report({phase:'download',received:0,total:file.size ?? null,bytesPerSecond:0});
+      const result = await this.downloadFile(m, file, { onProgress:report, signal });
+      completed += result.bytes ?? file.size ?? 0;
+    }
   }
   async install(id, { onProgress, signal } = {}) {
     ensure(!this.switching, 'A model switch is in progress.');
@@ -380,7 +406,7 @@ export class ModelManager {
     if (m.backend === 'moshi') await this.ensureMoshiRuntime(onProgress);
     const need = m.files.reduce((n, f) => n + (f.size ?? 0), 0) * 1.1;
     try { const s = await statfs(this.root); if (s.bavail * s.bsize < need) throw new UserError(`Not enough free disk space. Need about ${fmtMb(need / 1024 / 1024)}.`); } catch (e) { if (e instanceof UserError) throw e; }
-    for (const f of m.files) await this.downloadFile(m, f, { onProgress, signal });
+    await this.downloadFiles(m, { onProgress, signal });
     ensure(this.installed(m), `${m.label} files are incomplete after download.`);
     this.progress(onProgress, 'installed', { id, label: m.label });
     return { installed: true, reused: false, model: m };
