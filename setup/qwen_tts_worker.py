@@ -32,17 +32,21 @@ with contextlib.redirect_stdout(sys.stderr):
 for line in sys.stdin:
     try:
         req = json.loads(line)
+        languages = {'auto':'Auto', 'de':'German', 'en':'English', 'es':'Spanish', 'fr':'French', 'ja':'Japanese', 'ko':'Korean', 'pt':'Portuguese', 'ru':'Russian', 'zh':'Chinese'}
+        language = languages.get(str(req.get('language', 'auto')).lower())
+        if language is None:
+            raise ValueError('Unsupported Qwen TTS language.')
         with contextlib.redirect_stdout(sys.stderr), torch.inference_mode():
             if 'prompt' in req:
                 prompt = str(req['prompt']).strip()
                 if not prompt:
                     raise ValueError('A voice description is required.')
-                waves, rate = tts.generate_voice_design(text=req['text'], language='English', instruct='Female English-speaking voice. ' + prompt)
+                waves, rate = tts.generate_voice_design(text=req['text'], language=language, instruct=prompt)
             else:
                 transcript = str(req.get('transcript', '')).strip()
                 if not transcript:
                     raise ValueError('Qwen3-TTS requires the transcript of the selected reference.')
-                waves, rate = tts.generate_voice_clone(text=req['text'], language='English', ref_audio=req['path'], ref_text=transcript)
+                waves, rate = tts.generate_voice_clone(text=req['text'], language=language, ref_audio=req['path'], ref_text=transcript)
         audio = np.asarray(waves[0], dtype=np.float32)
         if audio.ndim > 1:
             audio = audio.mean(axis=-1)

@@ -187,7 +187,7 @@ const notifyBrain=state=>{brainVoiceQueue=brainVoiceQueue.catch(()=>{}).then(()=
 const piperExe=process.env.HARU_PIPER_EXE||resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'piper.exe':'piper');
 const ttsVoices=new TtsVoices({root:process.cwd(),dataDir,piperExe,ffprobe,python:resolve(process.cwd(),'.venv-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),qwenPython:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),chatterPython:resolve(process.cwd(),'.venv-chatterbox',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
 const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
-const existingTts=ttsVoices.view().models.filter(m=>!m.downloadId).map(m=>({id:'tts-'+m.id,label:m.label,short:m.label,role:'tts',component:true,backend:m.detail.split(' · ')[1]||'local',quantization:'',languages:['en'],pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},support:{status:m.available?'supported':'missing',reason:m.detail}}));
+const existingTts=ttsVoices.view().models.filter(m=>!m.downloadId).map(m=>({id:'tts-'+m.id,label:m.label,short:m.label,role:'tts',component:true,backend:m.detail.split(' · ')[1]||'local',quantization:'',languages:m.languages??['en'],pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},support:{status:m.available?'supported':'missing',reason:m.detail}}));
 // Consent grants are fired at microphone attach; ingest waits for that same
 // grant (never on the audio path) so the first finalized segment is not lost.
 const grants=new Map();
@@ -201,7 +201,7 @@ const cascade=new Cascade({
   tts:ttsVoices,
   dialog:{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000},
   enabled:cascadeOn,
-  language:()=>'en',
+  language:()=>power.languageMode,
   scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,
   audience:()=>{
     // Audience is host context: the people actually opted into this call.
@@ -213,7 +213,7 @@ const cascade=new Cascade({
   personality:async({scope,userId,name,language})=>{
     const p=studio.store.prefs(scope);
     let character=null;try{if(p.character)character=studio.store.get(scope,'character',p.character);}catch{}
-    return characterOptions(character??{},language==='auto'?(character?.language||'en'):language,{...p,languageMode:power.languageMode},false,studio.store.identity().name).persona;
+    return characterOptions(character??{},language==='auto'?(character?.language||'en'):language,{...p,includeLanguageDirective:false},false,studio.store.identity().name).persona;
   },
   play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
   onBargeIn:()=>live?.clearCascadeOutput?.(),
@@ -319,9 +319,9 @@ live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'
     const models=(await manager.list()).map(m=>({id:m.id,label:m.label,short:m.short,backend:m.backend,quantization:m.quantization,languages:m.languages,installed:m.installed,active:m.active,loaded:m.loaded,vramEstimateMb:m.vramEstimateMb??null,pipelines:m.pipelines??[],capabilities:m.capabilities??null,support:m.support,benchmark:m.benchmark??null,language:lang(m.id)}));
     const selected=ttsVoices.view();
     const activeTts=selected.models.find(m=>m.id===selected.model);
-    const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:'en',support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead)}:{}),language:lang(c.id)}));
+    const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:activeTts.languages??['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:power.languageMode,support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead)}:{}),language:lang(c.id)}));
     const bench=await manager.benchmarks();
-    const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:'en',benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
+    const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:power.languageMode,benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
     const otherVoices=existingTts.map(m=>({...m,installed:ttsVoices.available(m.id.slice(4)),active:ttsVoices.state.model===m.id.slice(4),loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.id.slice(4),benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.id.slice(4))}));
     const piperVoices=PIPER_VOICES.map(m=>({...m,files:undefined,short:m.label,installed:manager.installed(m),runtimeReady:existsSync(piperExe),active:ttsVoices.state.model===m.voiceId,loaded:false,language:'en',benchmark:bench[m.id]??null,path:manager.dirFor(m)}));
     const additionalVoices=[...KOKORO_MODELS,CHATTERBOX_TURBO].map(m=>({...m,files:undefined,short:m.label,installed:manager.installed(m),runtimeReady:m===CHATTERBOX_TURBO?ttsVoices.chatterRuntime():ttsVoices.kokoroRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:'en',benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m)}));

@@ -147,6 +147,23 @@ test('new English TTS models expose honest voice capabilities and use offline wo
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
+test('multilingual Qwen receives the requested language and leaves the voice description unchanged', async () => {
+  const root=mkdtempSync(join(tmpdir(),'kiku-qwen-language-'));
+  try {
+    let request;
+    const spawnImpl=()=>{const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.kill=()=>{};p.stdin.on('data',data=>{request=JSON.parse(String(data));setImmediate(()=>p.stdout.write(JSON.stringify({pcm:Buffer.from([1,0]).toString('base64')})+'\n'));});return p;};
+    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'test',qwenPython:'test',piperExe:'',spawnImpl});
+    voices.available=()=>true;
+    voices.savePrompt('qwen-design','Warm','A deep, calm voice.');voices.selectModel('qwen-design');
+    for await(const _ of voices.synthesize('Guten Tag.',{language:'de'})) {}
+    assert.deepEqual(request,{text:'Guten Tag.',prompt:'A deep, calm voice.',language:'de'});
+    assert.ok(voices.view().models.find(m=>m.id==='qwen-design').languages.includes('de'));
+    voices.selectModel('amy');
+    await assert.rejects(async()=>{for await(const _ of voices.synthesize('Guten Tag.',{language:'de'})){}},/does not support/);
+    voices.stopWorker();
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
 test('Chatterbox reference presets require over five seconds and remain model-scoped', () => {
   const root=mkdtempSync(join(tmpdir(),'kiku-chatter-ref-'));
   try {

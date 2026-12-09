@@ -406,6 +406,7 @@ export class Cascade {
     const name = clean(segment.name) || `User ${userId}`.slice(0, 80);
     const scope = String(this.scopeFor(userId) ?? '');
     const language = String(this.language() ?? 'auto');
+    turn.language = language;
     const listeners = this.audienceList();
     turn.audienceKey = this.audienceKey(listeners);
 
@@ -532,7 +533,7 @@ export class Cascade {
       if (signal.aborted || this.dead) break;
       if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
       try {
-        for await (const pcm of this.tts.synthesize(sentence, { signal })) {
+        for await (const pcm of this.tts.synthesize(sentence, { signal, language: turn.language })) {
           if (signal.aborted || this.dead) break;
           if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
           if (!pcm?.length || !this.play) continue;

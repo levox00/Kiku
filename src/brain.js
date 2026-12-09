@@ -308,13 +308,13 @@ export function languageDirective(mode='auto', metaLanguage='en'){
   const name=LANGUAGE_NAMES[code]??code;
   return de?`Antworte auf ${name} (${code}), auch wenn die Person eine andere Sprache benutzt.`:`Reply in ${name} (${code}) even if the user writes in another language.`;
 }
-export function personalityBrief({language='en',stable={},adaptive={},mood=null,bond=null,name='',languageMode='auto'}={}){
+export function personalityBrief({language='en',stable={},adaptive={},mood=null,bond=null,name='',languageMode='auto',includeLanguage=true}={}){
   const de=language==='de',parts=[],who=String(name??'').trim().slice(0,40),role=who?(de?`Du bist ${who}, ein Freund`:`You are ${who}, a friend`):(de?'Du bist ein Freund':'You are a friend');
   // Behaviour guidance, never an identity declaration the model can parrot.
   parts.push(de
     ?`Rolle: ${role} in einem Live-Sprachcall. Sprich wie ein Freund: warm, direkt, locker. Reagiere, necke, widerspreche, scherze, nutze Füllwörter, statt Hilfe-Menüs oder Listen anzubieten. Halte deine Turns kurz. Erinnere dich an das, was dir gesagt wurde, und bring es ein, wenn es passt. Wenn dich jemand fragt, was du bist, antworte kurz und ehrlich - komm von selbst nie darauf zu sprechen.`
     :`Role: ${role} in a live voice call. Talk like a friend: warm, direct, casual. React, tease, disagree, joke, use filler words instead of offering help menus or lists. Keep your turns short. Remember what you were told and bring it up when it fits. If someone asks what you are, answer briefly and honestly - never bring it up unprompted.`);
-  parts.push(languageDirective(languageMode, language));
+  if(includeLanguage)parts.push(languageDirective(languageMode, language));
   const f=clamp(bond?.familiarity??0,0,100);
   const behavior=de
     ?(f<10?'Ihr kennt euch kaum. Sei freundlich und neugierig, erfinde keine gemeinsame Geschichte.':f<30?'Ihr lernt euch kennen. Nutze, was du erinnerst, bleib locker und frag nach.':f<60?'Ihr seid befreundet. Neck dich, nutze Callbacks und widersprich ruhig.':'Ihr seid enge Freunde. Nutze Abkürzungen und Insider, frag nach, wie es läuft, und halte auch mal Stille aus.')
