@@ -1379,7 +1379,7 @@ fn graph_label(label: &str, kind: NodeKind) -> String {
     let name = display_name(label, kind);
     if kind == NodeKind::SelfNode {
         if name.trim().is_empty() || name.eq_ignore_ascii_case("self") { "AI".into() }
-        else { format!("{name} · AI") }
+        else { format!("AI · {name}") }
     } else { name.to_string() }
 }
 
@@ -2698,7 +2698,7 @@ mod presentation_tests {
         assert!(!show_graph_label(&FocusLevel::Person("person:Alex".into()), NodeKind::SelfNode));
         assert!(!show_graph_label(&FocusLevel::Category("person:Alex".into(), "interests".into()), NodeKind::Person));
         assert_eq!(display_name("person:Alex", NodeKind::Person), "Alex");
-        assert_eq!(graph_label("Nova", NodeKind::SelfNode), "Nova · AI");
+        assert_eq!(graph_label("Nova", NodeKind::SelfNode), "AI · Nova");
         assert_eq!(graph_label("self", NodeKind::SelfNode), "AI");
         assert_eq!(graph_label("", NodeKind::SelfNode), "AI");
     }
