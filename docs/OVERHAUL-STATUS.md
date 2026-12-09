@@ -4,7 +4,7 @@ This document records the current implementation and its verification. It is not
 
 ## Implemented and checked
 
-- The Brain overview labels visible person points; person names are hidden when drilling into a person. Control's unit tests and build pass. A fresh visual review of this change is still needed.
+- The Brain overview labels visible people and the AI's own point; root names are hidden when drilling into a person or the AI. Control's unit tests and build pass. A fresh visual review of this change is still needed.
 - Short speech inputs are flushed after a pause. Isolated synthetic CPU tests completed with real speech.cpp (Nemotron and Parakeet v3) and the separate Redux adapter. Speech.cpp segment offsets map to estimated local packet-arrival times; Redux currently supplies finalization time only. This is not a Discord latency measurement or word-level timing.
 - Segment IDs change when a speaker reconnects. Python TTS workers drain interrupted requests and reuse their processes; this was verified with the real ZipVoice CPU worker and a synthetic reference. Piper has a persistent worker and CLI fallback; two synthetic German sentences were produced by the same real worker. The bounded playback buffer was checked for ordering and interruption and with real Piper in an isolated synthetic test.
 - One failed dialogue or TTS turn does not permanently stop the call. Repeated failures pause the cascade briefly, and changing the failed voice permits a retry. The configured response language reaches Qwen TTS; the local German Piper voice is selectable. Multilingual Qwen generation itself has not yet been rerun with real weights for these changes.

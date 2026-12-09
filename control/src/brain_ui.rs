@@ -963,7 +963,7 @@ fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: 
     let engine = &s.brain_ui.view;
     let camera = engine.camera_at(view);
     let visible = engine.visible_nodes(view);
-    // Person names remain visible in the overview even at low zoom or when
+    // Root names remain visible in the overview even at low zoom or when
     // the ordinary label budget/display setting would suppress them.
     let candidates = if s.brain_ui.level == FocusLevel::Overview {
         visible.clone()
@@ -1375,9 +1375,17 @@ fn display_name(label: &str, kind: NodeKind) -> &str {
     if kind == NodeKind::Person { label.strip_prefix("person:").unwrap_or(label) } else { label }
 }
 
+fn graph_label(label: &str, kind: NodeKind) -> String {
+    let name = display_name(label, kind);
+    if kind == NodeKind::SelfNode {
+        if name.trim().is_empty() || name.eq_ignore_ascii_case("self") { "AI".into() }
+        else { format!("{name} · AI") }
+    } else { name.to_string() }
+}
+
 fn show_graph_label(level: &FocusLevel, kind: NodeKind) -> bool {
     match level {
-        FocusLevel::Overview => kind == NodeKind::Person,
+        FocusLevel::Overview => matches!(kind, NodeKind::Person | NodeKind::SelfNode),
         FocusLevel::Person(_) | FocusLevel::Category(_, _) => !matches!(kind, NodeKind::Person | NodeKind::SelfNode),
     }
 }
@@ -1408,8 +1416,8 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
         if s.brain_ui.memory_focus.as_deref() == Some(node.id.as_str()) { continue; }
         let screen = camera.screen(node.pos);
         let radius = engine.screen_radius(i, view);
-        let is_overview_person = s.brain_ui.level == FocusLevel::Overview && node.kind == NodeKind::Person;
-        let opacity = if is_overview_person { engine.node_alpha(i).max(0.8) } else { engine.node_alpha(i) * (0.6 + 0.4 * node.hot) };
+        let is_overview_root = s.brain_ui.level == FocusLevel::Overview && matches!(node.kind, NodeKind::Person | NodeKind::SelfNode);
+        let opacity = if is_overview_root { engine.node_alpha(i).max(0.8) } else { engine.node_alpha(i) * (0.6 + 0.4 * node.hot) };
         let category_level = matches!(s.brain_ui.level, FocusLevel::Category(..));
         let (mut width, style, lines) = match (category_level, node.kind) {
             // Inside a category the stored text itself is the label.
@@ -1418,8 +1426,8 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
             (_, NodeKind::Topic) => (140.0f32.min(view[0] - 8.0), micro(), 1),
             _ => (170.0f32.min(view[0] - 8.0), type_::LABEL, 1),
         };
-        if is_overview_person {
-            let estimated = display_name(&node.label, node.kind).chars().count().min(40) as f32 * 8.0 + 10.0;
+        if is_overview_root {
+            let estimated = graph_label(&node.label, node.kind).chars().count().min(40) as f32 * 8.0 + 10.0;
             width = width.min(estimated.max(38.0));
         }
         let x = (screen[0] - width * 0.5).clamp(4.0, (view[0] - width - 4.0).max(4.0));
@@ -1434,19 +1442,19 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
             .filter(|y| *y <= view[1] - 15.0 && *y + lines as f32 * 16.0 >= 0.0)
             .map(|y| [x, y, width, 15.0 * lines as f32])
             .find(|rect| !placed.iter().any(|other| overlap(other, rect, 2.0)))
-            .or_else(|| if is_overview_person {
+            .or_else(|| if is_overview_root {
                 (1..=12).flat_map(|step| [below + step as f32 * 18.0, above - step as f32 * 18.0])
                     .filter(|y| *y >= 0.0 && *y <= view[1] - 15.0)
                     .map(|y| [x, y, width, 15.0])
                     .find(|rect| !placed.iter().any(|other| overlap(other, rect, 2.0)))
             } else { None })
-            // Never silently omit a visible person name in the overview.
+            // Never silently omit a visible root name in the overview.
             // In especially dense layouts its label may overlap another one.
-            .or_else(|| is_overview_person.then(|| [x, below.clamp(0.0, (view[1] - 15.0).max(0.0)), width, 15.0]));
+            .or_else(|| is_overview_root.then(|| [x, below.clamp(0.0, (view[1] - 15.0).max(0.0)), width, 15.0]));
         let Some(rect) = rect else { continue };
         let y = rect[1];
         let cap = if category_level && node.kind == NodeKind::Memory { 160 } else { 40 };
-        let name = display_name(&node.label, node.kind);
+        let name = graph_label(&node.label, node.kind);
         let label = if name.chars().count() > cap { name.chars().take(cap - 1).collect::<String>() + "…" } else { name.to_string() };
         placed.push(rect);
         layer = layer.child(
@@ -2681,31 +2689,41 @@ mod presentation_tests {
     #[test]
     fn overview_only_labels_major_nodes_until_a_person_is_opened() {
         assert!(show_graph_label(&FocusLevel::Overview, NodeKind::Person));
-        assert!(!show_graph_label(&FocusLevel::Overview, NodeKind::SelfNode));
+        assert!(show_graph_label(&FocusLevel::Overview, NodeKind::SelfNode));
         assert!(!show_graph_label(&FocusLevel::Overview, NodeKind::Memory));
         assert!(!show_graph_label(&FocusLevel::Overview, NodeKind::Topic));
         assert!(show_graph_label(&FocusLevel::Person("person:Alex".into()), NodeKind::Memory));
         assert!(!show_graph_label(&FocusLevel::Person("person:Alex".into()), NodeKind::Person));
+        assert!(!show_graph_label(&FocusLevel::Person("self".into()), NodeKind::SelfNode));
+        assert!(!show_graph_label(&FocusLevel::Person("person:Alex".into()), NodeKind::SelfNode));
         assert!(!show_graph_label(&FocusLevel::Category("person:Alex".into(), "interests".into()), NodeKind::Person));
         assert_eq!(display_name("person:Alex", NodeKind::Person), "Alex");
+        assert_eq!(graph_label("Nova", NodeKind::SelfNode), "Nova · AI");
+        assert_eq!(graph_label("self", NodeKind::SelfNode), "AI");
+        assert_eq!(graph_label("", NodeKind::SelfNode), "AI");
     }
 
     #[test]
-    fn overview_renders_person_names_even_when_optional_labels_are_disabled() {
+    fn overview_renders_root_names_even_when_optional_labels_are_disabled() {
         use crate::graph::{GraphData, NodeMeta};
         fn scene(s: &State, _: &mut Cx<State>) -> El { graph_area(s,[800.0,600.0],false,false) }
         let mut state=State::default();
         let mut a=NodeMeta::new("person:a",NodeKind::Person);a.label="Alex".into();
         let mut b=NodeMeta::new("person:b",NodeKind::Person);b.label="Sam".into();
-        state.brain_ui.view.sync(&GraphData{revision:1,nodes:vec![a,b],edges:vec![]});
-        state.brain_ui.view.nodes[0].pos=[-80.0,0.0];state.brain_ui.view.nodes[1].pos=[80.0,0.0];
+        let mut own=NodeMeta::new("self",NodeKind::SelfNode);own.label="Nova".into();
+        state.brain_ui.view.sync(&GraphData{revision:1,nodes:vec![a,b,own],edges:vec![]});
+        state.brain_ui.view.nodes[0].pos=[-120.0,0.0];state.brain_ui.view.nodes[1].pos=[120.0,0.0];state.brain_ui.view.nodes[2].pos=[0.0,0.0];
         state.brain_ui.view.display.labels=false;
         let mut rt=rune::Runtime::new(state,scene,(800.0,600.0),rune::Env::new(true,1.0));
         rt.frame(0.0);
         assert!(rt.presented("label-person:a").is_some());
         assert!(rt.presented("label-person:b").is_some());
+        assert!(rt.presented("label-self").is_some());
         rt.update(|st,_|st.brain_ui.level=FocusLevel::Person("person:a".into()));rt.frame(1.0);
         assert!(rt.presented("label-person:a").is_none());
         assert!(rt.presented("label-person:b").is_none());
+        assert!(rt.presented("label-self").is_none());
+        rt.update(|st,_|st.brain_ui.level=FocusLevel::Person("self".into()));rt.frame(2.0);
+        assert!(rt.presented("label-self").is_none());
     }
 }
