@@ -6,6 +6,8 @@
 
 ## A – 3-layer cascade
 
+A single dialogue or TTS failure ends that turn, rather than disabling the call. Three consecutive failures in the same component pause the cascade for 15 seconds; the next utterance after that interval can retry. A successful component run clears its failure count. This recovery is covered by isolated automated tests; it has not yet been verified in a live Discord call.
+
 ```
 Discord Opus per user → VAD → Parakeet ASR (speaker label) → Brain (text LLM, memory, personality) → Kokoro TTS → Opus
 ```

@@ -178,28 +178,46 @@ test('a crashing brain does not kill the call or the answer, and logs once', asy
   assert.equal(cascade.enabled, true);
 });
 
-test('a dead TTS disables only the cascade, logged once, and a new call resets it', async () => {
+test('repeated TTS failures pause the cascade and a new call resets it', async () => {
   const logs = [];
   const { cascade } = setup({ tts: fakeTts({ fail: true }), log: (m) => logs.push(m) });
   cascade.beginSession({ sessionId: 'c' });
   assert.equal(cascade.onTranscript({ userId: '20', text: 'one' }).queued, true);
   await cascade.drain();
+  assert.equal(cascade.dead, false);
+  for (const text of ['two','three']) { assert.equal(cascade.onTranscript({ userId:'20', text }).queued, true); await cascade.drain(); }
   assert.equal(cascade.dead, true);
-  assert.equal(cascade.onTranscript({ userId: '20', text: 'two' }).queued, false);
-  assert.equal(logs.filter((m) => /TTS unavailable/i.test(m)).length, 1);
+  assert.equal(cascade.onTranscript({ userId: '20', text: 'four' }).queued, false);
+  assert.equal(logs.filter((m) => /TTS unavailable/i.test(m)).length, 3);
   cascade.beginSession({ sessionId: 'c2' });
   assert.equal(cascade.dead, false);
 });
 
-test('a dead dialogue server disables only the cascade, logged once', async () => {
+test('a dialogue failure only fails one turn and repeated failures temporarily pause', async () => {
   const logs = [];
   const fetch = async () => { throw new Error('connect ECONNREFUSED'); };
   const { cascade } = setup({ dialog: { fetchImpl: fetch }, log: (m) => logs.push(m) });
   cascade.beginSession({ sessionId: 'c' });
   cascade.onTranscript({ userId: '20', text: 'hello' });
   await cascade.drain();
+  assert.equal(cascade.dead, false);
+  for (let i=0;i<2;i++) { cascade.onTranscript({userId:'20',text:'hello again'}); await cascade.drain(); }
   assert.equal(cascade.dead, true);
-  assert.equal(logs.filter((m) => /Dialogue model unavailable/i.test(m)).length, 1);
+  assert.equal(logs.filter((m) => /Dialogue model unavailable/i.test(m)).length, 3);
+  cascade.disabledUntil = Date.now() - 1;
+  assert.equal(cascade.enabled, true);
+});
+
+test('a later successful turn recovers from a transient dialogue failure', async () => {
+  const fetch = dialogFetch((_, n) => { if (n === 0) throw new Error('timeout'); return reply('Recovered.'); });
+  const { cascade, played } = setup({ dialog: { fetchImpl: fetch } });
+  cascade.beginSession({ sessionId:'c' });
+  cascade.onTranscript({userId:'20',text:'first'}); await cascade.drain();
+  assert.equal(cascade.liveTiming().phase,'failed');
+  assert.equal(cascade.onTranscript({userId:'20',text:'second'}).queued,true); await cascade.drain();
+  assert.ok(played.length > 0);
+  assert.equal(cascade.failureCounts.has('dialog'),false);
+  assert.equal(cascade.history.length,2,'the failed turn is not stored as a successful exchange');
 });
 
 test('sentence chunker streams complete sentences, flushes the rest and caps length', () => {
@@ -294,14 +312,14 @@ test('PiperTts derives the sample rate from the voice config and stays overridab
   assert.equal(new PiperTts({ model: 'x.onnx', spawnImpl: fakePiper() }).sampleRate, 22050);
 });
 
-test('a missing piper disables only TTS/cascade with one log line', async () => {
+test('a missing piper fails the turn without killing the call', async () => {
   const logs = [];
   const tts = new PiperTts({ model: 'voice.onnx', config: 'voice.onnx.json', spawnImpl: fakePiper({ fail: true }), log: () => {} });
   const { cascade } = setup({ tts, log: (m) => logs.push(m) });
   cascade.beginSession({ sessionId: 'c' });
   cascade.onTranscript({ userId: '20', name: 'Alex', text: 'hello' });
   await cascade.drain();
-  assert.equal(cascade.dead, true);
+  assert.equal(cascade.dead, false);
   assert.equal(logs.filter((m) => /TTS unavailable/.test(m)).length, 1);
 });
 

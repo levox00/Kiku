@@ -236,7 +236,9 @@ export class Cascade {
     this.running = new Set();
     this.history = [];
     this.failures = new Set();
+    this.failureCounts = new Map();
     this.dead = false;
+    this.disabledUntil = 0;
     this.closed = false;
     this.sessionId = '';
     this.turns = 0;
@@ -245,6 +247,11 @@ export class Cascade {
   }
 
   get enabled() {
+    if (this.dead && this.disabledUntil && Date.now() >= this.disabledUntil) {
+      this.dead = false;
+      this.disabledUntil = 0;
+      this.failureCounts.clear();
+    }
     if (this.closed || this.dead) return false;
     try { return !!this.setting(); } catch { return false; }
   }
@@ -260,7 +267,9 @@ export class Cascade {
     this.group = !!group;
     this.participants = Array.isArray(participants) ? participants.slice(0, 32) : [];
     this.dead = false;
+    this.disabledUntil = 0;
     this.failures.clear();
+    this.failureCounts.clear();
     this.history = [];
     this.latestTiming = null;
     this.speakers.clear();
@@ -373,14 +382,20 @@ export class Cascade {
   }
 
   noteFailure(kind, error) {
-    if (this.failures.has(kind)) return;
-    this.failures.add(kind);
     const message = clean(error?.message ?? error).slice(0, 160);
     if (kind === 'dialog' || kind === 'tts') {
-      this.dead = true;
-      for (const speaker of this.speakers.values()) speaker.queue.clear();
-      this.log(`[Cascade] ${kind === 'dialog' ? 'Dialogue model' : 'TTS'} unavailable; cascade disabled for this call (${message}). The call continues.`);
+      if (this.active) { this.active.failed = true; this.active.timing.phase = 'failed'; }
+      const count = (this.failureCounts.get(kind) ?? 0) + 1;
+      this.failureCounts.set(kind, count);
+      if (count >= 3) {
+        this.dead = true;
+        this.disabledUntil = Date.now() + 15000;
+        for (const speaker of this.speakers.values()) speaker.queue.clear();
+      }
+      this.log(`[Cascade] ${kind === 'dialog' ? 'Dialogue model' : 'TTS'} unavailable; ${this.dead ? 'paused for 15 seconds' : 'this turn failed'} (${message}). The call continues.`);
     } else {
+      if (this.failures.has(kind)) return;
+      this.failures.add(kind);
       this.log(`[Cascade] ${kind} unavailable; continuing without it (${message}). The call continues.`);
     }
   }
@@ -437,6 +452,7 @@ export class Cascade {
         turn.reply += delta;
         for (const sentence of chunker.push(delta)) turn.sentences.push(sentence);
       });
+      if (!signal.aborted) this.failureCounts.delete('dialog');
     } catch (e) {
       if (!signal.aborted) this.noteFailure('dialog', e);
     } finally {
@@ -444,9 +460,9 @@ export class Cascade {
       turn.sentences.close();
     }
     await ttsRun;
-    if (!signal.aborted && this.dead) turn.timing.phase = 'failed';
+    if (!signal.aborted && (this.dead || turn.failed)) turn.timing.phase = 'failed';
     else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
-    if (!signal.aborted && clean(turn.reply)) {
+    if (!signal.aborted && !turn.failed && clean(turn.reply)) {
       this.history.push({ role: 'user', content: `${name}: ${segment.text}`.slice(0, 1000) });
       this.history.push({ role: 'assistant', content: clean(turn.reply).slice(0, 2000) });
       this.trimHistory();
@@ -535,6 +551,7 @@ export class Cascade {
             await this.play(frame, { speaker: segment.userId, name: segment.name ?? '', signal, onFirstPlayout });
           }
         }
+        if (!signal.aborted) this.failureCounts.delete('tts');
       } catch (e) {
         if (!signal.aborted) { this.noteFailure('tts', e); break; }
       }
