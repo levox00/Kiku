@@ -1,0 +1,176 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {PassThrough,Writable} from 'node:stream';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {Store} from '../src/store.js';
+import {AsrHub} from '../src/asr.js';
+const tick=()=>new Promise((r)=>setImmediate(r));
+const pcm=(ms)=>Buffer.alloc(ms*48,1); // 24 kHz mono s16le = 48 bytes/ms
+const line=(obj)=>JSON.stringify(obj)+'\n';
+async function store(t){
+  const dir=await mkdtemp(join(tmpdir(),'haru-asr-'));
+  const s=new Store(dir);
+  t.after(async()=>{try{s.close();}catch{}await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
+  return s;
+}
+function fakeSpawn({consume=true}={}){
+  const children=[];
+  const spawnImpl=(exe,args)=>{
+    const child=new EventEmitter();
+    child.exe=exe;child.args=args;child.killed=false;
+    child.stdin=consume?new PassThrough():new Writable({write(){/* never drains */}});
+    child.stdin.received=[];
+    child.stdin.on('data',(d)=>child.stdin.received.push(Buffer.from(d)));
+    child.stdout=new PassThrough();child.stderr=new PassThrough();
+    child.kill=()=>{child.killed=true;child.emit('exit',0);};
+    children.push(child);
+    return child;
+  };
+  spawnImpl.children=children;
+  return spawnImpl;
+}
+const hub=(s,spawnImpl,opts={})=>new AsrHub({exe:'speech.exe',store:s,scopeFor:(id)=>'10:'+id,enabled:()=>true,spawnImpl,log:()=>{},idleTimeoutMs:10000,...opts});
+
+test('pause stops all ASR workers and prevents respawning until resume', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl,{device:'gpu'});
+  h.tap('20',pcm(20),'Alex');h.tap('21',pcm(20),'Sam');
+  const old=spawnImpl.children[0];
+  assert.deepEqual(await h.pause(),{stopped:2,unconfirmed:0});
+  assert.ok(spawnImpl.children.every(c=>c.killed));
+  h.tap('20',pcm(20),'Alex');
+  assert.equal(spawnImpl.children.length,2);
+  old.stdout.write(line({type:'transcription',text:'late result',final:true}));
+  await tick();assert.equal(s.list('10:20','person').length,0);
+  h.resume();h.tap('20',pcm(20),'Alex');
+  assert.equal(spawnImpl.children.length,3);
+  h.close();
+});
+
+test('an unconfirmed ASR worker stays tracked and blocks respawning', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl,{stopTimeoutMs:10});
+  h.tap('20',pcm(20),'Alex');const child=spawnImpl.children[0];
+  child.kill=()=>{child.killed=true;};
+  assert.deepEqual(await h.pause(),{stopped:0,unconfirmed:1});
+  assert.equal(h.retiring.has(child),true);
+  assert.equal(h.resume(),false);
+  h.tap('20',pcm(20),'Alex');assert.equal(spawnImpl.children.length,1);
+  child.emit('exit',0);assert.equal(h.resume(),true);
+  h.tap('20',pcm(20),'Alex');assert.equal(spawnImpl.children.length,2);
+  h.close();
+});
+
+test('nothing is spawned, buffered or transcribed while the setting is off', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn();
+  const h=new AsrHub({exe:'speech.exe',store:s,scopeFor:(id)=>'10:'+id,enabled:()=>false,spawnImpl,log:()=>{}});
+  h.tap('20',pcm(100),'Alex');
+  assert.equal(spawnImpl.children.length,0);
+  assert.equal(h.speakers.size,0);
+  h.close();
+});
+
+test('the tap buffers audio and sends ~5 s chunks without losing any', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn();
+  const h=hub(s,spawnImpl,{chunkMs:1000,ringMs:5000});
+  h.tap('20',pcm(3500),'Alex');
+  const child=spawnImpl.children[0];
+  assert.equal(child.stdin.received.reduce((n,b)=>n+b.length,0),3000*48);
+  assert.equal(h.speakers.get('20').buffered,500*48);
+  assert.equal(h.speakers.get('20').dropped,0);
+  assert.deepEqual(child.args.slice(0,3),['asr','parakeet-tdt-0.6b-v3:q8_0','-']);
+  assert.ok(child.args.includes('silero-vad'));
+  assert.equal(child.args[child.args.indexOf('--device')+1],'cpu');
+  h.close();
+});
+
+test('the per-speaker ring is bounded and drops the oldest audio under backpressure', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn({consume:false});
+  const h=hub(s,spawnImpl,{chunkMs:50,ringMs:100});
+  h.tap('20',pcm(15000),'Alex');
+  const sp=h.speakers.get('20');
+  assert.ok(sp.buffered<=h.ringBytes);
+  assert.ok(sp.dropped>0);
+  h.close();
+});
+
+test('a transcript creates one person and repeats update instead of duplicating', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn();
+  s.setPrefs('10:20',{autoMemory:true});
+  const h=hub(s,spawnImpl);
+  h.tap('20',pcm(20),'Alex');
+  const child=spawnImpl.children[0];
+  child.stdout.write(line({type:'transcription',text:'Hello Alex',final:true}));
+  await tick();
+  let people=s.list('10:20','person');
+  assert.equal(people.length,1);
+  assert.equal(people[0].name,'Alex');
+  assert.equal(people[0].transcript,'Hello Alex');
+  child.stdout.write(line({type:'transcription',text:'Hello Alex',final:true}));
+  await tick();
+  assert.equal(s.list('10:20','person').length,1);
+  assert.equal(s.eventsSince(0).filter((e)=>e.type==='PersonSeen').length,1,'an identical repeat is deduped');
+  child.stdout.write(line({type:'transcription',text:'Now talking about Rust',final:true}));
+  await tick();
+  people=s.list('10:20','person');
+  assert.equal(people.length,1);
+  assert.equal(people[0].transcript,'Now talking about Rust');
+  assert.equal(s.eventsSince(0).filter((e)=>e.type==='PersonSeen').length,2);
+  h.close();
+});
+
+test('partial deltas accumulate until the final transcript', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn();
+  s.setPrefs('10:20',{autoMemory:true});
+  const h=hub(s,spawnImpl);
+  h.tap('20',pcm(20),'Alex');
+  const child=spawnImpl.children[0];
+  child.stdout.write(line({type:'input_audio_buffer.speech_started'}));
+  child.stdout.write(line({type:'transcription',delta:'Hello '}));
+  child.stdout.write(line({type:'transcription',delta:'Alex'}));
+  await tick();
+  assert.equal(s.list('10:20','person').length,0,'nothing is committed before the final');
+  child.stdout.write(line({type:'transcription',completed:'Hello Alex'}));
+  await tick();
+  assert.equal(s.list('10:20','person')[0].transcript,'Hello Alex');
+  h.close();
+});
+
+test('an ASR error only disables that speaker and is logged once', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn();
+  const logs=[];
+  const h=new AsrHub({exe:'speech.exe',store:s,scopeFor:(id)=>'10:'+id,enabled:()=>true,spawnImpl,log:(m)=>logs.push(m),idleTimeoutMs:10000});
+  h.tap('20',pcm(20),'Alex');
+  const child=spawnImpl.children[0];
+  child.emit('exit',1);
+  child.emit('exit',1);
+  assert.equal(logs.length,1);
+  assert.match(logs[0],/call continues/);
+  assert.doesNotThrow(()=>h.tap('20',pcm(20),'Alex'));
+  assert.equal(spawnImpl.children.length,1,'a crashed child is not respawned mid-call');
+  h.close();
+});
+
+test('detach kills the speaker child and frees the slot', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn();
+  const h=hub(s,spawnImpl);
+  h.tap('20',pcm(20),'Alex');
+  const child=spawnImpl.children[0];
+  h.detach('20');
+  assert.equal(child.killed,true);
+  assert.equal(h.speakers.size,0);
+  h.close();
+});
+
+
+test('ASR sends a transcript to the live callback but does not persist it when auto-memory is off', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),seen=[];
+  const h=hub(s,spawnImpl,{onFinal:segment=>seen.push(segment)});
+  h.tap('20',pcm(20),'Alex');spawnImpl.children[0].stdout.write(line({type:'transcription',text:'private phrase',final:true}));
+  await tick();
+  assert.equal(seen[0].text,'private phrase');
+  assert.equal(s.list('10:20','person')[0].transcript,'');
+  assert.ok(!JSON.stringify(s.eventsSince(0)).includes('private phrase'));
+  h.close();
+});

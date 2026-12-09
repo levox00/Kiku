@@ -1,0 +1,19 @@
+[package]
+name = "haru-control"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f", features = ["native-file-dialog"] }
+serde_json = "1"
+
+[patch.crates-io]
+winit = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }

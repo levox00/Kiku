@@ -1,0 +1,118 @@
+KIKU DISCORD STUDIO 0.3.0 - WINDOWS QUICK START
+================================================
+
+Kiku is a local Discord voice companion. Cascade uses separate speech
+recognition, dialogue and speech models; Haru-4B is an optional upstream
+speech-to-speech model. Audio stays in memory; optional consent-based
+transcription and memory are described in VOICE-MODELS.md.
+
+1. Extract the whole ZIP to a private folder, e.g. C:\KikuCompanion.
+   Do not run it from inside the ZIP viewer.
+
+2. Double-click INSTALL.cmd.
+   It checks or installs Node.js (>=22.13), FFmpeg/FFprobe and the npm
+   packages. Python and CUDA PyTorch are installed only if you keep the
+   optional PyTorch backend (existing .venv or HARU_INSTALL_TORCH=1).
+   The default speech.cpp backend needs neither Python nor CUDA toolkit.
+   WinGet may ask permission to install programs. Internet and a current
+   NVIDIA graphics driver are required. No token is needed here.
+
+3. Open .env with Notepad.
+   Required: DISCORD_TOKEN and DISCORD_GUILD_ID.
+   Optional: DISCORD_OPERATOR_IDS (your user ID), HF_TOKEN (not normally
+   required). Do not share, upload or commit .env.
+
+4. Create/invite your bot at https://discord.com/developers/applications
+   with the bot and applications.commands scopes. Grant View Channel,
+   Send Messages, Attach Files, Embed Links, Connect and Speak where needed.
+   No privileged Message Content or Guild Members intent is used.
+   Enable Developer Mode in Discord to copy server/user IDs.
+   Use a dedicated test application if the bot already has these commands.
+
+5. Double-click START.cmd. This is the only launcher, for every model.
+   It validates .env, downloads speech.cpp 0.12.0 (Vulkan) if missing,
+   detects the GPU and starts the Discord host. In cascade mode select or
+   download each component in Models. See VOICE-MODELS.md for details.
+
+6. In your server, run /dashboard. Create a voice first:
+   /voice upload with a permitted, clean, single-speaker recording
+   (3-180 seconds), then /join in a voice channel.
+   Kiku listens continuously and answers in the same channel.
+   /leave stops your microphone or disconnects Kiku.
+
+7. Use /model for Model Studio: current model, GPU/VRAM, installed and
+   downloadable models, size, quantization, estimated and measured VRAM,
+   languages, voice cloning, character cards, full-duplex state, benchmark.
+   Switching unloads the old model, verifies VRAM release, loads the new
+   model and rolls back if loading fails. In cascade mode, ASR, dialogue,
+   TTS and the optional CPU brain use separate model selections. See
+   VOICE-MODELS.md for the current model and runtime limitations.
+   Downloading/removing runs in Discord; switching waits for /leave.
+
+AUTOMATIC FALLBACK
+------------------
+If another program is using the GPU, the bot can load a smaller installed
+quantization (Q6/Q5/Q4) without stopping Discord. It never uses a larger
+quantization than the model you selected, and never switches during a call.
+The saved selection stays in data\companion-studio\model-state.json. Open
+/model to see the loaded and saved models, the reason, and to turn fallback
+off. The saved model is restored before a call only when it fits.
+
+
+COMMANDS
+--------
+/join                Talk to Kiku (live microphone, no recording)
+/leave               Stop your microphone or disconnect Kiku
+/callstatus          Show the live voice connection state
+/dashboard           Studio overview, voice setup, live controls, /model, backup
+/model               Model Studio: switch, download, reload, remove, benchmark
+/character           Character Studio and character cards
+/personality         Humor, slang, sarcasm, teasing, emotional style
+/settings            Conversation settings supported by this runtime
+/voice               Voice Studio: upload, preview, compare, guidance
+/memory              Memory Studio: review, approve, import, export
+
+MODEL SUPPORT (RTX 5070 12 GB, Vulkan)
+--------------------------------------
+Supported:
+  Haru-4B Q8_0 (6.62 GB)  optional speech-to-speech model
+  Haru-4B Q6_K (5.61 GB)  smaller, measured on this PC
+  Haru-4B Q5_K (5.05 GB)  smaller, measured on this PC
+  Haru-4B Q4_K (4.52 GB)  smallest, measured on this PC
+  Haru-4B bf16 (PyTorch)  experimental, needs most of the 12 GB, optional Python
+  PersonaPlex 7B Q4_K     English full duplex, voice via WAV reference, ~5 GB
+  Moshika 7B Q4_K         English full duplex, no voice prompt, ~4.5 GB
+                          Both run on moshi.cpp Vulkan, 12.5 frames/s measured
+Blocked with explicit reasons (shown in /model, never downloadable):
+  Saturn-Duplex-5B-DE     gated bf16 ~11.8 GB, Linux-only GGUF kernel,
+                          CC-BY-NC-ND-4.0 (no derivatives)
+  MiniCPM-o 4.5           ~18 GB bf16, no verified 12 GB Windows runtime
+
+HARDWARE AND DISK
+-----------------
+- Windows 10/11 x64, NVIDIA GPU with Vulkan, 12 GB VRAM recommended.
+  This project was measured on an RTX 5070 12 GB, driver 621.47.
+- About 15 GB free disk for Q8 + runtime; each extra quantization needs
+  4.5-5.6 GB. Models are reused, never downloaded twice.
+- AMD, Intel, CPU-only and WSL are not covered by this launcher.
+
+DATA AND PRIVACY
+----------------
+- data\companion-studio\studio.sqlite: profiles, memories, settings.
+- data\companion-studio\voices\references: your reference WAVs.
+- data\companion-studio\model-state.json and model-benchmarks.json.
+- Model switches and downloads never modify or delete this data.
+- Live speech is processed in memory. No live recording or transcript is saved.
+
+TROUBLESHOOTING
+---------------
+- "Another launcher is running": stop all Kiku/node windows first. If none
+  exist, delete data\launcher.lock and start again.
+- Checksum mismatch: delete the named .part or model file; START.cmd
+  downloads it again and verifies SHA-256.
+- Model does not load: open /model. The error is shown there. Choose another
+  installed model or download a smaller quantization.
+- No sound in Discord: join a normal voice channel, confirm Connect/Speak,
+  and use /voice preview channel:true to test playback independently.
+- GPU memory still held: close other GPU apps. A switch refuses to load a
+  second model when free VRAM is insufficient.

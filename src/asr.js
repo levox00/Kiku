@@ -1,0 +1,198 @@
+// ASR side channel (control/docs/ASR-SIDECHANNEL.md, M1-M3).
+// Per-speaker audio is tapped AFTER downsample (24 kHz mono s16le) and copied
+// into bounded in-memory rings. One `speech asr` child per active speaker turns
+// ~5 s chunks into transcripts for the brain. Nothing here blocks, throws into
+// the voice path, or writes audio to disk.
+import { spawn } from 'node:child_process';
+
+export const ASR_RATE = 24000;
+export const ASR_RING_MS = 30000;
+export const ASR_CHUNK_MS = 5000;
+export const ASR_MAX_STDIN_BYTES = 512 * 1024;
+export const ASR_MAX_TRANSCRIPT = 500;
+const BYTES_PER_MS = ASR_RATE * 2 / 1000;
+
+export class AsrHub {
+  constructor({ exe, model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs = ASR_CHUNK_MS, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+    Object.assign(this, { exe, model, device, vad, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkBytes: chunkMs * BYTES_PER_MS, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+    this.speakers = new Map();
+    this.closed = false;
+    this.paused = false;
+    this.retiring = new Set();
+  }
+  // Off by default: nothing is spawned, buffered or transcribed while disabled.
+  get enabled() { try { return !this.closed && !this.paused && !!this.setting(); } catch { return false; } }
+  // Stop every per-speaker worker before freeing models. While paused, audio
+  // packets cannot silently create replacement GPU workers in the same call.
+  async pause() {
+    this.paused = true;
+    const speakers = [...this.speakers.values()];
+    this.speakers.clear();
+    const children = new Set([...this.retiring, ...speakers.map(sp=>sp.child).filter(Boolean)]);
+    const waits = [...children].map(child => {
+      if (!this.retiring.has(child)) {
+        this.retiring.add(child);
+        child.once('exit',()=>this.retiring.delete(child));
+      }
+      return new Promise(resolve => {
+        if (child.exitCode != null || child.signalCode != null) return resolve(true);
+        let done = false;
+        const finish = result => { if(done)return; done=true; clearTimeout(timer); child.off?.('exit',onExit); resolve(result); };
+        const onExit = () => finish(true);
+        const timer = setTimeout(()=>finish(false),this.stopTimeoutMs);
+        child.once('exit',onExit);
+      });
+    });
+    for (const sp of speakers) this.kill(sp);
+    // Retry stopping any previously unconfirmed children without losing handles.
+    for (const child of children) { try { child.kill?.(); } catch {} }
+    const results = await Promise.all(waits);
+    for (const child of children) if (child.exitCode != null || child.signalCode != null) this.retiring.delete(child);
+    return {stopped:results.filter(Boolean).length,unconfirmed:results.filter(x=>!x).length};
+  }
+  resume() { if (!this.closed && this.retiring.size===0) this.paused = false; return !this.paused; }
+  tap(userId, pcm, name = '') {
+    try {
+      if (!this.enabled || !Buffer.isBuffer(pcm) || !pcm.length) return;
+      const id = String(userId ?? '');
+      if (!id) return;
+      let sp = this.speakers.get(id);
+      if (!sp) {
+        if (this.speakers.size >= this.maxSpeakers) return;
+        sp = this.open(id);
+      }
+      if (name) sp.name = String(name).slice(0, 80);
+      sp.lastAudioAt = Date.now();
+      this.buffer(sp, pcm);
+      this.pump(sp);
+    } catch { /* the voice path is never affected */ }
+  }
+  detach(userId) {
+    const id = String(userId ?? '');
+    const sp = this.speakers.get(id);
+    if (!sp) return;
+    this.speakers.delete(id);
+    this.kill(sp);
+  }
+  close() {
+    this.closed = true;
+    for (const sp of [...this.speakers.values()]) this.kill(sp);
+    this.speakers.clear();
+    for (const child of this.retiring) { try { child.kill?.(); } catch {} }
+  }
+  open(userId) {
+    const sp = { userId, name: '', ring: [], buffered: 0, dropped: 0, child: null, dead: false, logged: false, utterance: '', lastAudioAt: Date.now(), timer: null, seq: 0 };
+    this.speakers.set(userId, sp);
+    this.start(sp);
+    return sp;
+  }
+  start(sp) {
+    if (!this.exe) { sp.dead = true; return; }
+    try {
+      const child = this.spawnImpl(this.exe, ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
+      sp.child = child;
+      child.stdin.on('error', () => {});
+      child.stdout.setEncoding?.('utf8');
+      let tail = '';
+      child.stdout.on('data', (d) => {
+        try {
+          tail += String(d);
+          let end;
+          while ((end = tail.indexOf('\n')) !== -1) {
+            const line = tail.slice(0, end).trim();
+            tail = tail.slice(end + 1);
+            if (line) this.message(sp, line);
+          }
+          if (tail.length > 65536) tail = tail.slice(-4096);
+        } catch {}
+      });
+      child.stderr.on('data', () => {});
+      child.on('error', () => this.fail(sp, 'could not start'));
+      child.on('exit', () => this.fail(sp, 'stopped'));
+      this.arm(sp);
+    } catch { sp.dead = true; }
+  }
+  buffer(sp, pcm) {
+    sp.ring.push(Buffer.from(pcm));
+    sp.buffered += pcm.length;
+    // Bounded ring: drop the OLDEST audio, never grow past ringMs.
+    while (sp.buffered > this.ringBytes) {
+      const first = sp.ring[0], over = sp.buffered - this.ringBytes;
+      if (first.length <= over) { sp.ring.shift(); sp.buffered -= first.length; sp.dropped += first.length; }
+      else { sp.ring[0] = first.subarray(over); sp.buffered -= over; sp.dropped += over; }
+    }
+  }
+  take(sp, n) {
+    const parts = [];
+    let left = n;
+    while (left > 0) {
+      const first = sp.ring[0], use = Math.min(first.length, left);
+      parts.push(first.subarray(0, use));
+      left -= use;
+      if (use === first.length) sp.ring.shift(); else sp.ring[0] = first.subarray(use);
+    }
+    sp.buffered -= n;
+    return parts.length === 1 ? parts[0] : Buffer.concat(parts, n);
+  }
+  pump(sp) {
+    if (sp.dead || !sp.child?.stdin?.writable) return;
+    while (sp.buffered >= this.chunkBytes) {
+      // Child is behind: keep the audio in the bounded ring and let it drop.
+      if (sp.child.stdin.writableLength > ASR_MAX_STDIN_BYTES) return;
+      try { sp.child.stdin.write(this.take(sp, this.chunkBytes)); } catch { return; }
+    }
+  }
+  message(sp, line) {
+    if (sp.dead || !this.enabled) return;
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.error || msg.type === 'error') { this.fail(sp, 'reported an error'); return; }
+    const type = String(msg.type ?? msg.event ?? '');
+    if (type === 'speech_started' || type.endsWith('.speech_started')) { sp.utterance = ''; try { this.onSpeechStart?.(sp.userId); } catch {} this.arm(sp); return; }
+    const text = typeof msg.text === 'string' ? msg.text : typeof msg.transcript === 'string' ? msg.transcript : typeof msg.delta === 'string' ? msg.delta : typeof msg.completed === 'string' ? msg.completed : '';
+    if (text) {
+      if (/delta|partial/.test(type)) sp.utterance = (sp.utterance + text).slice(-ASR_MAX_TRANSCRIPT);
+      else sp.utterance = (text || sp.utterance).slice(-ASR_MAX_TRANSCRIPT);
+      const final = msg.final === true || msg.is_final === true || typeof msg.completed === 'string' || /completed|committed|final|stopped/.test(type);
+      if (final) this.flush(sp);
+    }
+    this.arm(sp);
+  }
+  flush(sp) {
+    const said = sp.utterance.replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
+    sp.utterance = '';
+    if (!said) return;
+    // A finalized segment carries an immutable per-session external id so the
+    // brain ingest is idempotent. Callbacks run in try/catch: the voice path
+    // and this side channel are never affected by their consumers.
+    const seq = ++sp.seq;
+    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: Date.now(), seq, externalId: `asr:${sp.userId}:${seq}` }); } catch {}
+    if (!this.store) return;
+    try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
+  }
+  arm(sp) {
+    clearTimeout(sp.timer);
+    if (sp.dead) return;
+    sp.timer = setTimeout(() => {
+      if (sp.dead) return;
+      if (Date.now() - (sp.lastAudioAt ?? 0) > this.idleTimeoutMs) this.fail(sp, 'timed out');
+      else this.arm(sp);
+    }, this.idleTimeoutMs);
+    sp.timer.unref?.();
+  }
+  // Errors only ever disable this speaker's transcription and are logged once.
+  fail(sp, reason) {
+    if (sp.dead) return;
+    sp.dead = true;
+    clearTimeout(sp.timer);
+    try { sp.child?.kill?.(); } catch {}
+    if (!sp.logged) { sp.logged = true; this.log(`[ASR] Transcription for one speaker is off (${reason}); the call continues.`); }
+  }
+  kill(sp) {
+    clearTimeout(sp.timer);
+    sp.dead = true;
+    try { sp.child?.stdin?.end?.(); } catch {}
+    try { sp.child?.kill?.(); } catch {}
+    sp.child = null;
+  }
+}

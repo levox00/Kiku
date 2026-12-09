@@ -1,0 +1,115 @@
+{
+  "manifest_version": 1,
+  "models": [
+    {
+      "role": "dialog",
+      "url": "https://huggingface.co/saidutta69/Qwen3.5-4B-heretic/resolve/main/Qwen3.5-4B-heretic-Q8_0.gguf",
+      "path": "dialog/Qwen3.5-4B-heretic-Q8_0.gguf",
+      "min_bytes": 4000000000
+    },
+    {
+      "role": "brain",
+      "url": "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q8_0.gguf",
+      "path": "brain/Qwen3.5-2B-Q8_0.gguf",
+      "min_bytes": 1800000000
+    },
+    {
+      "role": "stt",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+      "path": "stt/parakeet-v3-int8.tar.bz2",
+      "min_bytes": 100000000,
+      "extract_dir": "stt/parakeet-v3-int8",
+      "required": [
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt"
+      ]
+    },
+    {
+      "role": "vad",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+      "path": "vad/silero_vad.onnx",
+      "min_bytes": 100000
+    },
+    {
+      "role": "tts",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx",
+      "path": "tts/de_DE-thorsten-medium.onnx",
+      "min_bytes": 10000000
+    },
+    {
+      "role": "tts",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx.json",
+      "path": "tts/de_DE-thorsten-medium.onnx.json",
+      "min_bytes": 100
+    },
+    {
+      "role": "tts",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
+      "path": "tts/en_US-lessac-medium.onnx",
+      "min_bytes": 10000000
+    },
+    {
+      "role": "tts",
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
+      "path": "tts/en_US-lessac-medium.onnx.json",
+      "min_bytes": 100
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/model.safetensors",
+      "path": "embedding/e5-small/model.safetensors",
+      "min_bytes": 400000000,
+      "sha256": "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477"
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/config.json",
+      "path": "embedding/e5-small/config.json",
+      "min_bytes": 1
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/tokenizer.json",
+      "path": "embedding/e5-small/tokenizer.json",
+      "min_bytes": 1
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/tokenizer_config.json",
+      "path": "embedding/e5-small/tokenizer_config.json",
+      "min_bytes": 1
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/special_tokens_map.json",
+      "path": "embedding/e5-small/special_tokens_map.json",
+      "min_bytes": 1
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/sentencepiece.bpe.model",
+      "path": "embedding/e5-small/sentencepiece.bpe.model",
+      "min_bytes": 1
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/modules.json",
+      "path": "embedding/e5-small/modules.json",
+      "min_bytes": 1
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/1_Pooling/config.json",
+      "path": "embedding/e5-small/1_Pooling/config.json",
+      "min_bytes": 1
+    },
+    {
+      "role": "embedding",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/sentence_bert_config.json",
+      "path": "embedding/e5-small/sentence_bert_config.json",
+      "min_bytes": 1
+    }
+  ]
+}

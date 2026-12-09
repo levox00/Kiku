@@ -1,0 +1,299 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Cascade, AsyncBoundedQueue, SentenceChunker, resamplePcm16, PiperTts, piperSampleRate } from '../src/cascade.js';
+
+const deferred = () => { let resolve, reject; const promise = new Promise((ok, bad) => { resolve = ok; reject = bad; }); return { promise, resolve, reject }; };
+async function waitFor(cond, ms = 2000) {
+  const start = Date.now();
+  while (!cond()) { if (Date.now() - start > ms) throw new Error('waitFor timeout'); await new Promise((r) => setTimeout(r, 5)); }
+}
+const delta = (text) => 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n';
+function sseResponse(chunks) {
+  const encoder = new TextEncoder();
+  const body = (async function* () {
+    for (const chunk of chunks) {
+      if (typeof chunk === 'function') await chunk();
+      else yield encoder.encode(chunk);
+    }
+  })();
+  return { ok: true, status: 200, headers: { get: () => 'text/event-stream' }, body };
+}
+const reply = (text) => sseResponse([delta(text)]);
+function dialogFetch(respond) {
+  const requests = [];
+  const fn = async (url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push({ url, body, signal: options.signal });
+    return respond(body, requests.length - 1);
+  };
+  fn.requests = requests;
+  return fn;
+}
+function fakeBrain(respond) {
+  const calls = [], ingests = [];
+  return {
+    calls, ingests,
+    async retrieve(args) { calls.push(args); return respond ? respond(args) : [{ predicate: 'likes', value: 'coffee' }]; },
+    ingest(args) { ingests.push(args); return Promise.resolve(1); },
+  };
+}
+function fakeTts({ fail = false } = {}) {
+  const texts = [];
+  return {
+    sampleRate: 24000, texts,
+    async *synthesize(text) { texts.push(text); if (fail) throw new Error('tts crashed'); yield Buffer.from([1, 0, 2, 0]); },
+  };
+}
+function setup(overrides = {}) {
+  const played = [];
+  const cascade = new Cascade({
+    dialog: { fetchImpl: dialogFetch(() => reply('Hello there.')) },
+    tts: fakeTts(),
+    play: async (pcm, meta) => { played.push({ pcm, ...meta }); },
+    audience: () => [{ id: '20', name: 'Alex' }],
+    scopeFor: (id) => '10:' + id,
+    language: () => 'en',
+    log: () => {},
+    ...overrides,
+  });
+  return { cascade, played };
+}
+
+test('a finalized transcript runs retrieval -> dialogue -> sentence TTS for its speaker', async () => {
+  const brain = fakeBrain();
+  const tts = fakeTts();
+  const fetch = dialogFetch(() => reply('Sure. You like coffee.'));
+  const { cascade, played } = setup({ brain, tts, dialog: { fetchImpl: fetch }, personality: async ({ name }) => `You are Haru, talking with ${name}.` });
+  cascade.beginSession({ sessionId: 'call-1', guildId: '10', ownerId: '20' });
+  const queued = cascade.onTranscript({ userId: '20', name: 'Alex', text: 'What coffee do I like?', at: 5, externalId: 'e1' });
+  assert.equal(queued.queued, true);
+  assert.equal(fetch.requests.length, 0, 'the audio path is not blocked by model work');
+  await cascade.drain();
+  assert.equal(brain.calls.length, 1);
+  assert.equal(brain.calls[0].scope, '10:20');
+  assert.deepEqual(brain.calls[0].users, ['20']);
+  assert.equal(brain.calls[0].query, 'What coffee do I like?');
+  const messages = fetch.requests[0].body.messages;
+  assert.match(messages[0].content, /talking with Alex/);
+  assert.match(messages[0].content, /likes: coffee/);
+  assert.match(messages.at(-1).content, /^Alex: What coffee/);
+  assert.deepEqual(fetch.requests[0].body.chat_template_kwargs, { enable_thinking: false });
+  assert.deepEqual(tts.texts, ['Sure.', 'You like coffee.']);
+  assert.ok(played.length >= 1);
+  assert.equal(played[0].speaker, '20');
+  assert.equal(brain.ingests.length, 1);
+  assert.equal(brain.ingests[0].externalId, 'e1');
+  assert.equal(brain.ingests[0].scope, '10:20');
+  assert.equal(brain.ingests[0].session, 'call-1');
+});
+
+test('two speakers keep separate scopes and never see each other memories', async () => {
+  const brain = fakeBrain(({ scope }) => (scope === '10:20' ? [{ predicate: 'likes', value: 'coffee' }] : [{ predicate: 'owns', value: 'a cat' }]));
+  const fetch = dialogFetch(() => reply('Okay.'));
+  const { cascade } = setup({ brain, dialog: { fetchImpl: fetch }, audience: () => [{ id: '20' }, { id: '30' }] });
+  cascade.beginSession({ sessionId: 'call-1' });
+  cascade.onTranscript({ userId: '20', name: 'Alex', text: 'hi' });
+  await cascade.drain();
+  cascade.onTranscript({ userId: '30', name: 'Sam', text: 'hello' });
+  await cascade.drain();
+  assert.equal(brain.calls[0].scope, '10:20');
+  assert.equal(brain.calls[1].scope, '10:30');
+  assert.match(fetch.requests[0].body.messages[0].content, /coffee/);
+  assert.doesNotMatch(fetch.requests[0].body.messages[0].content, /cat/);
+  assert.match(fetch.requests[1].body.messages[0].content, /cat/);
+  assert.doesNotMatch(fetch.requests[1].body.messages[0].content, /coffee/);
+});
+
+test('barge-in aborts the LLM stream, pending TTS and buffered audio', async () => {
+  const gate = deferred();
+  const fetch = dialogFetch(() => sseResponse([delta('First part. '), () => gate.promise, delta('Second part.')]));
+  const tts = fakeTts();
+  let cleared = 0;
+  const { cascade } = setup({ dialog: { fetchImpl: fetch }, tts, onBargeIn: () => cleared++ });
+  cascade.beginSession({ sessionId: 'c' });
+  cascade.onTranscript({ userId: '20', name: 'Alex', text: 'go on' });
+  await waitFor(() => tts.texts.length === 1);
+  cascade.onSpeechStart('20');
+  gate.resolve();
+  await cascade.drain();
+  assert.equal(fetch.requests[0].signal.aborted, true);
+  assert.deepEqual(tts.texts, ['First part.']);
+  assert.equal(cleared, 1);
+});
+
+test('per-speaker queues are bounded and drop the oldest utterances', async () => {
+  const gate = deferred();
+  const fetch = dialogFetch((body, index) => (index === 0 ? sseResponse([() => gate.promise, delta('First.')]) : reply('Later.')));
+  const { cascade } = setup({ dialog: { fetchImpl: fetch }, queueLimit: 3 });
+  cascade.beginSession({ sessionId: 'c' });
+  cascade.onTranscript({ userId: '20', name: 'A', text: 't1' });
+  await waitFor(() => fetch.requests.length === 1);
+  for (let i = 2; i <= 6; i++) cascade.onTranscript({ userId: '20', name: 'A', text: 't' + i });
+  assert.equal(cascade.speakers.get('20').queue.size, 3);
+  gate.resolve();
+  await cascade.drain();
+  const texts = fetch.requests.map((r) => r.body.messages.at(-1).content);
+  assert.deepEqual(texts, ['A: t1', 'A: t4', 'A: t5', 'A: t6']);
+});
+
+test('a crashing brain does not kill the call or the answer, and logs once', async () => {
+  const logs = [];
+  const brain = fakeBrain(() => { throw new Error('brain down'); });
+  const tts = fakeTts();
+  const { cascade } = setup({ brain, tts, log: (m) => logs.push(m) });
+  cascade.beginSession({ sessionId: 'c' });
+  cascade.onTranscript({ userId: '20', name: 'Alex', text: 'hello' });
+  await cascade.drain();
+  assert.ok(tts.texts.length > 0);
+  assert.equal(logs.filter((m) => /brain unavailable/i.test(m)).length, 1);
+  assert.equal(cascade.enabled, true);
+});
+
+test('a dead TTS disables only the cascade, logged once, and a new call resets it', async () => {
+  const logs = [];
+  const { cascade } = setup({ tts: fakeTts({ fail: true }), log: (m) => logs.push(m) });
+  cascade.beginSession({ sessionId: 'c' });
+  assert.equal(cascade.onTranscript({ userId: '20', text: 'one' }).queued, true);
+  await cascade.drain();
+  assert.equal(cascade.dead, true);
+  assert.equal(cascade.onTranscript({ userId: '20', text: 'two' }).queued, false);
+  assert.equal(logs.filter((m) => /TTS unavailable/i.test(m)).length, 1);
+  cascade.beginSession({ sessionId: 'c2' });
+  assert.equal(cascade.dead, false);
+});
+
+test('a dead dialogue server disables only the cascade, logged once', async () => {
+  const logs = [];
+  const fetch = async () => { throw new Error('connect ECONNREFUSED'); };
+  const { cascade } = setup({ dialog: { fetchImpl: fetch }, log: (m) => logs.push(m) });
+  cascade.beginSession({ sessionId: 'c' });
+  cascade.onTranscript({ userId: '20', text: 'hello' });
+  await cascade.drain();
+  assert.equal(cascade.dead, true);
+  assert.equal(logs.filter((m) => /Dialogue model unavailable/i.test(m)).length, 1);
+});
+
+test('sentence chunker streams complete sentences, flushes the rest and caps length', () => {
+  const chunker = new SentenceChunker({ maxChars: 60 });
+  assert.deepEqual(chunker.push('Hello'), []);
+  assert.deepEqual(chunker.push(' world. How'), ['Hello world.']);
+  assert.deepEqual(chunker.push(' are you'), []);
+  assert.deepEqual(chunker.push('?'), ['How are you?']);
+  assert.deepEqual(chunker.flush(), []);
+  chunker.push('trailing words');
+  assert.deepEqual(chunker.flush(), ['trailing words']);
+  const long = new SentenceChunker({ maxChars: 40 });
+  const pieces = long.push('word '.repeat(20));
+  assert.ok(pieces.length >= 1);
+  assert.ok(pieces.every((piece) => piece.length <= 41));
+});
+
+test('resampling is a no-op at the same rate and keeps duration at 24 kHz', () => {
+  const pcm = Buffer.alloc(22050 * 2);
+  assert.equal(resamplePcm16(pcm, 22050, 22050), pcm);
+  assert.equal(resamplePcm16(pcm, 22050, 24000).length, 24000 * 2);
+  assert.equal(resamplePcm16(Buffer.alloc(0), 22050, 24000).length, 0);
+});
+
+test('the async bounded queue drops the oldest entry and wakes its consumer', async () => {
+  const queue = new AsyncBoundedQueue(2);
+  queue.push('a'); queue.push('b'); queue.push('c');
+  assert.equal(queue.dropped, 1);
+  assert.equal((await queue.next()).value, 'b');
+  assert.equal((await queue.next()).value, 'c');
+  const waiting = queue.next();
+  queue.push('d');
+  assert.equal((await waiting).value, 'd');
+  queue.close();
+  assert.equal((await queue.next()).done, true);
+});
+
+function fakePiper({ fail = false } = {}) {
+  const children = [];
+  const spawnImpl = (exe, args) => {
+    const child = new EventEmitter();
+    Object.assign(child, { exe, args, killed: false });
+    child.stdin = new PassThrough();
+    child.stdin.received = '';
+    child.stdin.on('data', (d) => { child.stdin.received += String(d); });
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => { child.killed = true; };
+    children.push(child);
+    if (fail) setImmediate(() => { child.stdout.end(); child.emit('error', Object.assign(new Error('spawn piper ENOENT'), { code: 'ENOENT' })); });
+    return child;
+  };
+  spawnImpl.children = children;
+  return spawnImpl;
+}
+
+test('PiperTts uses the piper1-gpl CLI and streams raw PCM from stdout', async () => {
+  const spawnImpl = fakePiper();
+  const tts = new PiperTts({ exe: 'piper.exe', model: 'voice.onnx', config: 'voice.onnx.json', spawnImpl, log: () => {} });
+  assert.equal(tts.sampleRate, 22050, 'thorsten medium default');
+  const chunks = [];
+  const run = (async () => { for await (const chunk of tts.synthesize('Hallo Welt')) chunks.push(chunk); })();
+  const child = spawnImpl.children[0];
+  assert.equal(child.exe, 'piper.exe');
+  assert.deepEqual(child.args, ['-m', 'voice.onnx', '-c', 'voice.onnx.json', '-f', '-', '--output-raw']);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(child.stdin.received, 'Hallo Welt\n');
+  child.stdout.write(Buffer.from([1, 2, 3, 4]));
+  child.stdout.end();
+  child.emit('exit', 0);
+  await run;
+  assert.deepEqual(Buffer.concat(chunks), Buffer.from([1, 2, 3, 4]));
+  assert.equal(child.killed, true);
+});
+
+test('PiperTts derives the sample rate from the voice config and stays overridable', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'haru-piper-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const config = join(dir, 'voice.onnx.json');
+  await writeFile(config, JSON.stringify({ audio: { sample_rate: 16000 } }));
+  assert.equal(piperSampleRate(config), 16000);
+  assert.equal(piperSampleRate(join(dir, 'missing.json')), null);
+  assert.equal(new PiperTts({ model: join(dir, 'voice.onnx'), spawnImpl: fakePiper() }).sampleRate, 16000);
+  assert.equal(new PiperTts({ model: join(dir, 'voice.onnx'), sampleRate: 24000, spawnImpl: fakePiper() }).sampleRate, 24000);
+  assert.equal(new PiperTts({ model: 'x.onnx', spawnImpl: fakePiper() }).sampleRate, 22050);
+});
+
+test('a missing piper disables only TTS/cascade with one log line', async () => {
+  const logs = [];
+  const tts = new PiperTts({ model: 'voice.onnx', config: 'voice.onnx.json', spawnImpl: fakePiper({ fail: true }), log: () => {} });
+  const { cascade } = setup({ tts, log: (m) => logs.push(m) });
+  cascade.beginSession({ sessionId: 'c' });
+  cascade.onTranscript({ userId: '20', name: 'Alex', text: 'hello' });
+  await cascade.drain();
+  assert.equal(cascade.dead, true);
+  assert.equal(logs.filter((m) => /TTS unavailable/.test(m)).length, 1);
+});
+
+test('audience change during retrieval discards private context before dialogue', async () => {
+  const gate = deferred();
+  let listeners = [{id:'20'}];
+  const fetch = dialogFetch(() => reply('Private answer.'));
+  const { cascade, played } = setup({brain:fakeBrain(async()=>{await gate.promise; return [{predicate:'private',value:'secret'}];}),
+    audience:()=>listeners, dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'c'});
+  cascade.onTranscript({userId:'20',text:'hello'});
+  await waitFor(()=>cascade.active !== null);
+  listeners=[{id:'20'},{id:'30'}];
+  gate.resolve(); await cascade.drain();
+  assert.equal(fetch.requests.length,0);
+  assert.equal(played.length,0);
+});
+
+test('an unknown audience never triggers private memory retrieval', async () => {
+  const brain=fakeBrain();
+  const {cascade}=setup({brain,audience:()=>[]});
+  cascade.beginSession({sessionId:'c'});
+  cascade.onTranscript({userId:'20',text:'hello'});
+  await cascade.drain();
+  assert.equal(brain.calls.length,0);
+});

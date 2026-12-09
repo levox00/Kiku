@@ -1,0 +1,17 @@
+dialog/Qwen3.5-4B-heretic-Q8_0.gguf https://huggingface.co/saidutta69/Qwen3.5-4B-heretic/resolve/main/Qwen3.5-4B-heretic-Q8_0.gguf
+brain/Qwen3.5-2B-Q8_0.gguf https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q8_0.gguf
+stt/parakeet-v3-int8.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
+vad/silero_vad.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+tts/de_DE-thorsten-medium.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx
+tts/de_DE-thorsten-medium.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx.json
+tts/en_US-lessac-medium.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx
+tts/en_US-lessac-medium.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json
+embedding/e5-small/model.safetensors https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/model.safetensors
+embedding/e5-small/config.json https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/config.json
+embedding/e5-small/tokenizer.json https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/tokenizer.json
+embedding/e5-small/tokenizer_config.json https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/tokenizer_config.json
+embedding/e5-small/special_tokens_map.json https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/special_tokens_map.json
+embedding/e5-small/sentencepiece.bpe.model https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/sentencepiece.bpe.model
+embedding/e5-small/modules.json https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/modules.json
+embedding/e5-small/1_Pooling/config.json https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/1_Pooling/config.json
+embedding/e5-small/sentence_bert_config.json https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/sentence_bert_config.json

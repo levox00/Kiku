@@ -1,0 +1,476 @@
+// Studio host with opt-in Haru live calls; no recording persistence.
+import { Client, Events, GatewayIntentBits, ChannelType, PermissionFlagsBits } from 'discord.js';
+import * as voice from '@discordjs/voice';
+import { Opus } from '../src/opus.js';
+const {AudioPlayerStatus, VoiceConnectionStatus, joinVoiceChannel, getVoiceConnection, createAudioPlayer, createAudioResource, StreamType, entersState}=voice;
+import { Readable } from 'node:stream';
+import { Studio, commands, UserError } from '../src/index.js';
+import { LiveCalls, liveCommands, isLiveCommand } from '../src/live.js';
+import { resolve } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { startControlBridge, createBrainEventStream } from './control-bridge.mjs';
+import { ModelManager } from '../src/models/manager.js';
+import { AsrHub } from '../src/asr.js';
+import { ensurePipeline } from '../src/models/catalog.js';
+import { recommend } from '../src/recommend.js';
+import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/power-settings.js';
+import { gpuStats, modelState, personalityView, applyPersonality, revertPersonality, controlCallStatus } from '../src/control-api.js';
+import { createModelUnloader } from '../src/model-unload.js';
+import { ModelJobs } from '../src/model-jobs.js';
+import { QWEN_TTS_MODELS } from '../src/models/qwen-tts.js';
+import { TEXT_MODELS } from '../src/models/text-catalog.js';
+import { TextModels } from '../src/models/text-manager.js';
+import { ASR_MODELS } from '../src/models/asr-catalog.js';
+import { AsrModels } from '../src/models/asr-manager.js';
+import { EmbeddingSearch, E5_MODEL } from '../src/models/embedding.js';
+import { searchMembers } from '../src/members.js';
+import { projectGraph, nodeDetails } from '../src/brain-graph.js';
+import { cascadeComponents, mergeModelRoster } from '../src/models/cascade.js';
+import { BrainClient } from '../src/brain-client.js';
+import { createBrainRetrieval } from '../src/brain-retrieval.js';
+import { Cascade } from '../src/cascade.js';
+import { TtsVoices } from '../src/tts-voices.js';
+import { brainBridgeHandlers } from './brain-bridge.mjs';
+import { characterOptions } from '../src/haru.js';
+const { DISCORD_TOKEN:token, DISCORD_GUILD_ID:guildId, DISCORD_OPERATOR_IDS:ids='', HARU_PYTHON:python, HARU_SPEECH_EXE:speechExe, HARU_MODEL_DEVICE:modelDevice='gpu', FFMPEG_PATH:ffmpeg='ffmpeg', FFPROBE_PATH:ffprobe='ffprobe', HARU_DATA_DIR, HARU_HF_TOKEN:hfToken='' }=process.env;
+const dataDir=HARU_DATA_DIR||resolve(process.cwd(),'data/companion-studio');
+// The Studio does not need the token in FFmpeg/Python child processes.
+delete process.env.DISCORD_TOKEN;
+if(!token||!guildId||!dataDir){console.error('Run START.cmd instead of starting the host directly.');process.exit(1);}
+const manager=new ModelManager({root:process.cwd(),dataDir,exe:speechExe,device:modelDevice,python,ffmpeg,hfToken,env:process.env,log:console.log});
+// Idle power policy (Settings → Idle & Power in the Rune app):
+// - no call and no activity for N minutes → unload the model, freeing VRAM
+// - a call with no audio in either direction for N minutes → leave it and unload
+const powerFile=resolve(dataDir,'control-settings.json');
+function readPowerFile(){try{return JSON.parse(readFileSync(powerFile,'utf8'));}catch{return {};}}
+function writePower(v){try{writeFileSync(powerFile,JSON.stringify(v,null,2));}catch(e){console.log('[Power] Could not save settings: '+(e?.message??e));}}
+// Idle/power plus the automatic-downgrade knobs read by ModelManager.enforceHeadroom.
+let power=powerSettings(readPowerFile(),manager.pressureSettings());
+// The duplex model is unnecessary in cascade mode: do not occupy VRAM on startup.
+try{await manager.init({autoLoad:power.duplex});}catch(e){console.error('[Models]',e.message);}
+let unloadController;
+manager.applyPowerSettings(power);
+let lastSeen=Date.now();
+const touch=()=>{lastSeen=Date.now();};
+const powerTimer=setInterval(async()=>{
+  if(closing||active||manager.switching||unloadController?.status().running)return;
+  try{
+    if(live?.busy){
+      const s=live.lease.current;
+      if(!s||s.setupPending||s.closed)return;
+      const limit=(power.callIdleMinutes??0)*60000;
+      if(limit>0&&live.callIdleMs()>=limit){
+        await live.stop(s,`Idle timeout: no audio for ${power.callIdleMinutes} minutes.`);
+        if(manager.client){await manager.unload();console.log('[Power] Call was idle: left the call and released VRAM.');}
+        lastSeen=Date.now();
+      }
+      return;
+    }
+    if(power.idleUnloadMinutes>0&&manager.client&&Date.now()-lastSeen>=power.idleUnloadMinutes*60000){
+      await manager.unload();
+      console.log(`[Power] No activity for ${power.idleUnloadMinutes} minutes: model unloaded and VRAM released.`);
+    }
+  }catch(e){console.log('[Power] Idle check failed: '+(e?.message??e));}
+},30000);powerTimer.unref?.();
+// Automatic fallback check. Idle only: a live call or a preview always wins.
+const headroom=setInterval(()=>{
+  if(closing||active||manager.switching||unloadController?.status().running)return;
+  if(live?.busy){
+    // A call no longer blocks the VRAM check: it downgrades by swapping the
+    // model under the running call instead of ending it.
+    live.autoHeadroom?.().then(r=>{
+      if(r?.changed)console.log('[Models] Automatic fallback during the call: '+(r.model?.label??'model')+' ('+(r.reason??'GPU pressure')+'). The saved selection is unchanged.');
+    }).catch(e=>console.log('[Models] Live fallback check failed: '+(e?.message??e)));
+    return;
+  }
+  manager.enforceHeadroom({busy:false,reason:'heavy GPU load',restore:false}).then(r=>{
+    if(r?.changed)console.log('[Models] Automatic fallback: '+(r.model?.label??'model')+' ('+(r.reason??'GPU pressure')+'). The saved selection is unchanged.');
+  }).catch(e=>console.log('[Models] Automatic fallback check failed: '+(e?.message??e)));
+},15000);headroom.unref?.();
+const backend={
+  async ready(){const h=await manager.health();return {ready:h.ready,...(h.active.info??{})};},
+  // Called by the live engine right before a session: switch down before audio starts, never mid-call.
+  async ensureHeadroom(reason){
+    if(unloadController?.status().running)throw new UserError('Models are unloading. Try again when it finishes.');
+    // An idle unload may have freed the model; a new call loads it again first.
+    if(!manager.client&&!manager.switching){const id=manager.preferredId??manager.activeId;if(id)await manager.activate(id,{reason:'reload for a new call'});}
+    return manager.enforceHeadroom({immediate:true,reason:reason==='join'?'GPU busy before the call':String(reason||'GPU busy')});
+  },
+  session(args){return manager.requireClient().session(args);},
+  preview(args){return manager.requireClient().preview(args);},
+  get inputDrops(){return manager.client?.inputDrops??0;},
+};
+const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates],allowedMentions:{parse:[]}});
+const operators=new Set(ids.split(',').filter(Boolean));let active=false,closing=false,previewConnection=null;
+const inflight=new Set();
+function authorizedChannel(i,allowExisting=false){
+  // Bridge-driven joins may target any server the bot is in; Discord interactions stay guild-bound.
+  if((i.controlBridge!==true&&i.guildId!==guildId)||!i.guild?.available)return null;
+  const channel=i.guild.voiceStates.cache.get(i.user.id)?.channel;
+  if(channel?.type!==ChannelType.GuildVoice)return null;
+  const p=channel.permissionsFor(i.guild.members.me??client.user.id);
+  if(!p?.has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.Connect,PermissionFlagsBits.Speak]))return null;
+  if(getVoiceConnection(i.guildId)&&!allowExisting)return null;
+  return channel;
+}
+async function play(i,wav){
+  const ch=authorizedChannel(i);if(!ch)throw new UserError('Join an authorized, available voice channel and try again.');
+  const connection=joinVoiceChannel({channelId:ch.id,guildId:i.guildId,adapterCreator:i.guild.voiceAdapterCreator,selfDeaf:true,selfMute:false});
+  const player=createAudioPlayer();let timer;
+  let completed=false;
+  const abort=()=>{if(!completed){player.stop(true);try{connection.destroy();}catch{}}};
+  const preview={guildId:i.guildId,channelId:ch.id,abort,aborted:false};previewConnection=preview;
+  const moved=(old,next)=>{if(next.guild.id===i.guildId&&next.id===i.user.id&&next.channelId!==ch.id)abort();};
+  const disconnected=()=>abort();
+  client.on(Events.VoiceStateUpdate,moved);connection.on(VoiceConnectionStatus.Disconnected,disconnected);
+  try{
+    await entersState(connection,VoiceConnectionStatus.Ready,20000);
+    if(i.guild.voiceStates.cache.get(i.user.id)?.channelId!==ch.id)throw new UserError('You left the selected voice channel.');
+    if(!connection.subscribe(player))throw new UserError('Could not subscribe to the voice player.');
+    await new Promise((ok,bad)=>{
+      let playing=false;
+      player.once('error',()=>bad(new UserError('Voice audio playback failed. Check FFmpeg and the Discord voice connection.')));
+      player.once(AudioPlayerStatus.Playing,()=>playing=true);
+      player.once(AudioPlayerStatus.Idle,()=>{if(!playing||i.guild.voiceStates.cache.get(i.user.id)?.channelId!==ch.id||connection.state.status!==VoiceConnectionStatus.Ready)bad(new UserError('Playback was interrupted.'));else ok();});
+      timer=setTimeout(()=>bad(new UserError('Voice playback timed out.')),45000);
+      try{player.play(createAudioResource(Readable.from([wav]),{inputType:StreamType.Arbitrary}));}catch{bad(new UserError('Could not prepare voice playback.'));}
+    });completed=true;
+  }finally{if(previewConnection===preview)previewConnection=null;clearTimeout(timer);client.off(Events.VoiceStateUpdate,moved);connection.off(VoiceConnectionStatus.Disconnected,disconnected);player.stop(true);try{connection.destroy();}catch{}}
+}
+let live;
+const runtime={
+  liveVoice:true,
+  languageMode:()=>power.languageMode,
+  async joinCall(i,notify){return live.join(i,notify);},
+  async leaveCall(i){return live.leave(i);},
+  async changed(){return {applied:false};}, // Profiles are snapshotted at /join or preview, not mutated mid-session.
+  async status({guildId,userId}={}){
+    const h=await manager.health();
+    const label=h.active.label??'None';
+    return {audioModel:h.ready?label+' ('+(h.active.info?.device??'GPU')+')':label+' (not loaded)',pipeline:power.duplex?'semi-full-duplex':'cascade',llm:power.duplex?'Single full-duplex speech-to-speech model':'3-layer cascade (ASR -> brain -> TTS)',...(h.gpu?{gpu:`${h.gpu.used} / ${h.gpu.total} MiB VRAM used (${Math.round(h.gpu.used/h.gpu.total*100)}%)`,vram:`${h.gpu.free} MiB free · ${h.gpu.util}% GPU load`}:{gpu:'Not reported',vram:'Not reported'}),loading:h.switching?'Switching model':h.ready?'Loaded':(h.active.lastError??'Not loaded'),...(active?{voiceChannel:'Preview operation',conversation:'Voice preview'}:live.status(guildId,userId))};
+  },
+  async canPlayInVoice(i){return !active&&!live.busy&&!unloadController?.status().running&&!!authorizedChannel(i);},
+  async preview(args){if(active||closing||live.busy||unloadController?.status().running)throw new UserError('Kiku is busy. End the live call or wait for model unloading before previewing.');active=true;try{const result=await backend.preview(args);if(args.playInChannel){await play(args.interaction,result.wav);result.played=true;}return result;}finally{active=false;}},
+  models:{
+    list:()=>manager.list(),
+    current:async()=>{const h=await manager.health();return {...h.active,gpu:h.gpu,switching:h.switching};},
+    install:(id,onProgress)=>manager.install(id,{onProgress}),
+    // Switching during a call swaps the backend under the live session; the call itself stays up.
+    activate:async(id,opts)=>{if(modelJobs?.status().running)throw new UserError('A model operation is running.');if(unloadController?.status().running)throw new UserError('Models are unloading. Try again when it finishes.');if(active)throw new UserError('End the voice preview before switching models.');if(live?.busy)return live.swapModel(id,opts);await textModels.unload('dialog');ttsVoices.stopWorker();return manager.activate(id,opts);},
+    setAutoDegrade:(on)=>manager.setAutoDegrade(on),
+    remove:(id)=>manager.remove(id),
+    benchmark:(id,args)=>manager.benchmark(id,args),
+  },
+};
+const studio=new Studio({dataDir,runtime,audioOptions:{python,ffmpeg,ffprobe},isOperator:i=>operators.has(i.user.id),liveStats:true,log:entry=>console.warn('[Studio]',typeof entry==='string'?entry:JSON.stringify(entry))});
+studio.haru=backend;
+// Architecture switch: cascade is the default (duplex=false); Haru S2S stays
+// available with duplex=true. ASR is required by the cascade and stays an
+// opt-in side channel in duplex mode (CPU by default, so it costs no VRAM).
+// Cascade never waits on the brain in the audio path.
+const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':!power.duplex;};
+const brainClient=new BrainClient({baseUrl:process.env.HARU_BRAIN_URL||'http://127.0.0.1:8766',token:process.env.HARU_BRAIN_TOKEN||'',timeoutMs:Number(process.env.HARU_BRAIN_TIMEOUT_MS)||2000,log:console.log});
+const piperExe=process.env.HARU_PIPER_EXE||resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'piper.exe':'piper');
+const ttsVoices=new TtsVoices({root:process.cwd(),dataDir,piperExe,ffprobe,python:resolve(process.cwd(),'.venv-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),qwenPython:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
+const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
+const existingTts=ttsVoices.view().models.filter(m=>!m.downloadId).map(m=>({id:'tts-'+m.id,label:m.label,short:m.label,role:'tts',component:true,backend:m.detail.split(' · ')[1]||'local',quantization:'',languages:['en'],pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},support:{status:m.available?'supported':'missing',reason:m.detail}}));
+// Consent grants are fired at microphone attach; ingest waits for that same
+// grant (never on the audio path) so the first finalized segment is not lost.
+const grants=new Map();
+const grantFor=(g,userId,name)=>{const key=`${g}:${userId}`;if(!studio.store.prefs(key).autoMemory){grants.delete(key);return null;}const pending=Promise.resolve(brainClient.grant({scope:key,userId,name}));pending.catch(()=>{});grants.set(key,pending);return pending;};
+const cascadeBrain={
+  retrieve:createBrainRetrieval(brainClient,embedding),
+  ingest:async(args)=>{if(!studio.store.prefs(args.scope).autoMemory)return;const grant=grants.get(args.scope);if(!grant)return;await grant;if(!studio.store.prefs(args.scope).autoMemory)return;return brainClient.ingest(args);},
+};
+const cascade=new Cascade({
+  brain:cascadeBrain,
+  tts:ttsVoices,
+  dialog:{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000},
+  enabled:cascadeOn,
+  language:()=>'en',
+  scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,
+  audience:()=>{
+    // Audience is host context: the people actually opted into this call.
+    const s=live?.lease?.current;if(!s)return [];
+    const channel=client.guilds.cache.get(s.guildId)?.channels.cache.get(s.channelId);
+    if(!channel?.members)return []; // Unknown audience must never retrieve private memories.
+    return [...channel.members.entries()].filter(([id,m])=>id!==client.user.id&&!m.user?.bot&&/^\d{17,20}$/.test(String(id))).map(([id,m])=>({id,name:m.displayName||''}));
+  },
+  personality:async({scope,userId,name,language})=>{
+    const p=studio.store.prefs(scope);
+    let character=null;try{if(p.character)character=studio.store.get(scope,'character',p.character);}catch{}
+    return characterOptions(character??{},language==='auto'?(character?.language||'en'):language,{...p,languageMode:power.languageMode},false,studio.store.identity().name).persona;
+  },
+  play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
+  onBargeIn:()=>live?.clearCascadeOutput?.(),
+  log:console.log,
+});
+const asrHub=new AsrHub({exe:speechExe,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
+const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
+  const users=participants.map(p=>String(p.id));
+  if(users.length!==1||users[0]!==String(ownerId))return '';
+  try {
+    const snapshot=await brainClient.snapshot({scope:`${g}:${ownerId}`,users});
+    const lines=(snapshot?.nodes??[]).filter(n=>n.kind==='memory'&&n.status==='active'&&n.subject===String(ownerId)).map(n=>String(n.label??'').trim()).filter(Boolean).slice(0,6);
+    return lines.join('\n').slice(0,900);
+  } catch { return ''; }
+};
+const ensureCascadeModels=async()=>{
+  if(embedding.enabled)void embedding.warm().catch(()=>{});
+  const id=textModels.selected.dialog;
+  if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
+  else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
+  ensureSharedBrain();
+};
+const ensureSharedBrain=()=>{
+  const brain=textModels.selected.brain;
+  if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
+};
+live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:({guildId:g,userId,name})=>{if(!cascadeOn()&&!power.asrSidecar)return;grantFor(g,userId,name);}});
+const textModels=new TextModels({root:process.cwd(),manager,log:console.log});
+const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
+unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active});
+const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,
+  installExtra:async(model,onProgress)=>{for(const file of model.files)await manager.downloadFile(model,file,{onProgress});return {installed:true};},
+  disableExtra:async(model)=>{if(model.role!=='embedding')throw new Error('Only embeddings can be disabled here.');return embedding.disable();},
+  loadExtra:async(model)=>{if(model.role==='embedding')return embedding.load(model.id);if(model.role==='asr')return asrModels.load(model.id);if(model.role==='dialog'&&manager.client)await manager.unload();return textModels.load(model.id);},
+  benchmark:async(id)=>{
+    if(active||live.busy||unloadController?.status().running)throw new UserError('End the call or preview before benchmarking.');
+    active=true;
+    try {
+      if(id===E5_MODEL.id)return await embedding.benchmark(manager);
+      if(ASR_MODELS.some(m=>m.id===id))return await asrModels.benchmark(id);
+      if(TEXT_MODELS.some(m=>m.id===id))return await textModels.benchmark(id);
+      const ttsModel=QWEN_TTS_MODELS.find(m=>m.id===id)??existingTts.find(m=>m.id===id);
+      if(ttsModel){
+        const voiceId=ttsModel.voiceId??ttsModel.id.slice(4);
+        if(ttsVoices.state.model!==voiceId||!ttsVoices.available(voiceId))throw new UserError('Select the installed voice and an authorized reference first.');
+        const start=Date.now();let first=null,bytes=0;
+        for await(const pcm of ttsVoices.synthesize('Hello there. It is nice to hear your voice today.')){if(first===null)first=Date.now()-start;bytes+=pcm.length;}
+        const audioSec=bytes/(2*ttsVoices.sampleRate),wallSec=(Date.now()-start)/1000;
+        if(!audioSec)throw new UserError('The voice model produced no audio.');
+        const result={rtf:wallSec/audioSec,firstAudioMs:first,wallSec,audioSec,device:ttsVoices.workerDevice??null,measuredAt:new Date().toISOString()};
+        const all=await manager.benchmarks();all[id]=result;
+        writeFileSync(manager.benchFile,JSON.stringify(all,null,2));
+        return result;
+      }
+      const owner=[...operators][0]??client.user?.id;
+      if(!owner)throw new UserError('No operator profile is available.');
+      const scope=`${guildId}:${owner}`,prefs=studio.store.prefs(scope);
+      if(!prefs.voice)throw new UserError('Choose an authorized reference voice in the Discord voice studio first.');
+      const voice=studio.store.get(scope,'voice',prefs.voice);
+      if(!voice.reference||!voice.consent?.confirmed)throw new UserError('The reference voice needs recorded consent.');
+      const card=prefs.character?studio.store.get(scope,'character',prefs.character):null;
+      return await manager.benchmark(id,{bytes:await studio.audio.bytes(voice.reference),card,personality:prefs,voice});
+    } finally {active=false;}
+  },
+});
+const globalCallStatus=()=>controlCallStatus(live,previewConnection);
+let controlJoin={pending:false,error:'',message:''};
+live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'GPU pressure during the call',switchModel:(id,opts)=>live.swapModel(id,opts)});
+// The model roster the UI and the recommender share: loadable speech models
+  // plus the real cascade components (speech.cpp ASR, llama.cpp dialog/brain, Piper).
+  const modelRoster=async()=>{
+    const mode=power.languageMode,per=power.modelLanguages;
+    const lang=(id)=>effectiveLanguage({languageMode:mode,modelLanguages:per},id);
+    const models=(await manager.list()).map(m=>({id:m.id,label:m.label,short:m.short,backend:m.backend,quantization:m.quantization,languages:m.languages,installed:m.installed,active:m.active,loaded:m.loaded,vramEstimateMb:m.vramEstimateMb??null,pipelines:m.pipelines??[],capabilities:m.capabilities??null,support:m.support,benchmark:m.benchmark??null,language:lang(m.id)}));
+    const selected=ttsVoices.view();
+    const activeTts=selected.models.find(m=>m.id===selected.model);
+    const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:'en',support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead)}:{}),language:lang(c.id)}));
+    const bench=await manager.benchmarks();
+    const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:'en',benchmark:bench[m.id]??null,path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
+    const otherVoices=existingTts.map(m=>({...m,installed:ttsVoices.available(m.id.slice(4)),active:ttsVoices.state.model===m.id.slice(4),loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.id.slice(4),benchmark:bench[m.id]??null}));
+    return {mode,models:mergeModelRoster(models,[...components.filter(c=>!['asr','tts','dialog','brain'].includes(c.role)),...asrModels.list(bench),...otherVoices,...qwen,...textModels.list(bench),...embedding.list(bench)])};
+  };
+  // Local control bridge for the Rust/Rune interface (control/docs/BRIDGE.md).
+// The brain event stream pushes outbox rows over SSE; the store stays the
+// source of truth, so reconnects replay from the client's last seq.
+const brainEvents=createBrainEventStream({store:studio.store,log:console.log});
+brainEvents.attach(studio.store);
+const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:{
+  '/api/tts':async({method,body,auth})=>{
+    if(!auth)throw new Error('Unauthorized.');
+    if(method==='POST'){
+      if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));
+      else if(body?.action==='reference')ttsVoices.selectReference(String(body.id??''),String(body.model||ttsVoices.state.model));
+      else if(body?.action==='import')ttsVoices.importReference(body.path,body.text,body.name,String(body.model||ttsVoices.state.model));
+      else if(body?.action==='prompt-save')ttsVoices.savePrompt(String(body.model??''),body.name,body.text);
+      else if(body?.action==='prompt-select')ttsVoices.selectPrompt(String(body.model??''),String(body.id??''));
+      else throw new Error('Unknown TTS action.');
+      if(cascade.failures.has('tts')){cascade.failures.delete('tts');if(!cascade.failures.has('dialog'))cascade.dead=false;}
+    }
+    return {ok:true,...ttsVoices.view()};
+  },
+  // Brain service proxy for the Rune graph workspace. Mutations go through the
+  // bridge's bearer-token check (control-token); the service itself stays on 127.0.0.1.
+  ...brainBridgeHandlers({client:brainClient,defaultScope:()=>`${guildId}:${[...operators][0]??''}`,log:console.log}),
+  '/api/status':async()=>{
+    const h=await manager.health();
+    const owner=[...operators][0]??client.user.id,scopeId=`${guildId}:${owner}`;
+    let voice=null;try{const p=studio.store.prefs(scopeId);voice=p.voice?studio.store.get(scopeId,'voice',p.voice):null;}catch{}
+    return {ok:true,uptime:Math.round(process.uptime()),voice:voice?{configured:true,name:voice.name}:{configured:false},model:{id:h.active.id??null,label:h.active.label??null,loaded:h.ready,switching:h.switching,autoDegrade:h.active.autoDegrade,preferred:h.active.preferredLabel??null,degraded:h.active.degraded,lastError:h.active.lastError??null},gpu:h.gpu?{total:h.gpu.total,used:h.gpu.used,free:h.gpu.free,util:h.gpu.util}:null,gpuStats:gpuStats(h.gpu),modelState:modelState({health:h,manager}),join:controlJoin,call:globalCallStatus()};
+  },
+  '/api/language':async({method,body})=>{
+    if(method==='POST'){
+      const patch={};
+      if(Object.hasOwn(body??{},'mode'))patch.languageMode=body.mode;
+      if(Object.hasOwn(body??{},'perModel'))patch.modelLanguages=body.perModel;
+      power=mergePowerSettings(power,patch);writePower(power);lastSeen=Date.now();
+    }
+    return {ok:true,mode:power.languageMode,perModel:power.modelLanguages};
+  },
+  '/api/listen':async({method,body})=>{
+    if(method==='POST'){
+      const patch={};
+      if(Object.hasOwn(body??{},'all'))patch.listenAll=body.all;
+      if(Object.hasOwn(body??{},'ids'))patch.listenUserIds=body.ids;
+      power=mergePowerSettings(power,patch);writePower(power);lastSeen=Date.now();
+    }
+    return {ok:true,all:power.listenAll,ids:power.listenUserIds};
+  },
+  '/api/members':async({url})=>({ok:true,members:await searchMembers(client,url.searchParams.get('q')??'')}),
+  '/api/target-user':async({method,body})=>{
+    if(method==='POST'){power=mergePowerSettings(power,{targetUserId:body?.userId});writePower(power);lastSeen=Date.now();}
+    return {ok:true,userId:power.targetUserId??''};
+  },
+  '/api/identity':async({method,body})=>{
+    if(method==='POST')return {ok:true,...studio.store.setIdentity({name:body?.name})};
+    return {ok:true,...studio.store.identity()};
+  },
+  '/api/personality':async({method,url,body})=>{
+    if(method==='POST')return {ok:true,...applyPersonality(studio.store,body??{},body?.scope??url.searchParams.get('scope')??undefined)};
+    return {ok:true,...personalityView(studio.store,url.searchParams.get('scope')??undefined)};
+  },
+  '/api/personality/revert':async({method,body})=>{
+    if(method!=='POST')throw new Error('Use POST.');
+    return {ok:true,...revertPersonality(studio.store,body?.id,body?.scope)};
+  },
+  '/api/servers':async()=>({ok:true,servers:[...client.guilds.cache.values()].map(g=>({
+    id:g.id,name:g.name,icon:typeof g.iconURL==='function'?g.iconURL({size:128}):null,members:g.memberCount??g.members?.cache?.size??0,
+    voiceChannels:[...g.channels.cache.values()].filter(c=>c.type===ChannelType.GuildVoice).map(c=>({
+      id:c.id,name:c.name,
+      members:[...c.members.values()].filter(m=>!m.user?.bot).map(m=>({id:m.id,name:m.displayName??m.user?.username??m.id})),
+    })),
+  }))}),
+  '/api/call/join':async({method,body})=>{
+    if(method!=='POST')throw new Error('Use POST.');
+    const userId=String(body?.userId??'').slice(0,20),guildIdIn=String(body?.guildId??'').slice(0,20),channelId=String(body?.channelId??'').slice(0,20);
+    let guild,channel,target=userId;
+    if(userId){
+      for(const g of client.guilds.cache.values()){
+        const vs=g.voiceStates.cache.get(userId);
+        if(vs?.channelId){guild=g;channel=vs.channel;break;}
+      }
+      if(!guild)throw new UserError('That user is not in a voice channel right now. Pick a server and channel instead.');
+    }else{
+      guild=client.guilds.cache.get(guildIdIn);if(!guild)throw new UserError('Unknown server.');
+      channel=guild.channels.cache.get(channelId);if(!channel)throw new UserError('Unknown voice channel.');
+      target=[...channel.members.values()].find(m=>!m.user?.bot)?.id;
+      if(!target)throw new UserError('Nobody is in that voice channel; the bot needs a member to join for.');
+    }
+    const member=await guild.members.fetch(target).catch(()=>null);
+    if(!member)throw new UserError('That user is not a member of the server.');
+    const fake={guildId:guild.id,guild,user:{id:target},member,controlBridge:true,isChatInputCommand:()=>false,isButton:()=>false,isModalSubmit:()=>false};
+    if(controlJoin.pending)throw new UserError('A call is already starting.');
+    controlJoin={pending:true,error:'',message:'Loading models and joining the call…'};
+    const notify=async()=>{};
+    Promise.resolve().then(()=>live.join(fake,notify)).then(message=>{
+      controlJoin={pending:false,error:'',message:String(message)};
+    }).catch(error=>{
+      controlJoin={pending:false,error:String(error?.message??error).slice(0,300),message:''};
+      console.warn('[Control] Call join failed: '+controlJoin.error);
+    });
+    return {ok:true,pending:true,notices:['Loading models and joining the call…'],call:globalCallStatus()};
+  },
+  '/api/call/leave':async({method})=>{
+    if(method!=='POST')throw new Error('Use POST.');
+    const s=live.lease.current;
+    if(!s && previewConnection && !previewConnection.aborted){previewConnection.aborted=true;previewConnection.abort();return {ok:true,notices:['Left voice preview.'],call:globalCallStatus()};}
+    if(!s)return {ok:true,notices:['Not in a call.'],call:globalCallStatus()};
+    await live.stop(s,'Call ended from the control app.');
+    return {ok:true,notices:['Left the call.'],call:globalCallStatus()};
+  },
+  '/api/power':async({method,body})=>{
+    if(method==='POST'){
+      power=mergePowerSettings(power,body??{});
+      writePower(power);
+      manager.applyPowerSettings(power);
+      // Keep model-state.json in sync with the same switch the /model page uses.
+      if(Object.hasOwn(body??{},'autoDowngrade'))await manager.setAutoDegrade(power.autoDowngrade).catch(()=>{});
+      lastSeen=Date.now();
+    }
+    // The /model page can toggle auto-fallback directly on the manager; reflect it here unless this request sets it.
+    if(!Object.hasOwn(body??{},'autoDowngrade'))power.autoDowngrade=manager.autoDegrade;
+    return {ok:true,...power,callIdleMs:live?.callIdleMs?.()??0,modelLoaded:!!manager.client};
+  },
+  '/api/settings':async()=>{
+    const owner=[...operators][0]??client.user.id;
+    let ds={};try{ds=await runtime.settingDescriptors?.({guildId,userId:owner})??{};}catch{}
+    const values=studio.store.globals(guildId);
+    return {ok:true,values,settings:Object.entries(ds).map(([key,d])=>({key,type:d.type??'string',scope:d.scope??'bot',reload:!!d.reload,choices:d.choices??null,current:d.current??values[key]??null}))};
+  },
+  '/api/brain/events/stream':async({url,req,res})=>brainEvents.handle({url,req,res}),
+  '/api/brain/events':async({url})=>{
+    const since=Math.max(0,Number(url.searchParams.get('since'))||0);
+    const limit=Math.min(1000,Math.max(1,Number(url.searchParams.get('limit'))||200));
+    const scope=url.searchParams.get('scope')??undefined;
+    return {ok:true,head:studio.store.eventHead(),events:studio.store.eventsSince(since,{limit,scope})};
+  },
+  '/api/brain/graph':async({url})=>({ok:true,...projectGraph(studio.store,{scope:url.searchParams.get('scope')||null})}),
+  '/api/brain/node/*':async({url})=>({...nodeDetails(studio.store,decodeURIComponent(url.pathname.slice('/api/brain/node/'.length)),{scope:url.searchParams.get('scope')||null})}),
+  '/api/models/activate':async({body})=>{
+    const id=String(body?.id??'').slice(0,80);
+    if(!id)throw new Error('Model id required.');
+    const pipeline=body?.pipeline==null?null:String(body.pipeline);
+    const m=manager.catalog.find((x)=>x.id===id);
+    if(!m)throw new Error('Unknown model.');
+    if(pipeline)ensurePipeline(m,pipeline);
+    const language=effectiveLanguage(power,id);
+    if(language!=='auto'&&!(m.languages??[]).includes(language))throw new Error(`${m.label} does not support ${language}.`);
+    // The load can take a minute, so the request only starts it; the UI polls
+    // /api/status (switching, lastError) for the outcome.
+    runtime.models.activate(id, pipeline?{pipeline}:{}).catch((e) => console.warn('[Control] Model switch failed: ' + (e?.message ?? e)));
+    return {ok:true,started:id,...(pipeline?{pipeline}:{})};
+  },
+  '/api/models/jobs':async({method,body})=>{
+    if(method==='POST')return {ok:true,...modelJobs.start(String(body?.action??''),String(body?.id??''))};
+    return {ok:true,...modelJobs.status()};
+  },
+  '/api/models/unload':async({method})=>{
+    if(method!=='POST')throw new Error('Use POST.');
+    if(modelJobs.status().running)throw new UserError('A model operation is running.');
+    return unloadController.start();
+  },
+  '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
+  '/api/models/recommend':async({url})=>{
+    const pipeline=url.searchParams.get('pipeline')||'semi-full-duplex';
+    let language=url.searchParams.get('language')||'en';
+    if(!url.searchParams.get('language')){try{const owner=[...operators][0]??client.user.id,s=`${guildId}:${owner}`,p=studio.store.prefs(s);if(p.character)language=studio.store.get(s,'character',p.character).language||'en';}catch{}}
+    const models=(await modelRoster()).models,gpu=await manager.gpuProbe();
+    return {ok:true,...recommend({gpu,catalog:models,installed:models.filter((m)=>m.installed).map((m)=>m.id),pipeline,language})};
+  },
+  '/api/models':async()=>{const {mode,models}=await modelRoster();return {ok:true,mode,models:models.filter(m=>!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
+  '/api/log':async({url})=>{
+    const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));
+    let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}
+    return {ok:true,lines:text.split(/\r?\n/).filter(Boolean).slice(-n)};
+  },
+}});
+client.on(Events.InteractionCreate,i=>{
+  touch();
+  if(closing||i.guildId!==guildId)return;
+  const p=(isLiveCommand(i)?live.handle(i):studio.handle(i)).catch(()=>console.warn('[Discord] Interaction failed.'));inflight.add(p);p.finally(()=>inflight.delete(p));
+});
+async function shutdown(code=0){if(closing)return;closing=true;clearInterval(headroom);clearInterval(powerTimer);brainEvents.close();try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}await textModels.unloadAll().catch(()=>{});await control.close().catch(()=>{});await live.shutdown();await manager.unload();client.destroy();await Promise.race([Promise.allSettled([...inflight]),new Promise(r=>setTimeout(r,2000))]);if(!inflight.size)studio.close();process.exitCode=code;}
+process.on('SIGINT',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());
+client.once(Events.ClientReady,async()=>{
+  try{
+    const guild=await client.guilds.fetch(guildId);
+    // Individual guild-scoped upserts: never bulk-delete other bot commands.
+    for(const command of [...commands,...liveCommands])await guild.commands.create(command);
+    console.log(`[Discord] Studio online; ${commands.length+liveCommands.length} guild commands registered. Use /dashboard.`);
+    console.log('[Discord] Live voice mode: /join and /leave. In a group, each participant can use /join to opt in.');
+  }catch{console.error('[Discord] Command registration failed. Check guild ID and bot invitation.');await shutdown(1);}
+});
+client.on(Events.Error,()=>console.warn('[Discord] Gateway error.'));
+try{await client.login(token);}catch{console.error('[Discord] Login failed. Check your bot token and network.');await shutdown(1);}

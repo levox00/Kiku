@@ -1,0 +1,29 @@
+import { readFileSync, existsSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { resolve } from 'node:path';
+export function loadConfig(root) {
+  const file=resolve(root,'.env');
+  if(!existsSync(file)) throw new Error('Missing .env. Run INSTALL.cmd first.');
+  const c=parseEnv(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
+  if(!c.DISCORD_TOKEN?.trim() || /\s/.test(c.DISCORD_TOKEN) || c.DISCORD_TOKEN.includes('YOUR_')) throw new Error('Fill DISCORD_TOKEN in .env with your bot token.');
+  if(!/^\d{17,20}$/.test(c.DISCORD_GUILD_ID??'')) throw new Error('Fill DISCORD_GUILD_ID in .env with the numeric server ID.');
+  const ids=(c.DISCORD_OPERATOR_IDS??'').split(',').map(s=>s.trim()).filter(Boolean);
+  if(ids.some(id=>!/^\d{17,20}$/.test(id))) throw new Error('Invalid DISCORD_OPERATOR_IDS (comma-separated numeric user IDs).');
+  const entry=resolve(root,c.BOT_ENTRY?.trim()||'setup/studio-host.mjs');
+  if(!existsSync(entry)||! /\.(?:mjs|cjs|js)$/i.test(entry)) throw new Error('BOT_ENTRY is not an existing JavaScript file.');
+  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry};
+}
+export function loadTools(root){
+  const path=resolve(root,'setup/tools.json');
+  if(!existsSync(path))throw new Error('Run INSTALL.cmd first.');
+  const t=JSON.parse(readFileSync(path,'utf8').replace(/^\uFEFF/,''));
+  for(const key of ['node','ffmpeg','ffprobe'])if(typeof t[key]!=='string'||!existsSync(t[key]))throw new Error(`Missing ${key}. Rerun INSTALL.cmd.`);
+  // Python is optional: only the haru-torch backend needs it.
+  if(typeof t.python!=='string'||!existsSync(t.python))t.python='';
+  return t;
+}
+export function safeEnv(source=process.env) {
+  // Only runtime/system variables. Do not pass unrelated secrets, tokens or npm credentials.
+  const allow=/^(path|systemroot|windir|comspec|pathext|programfiles(?:\(x86\))?|programdata|commonprogramfiles(?:\(x86\))?|userprofile|home|homedrive|homepath|appdata|localappdata|temp|tmp|username|number_of_processors|processor_architecture|lang|lc_.*|cuda_visible_devices|cuda_path|ssl_cert_file|ssl_cert_dir|https?_proxy|no_proxy|all_proxy)$/i;
+  return Object.fromEntries(Object.entries(source).filter(([k,v])=>allow.test(k)&&typeof v==='string'));
+}

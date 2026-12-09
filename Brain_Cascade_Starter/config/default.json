@@ -1,0 +1,63 @@
+{
+  "pipeline": "cascade",
+  "models_dir": "models",
+  "dialog": {
+    "backend": "llama.cpp",
+    "model": "dialog/Qwen3.5-4B-heretic-Q8_0.gguf",
+    "device": "gpu",
+    "port": 8081,
+    "context": 8192,
+    "gpu_layers": 99,
+    "thinking": false,
+    "max_reply_tokens": 192
+  },
+  "brain": {
+    "backend": "llama.cpp",
+    "model": "brain/Qwen3.5-2B-Q8_0.gguf",
+    "device": "cpu",
+    "port": 8082,
+    "context": 8192,
+    "gpu_layers": 0,
+    "threads": 4,
+    "thinking": false,
+    "temperature": 0.1,
+    "interval_seconds": 300,
+    "new_token_threshold": 2000,
+    "prefer_silence": true,
+    "min_free_vram_mib": 2048,
+    "max_defer_seconds": 600,
+    "approval_policy": "review",
+    "max_batch_bytes": 8000
+  },
+  "stt": {
+    "backend": "sherpa-onnx",
+    "device": "cpu",
+    "model_dir": "stt/parakeet-v3-int8",
+    "sample_rate": 16000,
+    "max_segment_seconds": 15,
+    "streaming": false
+  },
+  "tts": {
+    "backend": "piper",
+    "device": "cpu",
+    "de": "tts/de_DE-thorsten-medium.onnx",
+    "en": "tts/en_US-lessac-medium.onnx"
+  },
+  "vad": {
+    "backend": "silero",
+    "device": "cpu",
+    "model": "vad/silero_vad.onnx"
+  },
+  "embedding": {
+    "device": "cpu",
+    "model_dir": "embedding/e5-small",
+    "dimensions": 384,
+    "enabled": false
+  },
+  "privacy": {
+    "memory_default": "off",
+    "raw_audio_persistence": false,
+    "scope": "explicit_audience",
+    "transcript_retention_days_target": 7
+  }
+}

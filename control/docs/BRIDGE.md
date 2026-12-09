@@ -1,0 +1,74 @@
+# Bridge – Bot ↔ Interface Control API
+
+**Goal:** One localhost-only HTTP API that exposes the bot's state and accepts the same actions as the Discord commands, so the Rune app never touches SQLite or processes directly.
+
+**Index:** [PLAN.md](../PLAN.md) · related: [UI.md](UI.md) (`what is shown`), [LIVE_BRAIN.md](LIVE_BRAIN.md) (`event contract`), [MODELS.md](MODELS.md) (`model actions`), [PIPELINES.md](PIPELINES.md) (`call actions`), [ROADMAP.md](ROADMAP.md) (`when`).
+
+## Shape
+
+- Server inside `setup/studio-host.mjs`, bound to `127.0.0.1` only.
+- Bearer token from `data/companion-studio/control-token` (generated on first start, never sent to Discord).
+- JSON in / JSON out (the brain event stream is the one SSE exception); long operations return a job id that the UI polls.
+- The UI is a pure client: no shell access, no path arguments, no arbitrary model ids beyond the catalog.
+
+## Endpoints
+
+| Method | Path | Purpose | Status |
+|---|---|---|---|
+| GET | `/api/status` | GPU/VRAM, loaded model, call state, uptime | [x] |
+| GET | `/api/models` | Catalog with installed/active/loaded flags | [x] |
+| POST | `/api/models/activate` | Switch model (live swap during a call) | [x] |
+| POST | `/api/models/unload` | Begin unloading the app's managed models (bearer token) | [x] |
+| GET | `/api/models/unload/status` | Read progress and any unload warnings | [x] |
+| GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
+| GET | `/api/settings` | Runtime settings (descriptors + current values) | [x] |
+| GET | `/api/power` | Idle unload / call idle minutes, call idle time, model loaded | [x] |
+| POST | `/api/power` | Set idle unload / call idle minutes (0–240, bearer token) | [x] |
+| GET | `/api/brain/events?since=N&limit=M&scope=S` | Durable brain event stream (seq, type, payload) | [x] |
+| GET | `/api/brain/events/stream?since=N` | SSE push of the same events (replay + live; `Last-Event-ID` also honoured) | [x] |
+| POST | `/api/call/join` | Join the authorized voice channel | [x] |
+| POST | `/api/call/leave` | Leave or stop listening | [x] |
+| GET | `/api/memory/stats` | Memory counts, bond, mood, personality summary | [ ] |
+| POST | `/api/personality` | Edit stable/learned layers, preset, mood | [ ] |
+| GET | `/api/log` | Tail of `data/run.log` (bounded, no secrets) | [x] |
+| POST | `/api/bot/restart` | Restart the host (explicit confirmation) | [ ] |
+
+Unload keeps an active Discord call connected while pausing its AI audio. Model
+servers started by the project launcher are stopped only when their registered
+process identity still matches; unregistered servers are reported, not killed.
+Other applications can continue using GPU memory. Reload a speech model from
+Models to resume an S2S call; the cascade needs its model servers restarted and
+a new call after unload.
+
+## Brain event stream
+
+`GET /api/brain/events/stream?since=<seq>` – Server-Sent Events from the SQLite outbox. Route: `setup/studio-host.mjs`; implementation: `createBrainEventStream` in `setup/control-bridge.mjs`; tests: `test/brain-events-stream.test.js`.
+
+- `200` with `Content-Type: text/event-stream; charset=utf-8` and `Cache-Control: no-store`, then an initial `: connected` comment. It is a GET on localhost, so no bearer token is required.
+- Cursor: `since`; when it is absent, the `Last-Event-ID` header; otherwise `0`.
+- Replay, then live: rows after the cursor are replayed first (`Store.eventsSince`, 200 per batch), then every committed outbox insert is pushed. The subscriber only holds a cursor – the outbox stays the single source of truth.
+- Frame: `id: <seq>`, `event: brain`, `data: <json>`, then a blank line. The JSON item has the same shape as `/api/brain/events` (`seq`, `id`, `type`, `at` plus the payload).
+- Heartbeat: `: ping` every 15 s.
+- Backpressure: delivery pauses on the socket's `drain`; a subscriber whose buffer exceeds 256 KiB is disconnected. It reconnects with its last `seq` (`since` or `Last-Event-ID`) and the outbox replays exactly what was missed – no gaps, no duplicates.
+- Retention: `src/store.js` prunes the outbox every 512th event, keeping the newest ~5000. If the cursor is older than the oldest retained row, the first replayed `seq` is greater than `since + 1`; the client must treat that gap as a full resync (`/api/brain/events?since=0` or a fresh snapshot).
+
+## Read-only sources (no bridge needed)
+
+- [x] `data/companion-studio/model-state.json` – active/preferred model, auto-degrade.
+- [x] `data/run.log` / `data/run.err` – bot stdout/stderr.
+- [x] `nvidia-smi` – total/used/free VRAM and GPU load.
+
+## Implemented
+
+- [x] `setup/control-bridge.mjs` – localhost HTTP server with a timing-safe bearer check.
+- [x] Token file `data/companion-studio/control-token` (generated on first start, mode 0600).
+- [x] Rust client `control/src/bridge.rs` (plain HTTP on localhost, JSON via serde_json).
+- [x] UI pulls at startup and via the **Refresh** control; the **Logs** page has **Reload log**.
+- [x] Brain event stream over SSE (`createBrainEventStream`; tested in `test/brain-events-stream.test.js`).
+- [x] Automatic polling: the Rune app polls one bridge route per second in rotation (status, events, power, models) in `control/src/main.rs` (`poll`).
+
+## Rules
+
+- [ ] Commands are authorized like Discord: operator or administrator, checked inside the bot.
+- [ ] Every mutation goes through the same Studio methods as the Discord UI (no second code path).
+- [ ] The token is required for every non-GET call; GETs are localhost-only.

@@ -1,0 +1,7 @@
+/target/
+/models/
+*.db
+*.db-wal
+*.db-shm
+*.part
+__pycache__/

@@ -1,0 +1,82 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {existsSync,readFileSync,statSync,mkdirSync,writeFileSync,openSync,readSync,closeSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {ASR_MODELS} from './asr-catalog.js';
+import {findAsrGguf} from './cascade.js';
+const execFileAsync=promisify(execFile);
+// Read only the RIFF headers, not the audio payload. This works for files with
+// metadata/JUNK chunks and padding, and avoids a fixed duration in RTF results.
+function wavDuration(path){
+  let fd;
+  try{
+    const stat=statSync(path);if(!stat.isFile()||stat.size<12)throw new Error('not a complete WAV file');
+    fd=openSync(path,'r');
+    const read=(offset,length)=>{const b=Buffer.alloc(length);if(readSync(fd,b,0,length,offset)!==length)throw new Error('truncated WAV');return b;};
+    const header=read(0,12);
+    if(header.toString('ascii',0,4)!=='RIFF'||header.toString('ascii',8,12)!=='WAVE')throw new Error('expected a RIFF/WAVE file');
+    const end=header.readUInt32LE(4)+8;
+    if(end<12||end>stat.size)throw new Error('invalid RIFF size or truncated WAV');
+    let at=12,format=null,dataSize=0,hasData=false;
+    while(at+8<=end){
+      const chunk=read(at,8),id=chunk.toString('ascii',0,4),size=chunk.readUInt32LE(4),start=at+8,next=start+size+(size%2);
+      if(next>end)throw new Error('truncated WAV chunk');
+      if(id==='fmt '){
+        if(format||size<16)throw new Error('invalid WAV format chunk');
+        const f=read(start,Math.min(size,40));
+        let encoding=f.readUInt16LE(0);
+        if(encoding===0xfffe){
+          const tail='000000001000800000aa00389b71';
+          if(size<40||f.readUInt16LE(16)<22||f.subarray(26,40).toString('hex')!==tail)throw new Error('unsupported WAV extensible format');
+          encoding=f.readUInt16LE(24);
+        }
+        const channels=f.readUInt16LE(2),sampleRate=f.readUInt32LE(4),byteRate=f.readUInt32LE(8),align=f.readUInt16LE(12),bits=f.readUInt16LE(14);
+        if(![1,3].includes(encoding)||!channels||channels>32||!sampleRate||!bits||bits%8||!align||align!==channels*(bits/8)||byteRate!==sampleRate*align||(encoding===3&&![32,64].includes(bits))||(encoding===1&&![8,16,24,32].includes(bits)))throw new Error('unsupported or inconsistent PCM WAV format');
+        format={byteRate,align};
+      }else if(id==='data'){
+        if(hasData)throw new Error('multiple WAV data chunks are unsupported');
+        hasData=true;dataSize=size;
+      }
+      at=next;
+    }
+    if(at!==end||!format||!dataSize||dataSize%format.align)throw new Error('missing or incomplete WAV audio data');
+    return dataSize/format.byteRate;
+  }catch(e){throw new Error(`Invalid benchmark WAV: ${e.message}`);}
+  finally{if(fd!==undefined)closeSync(fd);}
+}
+
+export class AsrModels {
+  constructor({root,manager,hub,exe,exec=execFileAsync,env=process.env}){
+    Object.assign(this,{root,manager,hub,exe,exec,env});this.statePath=join(manager.dataDir,'asr-model.json');
+    let id='';try{id=JSON.parse(readFileSync(this.statePath,'utf8')).id;}catch{id='asr-nemotron35';}
+    const m=ASR_MODELS.find(x=>x.id===id);if(!this.env.HARU_ASR_MODEL&&m&&this.path(m))this.hub.model=this.path(m);
+  }
+  path(m){const local=join(this.manager.dirFor(m),m.files[0].name);try{if(statSync(local).size===m.files[0].size)return local;}catch{}
+    if(m.id==='asr-parakeet-v3'){const base=this.env.LOCALAPPDATA?join(this.env.LOCALAPPDATA,'speech.cpp','models'):'';return findAsrGguf(base)||null;}return null;}
+  list(bench={}){return ASR_MODELS.map(m=>{const path=this.path(m);return {...m,files:undefined,path:path??'',installed:!!path,active:this.hub.model===path||this.hub.model===m.speechName,loaded:(this.hub.model===path||this.hub.model===m.speechName)&&[...this.hub.speakers.values()].some(s=>s.child&&!s.dead),benchmark:bench[m.id]??null};});}
+  async load(id){const m=ASR_MODELS.find(x=>x.id===id);const path=m&&this.path(m);if(!path)throw new Error('Download this ASR model first.');if(this.hub.speakers.size||this.hub.retiring.size)throw new Error('Speech recognition is still stopping.');this.hub.model=path;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.statePath,JSON.stringify({id}));return {selected:true,id};}
+  benchmarkWav(){
+    const config=join(this.manager.dataDir,'asr-benchmark.json');
+    if(existsSync(config)){
+      let value;try{value=JSON.parse(readFileSync(config,'utf8'));}catch{throw new Error('Invalid asr-benchmark.json. Set wavPath to a local WAV file.');}
+      if(typeof value?.wavPath!=='string'||!value.wavPath.trim()||value.wavPath.includes('\0'))throw new Error('Invalid asr-benchmark.json: wavPath must name a local WAV file.');
+      return resolve(this.root,value.wavPath.trim());
+    }
+    return join(this.root,'assets','benchmark-english.wav');
+  }
+  async benchmark(id){
+    const m=ASR_MODELS.find(x=>x.id===id),path=m&&this.path(m);
+    if(!path)throw new Error('Download this ASR model first.');
+    if(!this.exe||!existsSync(this.exe))throw new Error('speech.cpp runtime is unavailable.');
+    const wav=this.benchmarkWav();
+    if(!existsSync(wav))throw new Error('Benchmark audio is missing. Configure a local WAV in data/companion-studio/asr-benchmark.json using wavPath, or add assets/benchmark-english.wav.');
+    const audioSec=wavDuration(wav);
+    const start=Date.now();
+    const {stdout}=await this.exec(this.exe,['asr',path,'--format','json','--device','cpu','--threads','4',wav],{windowsHide:true,timeout:120000,maxBuffer:65536});
+    let parsed;try{parsed=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));}catch{throw new Error('ASR returned invalid benchmark output.');}
+    if(!String(parsed.text??'').trim())throw new Error('ASR returned no transcription.');
+    const wallSec=(Date.now()-start)/1000;
+    const result={wallSec,audioSec,rtf:wallSec/audioSec,transcript:String(parsed.text).slice(0,200),measuredAt:new Date().toISOString()};
+    const all=await this.manager.benchmarks();all[id]=result;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.manager.benchFile,JSON.stringify(all,null,2));return result;
+  }
+}

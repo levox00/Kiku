@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {TextModels} from '../src/models/text-manager.js';
+
+function fixture(t, { occupied=false, free=12000 }={}) {
+  const root=mkdtempSync(join(tmpdir(),'haru-text-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  mkdirSync(join(root,'vendor','llama.cpp'),{recursive:true});writeFileSync(join(root,'vendor','llama.cpp','llama-server.exe'),'stub');
+  const manager={dataDir:join(root,'data'),benchFile:join(root,'data','bench.json'),client:null,vramReserveMb:512,dirFor:m=>join(root,m.dir),gpuProbe:async()=>({free}),benchmarks:async()=>({})};
+  let alive=false;const calls=[];
+  const spawnImpl=(exe,args)=>{calls.push(args);const p=new EventEmitter();p.exitCode=null;p.signalCode=null;p.stderr=new EventEmitter();p.kill=()=>{alive=false;p.signalCode='SIGTERM';p.emit('exit',null,'SIGTERM');};alive=true;return p;};
+  const fetchImpl=async(url)=>url.endsWith('/health')?{ok:occupied||alive}:{ok:true,json:async()=>({choices:[{message:{content:'Cloudy.'}}],usage:{completion_tokens:3}})};
+  const service=new TextModels({root,manager,spawnImpl,fetchImpl});service.installed=()=>true;
+  return {service,calls};
+}
+
+test('brain server uses CPU and unloads only its own child',async t=>{
+  const {service,calls}=fixture(t);const id='brain-qwen35-2b-q6';
+  const r=await service.load(id);assert.equal(r.loaded,true);
+  assert.equal(calls[0][calls[0].indexOf('-ngl')+1],'0');
+  assert.equal(calls[0][calls[0].indexOf('--port')+1],'8082');
+  assert.equal(service.list().find(m=>m.id===id).loaded,true);
+  assert.ok((await service.benchmark(id)).completionTokens>0);
+  assert.deepEqual((await service.unloadAll()).unloaded,['brain']);
+});
+test('unmanaged port and insufficient GPU are rejected before spawn',async t=>{
+  const a=fixture(t,{occupied:true});await assert.rejects(a.service.load('brain-qwen35-2b-q6'),/external server/);assert.equal(a.calls.length,0);
+  const b=fixture(t,{free:1000});await assert.rejects(b.service.load('dialog-qwen35-4b-q6'),/VRAM/);assert.equal(b.calls.length,0);
+});

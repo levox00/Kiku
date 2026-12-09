@@ -1,0 +1,50 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {AsrModels} from '../src/models/asr-manager.js';
+
+// A real PCM WAV with an odd-length metadata chunk exercises RIFF padding.
+function pcmWav({seconds=1,rate=8000,channels=1,bits=16}={}){
+ const fmt=Buffer.alloc(24);fmt.write('fmt ',0);fmt.writeUInt32LE(16,4);fmt.writeUInt16LE(1,8);fmt.writeUInt16LE(channels,10);
+ fmt.writeUInt32LE(rate,12);fmt.writeUInt32LE(rate*channels*bits/8,16);fmt.writeUInt16LE(channels*bits/8,20);fmt.writeUInt16LE(bits,22);
+ const metadata=Buffer.from([0x4a,0x55,0x4e,0x4b,1,0,0,0,0x58,0]);
+ const size=Math.round(seconds*rate)*channels*bits/8,data=Buffer.alloc(8+size);data.write('data');data.writeUInt32LE(size,4);
+ const body=Buffer.concat([Buffer.from('WAVE'),metadata,fmt,data]);const header=Buffer.alloc(8);header.write('RIFF');header.writeUInt32LE(body.length,4);
+ return Buffer.concat([header,body]);
+}
+function fixture(t){
+ const root=mkdtempSync(join(tmpdir(),'kiku-asr-model-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
+ mkdirSync(join(root,'assets'),{recursive:true});const exe=join(root,'speech.exe');writeFileSync(exe,'stub');
+ const manager={dataDir:join(root,'data'),benchFile:join(root,'data','bench.json'),dirFor:m=>join(root,m.dir),benchmarks:async()=>({})};
+ const hub={model:'old',speakers:new Map(),retiring:new Set()};const calls=[];
+ const models=new AsrModels({root,manager,hub,exe,exec:async(file,args)=>{calls.push({file,args});return {stdout:JSON.stringify({text:'Hello there'})};},env:{}});
+ models.path=()=>join(root,'model.gguf');return {root,exe,manager,hub,models,calls};
+}
+test('ASR selection persists and default benchmark uses WAV duration on CPU',async t=>{
+ const f=fixture(t),wav=join(f.root,'assets','benchmark-english.wav');writeFileSync(wav,pcmWav({seconds:0.25}));
+ await f.models.load('asr-nemotron35');assert.equal(f.hub.model,join(f.root,'model.gguf'));
+ const result=await f.models.benchmark('asr-nemotron35');assert.equal(result.transcript,'Hello there');assert.equal(result.audioSec,0.25);assert.equal(result.rtf,result.wallSec/0.25);
+ assert.equal(f.calls[0].args.at(-1),wav);assert.equal(f.calls[0].args[f.calls[0].args.indexOf('--device')+1],'cpu');
+ f.hub.retiring.add({});await assert.rejects(f.models.load('asr-qwen3-0.6b'),/stopping/);
+});
+test('configured WAV is resolved locally, wins over legacy default and uses its real duration',async t=>{
+ const f=fixture(t),wav=join(f.root,'custom.wav');writeFileSync(wav,pcmWav({seconds:2.5,rate:16000,channels:2}));
+ writeFileSync(join(f.root,'assets','benchmark-english.wav'),pcmWav({seconds:1}));mkdirSync(f.manager.dataDir,{recursive:true});
+ writeFileSync(join(f.manager.dataDir,'asr-benchmark.json'),JSON.stringify({wavPath:'custom.wav'}));
+ const result=await f.models.benchmark('asr-nemotron35');assert.equal(result.audioSec,2.5);assert.equal(f.calls[0].args.at(-1),wav);
+});
+test('missing or malformed WAV/config gives an actionable error before invoking ASR',async t=>{
+ const f=fixture(t);
+ await assert.rejects(f.models.benchmark('asr-nemotron35'),/Benchmark audio is missing.*wavPath/);
+ mkdirSync(f.manager.dataDir,{recursive:true});const config=join(f.manager.dataDir,'asr-benchmark.json');
+ writeFileSync(config,'{broken');await assert.rejects(f.models.benchmark('asr-nemotron35'),/Invalid asr-benchmark\.json/);
+ writeFileSync(config,JSON.stringify({wavPath:'invalid.wav'}));writeFileSync(join(f.root,'invalid.wav'),'not a wave');
+ await assert.rejects(f.models.benchmark('asr-nemotron35'),/Invalid benchmark WAV/);
+ const truncated=pcmWav({seconds:1}).subarray(0,100);writeFileSync(join(f.root,'invalid.wav'),truncated);
+ await assert.rejects(f.models.benchmark('asr-nemotron35'),/truncated/);
+ const invalid=pcmWav({seconds:1});invalid.writeUInt32LE(3,12+10+16);writeFileSync(join(f.root,'invalid.wav'),invalid);
+ await assert.rejects(f.models.benchmark('asr-nemotron35'),/inconsistent/);
+ assert.equal(f.calls.length,0);
+});

@@ -1,0 +1,534 @@
+// Per-speaker voice cascade: finalized ASR transcript -> audience-scoped
+// retrieval (brain service) + personality brief -> streaming dialogue LLM
+// (llama-server :8081) -> streaming sentence TTS (Piper) -> Discord out.
+//
+// Design rules from docs/ARCHITECTURE.md:
+// - Nothing here runs on the audio path. The ASR hub calls onTranscript
+//   fire-and-forget; every failure is caught and only disables the cascade.
+// - Barge-in aborts the active turn (LLM tokens, TTS jobs and buffered audio).
+// - Every queue is bounded and drops the oldest entry under pressure.
+// - One turn at a time globally (single voice output), FIFO per speaker.
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+
+export const CASCADE_OUTPUT_RATE = 24000;
+
+const clean = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+const clampInt = (v, min, max, fallback) => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+};
+
+// --------------------------- bounded async queue ---------------------------
+// Single consumer, many producers. push() never throws and never waits: when
+// the queue is full the OLDEST entry is dropped and counted.
+export class AsyncBoundedQueue {
+  constructor(limit = 4) {
+    this.limit = Math.max(1, Math.round(Number(limit) || 1));
+    this.items = [];
+    this.dropped = 0;
+    this.closed = false;
+    this.wake = null;
+  }
+  get size() { return this.items.length; }
+  push(item) {
+    if (this.closed) return false;
+    if (this.items.length >= this.limit) { this.items.shift(); this.dropped++; }
+    this.items.push(item);
+    this.signal();
+    return true;
+  }
+  clear() { this.items.length = 0; this.signal(); }
+  shift() { return this.items.shift(); }
+  close() { this.closed = true; this.signal(); }
+  signal() { const wake = this.wake; this.wake = null; wake?.(); }
+  async next() {
+    while (!this.items.length && !this.closed) await new Promise((resolve) => { this.wake = resolve; });
+    if (this.items.length) return { value: this.items.shift(), done: false };
+    return { value: undefined, done: true };
+  }
+  [Symbol.asyncIterator]() { return this; }
+}
+
+// ----------------------------- sentence split ------------------------------
+// Turns token deltas into speakable sentences so TTS can start before the
+// LLM has finished. Long unpunctuated runs are cut at a word boundary.
+export class SentenceChunker {
+  constructor({ maxChars = 300 } = {}) { this.maxChars = clampInt(maxChars, 40, 2000, 300); this.buffer = ''; }
+  push(delta) {
+    this.buffer += String(delta ?? '');
+    const out = [];
+    for (;;) {
+      const match = this.buffer.match(/^([\s\S]*?[.!?…]+["')\]]?)(\s+|$)/);
+      if (match && clean(match[1])) {
+        out.push(clean(match[1]));
+        this.buffer = this.buffer.slice(match[0].length);
+        continue;
+      }
+      if (this.buffer.length > this.maxChars) {
+        const cut = this.buffer.lastIndexOf(' ', this.maxChars);
+        const at = cut > 40 ? cut : this.maxChars;
+        const piece = clean(this.buffer.slice(0, at));
+        if (piece) out.push(piece);
+        this.buffer = this.buffer.slice(at);
+        continue;
+      }
+      break;
+    }
+    return out;
+  }
+  flush() { const rest = clean(this.buffer); this.buffer = ''; return rest ? [rest] : []; }
+}
+
+// ---------------------------- PCM resampling -------------------------------
+// Linear interpolation for mono s16le. TTS voices are often 22.05 kHz while
+// the Discord path (live-audio.js) expects 24 kHz mono.
+export function resamplePcm16(pcm, from, to) {
+  if (!Buffer.isBuffer(pcm) || !pcm.length) return Buffer.alloc(0);
+  const src = Math.max(1, Math.round(Number(from) || to));
+  const dst = Math.max(1, Math.round(Number(to) || src));
+  if (src === dst || pcm.length < 4) return pcm;
+  const samples = Math.floor(pcm.length / 2);
+  const outSamples = Math.max(1, Math.round(samples * dst / src));
+  const out = Buffer.allocUnsafe(outSamples * 2);
+  for (let i = 0; i < outSamples; i++) {
+    const pos = i * src / dst;
+    const i0 = Math.min(samples - 1, Math.floor(pos));
+    const i1 = Math.min(samples - 1, i0 + 1);
+    const frac = pos - i0;
+    const a = pcm.readInt16LE(i0 * 2);
+    const b = pcm.readInt16LE(i1 * 2);
+    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(a + (b - a) * frac))), i * 2);
+  }
+  return out;
+}
+
+// ------------------------------- Piper TTS ---------------------------------
+// Reads the sample rate of a Piper voice from its .onnx.json ("audio":
+// {"sample_rate": 22050}) so resampling follows the installed voice instead of
+// a hardcoded guess. Missing or invalid config simply returns null.
+export function piperSampleRate(configPath) {
+  if (!configPath) return null;
+  try {
+    const data = JSON.parse(readFileSync(configPath, 'utf8'));
+    const rate = Number(data?.audio?.sample_rate);
+    return Number.isFinite(rate) && rate >= 8000 && rate <= 48000 ? rate : null;
+  } catch { return null; }
+}
+
+// Streams raw PCM from piper's stdout. One process per sentence keeps
+// time-to-first-audio low; the process is killed on barge-in.
+//
+// The installed piper is piper1-gpl 1.9.x (the maintained fork):
+//   piper -m <voice.onnx> -c <voice.onnx.json> -f - --output-raw
+// with the text on stdin. -f - writes to stdout and --output-raw makes it PCM
+// instead of a WAV container. The old 2023 binary's --model/--output_file flags
+// are not accepted by this build.
+export class PiperTts {
+  constructor({ exe = 'piper', model = '', config = '', voice = '', sampleRate = null, spawnImpl = spawn, log = () => {} } = {}) {
+    const configPath = String(config ?? '').trim() || (String(model ?? '').toLowerCase().endsWith('.onnx') ? model + '.json' : '');
+    const detected = piperSampleRate(configPath);
+    Object.assign(this, { exe, model, config: configPath, voice, sampleRate: clampInt(sampleRate ?? detected ?? 22050, 8000, 48000, 22050), spawnImpl, log });
+  }
+  get configured() { return !!this.model; }
+  async *synthesize(text, { signal = null } = {}) {
+    if (!this.model) throw new Error('No Piper voice model configured.');
+    const args = ['-m', this.model];
+    if (this.config) args.push('-c', this.config);
+    args.push('-f', '-', '--output-raw');
+    if (this.voice) args.push('--speaker', String(this.voice));
+    const child = this.spawnImpl(this.exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
+    let tail = '';
+    child.stderr?.on('data', (d) => { tail = (tail + String(d)).slice(-400); });
+    child.stdin?.on('error', () => {});
+    const exited = new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code, sig) => (code === 0 ? resolve() : reject(new Error(`Piper exited with ${code ?? sig}${tail ? ': ' + clean(tail).slice(0, 120) : ''}`))));
+    });
+    // A spawn error must not become an unhandled rejection while stdout drains.
+    exited.catch(() => {});
+    const abort = () => { try { child.kill(); } catch {} };
+    if (signal) { if (signal.aborted) abort(); else signal.addEventListener('abort', abort, { once: true }); }
+    try {
+      try { child.stdin.write(String(text) + '\n'); child.stdin.end(); } catch {}
+      for await (const chunk of child.stdout) {
+        if (signal?.aborted) break;
+        if (chunk?.length) yield Buffer.from(chunk);
+      }
+      try { await exited; } catch (e) { if (!signal?.aborted) throw e; }
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      try { child.kill(); } catch {}
+    }
+  }
+}
+
+// ------------------------------ helpers ------------------------------------
+function raceTimeout(promise, ms, signal) {
+  if (!(ms > 0)) return promise;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
+    timer.unref?.();
+    const onAbort = () => { clearTimeout(timer); reject(signal?.reason ?? new Error('aborted')); };
+    if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener('abort', onAbort, { once: true }); }
+    Promise.resolve(promise).then(
+      (value) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+function memoryLines(result, limit) {
+  const rows = Array.isArray(result) ? result
+    : Array.isArray(result?.memories) ? result.memories
+      : Array.isArray(result?.data) ? result.data : [];
+  return rows.slice(0, limit).map((row) => {
+    if (typeof row === 'string') return clean(row);
+    const text = clean([row?.predicate, row?.value].filter(Boolean).join(': ') || row?.content || row?.text || '');
+    return text;
+  }).filter(Boolean);
+}
+
+const LANGUAGE_NAME = { de: 'German', en: 'English', es: 'Spanish', fr: 'French', ja: 'Japanese', ko: 'Korean', pt: 'Portuguese', ru: 'Russian', zh: 'Chinese' };
+function languageLine(language) {
+  const lang = String(language ?? 'auto');
+  if (!lang || lang === 'auto') return 'Reply in the language the person just used.';
+  return `Reply in ${LANGUAGE_NAME[lang] ?? lang}.`;
+}
+
+// ------------------------------- Cascade -----------------------------------
+export class Cascade {
+  constructor({
+    brain = null,               // BrainClient-like: retrieve({scope, users, query, limit})
+    personality = null,         // async ({scope, userId, name, language}) => brief
+    dialog = {},                // { url, model, apiKey, temperature, maxTokens }
+    tts = null,                 // { sampleRate, synthesize(text, {signal}) -> AsyncIterable<Buffer> }
+    play = null,                // async (pcm24kMono, {speaker, name, signal})
+    audience = () => [],        // () => [{id,name}] current listeners (host context)
+    scopeFor = () => '',        // (userId) => '<guildId>:<userId>'
+    language = () => 'auto',
+    onBargeIn = null,           // () => clear buffered Discord frames
+    enabled = () => true,
+    historyLimit = 16,
+    queueLimit = 3,
+    sentenceLimit = 4,
+    maxSentenceChars = 300,
+    retrievalLimit = 6,
+    retrievalTimeoutMs = 2500,
+    requestTimeoutMs = 30000,
+    outputRate = CASCADE_OUTPUT_RATE,
+    fetchImpl = globalThis.fetch,
+    log = console.log,
+  } = {}) {
+    Object.assign(this, { brain, personality, tts, play, audience, scopeFor, language, onBargeIn, setting: enabled, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    // enable_thinking=false is required for Qwen3.5 on llama-server: with
+    // thinking on it spends the whole token budget on reasoning and returns
+    // an empty answer.
+    this.dialog = { url: 'http://127.0.0.1:8081/v1/chat/completions', model: 'local', apiKey: '', temperature: 0.7, maxTokens: 220, chatTemplateKwargs: { enable_thinking: false }, ...dialog };
+    this.fetchImpl = dialog.fetchImpl ?? fetchImpl;
+    this.speakers = new Map();
+    this.active = null;
+    this.running = new Set();
+    this.history = [];
+    this.failures = new Set();
+    this.dead = false;
+    this.closed = false;
+    this.sessionId = '';
+    this.turns = 0;
+  }
+
+  get enabled() {
+    if (this.closed || this.dead) return false;
+    try { return !!this.setting(); } catch { return false; }
+  }
+
+  beginSession({ sessionId = '', guildId = '', ownerId = '', group = false, participants = [] } = {}) {
+    this.cancel('new session');
+    for (const speaker of this.speakers.values()) speaker.queue.clear();
+    this.speakers.clear();
+    this.active = null;
+    this.sessionId = String(sessionId ?? '').slice(0, 180);
+    this.guildId = String(guildId ?? '');
+    this.ownerId = String(ownerId ?? '');
+    this.group = !!group;
+    this.participants = Array.isArray(participants) ? participants.slice(0, 32) : [];
+    this.dead = false;
+    this.failures.clear();
+    this.history = [];
+    this.speakers.clear();
+    this.active = null;
+    return this;
+  }
+
+  endSession() {
+    this.sessionId = '';
+    this.cancel('call ended');
+    for (const speaker of this.speakers.values()) speaker.queue.clear();
+    this.speakers.clear();
+    this.history = [];
+  }
+
+  speaker(userId) {
+    const id = String(userId ?? '');
+    let speaker = this.speakers.get(id);
+    if (!speaker) { speaker = { id, queue: new AsyncBoundedQueue(this.queueLimit) }; this.speakers.set(id, speaker); }
+    return speaker;
+  }
+
+  // Called by the ASR hub on VAD speech start: stop talking immediately.
+  onSpeechStart(userId = '') {
+    if (this.active) this.cancel(`speech from ${String(userId).slice(0, 20)}`);
+  }
+
+  cancel(reason = 'cancelled') {
+    const turn = this.active;
+    if (!turn) return false;
+    try { turn.controller.abort(new Error(reason)); } catch {}
+    turn.sentences?.clear();
+    try { this.onBargeIn?.(reason); } catch {}
+    return true;
+  }
+
+  cancelAll() {
+    this.cancel('cancelled');
+    for (const speaker of this.speakers.values()) speaker.queue.clear();
+  }
+
+  // Finalized ASR segment. Returns immediately; the turn runs off the audio path.
+  onTranscript(segment = {}) {
+    const userId = String(segment.userId ?? segment.user_id ?? '');
+    const text = clean(segment.text ?? segment.transcript);
+    if (!userId || !text) return { queued: false, reason: 'empty' };
+    // The consented transcript store is independent of cascade health: a dead
+    // TTS must not silently stop transcripts from reaching the brain.
+    this.ingest(segment, text);
+    if (!this.enabled) return { queued: false, reason: 'disabled' };
+    if (this.active) this.cancel('barge-in');
+    const dropped = this.speaker(userId).queue.push({ ...segment, userId, text });
+    this.pump();
+    return { queued: true, dropped };
+  }
+
+  // Consented transcript store: fire-and-forget, never awaited by the caller.
+  ingest(segment, text) {
+    if (!this.brain?.ingest) return;
+    const userId = String(segment.userId ?? segment.user_id ?? '');
+    const scope = String(this.scopeFor(userId) ?? '');
+    if (!scope) return;
+    const externalId = String(segment.externalId ?? segment.external_id ?? `asr:${userId}:${Number(segment.seq) || Date.now()}`).slice(0, 180);
+    try {
+      Promise.resolve(this.brain.ingest({
+        scope,
+        session: this.sessionId || 'call',
+        speaker: userId,
+        externalId,
+        atMs: Number(segment.at ?? segment.atMs) || Date.now(),
+        text,
+      })).catch(() => {});
+    } catch {}
+  }
+
+  pump() {
+    if (this.active || this.closed || !this.enabled) return;
+    let speaker = null;
+    for (const candidate of this.speakers.values()) if (candidate.queue.size) { speaker = candidate; break; }
+    if (!speaker) return;
+    const value = speaker.queue.shift();
+    if (!value) return;
+    const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '' };
+    this.active = turn;
+    const run = this.runTurn(turn, value)
+      .catch((e) => this.noteFailure('turn', e))
+      .finally(() => {
+        this.running.delete(run);
+        if (this.active === turn) this.active = null;
+        this.pump();
+      });
+    this.running.add(run);
+  }
+
+  async drain() { while (this.running.size) await Promise.allSettled([...this.running]); }
+
+  noteFailure(kind, error) {
+    if (this.failures.has(kind)) return;
+    this.failures.add(kind);
+    const message = clean(error?.message ?? error).slice(0, 160);
+    if (kind === 'dialog' || kind === 'tts') {
+      this.dead = true;
+      for (const speaker of this.speakers.values()) speaker.queue.clear();
+      this.log(`[Cascade] ${kind === 'dialog' ? 'Dialogue model' : 'TTS'} unavailable; cascade disabled for this call (${message}). The call continues.`);
+    } else {
+      this.log(`[Cascade] ${kind} unavailable; continuing without it (${message}). The call continues.`);
+    }
+  }
+
+  async runTurn(turn, segment) {
+    const { signal } = turn.controller;
+    const userId = segment.userId;
+    const name = clean(segment.name) || `User ${userId}`.slice(0, 80);
+    const scope = String(this.scopeFor(userId) ?? '');
+    const language = String(this.language() ?? 'auto');
+    const listeners = this.audienceList();
+    turn.audienceKey = this.audienceKey(listeners);
+
+    // 1. Audience-scoped retrieval. Failure means answering without memories.
+    let memories = [];
+    if (this.brain?.retrieve && scope && listeners.length) {
+      try {
+        const result = await raceTimeout(
+          Promise.resolve(this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit })),
+          this.retrievalTimeoutMs, signal,
+        );
+        memories = memoryLines(result, this.retrievalLimit);
+      } catch (e) {
+        if (signal.aborted) return;
+        this.noteFailure('brain', e);
+      }
+    }
+    if (signal.aborted) return;
+
+    // 2. Personality brief (character + learned traits + bond).
+    let brief = '';
+    if (this.personality) {
+      try { brief = clean(await this.personality({ scope, userId, name, language })).slice(0, 1200); }
+      catch { /* personality is optional */ }
+    }
+    if (signal.aborted) return;
+
+    // Re-check the actual listeners after retrieval and personality I/O.
+    if (!this.sameAudience(turn)) { this.cancel('audience changed'); return; }
+
+    // 3. Dialogue request.
+    const messages = [
+      { role: 'system', content: this.systemPrompt({ brief, memories, language }) },
+      ...this.history,
+      { role: 'user', content: `${name}: ${segment.text}` },
+    ];
+    turn.sentences = new AsyncBoundedQueue(this.sentenceLimit);
+    const ttsRun = this.runTts(turn, segment);
+    const chunker = new SentenceChunker({ maxChars: this.maxSentenceChars });
+    try {
+      await this.streamDialog(messages, turn, (delta) => {
+        if (this.dead) return;
+        turn.reply += delta;
+        for (const sentence of chunker.push(delta)) turn.sentences.push(sentence);
+      });
+    } catch (e) {
+      if (!signal.aborted) this.noteFailure('dialog', e);
+    } finally {
+      for (const sentence of chunker.flush()) turn.sentences.push(sentence);
+      turn.sentences.close();
+    }
+    await ttsRun;
+    if (!signal.aborted && clean(turn.reply)) {
+      this.history.push({ role: 'user', content: `${name}: ${segment.text}`.slice(0, 1000) });
+      this.history.push({ role: 'assistant', content: clean(turn.reply).slice(0, 2000) });
+      this.trimHistory();
+    }
+  }
+
+  systemPrompt({ brief, memories, language }) {
+    const parts = [];
+    parts.push(brief || 'You are a friend in a live Discord voice call: warm, direct, casual. Keep replies short, spoken and natural.');
+    parts.push(languageLine(language));
+    if (memories.length) parts.push('What you remember about the people here (only use it when relevant, never recite it):\n' + memories.map((m) => '- ' + m).join('\n'));
+    else parts.push('You have no stored memory about this person yet. Do not invent shared history.');
+    parts.push('Answer conversationally in one to three short sentences. Never mention a database, scope or retrieval.');
+    return parts.join('\n\n');
+  }
+
+  async streamDialog(messages, turn, onDelta) {
+    const controller = new AbortController();
+    const { signal } = turn.controller;
+    const onAbort = () => controller.abort(signal.reason);
+    if (signal.aborted) controller.abort(signal.reason);
+    else signal.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(new Error('dialogue timeout')), this.requestTimeoutMs);
+    timer.unref?.();
+    try {
+      const res = await this.fetchImpl(this.dialog.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
+        body: JSON.stringify({ model: this.dialog.model, messages, stream: true, temperature: this.dialog.temperature, max_tokens: this.dialog.maxTokens, ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
+        signal: controller.signal,
+      });
+      if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);
+      const type = res.headers?.get?.('content-type') ?? '';
+      if (!res.body || type.includes('application/json')) {
+        const data = await res.json();
+        const text = data?.choices?.[0]?.message?.content ?? '';
+        if (text) onDelta(String(text));
+        return;
+      }
+      let buffer = '';
+      for await (const chunk of res.body) {
+        if (signal.aborted) break;
+        buffer += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+        let end;
+        while ((end = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, end).trim();
+          buffer = buffer.slice(end + 1);
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const json = JSON.parse(payload);
+            const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.text ?? '';
+            if (delta) onDelta(String(delta));
+          } catch { /* ignore keep-alives and partial JSON */ }
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async runTts(turn, segment) {
+    const { signal } = turn.controller;
+    for await (const sentence of turn.sentences) {
+      if (signal.aborted || this.dead) break;
+      if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
+      try {
+        for await (const pcm of this.tts.synthesize(sentence, { signal })) {
+          if (signal.aborted || this.dead) break;
+          if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
+          if (!pcm?.length || !this.play) continue;
+          const frame = resamplePcm16(Buffer.from(pcm), this.tts.sampleRate ?? this.outputRate, this.outputRate);
+          if (frame.length) await this.play(frame, { speaker: segment.userId, name: segment.name ?? '', signal });
+        }
+      } catch (e) {
+        if (!signal.aborted) { this.noteFailure('tts', e); break; }
+      }
+    }
+  }
+
+  trimHistory() {
+    const max = this.historyLimit;
+    if (this.history.length > max) this.history.splice(0, this.history.length - max);
+  }
+
+  audienceKey(list = this.audienceList()) {
+    return [...new Set(list.map((p) => p.id))].sort().join(',');
+  }
+
+  sameAudience(turn) { return turn.audienceKey === this.audienceKey(); }
+
+  audienceChanged() {
+    this.cancelAll();
+    // Never carry private conversation context into a different audience.
+    this.history = [];
+  }
+
+  audienceList() {
+    try {
+      const list = this.audience();
+      return (Array.isArray(list) ? list : []).map((p) => ({ id: String(p?.id ?? p ?? ''), name: clean(p?.name) })).filter((p) => p.id).slice(0, 50);
+    } catch { return []; }
+  }
+
+  close() {
+    this.closed = true;
+    this.cancelAll();
+  }
+}

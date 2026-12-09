@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadConfig, loadTools, safeEnv } from '../setup/config.mjs';
+const config='DISCORD_TOKEN=fixture.not.a.real.token\nDISCORD_GUILD_ID=123456789012345678\nDISCORD_OPERATOR_IDS=123456789012345679, 123456789012345680\n';
+function fixture(t,content=config){const root=mkdtempSync(join(tmpdir(),'haru-config-test-'));t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'setup'));writeFileSync(join(root,'setup','studio-host.mjs'),'');if(content!==null)writeFileSync(join(root,'.env'),content);return root;}
+test('installer config: single .env supports BOM, quotes, spaces in paths and operator IDs',t=>{const root=fixture(t,'\uFEFF'+config+'HF_TOKEN="fixture-hf"\nBOT_ENTRY="my bot.mjs"\n');writeFileSync(join(root,'my bot.mjs'),'');const c=loadConfig(root);assert.equal(c.token,'fixture.not.a.real.token');assert.equal(c.hf,'fixture-hf');assert.equal(c.operators.length,2);assert.equal(c.entry,join(root,'my bot.mjs'));});
+test('installer config: default bundled host resolves without an entry setting',t=>{const root=fixture(t);assert.equal(loadConfig(root).entry,join(root,'setup','studio-host.mjs'));});
+test('installer config: blank or missing token, bad server ID and bad operator ID rejected',t=>{const root=fixture(t,config.replace('fixture.not.a.real.token',''));assert.throws(()=>loadConfig(root),/DISCORD_TOKEN/);writeFileSync(join(root,'.env'),config.replace('123456789012345678','invalid'));assert.throws(()=>loadConfig(root),/DISCORD_GUILD_ID/);writeFileSync(join(root,'.env'),config.replace('123456789012345679','invalid'));assert.throws(()=>loadConfig(root),/DISCORD_OPERATOR_IDS/);});
+test('installer config: missing env and missing bot entry fail early',t=>{const root=fixture(t,null);assert.throws(()=>loadConfig(root),/Missing .env/);writeFileSync(join(root,'.env'),config+'BOT_ENTRY=nope.mjs\n');assert.throws(()=>loadConfig(root),/BOT_ENTRY/);});
+test('installer config: env text is never evaluated as shell code',t=>{const root=fixture(t,config+'HF_TOKEN="$(touch no-file)"\n');assert.equal(loadConfig(root).hf,'$(touch no-file)');});
+test('installer config: child env strips unrelated secrets, tokens and injection variables',()=>{assert.deepEqual(safeEnv({Path:'path',SYSTEMROOT:'root',DISCORD_TOKEN:'secret',OPENAI_API_KEY:'secret',HF_TOKEN:'secret',NODE_OPTIONS:'--require malicious',PYTHONPATH:'malicious'}),{Path:'path',SYSTEMROOT:'root'});});
+test('installer config: tool paths checked and UTF-8 BOM accepted',t=>{const root=fixture(t);assert.throws(()=>loadTools(root),/INSTALL/);const exe=join(root,'setup','studio-host.mjs');const tools={node:exe,python:exe,ffmpeg:exe,ffprobe:exe};writeFileSync(join(root,'setup','tools.json'),'\uFEFF'+JSON.stringify(tools));assert.deepEqual(loadTools(root),tools);rmSync(exe);assert.throws(()=>loadTools(root),/Missing node/);});
+
+test('installer config: python is optional for the default GGUF backend',t=>{
+  const root=fixture(t);
+  const exe=join(root,'setup','studio-host.mjs');
+  writeFileSync(exe,'');
+  writeFileSync(join(root,'setup','tools.json'),JSON.stringify({node:exe,ffmpeg:exe,ffprobe:exe}));
+  assert.deepEqual(loadTools(root),{node:exe,ffmpeg:exe,ffprobe:exe,python:''});
+  writeFileSync(join(root,'setup','tools.json'),JSON.stringify({node:exe,python:join(root,'missing-python.exe'),ffmpeg:exe,ffprobe:exe}));
+  assert.equal(loadTools(root).python,'');
+});

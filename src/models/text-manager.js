@@ -1,0 +1,81 @@
+import {spawn} from 'node:child_process';
+import {existsSync, readFileSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {TEXT_MODELS} from './text-catalog.js';
+
+// Owns only child processes started by this instance. Never kills a server
+// already listening on a port; the user may be running it for another app.
+export class TextModels {
+  constructor({root,manager,spawnImpl=spawn,fetchImpl=fetch,log=()=>{}}){
+    Object.assign(this,{root,manager,spawnImpl,fetchImpl,log});this.running=new Map();
+    this.statePath=join(manager.dataDir,'cascade-text-models.json');
+    try{this.selected=JSON.parse(readFileSync(this.statePath,'utf8'));}catch{
+      // Prefer the requested baseline when its verified files are present.
+      const dialog=TEXT_MODELS.find(m=>m.id==='dialog-qwen35-4b-q6');
+      const brain=TEXT_MODELS.find(m=>m.id==='brain-qwen35-2b-q6');
+      this.selected={...(dialog&&this.installed(dialog)?{dialog:dialog.id}:{}),...(brain&&this.installed(brain)?{brain:brain.id}:{})};
+    }
+  }
+  spec(id){return TEXT_MODELS.find(m=>m.id===id);}
+  port(role){return role==='brain'?8082:8081;}
+  path(m){
+    const current=join(this.manager.dirFor(m),m.files[0].name);
+    if(existsSync(current))return current;
+    if(m.id==='brain-qwen35-2b-q8-unsloth'){
+      const existing=join(this.root,'Brain_Cascade_Starter','models','brain',m.files[0].name);
+      if(existsSync(existing))return existing;
+    }
+    if(m.id==='dialog-qwen35-heretic'){
+      const existing=join(this.root,'Brain_Cascade_Starter','models','dialog',m.files[0].name);
+      if(existsSync(existing))return existing;
+    }
+    return current;
+  }
+  installed(m){try{return statSync(this.path(m)).size===m.files[0].size;}catch{return false;}}
+  list(bench={}){return TEXT_MODELS.map(m=>({...m,files:undefined,path:this.path(m),installed:this.installed(m),active:this.selected[m.role]===m.id,loaded:this.running.get(m.role)?.id===m.id,benchmark:bench[m.id]??null}));}
+  async healthy(port){try{return !!(await this.fetchImpl(`http://127.0.0.1:${port}/health`,{signal:AbortSignal.timeout(600)})).ok;}catch{return false;}}
+  async load(id){
+    const m=this.spec(id);if(!m)throw new Error('Unknown text model.');
+    if(!this.installed(m))throw new Error('Download this model first.');
+    const exe=join(this.root,'vendor','llama.cpp','llama-server.exe');if(!existsSync(exe))throw new Error('llama.cpp server is not installed.');
+    const role=m.role,port=this.port(role),old=this.running.get(role);
+    if(old?.id===id&&old.process.exitCode===null&&await this.healthy(port))return {loaded:true};
+    if(old)await this.unload(role);
+    if(await this.healthy(port))throw new Error(`Port ${port} is already used by an external server; stop it yourself before switching.`);
+    if(role==='dialog'){
+      if(this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
+      const gpu=await this.manager.gpuProbe();
+      if(!gpu||gpu.free<m.vramEstimateMb+(this.manager.vramReserveMb??512))throw new Error('Not enough confirmed free VRAM for this dialog model and reserve.');
+    }
+    const args=['-m',this.path(m),'--host','127.0.0.1','--port',String(port),'-c','8192','-np','1','-ngl',role==='brain'?'0':'99','-t',role==='brain'?'4':'6','--sleep-idle-seconds','300'];
+    const child=this.spawnImpl(exe,args,{cwd:this.root,windowsHide:true,stdio:['ignore','ignore','pipe'],shell:false});
+    let error=null,tail='';child.once('error',e=>{error=e;});child.stderr?.on('data',buf=>{tail=(tail+String(buf)).slice(-600);});
+    const record={id,process:child};this.running.set(role,record);
+    child.once('exit',()=>{if(this.running.get(role)===record)this.running.delete(role);});
+    const until=Date.now()+120000;
+    try{
+      while(Date.now()<until){if(error)throw error;if(child.exitCode!==null||child.signalCode!==null)throw new Error(`llama.cpp stopped during startup. ${tail.slice(-200)}`);if(await this.healthy(port)){this.selected[role]=id;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.statePath,JSON.stringify(this.selected,null,2));return {loaded:true,id,role};}await delay(400);}
+      throw new Error('llama.cpp did not become ready in time.');
+    }catch(e){try{child.kill();}catch{}if(this.running.get(role)===record)this.running.delete(role);throw e;}
+  }
+  async unload(role){
+    const rec=this.running.get(role);if(!rec)return false;
+    const child=rec.process;if(child.exitCode===null&&child.signalCode===null){
+      const exit=new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};child.once('exit',finish);setTimeout(finish,5000).unref?.();});
+      child.kill();await exit;
+      if(child.exitCode===null&&child.signalCode===null)throw new Error(`${role} did not confirm shutdown.`);
+    }
+    if(this.running.get(role)===rec)this.running.delete(role);return true;
+  }
+  async unloadAll(){const unloaded=[],warnings=[];for(const role of ['dialog','brain'])try{if(await this.unload(role))unloaded.push(role);}catch(e){warnings.push(e.message);}return {unloaded,warnings};}
+  async benchmark(id){
+    const m=this.spec(id),rec=m&&this.running.get(m.role);if(!rec||rec.id!==id)throw new Error('Load this text model before benchmarking.');
+    const start=Date.now();const res=await this.fetchImpl(`http://127.0.0.1:${this.port(m.role)}/v1/chat/completions`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'local',messages:[{role:'user',content:'Reply with one short sentence about the weather.'}],max_tokens:64,temperature:0,stream:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(120000)});
+    if(!res.ok)throw new Error(`Text benchmark returned HTTP ${res.status}.`);
+    const data=await res.json(),seconds=(Date.now()-start)/1000,tokens=Number(data?.usage?.completion_tokens)||0;
+    if(!String(data?.choices?.[0]?.message?.content??'').trim())throw new Error('Text benchmark returned no answer.');
+    const result={wallSec:seconds,completionTokens:tokens,tokensPerSecond:tokens&&seconds?tokens/seconds:null,measuredAt:new Date().toISOString()};
+    const all=await this.manager.benchmarks();all[id]=result;writeFileSync(this.manager.benchFile,JSON.stringify(all,null,2));return result;
+  }
+}

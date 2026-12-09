@@ -1,0 +1,87 @@
+# ASR Side Channel – Speaker-attributed transcripts for the brain
+
+**Goal:** when someone speaks in a live call, their transcript reaches the brain immediately *as that person*, without changing the speech-to-speech voice path.
+**Index:** [PIPELINES.md](PIPELINES.md) · [MODELS.md](MODELS.md) · [LIVE_BRAIN.md](LIVE_BRAIN.md) · [BRIDGE.md](BRIDGE.md)
+**Status:** research only. No code changed.
+
+## 1. Where the audio is today
+
+```
+Discord per-user Opus (48 kHz stereo)
+  └─ live.js attachMic ······························· subscribe(user)            live.js:132,136
+      └─ Opus decode ································· 48 kHz stereo PCM16          live.js:135,139
+          └─ downsample ····························· 24 kHz mono PCM16             live-audio.js:4-11
+              └─ s.mics.get(userId).input ············ PcmQueue, 10 × 20 ms frames  live.js:135,139
+                  └─ startClock: mixFrames([...]) ···· 24 kHz mono, 960 B/frame     live.js:216 · live-audio.js:54
+                      └─ bridge stdin ················ 24 kHz mono PCM16            live.js:218
+                          └─ Haru S2S websocket ······ kinds 0/1/2                   bridge/live_audio.py:65-81
+                              └─ bridge stdout ······ 24 kHz mono PCM16            live.js:199
+                                  └─ PcmQueue → upsample → Opus 48 kHz stereo → Discord  live.js:173,181-184
+```
+
+- `mixFrames` averages only the non-silent frames, so the mix point no longer knows who spoke (`live-audio.js:54-59`).
+- The bridge is a pure codec pipe: stdin/stdout are 24 kHz mono PCM16 (`bridge/live_audio.py:1-3,15-16`); WS kind 1 is audio, kind 2 an error string, and text frames are explicitly discarded (`:65-81`).
+- The speech worker speaks protocol 4 (`src/speech-worker.js:1,29`). The client handles only `ready`, `fatal`, `chunk`, `error`, `end`, `cancelled` (`:44-59`); `chunk` is validated as base64 **PCM** (`:57,77`); input is base64 PCM (`:86`).
+- The C API behind the worker can pass the model's own spoken text with every dialogue frame (`vendor/speech.cpp-0.12.0/speech.h:1397-1414`), but this app never reads it, and it is Haru's output text, not a transcript of the user.
+- The moshi backend collects generated text from stdout (`src/models/moshi.js:200-202`), but `onText` is null (`:70`) and is never assigned anywhere.
+- The codebase says it plainly: "Haru itself is speech-to-speech and exposes no transcript" (`src/brain.js:247-248`).
+
+**Answer to Q1:** the live path carries PCM only. `speech.cpp` 0.12.0 *can* serve recognition (`speech asr`, and a `worker` of an ASR model), but this client pins `task: 'dialogue'` (`speech-worker.js:29,48`) and implements no text/transcript frame. There is nothing to reuse; the side channel must produce the transcript.
+
+## 2. Where to tap without touching the voice path
+
+| Tap point | Code | Audio format | Speaker identity |
+|---|---|---|---|
+| Opus packet per user | `live.js:136` `receiver.subscribe(user)` | Opus, 48 kHz stereo, 20 ms | Discord user id (`user`) |
+| Decoded PCM | `live.js:139` `m.decoder.decode(packet)` | s16le 48 kHz stereo | Discord user id |
+| **After downsample (recommended)** | `live.js:139` `downsample(...)` before `m.input.push` | s16le **24 kHz mono**, 20 ms / 960 B | Discord user id = key of `s.mics`; name from guild cache or join interaction |
+| Per-user jitter queue | `live-audio.js:25-31` `PcmQueue` | same; drops oldest past 10 frames | none inside the queue |
+| Mix point | `live.js:216` `mixFrames([...s.mics.values()])` | s16le 24 kHz mono, 960 B | lost (frames averaged) |
+| Bridge stdin | `live.js:218` | s16le 24 kHz mono | none |
+| Bridge stdout | `live.js:199` | s16le 24 kHz mono (Haru) | Haru, not the user |
+
+Only opted-in microphones exist in `s.mics`: the owner is attached at start (`live.js:181`), everyone else must `/join` first (`live.js:108-113`). Display names are available at join (`live.js:154`) and in the channel member map (`live.js:155`) but are **not** stored in the session today.
+
+## 3. Runtime options on Windows + RTX 5070 12 GB
+
+Measured in this workspace: RTX 5070, 12 227 MiB, driver 621.47, compute 12.0; `.venv` already has torch 2.11.0+cu128 (CUDA available) and transformers 5.26.0 with `ParakeetForTDT`; speech.cpp 0.12.0 is already shipped and sees `Vulkan0` with 11.7 GB free.
+
+| Option | Install weight | Model size | VRAM | 5 s utterance (estimate) | Streaming / partials | German | Verdict |
+|---|---|---|---|---|---|---|---|
+| **speech.cpp (already installed)** | none | parakeet v3 q8_0 0.67 GB (f16 1.26 GB) + silero VAD 1.2 MB | 0.7–1.5 GB GPU, or 0 on CPU | CPU ~0.1–0.3 s; GPU ~0.03–0.1 s | VAD-simulated streaming (`asr --vad ... --live` / stdin); JSON deltas | **yes, v3 (25 EU languages)** | **default** |
+| sherpa-onnx + ONNX Runtime | pip wheel + ORT | int8 ONNX ~0.7 GB (encoder ~622 MB) | 0 on CPU; ~1 GB with CUDA EP | CPU RTF 0.028 published (2 threads, long file) → ~0.15 s; GPU lower | VAD-simulated streaming examples; no native partials | yes (v3-int8) | cross-check / fallback |
+| transformers + torch | none (already in `.venv`) | safetensors 2.39 GB (fp32; bf16 ~1.2 GB) | ~1.5–2.5 GB | ~0.05–0.2 s | offline only, chunk by VAD | yes (v3) | accuracy / prototyping |
+| NeMo toolkit | heavy (multi-GB toolkit) | .nemo 2.39 GB | ~2–3 GB | ~0.1–0.3 s | offline only | yes (v3) | not justified |
+
+Notes:
+- **Streaming vs chunked:** Parakeet TDT is an offline transducer. The supported real-time pattern is VAD-segmented chunking (sherpa-onnx's "simulated streaming" examples; speech.cpp `asr --vad`). Latency is dominated by VAD endpointing (default 500 ms silence) plus one short inference. For word-by-word partials, a true streaming model is needed; the shipped speech.cpp also lists `nemotron-3.5-asr-streaming-0.6b` (0.68 GB, German included).
+- **German:** the premise "Parakeet TDT is English-only" holds only for v2. **v3** covers 25 European languages including German (sherpa docs, NVIDIA model card, and `speech models` all list `de`). If German quality disappoints, `qwen3-asr-0.6b` (0.84 GB, German) is available from the same runtime.
+- **VRAM:** Haru-4B weights are 4.5–6.6 GB across quantizations (plus caches); Parakeet adds 0.7–1.3 GB, so it fits in 12 GB. Running ASR on the CPU (Ryzen 9 9900X3D here) costs no VRAM and keeps the voice model's headroom intact.
+
+## 4. Integration plan
+
+**M0 – Gate and consent.** Add `asrSidechannel: false` to `control-settings.json` (same pattern as the power settings, `setup/studio-host.mjs:23-29`), read at call start. Update `/join` and `/callstatus` copy when it is on: `live.js:78,110,117` currently promise "no recording or transcript is saved", which would become false.
+
+**M1 – Tap and hub.** New `AsrHub`: bounded per-speaker ring buffers (30 s, drop-oldest, counters), no awaits and no throws. Tee the `downsample()` result at `live.js:139`; close the ring in `detachMic` (`live.js:147`). Store a name map from `participants` (`live.js:154-155`) and the join interaction.
+
+**M2 – ASR sidecar.** One child per speaker: `speech.exe asr parakeet-tdt-0.6b-v3:q8_0 - --rate 24000 --vad silero-vad --format json --device cpu`, stdin fed from that speaker's ring. Parse the JSON events (`speech_started`, `speech_stopped`, `committed`, transcription `delta`/`completed`, per `speech asr --help`). Backpressure drops the oldest audio, never blocks `attachMic`. A crashed child only disables that speaker's ASR; it must never call `live.stop()`.
+
+**M3 – Transcript to brain.** New `Store.notePerson(scope,{personId,name,text,lang,at})` (does not exist today): inside `tx`, `emit('PersonSpoke',{scope,person:{id,name},text,source:'discord:voice'})`; optionally `remember(...)` with `about:name` only when persistence is enabled (`store.js:106`). The existing dispatcher and SSE already forward outbox events (`setup/studio-host.mjs:146-147,211`; `setup/control-bridge.mjs:98-176`); the Brain page just needs a People tag/person node (`control/src/main.rs:388-409,817`).
+
+**M4 – Proof.** Kill the sidecar mid-call and verify audio continues; two overlapping speakers stay attributed; 30-minute call stays bounded; no WAV/temp files are written; disabled setting spawns nothing; compare Parakeet v3 vs Qwen3-ASR on the same German samples.
+
+Failure isolation: every hub call in `try/catch`, child timeouts, restart backoff, process cap, and no transcript text in logs (matching `speech-worker.js:1` and `bridge/live_audio.py:112`).
+
+Privacy: only in-memory rings, no recordings; transcript text is ephemeral by default. Note that brain events are stored in SQLite and retained (5 000 events, `store.js:53-62`), so "not saved" is only true if text is excluded from the event or the retention is accepted and documented.
+
+## 5. Recommendation and open questions
+
+**Default path:** speech.cpp sidecar, Parakeet TDT 0.6B **v3** q8_0 + Silero VAD, one process per speaker, **CPU by default** (GPU as a setting), final transcripts (throttled partials optional), no persistence, gated off by default. It needs no new runtime, includes German, and leaves the voice path and its VRAM untouched. Use transformers in `.venv` only to cross-check accuracy.
+
+Open questions for the user:
+1. Are transcripts live-only, or should they become memories? If memories, auto-saved or confirmed?
+2. German quality: is Parakeet v3 good enough, or should we evaluate Qwen3-ASR / Whisper large-v3-turbo first?
+3. Do we want partial words while someone is still speaking (streaming model), or only the final sentence?
+4. ASR on CPU (no VRAM, ~0.1–0.3 s) or GPU (faster, 0.7–1.3 GB)?
+5. Who may enable it: operator only, or guild administrators? Is the existing per-person `/join` opt-in sufficient consent, and how must the notice read?
+6. Should Haru's own output text (available from the dialogue callback, `speech.h:1409`) share the same timeline as the user transcripts?

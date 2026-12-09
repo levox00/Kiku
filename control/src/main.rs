@@ -1,0 +1,2948 @@
+//! Kiku – a native, monochrome control surface for the Discord companion.
+//! Built with Rune (https://github.com/anomalyco/rune) on a wgpu renderer.
+
+#![forbid(unsafe_code)]
+// No console window next to the app in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod brain;
+mod bridge;
+mod brain_ui;
+mod graph;
+
+use rune::tok::{motion, type_};
+use rune::{AppSpec, Curve, Cx, Easing, El, Gradient, Icon, LoopSpec, PointerEvent, TextEdit, Transition, Tx, col, el, icon, oklch, oklcha, row, text, text_input};
+
+use std::collections::HashMap;
+use std::f32::consts::FRAC_PI_2;
+
+// Monochrome palette – control/docs/UI.md.
+pub(crate) fn base() -> rune::Color { oklch(0.09, 0.0, 0.0) }
+pub(crate) fn panel() -> rune::Color { oklch(0.125, 0.0, 0.0) }
+pub(crate) fn card_top() -> rune::Color { oklch(0.175, 0.0, 0.0) }
+pub(crate) fn card_bottom() -> rune::Color { oklch(0.135, 0.0, 0.0) }
+pub(crate) fn raised() -> rune::Color { oklch(0.22, 0.0, 0.0) }
+pub(crate) fn line() -> rune::Color { oklcha(0.85, 0.0, 0.0, 0.09) }
+pub(crate) fn rim() -> rune::Color { oklcha(0.95, 0.0, 0.0, 0.10) }
+pub(crate) fn rim_low() -> rune::Color { oklcha(0.95, 0.0, 0.0, 0.02) }
+pub(crate) fn ink() -> rune::Color { oklch(0.97, 0.0, 0.0) }
+pub(crate) fn muted() -> rune::Color { oklch(0.64, 0.0, 0.0) }
+pub(crate) fn dim() -> rune::Color { oklch(0.46, 0.0, 0.0) }
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Overview,
+    Call,
+    Models,
+    Brain,
+    Personality,
+    Settings,
+    Logs,
+}
+
+impl Tab {
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Overview => "Overview",
+            Tab::Call => "Call",
+            Tab::Models => "Models",
+            Tab::Brain => "Brain",
+            Tab::Personality => "Personality",
+            Tab::Settings => "Settings",
+            Tab::Logs => "Logs",
+        }
+    }
+}
+
+// Everything fetched from the bot's bridge (docs/BRIDGE.md).
+#[derive(Default)]
+struct Snapshot {
+    gpu: String,
+    model: String,
+    call: String,
+    log: Vec<String>,
+    error: String,
+}
+
+struct ChannelRow {
+    guild_id: String,
+    id: String,
+    name: String,
+    members: String,
+}
+
+struct ServerRow {
+    name: String,
+    members: u64,
+    channels: Vec<ChannelRow>,
+}
+
+struct SettingRow {
+    key: String,
+    value: String,
+    detail: String,
+}
+
+struct EventRow {
+    summary: String,
+}
+
+struct ModelRow {
+    id: String,
+    label: String,
+    detail: String,
+    active: bool,
+    loaded: bool,
+    installed: bool,
+    /// Whether the local adapter needed to run installed weights is ready.
+    runtime_ready: Option<bool>,
+    /// Architectures this model supports; empty means the bridge did not say (show all).
+    pipelines: Vec<String>,
+    /// A cascade component (ASR, dialog, brain, TTS) rather than a whole S2S model.
+    component: bool,
+    /// Cascade role, e.g. `asr`, `dialog`, `brain`, `tts`.
+    role: String,
+    /// Local model path, shown quietly.
+    path: String,
+    support: String,
+    support_reason: String,
+    benchmark: serde_json::Value,
+}
+
+struct Recommendation {
+    pipeline: String,
+    models: Vec<String>,
+    reason: String,
+    vram_mb: Option<u64>,
+}
+
+struct HistoryRow {
+    id: String,
+    label: String,
+    at: u64,
+}
+
+/// Editable stable-layer fields, in display order.
+const STABLE_FIELDS: [&str; 11] = [
+    "traits", "expression", "humor", "formality", "socialStyle", "initiative",
+    "responseLength", "habits", "vocabulary", "boundaries", "spontaneity",
+];
+
+struct PersonalityForm {
+    loaded: bool,
+    dirty: bool,
+    mode: String,
+    preset: String,
+    presets: Vec<(String, String, Option<serde_json::Value>)>,
+    mood_label: String,
+    mood_note: String,
+    mood_energy: u32,
+    mood_warmth: u32,
+    fields: Vec<(&'static str, TextEdit)>,
+    adaptive: Vec<String>,
+    bond: String,
+    history: Vec<HistoryRow>,
+    notice: String,
+    error: String,
+}
+
+impl Default for PersonalityForm {
+    fn default() -> Self {
+        Self {
+            loaded: false,
+            dirty: false,
+            mode: "manual".into(),
+            preset: String::new(),
+            presets: Vec::new(),
+            mood_label: String::new(),
+            mood_note: String::new(),
+            mood_energy: 50,
+            mood_warmth: 50,
+            fields: STABLE_FIELDS.iter().map(|key| (*key, TextEdit::new(""))).collect(),
+            adaptive: Vec::new(),
+            bond: String::new(),
+            history: Vec::new(),
+            notice: String::new(),
+            error: String::new(),
+        }
+    }
+}
+
+struct State {
+    tab: Tab,
+    snap: Snapshot,
+    models: Vec<ModelRow>,
+    events: Vec<EventRow>,
+    settings: Vec<SettingRow>,
+    servers: Vec<ServerRow>,
+    target_user: TextEdit,
+    notices: Vec<String>,
+    status_notice: String,
+    unload_pending: bool,
+    unload_next_poll: f64,
+    voice_configured: bool,
+    voice_name: String,
+    tts_view: serde_json::Value,
+    tts_transcript: TextEdit,
+    tts_preset_name: TextEdit,
+    tts_edit_model: String,
+    tts_notice: String,
+    idle_unload: u32,
+    call_idle: u32,
+    call_idle_ms: u64,
+    model_loaded: bool,
+    model_switching: bool,
+    model_loading: bool,
+    model_last_error: String,
+    model_job: serde_json::Value,
+    model_action_notice: String,
+    model_choices: HashMap<String, String>,
+    asr_sidecar: bool,
+    animations: bool,
+    pointer: [f32; 2],
+    pointer_target: [f32; 2],
+    pointer_active: bool,
+    last_poll: f64,
+    poll_step: u8,
+    /// false = 3-layer cascade, true = semi-full-duplex (see docs/PIPELINES.md).
+    duplex: bool,
+    joined: bool,
+    vram_used_gb: f32,
+    vram_total_gb: f32,
+    gpu_load: f32,
+    gpu_temp: Option<f32>,
+    model: &'static str,
+    /// Live Brain event log and derived graph, shared by polling and SSE.
+    brain: brain::Reducer,
+    /// Brain workspace state: graph engine, inspector, activity, menus.
+    brain_ui: brain_ui::BrainUi,
+    brain_stream: Option<bridge::BrainStream>,
+    brain_live: bool,
+    identity_name: String,
+    identity_traits: Vec<String>,
+    identity_mood: String,
+    identity_loaded: bool,
+    name_input: TextEdit,
+    personality: PersonalityForm,
+    recommend: Option<Recommendation>,
+    auto_downgrade: bool,
+    vram_reserve: u32,
+    // Persisted Discord user ID (GET/POST /api/target-user).
+    target_loaded: bool,
+    target_touched: bool,
+    target_saved: String,
+    target_seen: String,
+    target_failed: String,
+    target_changed_at: f64,
+    target_hint: String,
+    // Live call details from /api/status (or a join response).
+    call_channel: String,
+    call_people: Vec<String>,
+    call_started_at: u64,
+    /// Polls to trust the join response over a stale /api/status.
+    join_grace: u8,
+    // Listening allow-list (GET/POST /api/listen) and member search.
+    listen_all: bool,
+    listen_ids: Vec<String>,
+    listen_names: std::collections::BTreeMap<String, String>,
+    listen_loaded: bool,
+    listen_dirty: bool,
+    listen_edited_at: Option<std::time::Instant>,
+    listen_saved: String,
+    listen_failed: String,
+    listen_hint: String,
+    member_query: TextEdit,
+    member_results: Vec<MemberRow>,
+    member_last_query: String,
+    member_search_at: Option<std::time::Instant>,
+    member_searched: String,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        // Demo values until the bridge (docs/BRIDGE.md) provides live data.
+        Self {
+            tab: Tab::Overview,
+            snap: Snapshot::default(),
+            models: Vec::new(),
+            events: Vec::new(),
+            settings: Vec::new(),
+            servers: Vec::new(),
+            target_user: TextEdit::new(""),
+            notices: Vec::new(),
+            status_notice: String::new(),
+            unload_pending: false,
+            unload_next_poll: 0.0,
+            voice_configured: false,
+            voice_name: String::new(),
+            tts_view: serde_json::Value::Null,
+            tts_transcript: TextEdit::new(""),
+            tts_preset_name: TextEdit::new(""),
+            tts_edit_model: String::new(),
+            tts_notice: String::new(),
+            idle_unload: 15,
+            call_idle: 5,
+            call_idle_ms: 0,
+            model_loaded: false,
+            model_switching: false,
+            model_loading: false,
+            model_last_error: String::new(),
+            model_job: serde_json::Value::Null,
+            model_action_notice: String::new(),
+            model_choices: HashMap::new(),
+            asr_sidecar: false,
+            animations: true,
+            pointer: [0.5, 0.45],
+            pointer_target: [0.5, 0.45],
+            pointer_active: false,
+            last_poll: -1.0e9,
+            poll_step: 0,
+            duplex: false,
+            joined: false,
+            // Live values start empty; the bridge fills them on the first pull.
+            vram_used_gb: 0.0,
+            vram_total_gb: 0.0,
+            gpu_load: 0.0,
+            gpu_temp: None,
+            model: "",
+            brain: brain::Reducer::new(),
+            brain_ui: brain_ui::BrainUi::default(),
+            brain_stream: None,
+            brain_live: false,
+            identity_name: String::new(),
+            identity_traits: Vec::new(),
+            identity_mood: String::new(),
+            identity_loaded: false,
+            name_input: TextEdit::new(""),
+            personality: PersonalityForm::default(),
+            recommend: None,
+            auto_downgrade: false,
+            vram_reserve: 0,
+            target_loaded: false,
+            target_touched: false,
+            target_saved: String::new(),
+            target_seen: String::new(),
+            target_failed: String::new(),
+            target_changed_at: 0.0,
+            target_hint: String::new(),
+            call_channel: String::new(),
+            call_people: Vec::new(),
+            call_started_at: 0,
+            join_grace: 0,
+            listen_all: true,
+            listen_ids: Vec::new(),
+            listen_names: std::collections::BTreeMap::new(),
+            listen_loaded: false,
+            listen_dirty: false,
+            listen_edited_at: None,
+            listen_saved: String::new(),
+            listen_failed: String::new(),
+            listen_hint: String::new(),
+            member_query: TextEdit::new(""),
+            member_results: Vec::new(),
+            member_last_query: String::new(),
+            member_search_at: None,
+            member_searched: String::new(),
+        }
+    }
+}
+
+// Use the same flowing GPU field as the Brain canvas throughout the app.
+fn backdrop(s: &State, reduced_motion: bool, size: [f32; 2]) -> El {
+    let motion = s.animations && !reduced_motion;
+    let shader = rune::ElementShader::new(rune::ShaderSpec::new(brain_ui::BRAIN_BACKGROUND_WGSL))
+        .uniform_vec4([s.pointer[0] * size[0], s.pointer[1] * size[1],
+            if s.pointer_active { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }]);
+    let shader = if motion { shader.with_clock() } else { shader };
+    el().key("global-background").absolute(0.0, 0.0).w_full().h_full().shader(shader)
+}
+
+// Pointer moves are tracked on the root column (the backdrop sits underneath
+// every foreground element, so it would never see them). The target is eased
+// towards in poll(), which makes the ripple glide instead of jump.
+fn track_pointer(st: &mut State, ev: PointerEvent) {
+    st.pointer_active = true;
+    st.pointer_target = [
+        (ev.x / ev.w.max(1.0)).clamp(0.0, 1.0),
+        (ev.y / ev.h.max(1.0)).clamp(0.0, 1.0),
+    ];
+}
+
+fn smooth_pointer(s: &mut State) -> bool {
+    let dx = s.pointer_target[0] - s.pointer[0];
+    let dy = s.pointer_target[1] - s.pointer[1];
+    if dx.abs() < 0.0005 && dy.abs() < 0.0005 {
+        if s.pointer == s.pointer_target {
+            return false;
+        }
+        s.pointer = s.pointer_target;
+        return true;
+    }
+    s.pointer[0] += dx * 0.22;
+    s.pointer[1] += dy * 0.22;
+    true
+}
+
+// Pulls the bot's live state from the local bridge. Localhost HTTP takes a few
+// milliseconds, so it runs directly in the press handler.
+fn refresh_status(st: &mut State) {
+    match bridge::get("/api/status") {
+        Ok(v) => {
+            // Structured GPU telemetry: gpuStats (new), then the gpu object
+            // (older bridge); a bare string is kept only for display.
+            let gpu = if v["gpuStats"].is_object() { &v["gpuStats"] } else { &v["gpu"] };
+            st.snap.gpu = match &v["gpu"] {
+                serde_json::Value::String(raw) => raw.clone(),
+                _ => String::new(),
+            };
+            if let Some(obj) = gpu.as_object() {
+                let used = obj.get("used").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let total = obj.get("total").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                st.vram_used_gb = (used / 1024.0) as f32;
+                st.vram_total_gb = (total / 1024.0) as f32;
+                st.gpu_load = obj.get("util").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
+                st.gpu_temp = obj.get("temp").and_then(|x| x.as_f64()).map(|t| t as f32);
+            }
+            // Model state: the structured modelState first, then the old model object.
+            let model = if v["modelState"].is_object() { &v["modelState"] } else { &v["model"] };
+            st.snap.model = model["label"].as_str().unwrap_or("").to_string();
+            st.model_loaded = model["loaded"].as_bool().unwrap_or(false);
+            st.model_switching = model["switching"].as_bool().unwrap_or(false);
+            st.model_loading = model["loading"].as_bool().unwrap_or(false);
+            st.model_last_error = model["lastError"].as_str().unwrap_or("").to_string();
+            apply_call(st, &v["call"]);
+            if v["join"]["pending"].as_bool() == Some(true) {
+                st.notices = vec!["Loading models and joining the call…".into()];
+            } else if let Some(error) = v["join"]["error"].as_str().filter(|x| !x.is_empty()) {
+                st.notices = vec![error.to_string()];
+            } else if v["call"]["inCall"].as_bool() == Some(true) && st.notices.first().is_some_and(|x| x.contains("joining the call") || x.contains("10060")) {
+                st.notices.clear();
+            }
+            let in_call = v["call"]["inCall"].as_bool().unwrap_or(false);
+            if st.join_grace > 0 {
+                // A join response just said we are in: ignore a stale poll or
+                // two until /api/status catches up.
+                st.join_grace -= 1;
+                if in_call {
+                    st.joined = true;
+                    st.join_grace = 0;
+                }
+            } else {
+                st.joined = in_call;
+            }
+            st.voice_configured = v["voice"]["configured"].as_bool().unwrap_or(false);
+            st.voice_name = v["voice"]["name"].as_str().unwrap_or("").to_string();
+            st.snap.error.clear();
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+fn refresh_log(st: &mut State) {
+    match bridge::get("/api/log?lines=60") {
+        Ok(v) => {
+            st.snap.log = v["lines"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            st.snap.error.clear();
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+fn refresh_models(st: &mut State) {
+    match bridge::get("/api/models") {
+        Ok(v) => {
+            let rows = v["models"].as_array().cloned().unwrap_or_default();
+            st.models = rows.iter().filter_map(|m| {
+                let id = m["id"].as_str()?.to_string();
+                let langs = m["languages"].as_array().map(|l| l.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(",")).unwrap_or_default();
+                Some(ModelRow {
+                    id,
+                    label: m["label"].as_str().unwrap_or("?").to_string(),
+                    detail: format!("{} · {}{}{}{}", m["backend"].as_str().unwrap_or("-"), m["quantization"].as_str().unwrap_or("-"), if langs.is_empty() { String::new() } else { format!(" · {langs}") }, if m["support"]["status"].as_str() == Some("experimental") { " · experimental" } else { "" }, m["license"].as_str().map(|license| format!(" · {license}")).unwrap_or_default()),
+                    active: m["active"].as_bool().unwrap_or(false),
+                    loaded: m["loaded"].as_bool().unwrap_or(false),
+                    installed: m["installed"].as_bool().unwrap_or(false),
+                    runtime_ready: m["runtimeReady"].as_bool(),
+                    pipelines: m["pipelines"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+                    // Older bridges do not send these: the UI then just shows the flat roster.
+                    component: m["component"].as_bool().unwrap_or(false),
+                    role: m["role"].as_str().unwrap_or("").to_string(),
+                    path: m["path"].as_str().unwrap_or("").to_string(),
+                    support: m["support"]["status"].as_str().unwrap_or("").to_string(),
+                    support_reason: m["support"]["reason"].as_str().unwrap_or("").to_string(),
+                    benchmark: m["benchmark"].clone(),
+                })
+            }).collect();
+            if let Ok(job) = bridge::get("/api/models/jobs") {
+                let completed = st.model_job["running"].as_bool() == Some(true) && job["phase"].as_str() == Some("done");
+                st.model_job = job;
+                if completed { refresh_tts(st); }
+            }
+            // The bridge may embed the recommendation in the roster response.
+            if let Some(rec) = parse_recommend(&v["recommend"], pipeline_name(st.duplex)) {
+                st.recommend = Some(rec);
+            }
+            st.snap.error.clear();
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+// The bridge starts the load and returns at once; the status pull right after
+// shows "switching" and the next Refresh shows the outcome.
+fn switch_model(st: &mut State, id: &str) {
+    st.model_action_notice.clear();
+    match bridge::post("/api/models/activate", &serde_json::json!({ "id": id })) {
+        Ok(_) => {
+            st.snap.error.clear();
+            refresh_status(st);
+            refresh_models(st);
+        }
+        Err(e) => { st.model_action_notice = e.clone(); st.snap.error = e; },
+    }
+}
+fn run_model_job(st: &mut State, action: &str, id: &str) {
+    st.model_action_notice.clear();
+    match bridge::post("/api/models/jobs", &serde_json::json!({"action": action, "id": id})) {
+        Ok(job) => { st.model_job = job; st.snap.error.clear(); }
+        Err(e) => { st.model_action_notice = e.clone(); st.snap.error = e; },
+    }
+}
+
+pub(crate) fn ago(at: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let secs = now.saturating_sub(at) / 1000;
+    if secs < 60 { format!("{secs}s ago") } else if secs < 3600 { format!("{}m ago", secs / 60) } else { format!("{}h ago", secs / 3600) }
+}
+
+fn refresh_servers(st: &mut State) {
+    match bridge::get("/api/servers") {
+        Ok(v) => {
+            st.servers = v["servers"].as_array().cloned().unwrap_or_default().iter().map(|g| ServerRow {
+                name: g["name"].as_str().unwrap_or("?").to_string(),
+                members: g["members"].as_u64().unwrap_or(0),
+                channels: g["voiceChannels"].as_array().cloned().unwrap_or_default().iter().map(|c| ChannelRow {
+                    guild_id: g["id"].as_str().unwrap_or("").to_string(),
+                    id: c["id"].as_str().unwrap_or("").to_string(),
+                    name: c["name"].as_str().unwrap_or("?").to_string(),
+                    members: c["members"].as_array().map(|a| a.iter().filter_map(|m| m["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+                }).collect(),
+            }).collect();
+            st.snap.error.clear();
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+fn name_list(v: &serde_json::Value) -> Vec<String> {
+    match v {
+        serde_json::Value::Array(items) => items.iter().filter_map(|x| {
+            x.as_str().map(str::to_string)
+                .or_else(|| x["displayName"].as_str().map(str::to_string))
+                .or_else(|| x["name"].as_str().map(str::to_string))
+                .or_else(|| x["username"].as_str().map(str::to_string))
+        }).collect(),
+        serde_json::Value::String(s) if !s.is_empty() => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+// Consume the call object from /api/status or a join response, defensively:
+// older bridges only send voiceChannel/conversation/inCall.
+fn apply_call(st: &mut State, call: &serde_json::Value) {
+    if !call.is_object() {
+        return;
+    }
+    if let Some(channel) = call["voiceChannel"].as_str() {
+        st.call_channel = channel.to_string();
+    }
+    if let Some(conversation) = call["conversation"].as_str() {
+        st.snap.call = conversation.to_string();
+    }
+    let people = call.get("participants").or_else(|| call.get("people")).or_else(|| call.get("members"));
+    if let Some(people) = people {
+        st.call_people = name_list(people);
+    }
+    if let Some(started) = call["startedAt"].as_u64() {
+        st.call_started_at = started;
+    }
+}
+
+fn call_duration(s: &State) -> String {
+    if s.call_started_at == 0 {
+        return "–".to_string();
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    // Accept seconds or milliseconds from the bridge.
+    let started = if s.call_started_at > 100_000_000_000 { s.call_started_at } else { s.call_started_at * 1000 };
+    let secs = now.saturating_sub(started) / 1000;
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+fn in_call_details(s: &State) -> El {
+    col().w_full().gap(3.0)
+        .child(metric("Channel", if s.call_channel.is_empty() { "–".to_string() } else { s.call_channel.clone() }))
+        .child(metric("Participants", if s.call_people.is_empty() { "–".to_string() } else { s.call_people.join(", ") }))
+        .child(metric("Duration", call_duration(s)))
+        .child(metric("Conversation", if s.snap.call.is_empty() { "idle".to_string() } else { s.snap.call.clone() }))
+}
+fn notices(v: &serde_json::Value) -> Vec<String> {
+    v["notices"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+}
+
+// Join the call of the Discord user typed into Settings; without an id the
+// Settings page opens so one can be entered.
+fn join_user(st: &mut State) {
+    let id = st.target_user.text.trim().to_string();
+    if id.is_empty() {
+        // Settings only when there is no call to act on.
+        if !st.joined {
+            st.tab = Tab::Settings;
+        }
+        return;
+    }
+    match bridge::post("/api/call/join", &serde_json::json!({ "userId": id })) {
+        Ok(v) => {
+            st.joined = v["call"]["inCall"].as_bool().unwrap_or(false);
+            st.join_grace = if st.joined { 3 } else { 0 };
+            st.notices = notices(&v);
+            apply_call(st, &v["call"]);
+        }
+        Err(e) => {
+            // Not in a call: offer the server/channel picker instead.
+            st.notices = vec![e];
+            if !st.joined {
+                st.tab = Tab::Call;
+                refresh_servers(st);
+            }
+        }
+    }
+}
+
+fn join_channel(st: &mut State, guild: &str, channel: &str) {
+    match bridge::post("/api/call/join", &serde_json::json!({ "guildId": guild, "channelId": channel })) {
+        Ok(v) => {
+            st.joined = v["call"]["inCall"].as_bool().unwrap_or(false);
+            st.join_grace = if st.joined { 3 } else { 0 };
+            st.notices = notices(&v);
+            apply_call(st, &v["call"]);
+        }
+        Err(e) => st.notices = vec![e],
+    }
+    refresh_servers(st);
+}
+
+fn leave_call(st: &mut State) {
+    match bridge::post("/api/call/leave", &serde_json::json!({})) {
+        Ok(v) => {
+            st.joined = v["call"]["inCall"].as_bool().unwrap_or(false);
+            st.join_grace = 0;
+            if !st.joined {
+                st.snap.call.clear();
+                st.call_channel.clear();
+                st.call_people.clear();
+                st.call_started_at = 0;
+            }
+            apply_call(st, &v["call"]);
+            st.notices = notices(&v);
+            st.status_notice = st.notices.first().cloned().unwrap_or_else(|| if st.joined { "Call is still active.".into() } else { "Left the call.".into() });
+        }
+        Err(e) => { st.status_notice = format!("Could not leave call: {e}"); st.notices = vec![e]; }
+    }
+}
+fn refresh_power(st: &mut State) {
+    match bridge::get("/api/power") {
+        Ok(v) => {
+            st.idle_unload = v["idleUnloadMinutes"].as_u64().unwrap_or(0) as u32;
+            st.call_idle = v["callIdleMinutes"].as_u64().unwrap_or(0) as u32;
+            st.call_idle_ms = v["callIdleMs"].as_u64().unwrap_or(0);
+            st.model_loaded = v["modelLoaded"].as_bool().unwrap_or(st.model_loaded);
+            st.auto_downgrade = v["autoDowngrade"].as_bool().unwrap_or(false);
+            st.asr_sidecar = v["asrSidecar"].as_bool().unwrap_or(false);
+            st.duplex = v["duplex"].as_bool().unwrap_or(st.duplex);
+            st.vram_reserve = v["vramReserveMb"].as_u64().unwrap_or(0) as u32;
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+fn set_asr_sidecar(st: &mut State) {
+    match bridge::post("/api/power", &serde_json::json!({"asrSidecar": !st.asr_sidecar})) {
+        Ok(_) => { st.snap.error.clear(); refresh_power(st); }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+fn set_power(st: &mut State, field: &'static str, delta: i64) {
+    let current = if field == "idleUnloadMinutes" { st.idle_unload } else { st.call_idle } as i64;
+    let next = (current + delta).clamp(0, 240) as u32;
+    let mut body = serde_json::Map::new();
+    body.insert(field.to_string(), serde_json::json!(next));
+    match bridge::post("/api/power", &serde_json::Value::Object(body)) {
+        Ok(_) => { st.snap.error.clear(); refresh_power(st); }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+fn valid_discord_id(id: &str) -> bool {
+    (15..=22).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+// Persist the Discord user ID: load the saved value once, then save it about a
+// second after typing stops. The field is never overwritten while edited.
+fn sync_target_user(s: &mut State, now: f64) {
+    if !s.target_loaded {
+        if let Ok(v) = bridge::get("/api/target-user") {
+            let saved = v["userId"].as_str().unwrap_or("").trim().to_string();
+            s.target_saved = saved.clone();
+            s.target_seen = s.target_user.text.trim().to_string();
+            if !s.target_touched {
+                s.target_user = TextEdit::new(&saved);
+                s.target_seen = saved;
+            }
+        }
+        // One attempt; a missing endpoint must not hit the bridge every frame.
+        s.target_loaded = true;
+    }
+    let current = s.target_user.text.trim().to_string();
+    if s.target_seen != current {
+        s.target_seen = current.clone();
+        s.target_changed_at = now;
+        if s.target_failed != current {
+            s.target_failed.clear();
+        }
+    }
+    if !current.is_empty() && !valid_discord_id(&current) {
+        s.target_hint = "invalid Discord id".to_string();
+        return;
+    }
+    if s.target_hint == "invalid Discord id" {
+        s.target_hint.clear();
+    }
+    if current == s.target_saved || current == s.target_failed || now - s.target_changed_at < 1.0 {
+        return;
+    }
+    // Empty only overwrites a saved id when the user actually cleared the field.
+    if current.is_empty() && !s.target_saved.is_empty() && !s.target_touched {
+        return;
+    }
+    match bridge::post("/api/target-user", &serde_json::json!({ "userId": current.clone() })) {
+        Ok(_) => {
+            s.target_saved = current;
+            s.target_hint = "saved".to_string();
+        }
+        Err(e) => {
+            s.target_failed = current;
+            s.target_hint = format!("save failed: {e}");
+        }
+    }
+}
+
+fn step_button(label: &'static str, field: &'static str, delta: i64) -> El {
+    pressable(el().size(26.0, 26.0).radius(7.0).center().fill(raised()).border(1.0, line())
+        .on_press(move |st: &mut State| set_power(st, field, delta))
+        .child(text(label).font(type_::LABEL).color(ink())))
+}
+
+fn reserve_button(label: &'static str, delta: i64) -> El {
+    pressable(el().size(26.0, 26.0).radius(7.0).center().fill(raised()).border(1.0, line())
+        .on_press(move |st: &mut State| set_reserve(st, delta))
+        .child(text(label).font(type_::LABEL).color(ink())))
+}
+
+fn stepper_row(title: &'static str, value: u32, field: &'static str) -> El {
+    row().w_full().center().flex_wrap()
+        .child(text(title).font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
+        .child(el().grow(1.0).min_w(8.0))
+        .child(row().center().gap(8.0)
+            .child(step_button("−", field, -1))
+            .child(text(format!("{value} min")).font(type_::LABEL).color(muted()))
+            .child(step_button("+", field, 1)))
+}
+fn refresh_settings(st: &mut State) {
+    match bridge::get("/api/settings") {
+        Ok(v) => {
+            st.settings = v["settings"].as_array().cloned().unwrap_or_default().iter().map(|x| SettingRow {
+                key: x["key"].as_str().unwrap_or("?").to_string(),
+                value: match &x["current"] {
+                    serde_json::Value::Null => "not set".to_string(),
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                },
+                detail: format!("{} · {}{}", x["type"].as_str().unwrap_or("string"), x["scope"].as_str().unwrap_or("bot"),
+                    if x["reload"].as_bool().unwrap_or(false) { " · needs reload" } else { "" }),
+            }).collect();
+            st.snap.error.clear();
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+fn refresh_tts(st: &mut State) {
+    match bridge::get_private("/api/tts") {
+        Ok(v) => st.tts_view = v,
+        Err(_) => st.tts_view = serde_json::Value::Null,
+    }
+}
+fn update_tts(st: &mut State, body: serde_json::Value) {
+    st.model_action_notice.clear();
+    match bridge::post("/api/tts", &body) {
+        Ok(v) => { st.tts_view = v; st.tts_notice = "Voice selection saved.".into(); st.model_action_notice.clear(); refresh_models(st); }
+        Err(e) => { st.tts_notice = e.clone(); st.model_action_notice = e; },
+    }
+}
+
+fn tts_card(s: &State) -> El {
+    let mut body = col().w_full().gap(10.0)
+        .child(text("English voices · changes apply to the next sentence").font(type_::LABEL).color(muted()));
+    if let Some(models) = s.tts_view["models"].as_array() {
+        let edit_model = if s.tts_edit_model.is_empty() { s.tts_view["model"].as_str().unwrap_or("amy") } else { &s.tts_edit_model };
+        for model in models {
+            let id = model["id"].as_str().unwrap_or("").to_string();
+            let selected = s.tts_view["model"].as_str() == Some(id.as_str());
+            let available = model["available"].as_bool().unwrap_or(false);
+            let reference = model["reference"].as_bool().unwrap_or(false);
+            let label = model["label"].as_str().unwrap_or("Voice").to_string();
+            let detail = model["detail"].as_str().unwrap_or("").to_string();
+            let mut item = row().w_full().center().flex_wrap().gap(8.0).padding(10.0).radius(9.0).fill(panel())
+                .child(col().grow(1.0).min_w(0.0).gap(2.0)
+                    .child(text(label).font(type_::BODY).color(ink()))
+                    .child(text(detail).font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()));
+            if reference || model["prompt"].as_bool() == Some(true) {
+                let edit_id = id.clone();
+                item = item.child(pressable(el().h(28.0).px(10.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                    .on_press(move |st: &mut State| { st.tts_edit_model = edit_id.clone(); st.tts_notice.clear(); })
+                    .child(text(if edit_model == id { "Editing presets" } else { "Voice presets" }).font(type_::LABEL).color(ink()))));
+            }
+            if selected { item = item.child(text("Active").font(type_::LABEL).color(ink())); }
+            else if available {
+                let use_id = id.clone();
+                item = item.child(pressable(el().h(28.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                    .on_press(move |st: &mut State| update_tts(st, serde_json::json!({"action":"model","id":use_id})))
+                    .child(text("Use").font(type_::LABEL).color(ink()))));
+            } else if let Some(download_id) = model["downloadId"].as_str().map(str::to_string) {
+                item = item.child(pressable(el().h(28.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                    .on_press(move |st: &mut State| run_model_job(st, "download", &download_id))
+                    .child(text("Download").font(type_::LABEL).color(ink()))));
+            } else { item = item.child(text("Not installed").font(type_::LABEL).color(dim())); }
+            body = body.child(item);
+        }
+        if let Some(model) = models.iter().find(|m| m["id"].as_str() == Some(edit_model)) {
+            let name = model["label"].as_str().unwrap_or("Voice");
+            if model["reference"].as_bool() == Some(true) {
+                let needs_transcript = edit_model != "moss";
+                body = body.child(text(format!("{name} · voice presets")).font(type_::BODY).color(ink()))
+                    .child(text(if needs_transcript { "Add a 1–30 second WAV and its exact transcript. Save a separate named preset for each voice." } else { "Add a 1–30 second WAV. This model does not need a transcript." }).font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate())
+                    .child(text("Voice description prompts are not supported by this model.").font(type_::LABEL).color(dim()))
+                    .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
+                        .child(text_input(&s.tts_preset_name,type_::BODY).key("tts-preset-name").label("Preset name").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_preset_name)));
+                if needs_transcript {
+                    body = body.child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
+                        .child(text_input(&s.tts_transcript,type_::BODY).key("tts-transcript").label("Exact words in the recording").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_transcript)));
+                }
+                let target = edit_model.to_string();
+                body = body.child(pressable(el().key("tts-add-reference").h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0,line())
+                    .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                        let target = target.clone();
+                        let options = rune::FileDialogOptions { title:"Add reference audio".into(), ..Default::default() }.filter("WAV audio", &["wav"]).add_to_recent(false);
+                        tx.open_file(options, move |st: &mut State, result, _| match result {
+                            Ok(Some(path)) => {
+                                update_tts(st, serde_json::json!({"action":"import","model":target,"path":path.to_string_lossy(),"name":st.tts_preset_name.text,"text":st.tts_transcript.text}));
+                                if st.tts_notice == "Voice selection saved." { st.tts_transcript = TextEdit::new(""); st.tts_preset_name = TextEdit::new(""); }
+                            },
+                            Ok(None) => {}, Err(e) => st.tts_notice = e.to_string(),
+                        });
+                    }).child(text("Add reference WAV").font(type_::LABEL).color(ink()))));
+                if let Some(refs) = s.tts_view["references"].as_array() {
+                    for reference in refs.iter().filter(|r| r["model"].as_str().unwrap_or("").is_empty() || r["model"].as_str() == Some(edit_model)) {
+                        let id = reference["id"].as_str().unwrap_or("").to_string();
+                        let active = s.tts_view["activeReferences"][edit_model].as_str() == Some(id.as_str());
+                        let title = reference["name"].as_str().unwrap_or("Recording").to_string();
+                        let transcript = reference["text"].as_str().unwrap_or("").to_string();
+                        let target = edit_model.to_string();
+                        let mut item = row().w_full().center().gap(8.0).padding(9.0).radius(8.0).fill(panel())
+                            .child(col().grow(1.0).min_w(0.0).child(text(title).font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
+                                .child(text(transcript).font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()));
+                        if active { item = item.child(text("Selected").font(type_::LABEL).color(ink())); }
+                        else { item = item.child(pressable(el().h(28.0).px(10.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                            .on_press(move |st: &mut State| update_tts(st,serde_json::json!({"action":"reference","model":target,"id":id})))
+                            .child(text("Select").font(type_::LABEL).color(ink())))); }
+                        body = body.child(item);
+                    }
+                }
+            } else if model["prompt"].as_bool() == Some(true) {
+                body = body.child(text(format!("{name} · voice descriptions")).font(type_::BODY).color(ink()))
+                    .child(text("Describe the female English voice, save it under a name, and select it whenever you want to switch.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate())
+                    .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
+                        .child(text_input(&s.tts_preset_name,type_::BODY).key("tts-prompt-name").label("Preset name").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_preset_name)))
+                    .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
+                        .child(text_input(&s.tts_transcript,type_::BODY).key("tts-prompt-text").label("Voice description").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_transcript)));
+                let target = edit_model.to_string();
+                body = body.child(pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0,line())
+                    .on_press(move |st: &mut State| {
+                        update_tts(st,serde_json::json!({"action":"prompt-save","model":target,"name":st.tts_preset_name.text,"text":st.tts_transcript.text}));
+                        if st.tts_notice == "Voice selection saved." { st.tts_transcript = TextEdit::new(""); st.tts_preset_name = TextEdit::new(""); }
+                    }).child(text("Save voice preset").font(type_::LABEL).color(ink()))));
+                if let Some(presets) = s.tts_view["promptPresets"].as_array() {
+                    for preset in presets.iter().filter(|p| p["model"].as_str() == Some(edit_model)) {
+                        let id = preset["id"].as_str().unwrap_or("").to_string();
+                        let active = s.tts_view["activePrompts"][edit_model].as_str() == Some(id.as_str());
+                        let title = preset["name"].as_str().unwrap_or("Voice").to_string();
+                        let description = preset["text"].as_str().unwrap_or("").to_string();
+                        let target = edit_model.to_string();
+                        let mut item = row().w_full().center().gap(8.0).padding(9.0).radius(8.0).fill(panel())
+                            .child(col().grow(1.0).min_w(0.0).child(text(title).font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
+                                .child(text(description).font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()));
+                        if active { item = item.child(text("Selected").font(type_::LABEL).color(ink())); }
+                        else { item = item.child(pressable(el().h(28.0).px(10.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                            .on_press(move |st: &mut State| update_tts(st,serde_json::json!({"action":"prompt-select","model":target,"id":id})))
+                            .child(text("Select").font(type_::LABEL).color(ink())))); }
+                        body = body.child(item);
+                    }
+                }
+            } else {
+                body = body.child(text("This voice uses a fixed speaker. Reference audio and voice description prompts are not supported.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
+            }
+        }
+    } else { body = body.child(text("Restart the bot to connect the TTS controls.").font(type_::LABEL).color(dim())); }
+    if !s.tts_notice.is_empty() { body = body.child(text(s.tts_notice.clone()).font(type_::LABEL).color(muted()).w_full().max_lines(3).truncate()); }
+    card("CASCADE VOICE",body)
+}
+// The polling fallback feeds the same reducer as the SSE stream, so both
+// paths produce identical state and overlapping events are deduplicated by seq.
+fn refresh_events(st: &mut State) {
+    if !brain_ui::retry_ready(st) {
+        return;
+    }
+    let since = st.brain.since();
+    match bridge::brain_events(since, 200) {
+        Ok(v) => {
+            if let Some(rows) = v["events"].as_array() {
+                for row in rows {
+                    if let Some(ev) = brain::BrainEvent::from_json(row) {
+                        if st.brain.push(ev.clone()) {
+                            brain_ui::observe(st, &ev);
+                        }
+                    }
+                }
+                brain_ui::mark_ok(st);
+                st.brain_ui.origin = "events";
+            }
+            st.events = brain_rows(st, 40);
+            st.snap.error.clear();
+        }
+        Err(e) => {
+            brain_ui::mark_fail(st, e.clone());
+            st.snap.error = e;
+        }
+    }
+}
+
+fn brain_rows(st: &State, limit: usize) -> Vec<EventRow> {
+    st.brain.recent(limit).map(|e| EventRow { summary: e.summary() }).collect()
+}
+
+// Drain the background SSE reader on the UI thread; never blocks.
+fn drain_brain(st: &mut State) -> bool {
+    let Some(stream) = st.brain_stream.as_ref() else { return false };
+    let msgs = stream.drain();
+    if msgs.is_empty() {
+        return false;
+    }
+    let mut fresh = false;
+    for msg in msgs {
+        match msg {
+            bridge::BrainMsg::Connected => st.brain_live = true,
+            bridge::BrainMsg::Disconnected => st.brain_live = false,
+            bridge::BrainMsg::Event(ev) => {
+                if st.brain.push(ev.clone()) {
+                    brain_ui::observe(st, &ev);
+                    fresh = true;
+                }
+            }
+        }
+    }
+    if fresh {
+        st.events = brain_rows(st, 40);
+    }
+    true
+}
+
+pub(crate) fn string_list(v: &serde_json::Value) -> Vec<String> {
+    match v {
+        serde_json::Value::Array(items) => items.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        serde_json::Value::Object(map) => map.values().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        serde_json::Value::String(s) => vec![s.clone()],
+        _ => Vec::new(),
+    }
+}
+
+pub(crate) fn value_text(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+// Flatten one level of an object into "key: value" lines for read-only cards.
+pub(crate) fn flatten_pairs(v: &serde_json::Value) -> Vec<String> {
+    match v {
+        serde_json::Value::Object(map) => map.iter().map(|(k, val)| format!("{k}: {}", value_text(val))).collect(),
+        serde_json::Value::Array(items) => items.iter().map(value_text).collect(),
+        serde_json::Value::Null => Vec::new(),
+        other => vec![value_text(other)],
+    }
+}
+
+fn pipeline_name(duplex: bool) -> &'static str {
+    if duplex { "semi-full-duplex" } else { "cascade" }
+}
+
+fn pipeline_label(duplex: bool) -> &'static str {
+    if duplex { "Semi-full-duplex" } else { "3-layer cascade" }
+}
+
+fn pipeline_hint(duplex: bool) -> &'static str {
+    if duplex {
+        "needs one speech-to-speech model that hears and speaks at the same time"
+    } else {
+        "needs ASR, a text brain and TTS - three models that run in sequence"
+    }
+}
+
+fn temp_text(s: &State) -> String {
+    s.gpu_temp.map(|t| format!("{t:.0} °C")).unwrap_or_else(|| "–".to_string())
+}
+
+fn vram_text(s: &State) -> String {
+    if s.vram_total_gb > 0.0 {
+        format!("{:.1} / {:.1} GB", s.vram_used_gb, s.vram_total_gb)
+    } else if !s.snap.gpu.is_empty() {
+        s.snap.gpu.clone()
+    } else {
+        "–".to_string()
+    }
+}
+
+fn model_text(s: &State) -> String {
+    let m = if s.snap.model.is_empty() { s.model } else { s.snap.model.as_str() };
+    if m.is_empty() { "none".to_string() } else { m.to_string() }
+}
+
+fn parse_recommend(v: &serde_json::Value, pipeline: &str) -> Option<Recommendation> {
+    if v.is_null() {
+        return None;
+    }
+    let node = if v.get("models").is_some() { v } else { v.get(pipeline)? };
+    let models: Vec<String> = match node.get("models") {
+        Some(serde_json::Value::Array(items)) => items.iter().filter_map(|m| {
+            m.as_str().map(str::to_string)
+                .or_else(|| m.get("id").and_then(|x| x.as_str()).map(str::to_string))
+                .or_else(|| m.get("label").and_then(|x| x.as_str()).map(str::to_string))
+        }).collect(),
+        _ => Vec::new(),
+    };
+    if models.is_empty() {
+        return None;
+    }
+    Some(Recommendation {
+        pipeline: pipeline.to_string(),
+        models,
+        reason: node.get("reason").or_else(|| node.get("why")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        vram_mb: node.get("vramMb").or_else(|| node.get("vram")).or_else(|| node.get("estimatedVramMb")).and_then(|x| x.as_u64()),
+    })
+}
+
+fn refresh_recommend(st: &mut State) {
+    let pipeline = pipeline_name(st.duplex);
+    match bridge::get(&format!("/api/models/recommend?pipeline={pipeline}")) {
+        Ok(v) => {
+            if let Some(rec) = parse_recommend(&v, pipeline) {
+                st.recommend = Some(rec);
+            }
+        }
+        // Endpoint not there (older bridge): keep a recommendation only if it
+        // is for the pipeline that is selected now.
+        Err(_) => {
+            if st.recommend.as_ref().is_some_and(|r| r.pipeline != pipeline) {
+                st.recommend = None;
+            }
+        }
+    }
+}
+
+fn set_duplex(st: &mut State, value: bool) {
+    if st.duplex == value {
+        return;
+    }
+    match bridge::post("/api/power", &serde_json::json!({"duplex": value})) {
+        Ok(result) => {
+            st.duplex = result["duplex"].as_bool().unwrap_or(value);
+            st.snap.error.clear();
+            refresh_models(st);
+            refresh_recommend(st);
+        }
+        Err(error) => st.snap.error = error,
+    }
+}
+
+fn refresh_identity(st: &mut State) {
+    let Ok(v) = bridge::get("/api/identity") else { return };
+    st.identity_name = v["name"].as_str().unwrap_or("").to_string();
+    st.identity_traits = string_list(&v["traits"]);
+    st.identity_mood = match &v["mood"] {
+        serde_json::Value::String(mood) => mood.clone(),
+        other => other["label"].as_str().or_else(|| other["note"].as_str()).unwrap_or("").to_string(),
+    };
+    if !st.identity_loaded {
+        st.name_input = TextEdit::new(&st.identity_name);
+        st.identity_loaded = true;
+    }
+    st.brain.set_self(&st.identity_name);
+}
+
+fn save_identity_name(st: &mut State) {
+    let name = st.name_input.text.trim().to_string();
+    if name.is_empty() {
+        st.notices = vec!["The AI name must not be empty.".to_string()];
+        return;
+    }
+    match bridge::post("/api/identity", &serde_json::json!({ "name": name.clone() })) {
+        Ok(v) => {
+            st.identity_name = v["name"].as_str().unwrap_or(name.as_str()).to_string();
+            st.brain.set_self(&st.identity_name);
+            st.snap.error.clear();
+            st.notices = vec!["Name saved.".to_string()];
+        }
+        Err(e) => st.notices = vec![e],
+    }
+}
+
+fn refresh_personality(st: &mut State) {
+    let v = match bridge::get("/api/personality") {
+        Ok(v) => v,
+        Err(e) => {
+            if !st.personality.loaded {
+                st.personality.error = e;
+            }
+            return;
+        }
+    };
+    let form = &mut st.personality;
+    // The poll rebuild must never clobber what the user is typing.
+    if form.dirty && form.loaded {
+        return;
+    }
+    if let Some(mode) = v["mode"].as_str() {
+        form.mode = mode.to_string();
+    }
+    form.presets = match &v["presets"] {
+        serde_json::Value::Array(items) => items.iter().filter_map(|p| match p {
+            serde_json::Value::String(s) => Some((s.clone(), s.clone(), None)),
+            serde_json::Value::Object(o) => {
+                let id = o.get("id").and_then(|x| x.as_str()).or_else(|| o.get("name").and_then(|x| x.as_str()))?.to_string();
+                let label = o.get("label").and_then(|x| x.as_str()).unwrap_or(id.as_str()).to_string();
+                Some((id, label, o.get("stable").cloned()))
+            }
+            _ => None,
+        }).collect(),
+        serde_json::Value::Object(map) => map.iter().map(|(k, val)| (k.clone(), k.clone(), Some(val.clone()))).collect(),
+        _ => Vec::new(),
+    };
+    let stable = &v["stable"];
+    for (key, edit) in form.fields.iter_mut() {
+        *edit = TextEdit::new(&value_text(&stable[*key]));
+    }
+    let mood = &v["mood"];
+    form.mood_label = mood["label"].as_str().or_else(|| mood.as_str()).unwrap_or("").to_string();
+    form.mood_note = mood["note"].as_str().unwrap_or("").to_string();
+    form.mood_energy = mood["energy"].as_u64().unwrap_or(50).min(100) as u32;
+    form.mood_warmth = mood["warmth"].as_u64().unwrap_or(50).min(100) as u32;
+    let bond = &v["bond"];
+    form.bond = if bond.is_object() {
+        format!(
+            "familiarity {:.0} · {} sessions · {} min",
+            bond["familiarity"].as_f64().unwrap_or(0.0),
+            bond["sessions"].as_u64().unwrap_or(0),
+            bond["seconds"].as_u64().unwrap_or(0) / 60
+        )
+    } else {
+        value_text(bond)
+    };
+    form.adaptive = flatten_pairs(&v["adaptive"]);
+    for line in flatten_pairs(&v["adaptiveMeta"]) {
+        form.adaptive.push(format!("meta · {line}"));
+    }
+    form.history = v["history"].as_array().map(|items| items.iter().filter_map(|h| {
+        let id = h["id"].as_str().map(str::to_string).or_else(|| h["id"].as_u64().map(|n| n.to_string()))?;
+        let label = h["summary"].as_str().or_else(|| h["label"].as_str()).or_else(|| h["mood"].as_str()).or_else(|| h["note"].as_str()).unwrap_or("change").to_string();
+        let at = h["at"].as_u64().or_else(|| h["updated"].as_u64()).unwrap_or(0);
+        Some(HistoryRow { id, label, at })
+    }).collect()).unwrap_or_default();
+    form.loaded = true;
+    form.error.clear();
+}
+
+fn save_personality(st: &mut State) {
+    let mut stable = serde_json::Map::new();
+    for (key, edit) in &st.personality.fields {
+        stable.insert((*key).to_string(), serde_json::json!(&edit.text));
+    }
+    let body = serde_json::json!({
+        "mode": &st.personality.mode,
+        "stable": serde_json::Value::Object(stable),
+        "mood": {
+            "label": &st.personality.mood_label,
+            "note": &st.personality.mood_note,
+            "energy": st.personality.mood_energy,
+            "warmth": st.personality.mood_warmth,
+        },
+    });
+    match bridge::post("/api/personality", &body) {
+        Ok(_) => {
+            st.personality.dirty = false;
+            st.personality.notice = "Saved.".to_string();
+            st.personality.error.clear();
+            refresh_personality(st);
+        }
+        Err(e) => {
+            st.personality.error = e;
+            st.personality.notice.clear();
+        }
+    }
+}
+
+fn revert_personality(st: &mut State, id: &str) {
+    match bridge::post("/api/personality/revert", &serde_json::json!({ "id": id })) {
+        Ok(_) => {
+            st.personality.dirty = false;
+            st.personality.notice = "Reverted.".to_string();
+            st.personality.error.clear();
+            refresh_personality(st);
+        }
+        Err(e) => st.personality.error = e,
+    }
+}
+
+fn apply_preset(st: &mut State, index: usize) {
+    let Some((_, label, stable)) = st.personality.presets.get(index).cloned() else { return };
+    st.personality.preset = label;
+    st.personality.dirty = true;
+    if let Some(serde_json::Value::Object(map)) = stable {
+        for (key, edit) in st.personality.fields.iter_mut() {
+            if let Some(value) = map.get(*key) {
+                *edit = TextEdit::new(&value_text(value));
+            }
+        }
+    }
+}
+
+fn set_personality_mode(st: &mut State, mode: &str) {
+    st.personality.mode = mode.to_string();
+    st.personality.dirty = true;
+}
+
+fn adjust_mood(st: &mut State, field: &str, delta: i64) {
+    let value = if field == "energy" { &mut st.personality.mood_energy } else { &mut st.personality.mood_warmth };
+    *value = (*value as i64 + delta).clamp(0, 100) as u32;
+    st.personality.dirty = true;
+}
+
+fn model_state(s: &State) -> (String, bool) {
+    if !s.model_last_error.is_empty() {
+        ("ERROR".to_string(), false)
+    } else if s.model_switching {
+        ("SWITCHING…".to_string(), true)
+    } else if s.model_loading {
+        ("LOADING…".to_string(), true)
+    } else if s.model_loaded {
+        ("IN VRAM".to_string(), true)
+    } else {
+        ("NOT LOADED".to_string(), false)
+    }
+}
+
+fn model_state_badge(s: &State) -> El {
+    let (label, hot) = model_state(s);
+    row().center().gap(8.0)
+        .child(el().h(18.0).px(7.0).radius(5.0).center()
+            .fill(if hot { raised() } else { panel() })
+            .border(1.0, line())
+            .child(text(label).font(type_::LABEL).color(if hot { ink() } else { muted() })))
+        .child(text(vram_text(s)).font(type_::LABEL).color(dim()))
+}
+
+fn unload_model(st: &mut State) {
+    match bridge::post("/api/models/unload", &serde_json::json!({})) {
+        Ok(v) => {
+            if v["started"].as_bool() == Some(true) {
+                st.unload_pending = true;
+                st.unload_next_poll = 0.0;
+                st.status_notice = "Unloading models…".into();
+                st.notices = vec![st.status_notice.clone()];
+                return;
+            }
+            st.notices = notices(&v);
+            st.status_notice = v["message"].as_str().map(str::to_string).or_else(|| st.notices.first().cloned()).unwrap_or_else(|| "Older bot: only its speech model was unloaded. Restart the bot for full model control.".into());
+            if st.notices.is_empty() { st.notices.push(st.status_notice.clone()); }
+            st.snap.error.clear();
+            refresh_status(st);
+            refresh_models(st);
+        }
+        Err(e) => {
+            st.notices = vec![e.clone()];
+            st.status_notice = format!("Could not unload: {e}");
+            st.snap.error = e;
+        }
+    }
+}
+
+fn poll_unload(st: &mut State, now: f64) -> bool {
+    if !st.unload_pending || now < st.unload_next_poll { return false; }
+    st.unload_next_poll = now + 1.0;
+    match bridge::get("/api/models/unload/status") {
+        Ok(v) => {
+            let mut message = v["message"].as_str().filter(|s| !s.is_empty()).unwrap_or("Unloading models…").to_string();
+            if let Some(warnings) = v["warnings"].as_array() {
+                for warning in warnings.iter().filter_map(|w| w.as_str()).filter(|w| !w.is_empty()) {
+                    message.push_str(" · ");
+                    message.push_str(warning);
+                }
+            }
+            st.status_notice = message;
+            if v["done"].as_bool() == Some(true) {
+                st.unload_pending = false;
+                st.notices = vec![st.status_notice.clone()];
+                refresh_status(st);
+                refresh_models(st);
+            }
+        }
+        Err(e) => st.status_notice = format!("Unload status unavailable; retrying: {e}"),
+    }
+    true
+}
+
+fn unload_button(s: &State) -> El {
+    let enabled = !s.model_switching && !s.unload_pending;
+    let mut button = el().h(28.0).px(10.0).radius(7.0).center()
+        .fill(if enabled { raised() } else { panel() })
+        .border(1.0, line());
+    if enabled {
+        button = button
+            .hover_fill(oklcha(0.98, 0.0, 0.0, 0.08))
+            .press_fill(oklcha(0.98, 0.0, 0.0, 0.12))
+            .motion(motion::SNAPPY)
+            .on_press(unload_model);
+    }
+    button.child(text("Unload").font(type_::LABEL).color(if enabled { ink() } else { dim() }))
+}
+
+fn set_reserve(st: &mut State, delta: i64) {
+    let next = (st.vram_reserve as i64 + delta).clamp(0, 65536) as u32;
+    match bridge::post("/api/power", &serde_json::json!({ "vramReserveMb": next })) {
+        Ok(_) => {
+            st.snap.error.clear();
+            refresh_power(st);
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+fn toggle_auto_downgrade(st: &mut State) {
+    let next = !st.auto_downgrade;
+    match bridge::post("/api/power", &serde_json::json!({ "autoDowngrade": next })) {
+        Ok(_) => {
+            st.auto_downgrade = next;
+            st.snap.error.clear();
+            refresh_power(st);
+        }
+        Err(e) => st.snap.error = e,
+    }
+}
+
+// One consistent interaction feel: spring on every change, a faint white
+// wash on hover and a slightly stronger one while pressed.
+pub(crate) fn pressable(e: El) -> El {
+    e.motion(motion::SNAPPY)
+        .hover_fill(oklcha(0.98, 0.0, 0.0, 0.06))
+        .press_fill(oklcha(0.98, 0.0, 0.0, 0.10))
+}
+
+fn chip(label: &'static str, value: String, accent: bool) -> El {
+    col().gap(2.0)
+        .child(text(label).font(type_::LABEL).color(dim()))
+        .child(text(value).font(type_::LABEL).color(if accent { ink() } else { muted() }))
+}
+
+// GPU and VRAM stay visible even when the status strip gets narrow.
+fn gpu_block(s: &State, compact: bool) -> El {
+    if compact {
+        let vram = if s.vram_total_gb > 0.0 { format!("{:.1}/{:.1} GB", s.vram_used_gb, s.vram_total_gb) } else { "–".into() };
+        return col().gap(1.0)
+            .child(text(format!("GPU {:.0}%", s.gpu_load)).font(type_::LABEL).color(ink()))
+            .child(text(format!("VRAM {vram}")).font(type_::LABEL).color(muted()));
+    }
+    // Two compact lines: GPU util + temp, then VRAM. Kept short so the block
+    // stays around 150 px and never reaches the CALL chip.
+    col().gap(1.0)
+        .child(row().center().gap(6.0)
+            .child(text("GPU").font(type_::LABEL).color(dim()))
+            .child(text(format!("{:.0}% · {}", s.gpu_load, temp_text(s).replace(' ', ""))).font(type_::LABEL).color(ink())))
+        .child(row().center().gap(6.0)
+            .child(text("VRAM").font(type_::LABEL).color(dim()))
+            .child(text(vram_text(s)).font(type_::LABEL).color(muted())))
+}
+
+static ICON_KIKU: Icon = Icon { name: "kiku-mark", view: 96.0, body: include_str!("../../assets/kiku-mark-body.svg") };
+
+fn status_strip(s: &State, width: f32) -> El {
+    let compact = width < 860.0;
+    let narrow = width < 700.0;
+    let model = model_text(s);
+    let call = if s.joined { "Connected".to_string() } else { "Idle".to_string() };
+    let mut strip = row().w_full().h(58.0).px(if narrow { 10.0 } else { 22.0 }).center().gap(if narrow { 8.0 } else { 16.0 })
+        .linear_gradient(std::f32::consts::PI, [(0.0, oklch(0.155, 0.0, 0.0)), (1.0, panel())])
+        .border_gradient(1.0, rim(), rim_low())
+        .child(row().center().gap(10.0)
+            .child(icon(&ICON_KIKU, 22.0).color(ink()))
+            .child(text("KIKU").font(type_::LABEL).color(ink())))
+        .child(el().grow(1.0).min_w(0.0))
+        .child(gpu_block(s, compact));
+    if width >= 1200.0 {
+        strip = strip.child(chip("MODEL", model, false));
+    }
+    if width >= 850.0 { strip = strip.child(chip("CALL", call, s.joined)); }
+    strip = strip.child(unload_button(s).key("status-unload"));
+    if s.joined {
+        strip = strip.child(pressable(el().key("status-leave").h(30.0).px(10.0).radius(8.0).center()
+            .fill(raised()).border(1.0, line()).on_press(leave_call)
+            .child(text("Leave").font(type_::LABEL).color(ink()))));
+    }
+    if width >= 1050.0 {
+        strip = strip.child(pressable(el().h(30.0).px(12.0).radius(8.0).center()
+            .fill(raised())
+            .border(1.0, line())
+            .on_press(refresh_status)
+            .child(text("Refresh").font(type_::LABEL).color(ink()))));
+    }
+    strip
+}
+
+fn status_notice(s: &State) -> El {
+    if s.status_notice.is_empty() { return el().size(0.0, 0.0); }
+    row().w_full().px(12.0).py(7.0).center().gap(8.0).fill(panel())
+        .child(col().grow(1.0).min_w(0.0).max_h(90.0).scroll(rune::ScrollSpec::default())
+            .child(text(s.status_notice.clone()).font(type_::LABEL).color(ink()).w_full()))
+        .child(pressable(el().key("status-dismiss").h(24.0).px(8.0).radius(6.0).center().fill(raised()).border(1.0,line())
+            .on_press(|st: &mut State| st.status_notice.clear())
+            .child(text("Dismiss").font(type_::LABEL).color(ink()))))
+}
+
+// Moving sheen for the active tab: a real WGSL pass that samples the item's
+// own subtree and adds a slow diagonal band of light.
+const NAV_SHEEN_WGSL: &str = r#"
+@fragment
+fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
+    let src = rune_sample(in.uv);
+    let band = fract((in.uv.x * 0.7 + in.uv.y * 0.3) - u_rune.time * 0.07);
+    let sheen = smoothstep(0.0, 0.10, band) * (1.0 - smoothstep(0.10, 0.26, band)) * 0.055;
+    return vec4<f32>(src.rgb + vec3<f32>(sheen) * src.a, src.a);
+}
+"#;
+
+// Monochrome stroke icons (SVG bodies rendered by Rune's icon()).
+static ICON_OVERVIEW: Icon = Icon { name: "overview", view: 16.0, body: r#"<rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" fill="none"/><path d="M2.5 6.5h11M6.5 6.5v7" stroke="currentColor"/>"# };
+static ICON_CALL: Icon = Icon { name: "call", view: 16.0, body: r#"<rect x="6" y="2" width="4" height="8" rx="2" stroke="currentColor" fill="none"/><path d="M4 8a4 4 0 0 0 8 0M8 12v2" stroke="currentColor" fill="none"/>"# };
+static ICON_MODELS: Icon = Icon { name: "models", view: 16.0, body: r#"<path d="M8 2 14 5.5 8 9 2 5.5 8 2ZM2 8.5 8 12l6-3.5" stroke="currentColor" fill="none"/>"# };
+static ICON_BRAIN: Icon = Icon { name: "brain", view: 16.0, body: r#"<circle cx="8" cy="8" r="2" stroke="currentColor" fill="none"/><circle cx="3" cy="4" r="1.3" stroke="currentColor" fill="none"/><circle cx="13" cy="5" r="1.3" stroke="currentColor" fill="none"/><circle cx="12" cy="12" r="1.3" stroke="currentColor" fill="none"/><path d="M4.2 4.9 6.4 6.9M11.8 5.9 9.6 7.2M9.4 9.4l1.8 1.8" stroke="currentColor"/>"# };
+static ICON_PERSONALITY: Icon = Icon { name: "personality", view: 16.0, body: r#"<circle cx="8" cy="5" r="2.6" stroke="currentColor" fill="none"/><path d="M3.4 13.2c.6-2.6 2.3-3.7 4.6-3.7s4 1.1 4.6 3.7" stroke="currentColor" fill="none"/>"# };
+static ICON_SETTINGS: Icon = Icon { name: "settings", view: 16.0, body: r#"<path d="M3 5h3M9 5h4M3 11h6M12 11h1" stroke="currentColor"/><circle cx="7.5" cy="5" r="1.5" stroke="currentColor" fill="none"/><circle cx="10.5" cy="11" r="1.5" stroke="currentColor" fill="none"/>"# };
+static ICON_LOGS: Icon = Icon { name: "logs", view: 16.0, body: r#"<rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" fill="none"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" stroke="currentColor"/>"# };
+
+fn tab_icon(tab: Tab) -> &'static Icon {
+    match tab {
+        Tab::Overview => &ICON_OVERVIEW,
+        Tab::Call => &ICON_CALL,
+        Tab::Models => &ICON_MODELS,
+        Tab::Brain => &ICON_BRAIN,
+        Tab::Personality => &ICON_PERSONALITY,
+        Tab::Settings => &ICON_SETTINGS,
+        Tab::Logs => &ICON_LOGS,
+    }
+}
+
+fn nav_item(tab: Tab, s: &State) -> El {
+    let active = s.tab == tab;
+    let mut indicator = el().size(3.0, 17.0).radius(2.0)
+        .fill(if active { ink() } else { panel() })
+        .shadow(0.0, if active { 10.0 } else { 0.0 }, oklcha(0.98, 0.0, 0.0, 0.55));
+    // A slow breath on the active marker: alive, but never a blinking dot.
+    if active && s.animations {
+        indicator = indicator.looping(LoopSpec::opacity(4.2, 0.0, 0.55, 0.95));
+    }
+    let mut item = el().key(tab.label()).w_full().h(36.0).radius(9.0)
+        .fill(if active { raised() } else { panel() })
+        .linear_gradient(FRAC_PI_2, if active {
+            [(0.0, oklcha(0.98, 0.0, 0.0, 0.14)), (0.5, oklcha(0.98, 0.0, 0.0, 0.05)), (1.0, oklcha(0.98, 0.0, 0.0, 0.01))]
+        } else {
+            [(0.0, oklcha(0.98, 0.0, 0.0, 0.035)), (0.5, oklcha(0.98, 0.0, 0.0, 0.015)), (1.0, oklcha(0.98, 0.0, 0.0, 0.0))]
+        })
+        .motion(motion::SNAPPY)
+        .hover_fill(oklcha(0.98, 0.0, 0.0, 0.05))
+        .press_fill(oklcha(0.98, 0.0, 0.0, 0.09))
+        .on_press(move |st: &mut State| st.tab = tab)
+        .child(row().w_full().h_full().px(11.0).center_y().justify_start().gap(10.0)
+            .child(indicator)
+            .child(icon(tab_icon(tab), 16.0).key("icon").color(if active { ink() } else { muted() }))
+            .child(text(tab.label()).font(type_::LABEL).color(if active { ink() } else { muted() })));
+    if active {
+        item = item.shader(rune::ElementShader::new(rune::ShaderSpec::new(NAV_SHEEN_WGSL)).with_clock());
+    }
+    item
+}
+
+fn sidebar(s: &State, compact: bool) -> El {
+    let mut items = col().w_full().gap(3.0);
+    let groups: [(&str, &[Tab]); 3] = [
+        ("SYSTEM", &[Tab::Overview, Tab::Call]),
+        ("MIND", &[Tab::Models, Tab::Brain, Tab::Personality]),
+        ("APP", &[Tab::Settings, Tab::Logs]),
+    ];
+    for (caption, tabs) in groups {
+        items = items.child(text(caption).font(type_::LABEL).color(dim()).px(9.0).pt(10.0).pb(4.0));
+        for tab in tabs {
+            items = items.child(nav_item(*tab, s));
+        }
+    }
+    let vram = if s.snap.gpu.is_empty() { format!("{:.1} / {:.1} GB", s.vram_used_gb, s.vram_total_gb) } else { s.snap.gpu.clone() };
+    let model = if s.snap.model.is_empty() { s.model.to_string() } else { s.snap.model.clone() };
+    let last = s.events.first().map(|e| e.summary.clone()).unwrap_or_else(|| "no activity yet".to_string());
+    let status = col().w_full().pt(12.0).gap(8.0)
+        .child(el().w_full().h(1.0).fill(line()))
+        .child(col().w_full().padding(11.0).radius(10.0).gap(4.0)
+            .fill(panel())
+            .gradient(oklcha(0.98, 0.0, 0.0, 0.045), oklcha(0.0, 0.0, 0.0, 0.0))
+            .border_gradient(1.0, rim(), rim_low())
+            .child(text("VRAM").font(type_::LABEL).color(dim()))
+            .child(text(vram).font(type_::LABEL).color(ink()))
+            .child(text(model).font(type_::LABEL).color(muted())))
+        .child(col().w_full().px(4.0).gap(2.0)
+            .child(text(s.snap.call.clone()).font(type_::LABEL).color(muted()))
+            .child(text(last).font(type_::LABEL).color(dim())));
+    col().w(if compact { 172.0 } else { 208.0 }).h_full().min_h(0.0).pt(16.0).px(12.0).pb(14.0)
+        .linear_gradient(std::f32::consts::PI, [(0.0, panel()), (1.0, oklch(0.095, 0.0, 0.0))])
+        .border_gradient(1.0, rim(), rim_low())
+        .child(col().w_full().px(8.0).pb(14.0).gap(2.0)
+            .child(text(if s.identity_name.is_empty() { "KIKU".to_string() } else { s.identity_name.to_uppercase() }).font(type_::TITLE)
+                .text_gradient(Gradient::horizontal(ink(), oklch(0.55, 0.0, 0.0))))
+            .child(text("CONTROL SURFACE").font(type_::LABEL).color(dim())))
+        // The nav list scrolls on its own; the live status block stays pinned
+        // at the bottom so it is never pushed out of the window.
+        .child(col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default())
+            .child(items))
+        .child(status)
+}
+
+fn card(title: impl Into<String>, body: El) -> El {
+    col().w_full().radius(14.0)
+        .fill(panel())
+        .gradient(card_top(), card_bottom())
+        .radial_gradient([0.0, 0.0], [520.0, 300.0], [
+            (0.0, oklcha(0.98, 0.0, 0.0, 0.055)),
+            (1.0, oklcha(0.0, 0.0, 0.0, 0.0)),
+        ])
+        .border_gradient(1.0, rim(), rim_low())
+        .shadow(8.0, 24.0, oklcha(0.0, 0.0, 0.0, 0.45))
+        .padding(18.0).gap(12.0)
+        .child(text(title.into()).font(type_::LABEL).color(dim()))
+        .child(body)
+}
+
+/// A titled block inside a card, without a second card frame.
+fn card_inner(title: &str) -> El {
+    let mut block = col().w_full().gap(8.0);
+    if !title.is_empty() {
+        block = block.child(text(title).font(type_::LABEL).color(dim()));
+    }
+    block
+}
+
+fn metric(name: &'static str, value: String) -> El {
+    row().w_full()
+        .child(text(name).font(type_::BODY).color(muted()))
+        .child(el().grow(1.0).min_w(8.0))
+        // A long value (participants, channel) shrinks and ellipsizes instead
+        // of pushing the row past the window.
+        .child(text(value).font(type_::LABEL).color(ink()).min_w(0.0).max_lines(1).truncate())
+}
+
+fn switch(key: &'static str, on: bool, label: &'static str, press: impl Fn(&mut State) + 'static) -> El {
+    let knob = el().key(format!("{key}-knob")).size(18.0, 18.0).radius(9.0)
+        .fill(if on { base() } else { muted() })
+        .absolute(if on { 18.0 } else { 2.0 }, 2.0)
+        .motion(motion::SNAPPY);
+    el().key(key).role("switch").label(label).checked(on).focusable(true)
+        .size(38.0, 22.0).radius(11.0)
+        .fill(if on { ink() } else { oklch(0.30, 0.0, 0.0) })
+        .gradient(if on { ink() } else { oklch(0.34, 0.0, 0.0) }, if on { oklch(0.82, 0.0, 0.0) } else { oklch(0.22, 0.0, 0.0) })
+        .motion(motion::SNAPPY)
+        .on_press(press)
+        .child(knob)
+}
+
+fn page_title(title: &'static str, subtitle: &'static str) -> El {
+    col().gap(5.0)
+        .child(text(title).font(type_::TITLE).text_gradient(Gradient::horizontal(ink(), oklch(0.62, 0.0, 0.0))))
+        .child(text(subtitle).font(type_::BODY).color(muted()))
+}
+
+// A segmented meter: 14 GPU-painted cells, filled ones lit from the top.
+fn meter(ratio: f32) -> El {
+    let filled = (ratio.clamp(0.0, 1.0) * 14.0).round() as usize;
+    let mut bar = row().w_full().h(10.0).gap(4.0);
+    for k in 0..14 {
+        let on = k < filled;
+        bar = bar.child(el().grow(1.0).h(10.0).radius(3.0)
+            .fill(if on { ink() } else { oklch(0.24, 0.0, 0.0) })
+            .gradient(
+                if on { ink() } else { oklch(0.26, 0.0, 0.0) },
+                if on { oklch(0.72, 0.0, 0.0) } else { oklch(0.20, 0.0, 0.0) },
+            ));
+    }
+    bar
+}
+
+fn telemetry(label: &'static str, value: String) -> El {
+    col().gap(2.0)
+        .child(text(label).font(type_::LABEL).color(dim()))
+        .child(text(value).font(type_::LABEL).color(ink()))
+}
+
+fn vram_card(s: &State) -> El {
+    let ratio = if s.vram_total_gb > 0.0 { (s.vram_used_gb / s.vram_total_gb).clamp(0.0, 1.0) } else { 0.0 };
+    card("SYSTEM", col().w_full().gap(14.0)
+        .child(row().center().gap(8.0).flex_wrap()
+            .child(text(format!("{:.1}", s.vram_used_gb)).font(type_::TITLE).color(ink()))
+            .child(text(format!("GB of {:.1} GB VRAM", s.vram_total_gb)).font(type_::BODY).color(muted()).min_w(0.0))
+            .child(el().grow(1.0))
+            .child(text(format!("{:.0}%", ratio * 100.0)).font(type_::LABEL).color(ink())))
+        .child(meter(ratio))
+        .child(row().w_full().gap(22.0).flex_wrap()
+            .child(telemetry("GPU", format!("{:.0}%", s.gpu_load)))
+            .child(telemetry("TEMP", temp_text(s)))
+            .child(telemetry("VRAM", vram_text(s)))
+            .child(telemetry("MODEL", model_text(s))))
+        .child(model_state_badge(s)))
+}
+
+/// One rule for every call button, so the Overview card and the Call page
+/// always agree: leave while in a call, join the configured user, else open
+/// Settings to configure one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallAction {
+    Leave,
+    JoinUser,
+    OpenSettings,
+}
+
+fn call_action(s: &State) -> CallAction {
+    if s.joined {
+        CallAction::Leave
+    } else if !s.target_user.text.trim().is_empty() {
+        CallAction::JoinUser
+    } else {
+        CallAction::OpenSettings
+    }
+}
+
+fn call_label(s: &State) -> &'static str {
+    match call_action(s) {
+        CallAction::Leave => "Leave call",
+        CallAction::JoinUser => "Join configured user",
+        CallAction::OpenSettings => "Join",
+    }
+}
+
+fn call_hint(s: &State) -> &'static str {
+    match call_action(s) {
+        CallAction::Leave => "Connected - leave to free the channel.",
+        CallAction::JoinUser => "Uses the target user's current voice channel.",
+        CallAction::OpenSettings => "Set a Discord user ID in Settings to join directly.",
+    }
+}
+
+fn run_call_action(st: &mut State) {
+    match call_action(st) {
+        CallAction::Leave => leave_call(st),
+        CallAction::JoinUser => join_user(st),
+        CallAction::OpenSettings => st.tab = Tab::Settings,
+    }
+}
+
+fn voice_card(s: &State) -> El {
+    card("VOICE ARCHITECTURE", col().w_full().gap(12.0)
+        .child(row().w_full().center().flex_wrap()
+            .child(text(if s.duplex { "Semi-full-duplex" } else { "3-layer cascade" }).font(type_::BODY).color(ink()))
+            .child(el().grow(1.0).min_w(8.0))
+            .child(switch("duplex", s.duplex, "Voice architecture", |st: &mut State| set_duplex(st, !st.duplex))))
+        .child(text(if s.duplex {
+            "Speech-to-speech runs independently; the optional ASR side channel feeds the shared Brain."
+        } else {
+            "Speech recognition → dialogue → voice. The memory model runs separately."
+        }).font(type_::BODY).color(muted()))
+        .child(if s.joined { in_call_details(s) } else { el().size(0.0, 0.0) })
+        .child(row().w_full().center().flex_wrap()
+            .child(text(if s.joined { "In call" } else { "Not in a call" }).font(type_::LABEL).color(if s.joined { ink() } else { muted() }))
+            .child(el().grow(1.0))
+            .child(pressable(el().h(32.0).px(15.0).radius(8.0).center()
+                .fill(if s.joined { raised() } else { ink() })
+                .gradient(
+                    if s.joined { raised() } else { ink() },
+                    if s.joined { panel() } else { oklch(0.80, 0.0, 0.0) },
+                )
+                .on_press(run_call_action)
+                .child(text(call_label(s)).font(type_::LABEL).color(if s.joined { ink() } else { base() }))))))
+}
+
+/// Human label for a cascade role; unknown roles stay honest.
+fn role_label(role: &str) -> String {
+    match role.to_ascii_lowercase().as_str() {
+        "asr" | "stt" | "speech-to-text" => "ASR · speech to text".to_string(),
+        "dialog" | "dialogue" | "llm" | "dialog-llm" | "text" => "Dialog · language model".to_string(),
+        "brain" | "memory" | "brain-llm" => "Brain · memory model".to_string(),
+        "embedding" => "Memory · semantic search".to_string(),
+        "tts" | "voice" | "speech" => "TTS · voice".to_string(),
+        "" => "Component".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn role_rank(role: &str) -> usize {
+    let role = role.to_ascii_lowercase();
+    match role.as_str() {
+        "asr" | "stt" | "speech-to-text" => 0,
+        "dialog" | "dialogue" | "llm" | "dialog-llm" | "text" => 1,
+        "brain" | "memory" | "brain-llm" => 2,
+        "tts" | "voice" | "speech" => 3,
+        "embedding" => 4,
+        _ => 5,
+    }
+}
+
+/// Cascade components of the merged roster, in pipeline order.
+fn cascade_components(s: &State) -> Vec<&ModelRow> {
+    let mut rows: Vec<&ModelRow> = s
+        .models
+        .iter()
+        .filter(|m| m.component && (m.pipelines.is_empty() || m.pipelines.iter().any(|p| p == "cascade")))
+        .collect();
+    rows.sort_by(|a, b| role_rank(&a.role).cmp(&role_rank(&b.role)).then_with(|| a.label.cmp(&b.label)));
+    rows
+}
+
+/// Real state of a model: never a guessed one.
+fn model_status(m: &ModelRow) -> (&'static str, bool) {
+    if m.installed && m.runtime_ready == Some(false) {
+        ("RUNTIME MISSING", false)
+    } else if m.loaded {
+        ("LOADED", true)
+    } else if m.active && m.installed {
+        ("SELECTED", false)
+    } else if m.installed {
+        ("INSTALLED", false)
+    } else {
+        ("MISSING", false)
+    }
+}
+
+fn status_chip(m: &ModelRow) -> El {
+    let (label, hot) = model_status(m);
+    el().h(16.0).px(5.0).radius(4.0).center()
+        .fill(if hot { raised() } else { panel() })
+        .border(1.0, line())
+        .child(text(label).font(micro_tok()).color(if hot { ink() } else { dim() }))
+}
+
+fn micro_tok() -> rune::TextStyle {
+    rune::TextStyle::new(10.0, 500.0)
+}
+
+// A common action area keeps selection and benchmarking in consistent places.
+// A download icon is offered only for entries with an actual installer.
+static ICON_DOWNLOAD: Icon = Icon { name: "model-download", view: 16.0, body: r#"<path d="M8 2.5v7m-3-3 3 3 3-3M3 11v2h10v-2" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"# };
+static ICON_VOICE: Icon = Icon { name: "model-voice", view: 16.0, body: r#"<path d="M2 7h2l3-3v8l-3-3H2zM10 5c1.6 1.6 1.6 4.4 0 6M12 3.5c2.5 2.5 2.5 6.5 0 9" stroke="currentColor" stroke-linecap="round" fill="none"/>"# };
+static ICON_EMBED: Icon = Icon { name: "model-embed", view: 16.0, body: r#"<path d="M4 4 12 4 8 12zM4 4 8 8 12 4M8 8v4" stroke="currentColor" stroke-linejoin="round" fill="none"/>"# };
+static ICON_DUPLEX: Icon = Icon { name: "model-duplex", view: 16.0, body: r#"<path d="M3 5h9M9 2l3 3-3 3M13 11H4m3-3-3 3 3 3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"# };
+
+fn can_download(m: &ModelRow) -> bool {
+    !m.installed && matches!(m.support.as_str(), "supported" | "experimental")
+        && !(m.id.starts_with("tts-") && !m.id.starts_with("tts-qwen-"))
+        && !m.id.starts_with("embedding-")
+}
+
+fn model_action_button(label: &str, enabled: bool, action: impl Fn(&mut State) + 'static) -> El {
+    let mut button = el().h(28.0).px(10.0).radius(7.0).center().border(1.0, line())
+        .fill(if enabled { raised() } else { panel() })
+        .label(label.to_string()).aria_disabled(!enabled)
+        .child(text(label.to_string()).font(type_::LABEL).color(if enabled { ink() } else { dim() }));
+    if enabled { button = pressable(button.on_press(action)); }
+    button
+}
+
+/// Stable model identity and separate download, use, and benchmark actions.
+fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool, pipeline: &str) -> El {
+    let supported = matches!(m.support.as_str(), "supported" | "experimental");
+    let unsupported = !cascade && !m.pipelines.is_empty() && !m.pipelines.iter().any(|p| p == pipeline);
+    let is_tts = m.id.starts_with("tts-");
+    let is_asr = m.id.starts_with("asr-");
+    let is_embedding = m.id.starts_with("embedding-");
+    let is_text = m.id.starts_with("dialog-") || m.id.starts_with("brain-");
+    let actionable = !cascade || is_tts || is_asr || is_embedding || is_text;
+    let busy_job = s.model_job["running"].as_bool() == Some(true);
+    let ready = m.installed && m.runtime_ready != Some(false) && supported && !unsupported;
+    let use_label = if m.loaded || (m.active && (is_tts || is_asr || is_embedding)) { "Selected" } else if m.active { "Load" } else { "Use" };
+    let use_enabled = ready && actionable && use_label != "Selected" && !busy_job && (!s.joined || is_tts || !cascade);
+    let can_benchmark = ready && actionable && !busy_job && !s.joined && if is_asr { true } else if is_tts || is_embedding { m.active } else { m.loaded };
+    let mut heading = row().w_full().items_start().gap(6.0)
+        .child(text(title.to_string()).font(type_::BODY).color(ink()).grow(1.0).min_w(0.0).max_lines(2).truncate());
+    if can_download(m) {
+        let id = m.id.clone();
+        let enabled = !busy_job;
+        let mut action = el().key(format!("model-download-{}", m.id)).size(26.0,26.0).radius(6.0).center()
+            .label(format!("Download {}", m.label)).description("Download this model")
+            .aria_disabled(!enabled)
+            .child(icon(&ICON_DOWNLOAD, 16.0).color(if enabled { muted() } else { dim() }));
+        if enabled { action = pressable(action.hover_fill(raised()).on_press(move |st: &mut State| run_model_job(st, "download", &id))); }
+        heading = heading.child(action);
+    }
+    let (state, hot) = model_status(m);
+    let detail = m.detail.split(" · ").take(2).collect::<Vec<_>>().join(" · ");
+    let status_line = row().w_full().center().gap(6.0)
+        .child(el().size(5.0,5.0).radius(3.0).fill(if hot || m.active { ink() } else { dim() }))
+        .child(text(state).font(micro_tok()).color(if hot || m.active { muted() } else { dim() }))
+        .child(el().grow(1.0))
+        .child(text(detail).font(micro_tok()).color(dim()).min_w(0.0).max_lines(1).truncate());
+    let id = m.id.clone();
+    let voice_id = m.id.trim_start_matches("tts-").to_string();
+    let use_action = move |st: &mut State| {
+        if is_tts { update_tts(st,serde_json::json!({"action":"model","id":voice_id})); }
+        else if cascade { run_model_job(st,"load",&id); }
+        else { switch_model(st,&id); }
+    };
+    let id = m.id.clone();
+    let mut actions = row().w_full().center().gap(6.0)
+        .child(model_action_button(use_label,use_enabled,use_action))
+        .child(model_action_button("Benchmark",can_benchmark,move |st: &mut State| run_model_job(st,"benchmark",&id)));
+    if is_embedding && m.active {
+        let id=m.id.clone();
+        actions=actions.child(model_action_button("Disable",!busy_job&&!s.joined,move |st| run_model_job(st,"disable",&id)));
+    }
+    let mut card = col().key(format!("{}-{}", if cascade {"cascade"} else {"model"}, m.id)).w_full().padding(11.0).gap(8.0).radius(9.0)
+        .fill(panel()).border(1.0, if m.active || m.loaded { rim() } else { line() })
+        .child(heading).child(variants).child(status_line);
+    if m.installed && m.runtime_ready == Some(false) {
+        card = card.child(text("Runtime missing").font(micro_tok()).color(dim()));
+    } else if unsupported {
+        card = card.child(text("Switch architecture to use").font(micro_tok()).color(dim()));
+    } else if m.support == "blocked" && !m.support_reason.is_empty() {
+        card = card.child(text(m.support_reason.clone()).font(micro_tok()).color(dim()).w_full().max_lines(2).truncate());
+    } else if !m.installed && !can_download(m) {
+        card = card.child(text("Files or runtime missing").font(micro_tok()).color(dim()));
+    }
+    if actionable && m.installed { card = card.child(actions); }
+    if let Some(rtf) = m.benchmark["rtf"].as_f64() {
+        card=card.child(text(format!("RTF {rtf:.2}")).font(micro_tok()).color(dim()));
+    } else if let Some(rate) = m.benchmark["tokensPerSecond"].as_f64() {
+        card=card.child(text(format!("{rate:.1} tokens/s")).font(micro_tok()).color(dim()));
+    }
+    card
+}
+
+/// Keep local paths legible on Windows and Unix without exposing long folders.
+fn model_filename(path: &str) -> Option<String> {
+    path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).find(|part| !part.is_empty()).map(str::to_string)
+}
+
+/// Family membership is explicitly mapped from catalog IDs: only real
+/// combinations can be selected, and each chip owns one exact model ID.
+fn model_family(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match id {
+        "dialog-qwen35-4b-q6" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Standard · Q6_K")),
+        "dialog-qwen35-4b-q8" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Standard · Q8_0")),
+        "dialog-qwen35-heretic" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Heretic · Q8_0")),
+        "brain-qwen35-2b-q6" => Some(("brain-qwen35-2b", "Qwen3.5 2B", "Standard · Q6_K")),
+        "brain-qwen35-2b-q8" => Some(("brain-qwen35-2b", "Qwen3.5 2B", "gguf · Q8_0")),
+        "brain-qwen35-2b-q8-unsloth" => Some(("brain-qwen35-2b", "Qwen3.5 2B", "Unsloth · Q8_0")),
+        "haru-q4" => Some(("haru-4b", "Haru 4B", "Q4_K")),
+        "haru-q5" => Some(("haru-4b", "Haru 4B", "Q5_K")),
+        "haru-q6" => Some(("haru-4b", "Haru 4B", "Q6_K")),
+        "haru-q8" => Some(("haru-4b", "Haru 4B", "Q8_0")),
+        _ => None,
+    }
+}
+
+/// Resolve a stale selection to an actual member without inventing a model.
+fn chosen_model<'a>(s: &State, family: &str, members: &[(&'a ModelRow, String)]) -> &'a ModelRow {
+    let chosen = s.model_choices.get(family).and_then(|id| members.iter().find(|(m, _)| &m.id == id));
+    chosen.or_else(|| members.iter().find(|(m, _)| m.active))
+        .or_else(|| members.iter().find(|(m, _)| m.installed))
+        .unwrap_or(&members[0]).0
+}
+
+/// A family tile always displays the state and actions of its selected ID.
+fn family_tile(s: &State, key: &str, title: &str, members: &[(&ModelRow, String)], cascade: bool, pipeline: &str) -> El {
+    let selected = chosen_model(s, key, members);
+    let mut chips = row().w_full().gap(4.0).flex_wrap();
+    if members.len() > 1 {
+        for (model, label) in members {
+            let active = model.id == selected.id;
+            let family_id = key.to_string();
+            let model_id = model.id.clone();
+            chips = chips.child(pressable(el().h(23.0).px(7.0).radius(6.0).center()
+                .fill(if active { raised() } else { panel() }).border(1.0, line())
+                .on_press(move |st: &mut State| { st.model_choices.insert(family_id.clone(), model_id.clone()); })
+                .child(text(label.clone()).font(micro_tok()).color(if active { ink() } else { dim() }))));
+        }
+    }
+    model_tile(s, selected, title, chips, cascade, pipeline)
+}
+
+/// Calculate columns from the usable model-card width, including the sidebar,
+/// page padding, card padding and a small scrollbar allowance. Explicit rows
+/// avoid Rune flex items shrinking into unreadably narrow tiles before wrapping.
+fn model_grid_columns(window_width: f32, compact: bool) -> usize {
+    let sidebar = if compact { 172.0 } else { 208.0 };
+    let available = (window_width - sidebar - 52.0 - 36.0 - 12.0).max(0.0);
+    (((available + 8.0) / 248.0).floor() as usize).clamp(1, 3)
+}
+
+fn model_grid<'a>(s: &State, models: impl IntoIterator<Item = &'a ModelRow>, cascade: bool, pipeline: &str, columns: usize) -> El {
+    let mut groups: Vec<(String, String, Vec<(&ModelRow, String)>)> = Vec::new();
+    for model in models {
+        let (key, title, option) = match model_family(&model.id) {
+            Some((key,title,option)) => (key.to_string(),title.to_string(),option.to_string()),
+            None => (model.id.clone(),model.label.clone(),model.label.clone()),
+        };
+        if let Some((_, _, members)) = groups.iter_mut().find(|(existing, _, _)| existing == &key) {
+            members.push((model,option));
+        } else {
+            groups.push((key,title,vec![(model,option)]));
+        }
+    }
+    let columns = columns.clamp(1, 3);
+    // Each column owns its own vertical flow. A taller family never stretches
+    // its neighbours or pushes unrelated cards down to the same height.
+    let mut grid = row().w_full().items_start().gap(8.0);
+    for column in 0..columns {
+        let mut stack = col().grow(1.0).min_w(0.0).gap(8.0);
+        for (index, (key, title, members)) in groups.iter().enumerate() {
+            if index % columns == column { stack = stack.child(family_tile(s, key, title, members, cascade, pipeline)); }
+        }
+        grid = grid.child(stack);
+    }
+    grid
+}
+
+fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models: &[&ModelRow], cascade: bool, pipeline: &str, columns: usize) -> El {
+    let installed = models.iter().filter(|m| m.installed).count();
+    col().w_full().gap(9.0)
+        .child(row().w_full().center().gap(8.0)
+            .child(el().size(26.0,26.0).radius(7.0).center().fill(raised()).child(icon(symbol,14.0).color(muted())))
+            .child(text(title.to_string()).font(type_::BODY).color(ink()))
+            .child(text(format!("({kind})")).font(type_::LABEL).color(dim()))
+            .child(el().grow(1.0))
+            .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())))
+        .child(model_grid(s, models.iter().copied(), cascade, pipeline, columns))
+}
+
+/// Group the cascade library by responsibility instead of mixing every model
+/// into one long stack. The backing roster remains the source of all statuses.
+fn component_library(s: &State, columns: usize) -> El {
+    // The library shows every component, including future duplex-only adapters.
+    let mut components: Vec<_> = s.models.iter().filter(|m| m.component).collect();
+    components.sort_by(|a, b| role_rank(&a.role).cmp(&role_rank(&b.role)).then_with(|| a.label.cmp(&b.label)));
+    let groups = [
+        (0, "Speech recognition", "STT", &ICON_CALL),
+        (1, "Conversation", "Text model", &ICON_MODELS),
+        (2, "Brain builder", "Text model", &ICON_BRAIN),
+        (3, "Text to speech", "TTS", &ICON_VOICE),
+        (4, "Embeddings", "Embedding model", &ICON_EMBED),
+        (5, "Other components", "Other", &ICON_MODELS),
+    ];
+    let mut list = col().w_full().gap(16.0);
+    let mut count = 0;
+    for (rank, title, kind, symbol) in groups {
+        let rows: Vec<_> = components.iter().copied().filter(|m| role_rank(&m.role) == rank).collect();
+        if !rows.is_empty() {
+            count += rows.len();
+            list = list.child(model_group(s, title, kind, symbol, &rows, true, pipeline_name(s.duplex), columns));
+        }
+    }
+    if count == 0 {
+        list = list.child(text("No components reported. Start the bot, then refresh.").font(type_::BODY).color(muted()));
+    }
+    list
+}
+
+fn models_list(s: &State, columns: usize) -> El {
+    let pipeline = pipeline_name(s.duplex);
+    let rows: Vec<_> = s.models.iter().filter(|m| !m.component).collect();
+    let mut list = col().w_full().gap(8.0);
+    if rows.is_empty() {
+        let message = if s.models.is_empty() { "No models reported. Start the bot, then press Refresh.".to_string() }
+            else { format!("No model reports support for {}.", pipeline_label(s.duplex)) };
+        list = list.child(text(message).font(type_::BODY).color(muted()));
+    } else {
+        list = list.child(model_group(s, "Speech to speech", "S2S", &ICON_DUPLEX, &rows, false, pipeline, columns));
+    }
+    if !s.snap.error.is_empty() {
+        list = list.child(text(s.snap.error.clone()).font(type_::LABEL).color(muted()));
+    }
+    list
+}
+
+fn models_card(s: &State, columns: usize) -> El {
+    card("MODELS", col().w_full().gap(12.0)
+        .child(row().w_full().center().gap(10.0).flex_wrap()
+            .child(model_state_badge(s))
+            .child(el().grow(1.0))
+            .child(unload_button(s)))
+        .child(if s.model_action_notice.is_empty() { el().size(0.0, 0.0) } else {
+            text(s.model_action_notice.clone()).font(type_::LABEL).color(ink()).w_full().max_lines(3).truncate()
+        })
+        .child(if s.model_last_error.is_empty() { el().size(0.0, 0.0) } else {
+            text(s.model_last_error.clone()).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate()
+        })
+        .child(if s.model_job["phase"].as_str().is_some() {
+            let phase = s.model_job["phase"].as_str().unwrap_or("");
+            let label = s.model_job["label"].as_str().unwrap_or("Model");
+            let detail = if phase == "error" { s.model_job["error"].as_str().unwrap_or("Operation failed.").to_string() }
+                else if phase == "done" { format!("{label}: complete") }
+                else if let Some(percent) = s.model_job["percent"].as_f64() { format!("{label}: {phase} {:.0}%", percent * 100.0) }
+                else { format!("{label}: {phase}…") };
+            text(detail).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate()
+        } else { el().size(0.0, 0.0) })
+        .child(text(format!("{} · {}", pipeline_label(s.duplex), pipeline_hint(s.duplex))).font(type_::LABEL).color(dim()))
+        .child(if s.duplex {
+            card_inner("").child(models_list(s, columns)).child(component_library(s, columns))
+        } else {
+            card_inner("").child(component_library(s, columns)).child(models_list(s, columns))
+        }))
+}
+
+fn recommend_card(s: &State) -> El {
+    let mut body = col().w_full().gap(10.0);
+    match &s.recommend {
+        Some(rec) if !rec.models.is_empty() => {
+            body = body.child(row().w_full().center()
+                .child(text(format!("For {}", pipeline_label(s.duplex))).font(type_::LABEL).color(dim()))
+                .child(el().grow(1.0))
+                .child(text(if rec.models.len() == 1 { "1 model".to_string() } else { format!("{} models", rec.models.len()) }).font(type_::LABEL).color(dim())));
+            for (i, id) in rec.models.iter().enumerate() {
+                let label = s.models.iter().find(|m| &m.id == id).map(|m| m.label.clone()).unwrap_or_else(|| id.clone());
+                body = body.child(row().w_full().center().padding(9.0).radius(8.0).fill(panel())
+                    .gradient(oklcha(0.98, 0.0, 0.0, 0.03), oklcha(0.0, 0.0, 0.0, 0.0))
+                    .child(text(format!("{}. {label}", i + 1)).font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
+                    .child(el().grow(1.0).min_w(8.0))
+                    .child(text(id.clone()).font(type_::LABEL).color(dim()).min_w(0.0).max_lines(1).truncate()));
+            }
+            if !rec.reason.is_empty() {
+                body = body.child(text(rec.reason.clone()).font(type_::BODY).color(muted()));
+            }
+            if let Some(mb) = rec.vram_mb {
+                body = body.child(metric("Estimated VRAM", format!("{mb} MB")));
+            }
+            if rec.models.len() == 1 {
+                let id = rec.models[0].clone();
+                body = body.child(row().w_full().center().child(el().grow(1.0))
+                    .child(pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(ink()).gradient(ink(), oklch(0.80, 0.0, 0.0))
+                        .on_press(move |st: &mut State| switch_model(st, &id))
+                        .child(text("Apply").font(type_::LABEL).color(base())))));
+            } else {
+                body = body.child(text("Cascade uses these together - activate them from the list below.").font(type_::LABEL).color(dim()));
+            }
+        }
+        _ => body = body.child(text("No recommendation from the bot yet.").font(type_::BODY).color(muted())),
+    }
+    card("RECOMMENDED FOR YOUR PC", body)
+}
+
+/// Compact "what runs the voice right now" card for the Overview page.
+fn cascade_card(s: &State) -> El {
+    let components: Vec<_> = cascade_components(s).into_iter().filter(|model| model.active).collect();
+    let mut body = col().w_full().gap(6.0);
+    if components.is_empty() {
+        body = body.child(text("No cascade components reported yet.").font(type_::BODY).color(muted()));
+    }
+    for m in components {
+        let (state, hot) = model_status(m);
+        body = body.child(row().key(format!("ov-cascade-{}", m.id)).w_full().center().gap(8.0)
+            .child(text(role_label(&m.role)).font(type_::LABEL).color(dim()).w(112.0).max_lines(1).truncate())
+            .child(text(m.label.clone()).font(type_::BODY).color(if hot { ink() } else { muted() }).grow(1.0).max_lines(1).truncate())
+            .child(text(state).font(micro_tok()).color(if hot { ink() } else { dim() })));
+    }
+    card("CASCADE STACK", body.child(text("ASR → dialog → TTS · memory and embeddings separately").font(type_::LABEL).color(dim())))
+}
+
+fn overview(s: &State, columns: usize) -> El {
+    col().w_full().gap(18.0)
+        .child(page_title("Overview", if s.snap.error.is_empty() { "Live state of the companion" } else { "Bridge offline – start the bot, then press Refresh" }))
+        .child(row().w_full().gap(18.0).flex_wrap()
+            // Below a readable card width the two stack; above it they share
+            // the row. 196 is the narrowest content column the app can have.
+            .child(col().grow(1.0).min_w(196.0).child(vram_card(s)))
+            .child(col().grow(1.0).min_w(196.0).child(voice_card(s))))
+        .child(if s.duplex { el().size(0.0, 0.0) } else { cascade_card(s) })
+        .child(models_card(s, columns))
+}
+
+fn notices_card(s: &State) -> El {
+    if s.notices.is_empty() {
+        return el().size(0.0, 0.0);
+    }
+    let mut list = col().w_full().gap(4.0);
+    for n in &s.notices {
+        list = list.child(text(n.clone()).font(type_::BODY).color(muted()));
+    }
+    card("LAST RESULT", list)
+}
+
+fn call_page(s: &State) -> El {
+    let mut servers = col().w_full().gap(10.0);
+    if s.servers.is_empty() {
+        servers = servers.child(text("No servers loaded. Press Refresh on Settings.").font(type_::BODY).color(muted()));
+    } else {
+        for g in &s.servers {
+            let mut channels = col().w_full().gap(6.0);
+            if g.channels.is_empty() {
+                channels = channels.child(text("No voice channels the bot can see.").font(type_::LABEL).color(dim()));
+            }
+            for c in &g.channels {
+                let gid = c.guild_id.clone();
+                let cid = c.id.clone();
+                channels = channels.child(row().w_full().center().padding(9.0).radius(8.0).fill(panel()).flex_wrap()
+                    .gradient(oklcha(0.98, 0.0, 0.0, 0.03), oklcha(0.0, 0.0, 0.0, 0.0))
+                    .child(col().gap(1.0).grow(1.0).min_w(0.0)
+                        .child(text(c.name.clone()).font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
+                        .child(text(if c.members.is_empty() { "empty".to_string() } else { c.members.clone() }).font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()))
+                    .child(pressable(el().h(26.0).px(10.0).radius(6.0).center().fill(raised()).border(1.0, line())
+                        .on_press(move |st: &mut State| join_channel(st, &gid, &cid))
+                        .child(text("Join").font(type_::LABEL).color(ink())))));
+            }
+            servers = servers.child(card(format!("{} · {} members", g.name, g.members), channels));
+        }
+    }
+    // Always visible; the rule switches with the real call state.
+    let call_button = pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
+        .on_press(run_call_action)
+        .child(text(call_label(s)).font(type_::LABEL).color(ink())));
+    // In a call the card shows the live session; otherwise how to start one.
+    let mut session = col().w_full().gap(10.0);
+    session = if s.joined {
+        session
+            .child(metric("State", "connected".to_string()))
+            .child(in_call_details(s))
+    } else {
+        session
+            .child(metric("State", "idle".to_string()))
+            .child(metric("Target user", if s.target_user.text.trim().is_empty() { "not set (Settings)".to_string() } else { s.target_user.text.clone() }))
+            .child(metric("Pipeline", pipeline_label(s.duplex).to_string()))
+    };
+    let session = session
+        .child(row().w_full().center().gap(10.0)
+            .child(el().grow(1.0))
+            .child(call_button))
+        .child(text(call_hint(s)).font(type_::LABEL).color(dim()));
+    col().w_full().gap(18.0)
+        .child(page_title("Call", "Join the configured user or pick a server channel"))
+        .child(notices_card(s))
+        .child(card("SESSION", session))
+        .child(servers)
+}
+
+fn logs_page(s: &State) -> El {
+    let body = if s.snap.log.is_empty() {
+        text("No log loaded yet. Press Reload log.").font(type_::BODY).color(muted())
+    } else {
+        text(s.snap.log.join("\n")).font(type_::MONO_CAPTION).color(muted())
+    };
+    col().w_full().gap(18.0)
+        .child(page_title("Logs", "data/run.log from the bot"))
+        .child(card("BOT LOG", col().w_full().gap(12.0)
+            .child(row().w_full().center()
+                .child(text(format!("{} lines", s.snap.log.len())).font(type_::LABEL).color(dim()))
+                .child(el().grow(1.0))
+                .child(el().h(30.0).px(12.0).radius(8.0).center()
+                    .fill(raised()).border(1.0, line())
+                    .hover_fill(oklcha(0.98, 0.0, 0.0, 0.08)).press_fill(oklcha(0.98, 0.0, 0.0, 0.12))
+                    .motion(motion::SNAPPY)
+                    .on_press(refresh_log)
+                    .child(text("Reload log").font(type_::LABEL).color(ink()))))
+            .child(body)))
+}
+struct MemberRow {
+    id: String,
+    name: String,
+    username: String,
+    server: String,
+}
+
+fn is_snowflake(id: &str) -> bool {
+    (17..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn listen_key(all: bool, ids: &[String]) -> String {
+    format!("{all}:{}", ids.join(","))
+}
+
+fn mark_listen(st: &mut State) {
+    st.listen_dirty = true;
+    st.listen_edited_at = Some(std::time::Instant::now());
+    st.listen_hint.clear();
+}
+
+fn toggle_listen_all(st: &mut State) {
+    st.listen_all = !st.listen_all;
+    mark_listen(st);
+}
+
+fn listen_add(st: &mut State, id: &str) {
+    let id = id.trim();
+    if id.is_empty() || st.listen_ids.iter().any(|x| x == id) {
+        return;
+    }
+    st.listen_ids.push(id.to_string());
+    mark_listen(st);
+}
+
+fn listen_remove(st: &mut State, id: &str) {
+    st.listen_ids.retain(|x| x != id);
+    mark_listen(st);
+}
+
+// Load the allow-list once, then save edits a second after they stop.
+fn sync_listen(st: &mut State) {
+    if !st.listen_loaded {
+        if let Ok(v) = bridge::get("/api/listen") {
+            let all = v["all"].as_bool().unwrap_or(true);
+            let ids = string_list(&v["ids"]);
+            st.listen_saved = listen_key(all, &ids);
+            if !st.listen_dirty {
+                st.listen_all = all;
+                st.listen_ids = ids;
+            }
+        }
+        st.listen_loaded = true;
+    }
+    let Some(at) = st.listen_edited_at else { return };
+    if at.elapsed() < std::time::Duration::from_secs(1) {
+        return;
+    }
+    st.listen_edited_at = None;
+    let key = listen_key(st.listen_all, &st.listen_ids);
+    if key == st.listen_saved {
+        st.listen_dirty = false;
+        return;
+    }
+    if key == st.listen_failed {
+        return;
+    }
+    match bridge::post("/api/listen", &serde_json::json!({ "all": st.listen_all, "ids": st.listen_ids })) {
+        Ok(_) => {
+            st.listen_saved = key;
+            st.listen_dirty = false;
+            st.listen_hint = "saved".to_string();
+        }
+        Err(e) => {
+            st.listen_failed = key;
+            st.listen_hint = format!("save failed: {e}");
+        }
+    }
+}
+
+fn encode_query(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn parse_members(v: &serde_json::Value) -> Vec<MemberRow> {
+    let items = v.as_array()
+        .or_else(|| v["members"].as_array())
+        .or_else(|| v["results"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    items.iter().filter_map(|m| {
+        if let Some(id) = m.as_str() {
+            return Some(MemberRow { id: id.to_string(), name: id.to_string(), username: String::new(), server: String::new() });
+        }
+        let id = m["id"].as_str().or_else(|| m["userId"].as_str())?.to_string();
+        Some(MemberRow {
+            id,
+            name: m["displayName"].as_str().or_else(|| m["name"].as_str()).or_else(|| m["globalName"].as_str()).unwrap_or("").to_string(),
+            username: m["username"].as_str().unwrap_or("").to_string(),
+            server: m["server"].as_str().or_else(|| m["guild"].as_str()).or_else(|| m["guildName"].as_str()).unwrap_or("").to_string(),
+        })
+    }).collect()
+}
+
+// Member search: 300 ms after typing stops, then GET /api/members?q=.
+fn sync_member_search(st: &mut State) {
+    let query = st.member_query.text.trim().to_string();
+    if query != st.member_last_query {
+        st.member_last_query = query;
+        st.member_search_at = Some(std::time::Instant::now());
+        return;
+    }
+    let Some(at) = st.member_search_at else { return };
+    if at.elapsed() < std::time::Duration::from_millis(300) {
+        return;
+    }
+    st.member_search_at = None;
+    if query.is_empty() || query == st.member_searched {
+        return;
+    }
+    match bridge::get(&format!("/api/members?q={}", encode_query(&query))) {
+        Ok(v) => {
+            st.member_searched = query;
+            st.member_results = parse_members(&v);
+            for m in &st.member_results {
+                let label = if m.name.is_empty() { m.username.clone() } else { m.name.clone() };
+                if !label.is_empty() {
+                    st.listen_names.insert(m.id.clone(), label);
+                }
+            }
+        }
+        Err(e) => st.listen_hint = format!("member search: {e}"),
+    }
+}
+
+fn listening_card(s: &State) -> El {
+    let mut body = col().w_full().gap(12.0)
+        .child(row().w_full().center().flex_wrap()
+            .child(col().gap(2.0).grow(1.0).min_w(0.0)
+                .child(text("Listen to everyone").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
+                .child(text("When off, only the allow-listed users are heard.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
+            .child(switch("listen-all", s.listen_all, "Listen to everyone", toggle_listen_all)));
+    if s.listen_all {
+        body = body.child(text("Everyone in the call is heard.").font(type_::LABEL).color(dim()));
+    } else {
+        let mut list = col().w_full().gap(5.0);
+        if s.listen_ids.is_empty() {
+            list = list.child(text("Nobody allow-listed yet - add a user below.").font(type_::BODY).color(muted()));
+        }
+        for id in &s.listen_ids {
+            let lid = id.clone();
+            let name = s.listen_names.get(id).cloned().unwrap_or_default();
+            list = list.child(row().key(format!("listen-{id}")).w_full().center().padding(8.0).radius(7.0).fill(panel())
+                .transition(Transition::offset(0.0, 8.0).combined(Transition::opacity()))
+                .transition_motion(Curve::tween(0.18, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_IN))
+                .child(col().gap(1.0)
+                    .child(text(if name.is_empty() { id.clone() } else { name }).font(type_::LABEL).color(ink()))
+                    .child(text(id.clone()).font(type_::LABEL).color(dim())))
+                .child(el().grow(1.0))
+                .child(pressable(el().h(24.0).px(9.0).radius(6.0).center().fill(raised()).border(1.0, line())
+                    .on_press(move |st: &mut State| listen_remove(st, &lid))
+                    .child(text("Remove").font(type_::LABEL).color(ink())))));
+        }
+        body = body.child(list)
+            .child(el().w_full().h(32.0).px(10.0).radius(8.0).fill(panel()).border(1.0, line()).center_y()
+                .child(text_input(&s.member_query, type_::BODY).key("member-search").label("Search members").color(ink())
+                    .w_full().single_line()
+                    .on_edit(|st: &mut State| &mut st.member_query)));
+        let query = s.member_query.text.trim().to_string();
+        if is_snowflake(&query) {
+            let raw = query.clone();
+            body = body.child(row().w_full().center().padding(8.0).radius(7.0).fill(panel())
+                .child(text(format!("Add raw id {query}")).font(type_::LABEL).color(ink()))
+                .child(el().grow(1.0))
+                .child(pressable(el().h(24.0).px(9.0).radius(6.0).center().fill(raised()).border(1.0, line())
+                    .on_press(move |st: &mut State| listen_add(st, &raw))
+                    .child(text("Add").font(type_::LABEL).color(ink())))));
+        }
+        if !s.member_results.is_empty() {
+            let mut results = col().w_full().gap(3.0);
+            for m in &s.member_results {
+                let mid = m.id.clone();
+                results = results.child(row().w_full().center().padding(7.0).radius(6.0).fill(panel())
+                    .child(col().gap(1.0)
+                        .child(text(if m.name.is_empty() { m.id.clone() } else { m.name.clone() }).font(type_::LABEL).color(ink()))
+                        .child(text(format!("@{}{}", m.username, if m.server.is_empty() { String::new() } else { format!(" · {}", m.server) })).font(type_::LABEL).color(dim())))
+                    .child(el().grow(1.0))
+                    .child(pressable(el().h(24.0).px(9.0).radius(6.0).center().fill(raised()).border(1.0, line())
+                        .on_press(move |st: &mut State| listen_add(st, &mid))
+                        .child(text("Add").font(type_::LABEL).color(ink())))));
+            }
+            body = body.child(results);
+        }
+    }
+    if !s.listen_hint.is_empty() {
+        body = body.child(text(s.listen_hint.clone()).font(type_::LABEL).color(dim()));
+    }
+    card("LISTENING", body)
+}
+fn settings_page(s: &State) -> El {
+    let mut list = col().w_full().gap(6.0);
+    if s.settings.is_empty() {
+        list = list.child(text("No runtime settings reported. Start the bot, then press Refresh.").font(type_::BODY).color(muted()));
+    } else {
+        for r in &s.settings {
+            let row_el = row().w_full().center().padding(11.0).radius(9.0).fill(panel())
+                .gradient(oklcha(0.98, 0.0, 0.0, 0.03), oklcha(0.0, 0.0, 0.0, 0.0))
+                .child(col().gap(2.0)
+                    .child(text(r.key.clone()).font(type_::BODY).color(ink()))
+                    .child(text(r.detail.clone()).font(type_::LABEL).color(dim())))
+                .child(el().grow(1.0))
+                .child(text(r.value.clone()).font(type_::LABEL).color(muted()));
+            list = list.child(row_el);
+        }
+    }
+    let voice = if s.voice_configured {
+        format!("{} – ready for calls", s.voice_name)
+    } else {
+        "No voice set yet. Upload one in Discord Studio → Voice.".to_string()
+    };
+    let refresh = pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
+        .on_press(|st: &mut State| { refresh_status(st); refresh_models(st); refresh_settings(st); refresh_events(st); refresh_identity(st); refresh_personality(st); refresh_power(st); refresh_tts(st); })
+        .child(text("Refresh everything").font(type_::LABEL).color(ink())));
+    let connection = col().w_full().gap(10.0)
+        .child(metric("Bridge", bridge::endpoint_url()))
+        .child(metric("Token file", bridge::token_path()))
+        .child(metric("Last update", if s.snap.error.is_empty() { "reachable".to_string() } else { s.snap.error.clone() }))
+        .child(row().w_full().center().child(el().grow(1.0)).child(refresh));
+    let voice_card = col().w_full().gap(10.0)
+        .child(metric("Active voice", voice))
+        .child(text("The call button on Overview follows this: without a voice it asks you to set one up.").font(type_::BODY).color(muted()));
+    let power_card = col().w_full().gap(12.0)
+        .child(stepper_row("Unload the model when idle", s.idle_unload, "idleUnloadMinutes"))
+        .child(stepper_row("Leave the call after inactivity", s.call_idle, "callIdleMinutes"))
+        .child(text(format!("Model loaded: {}. Call idle: {}s. 0 minutes disables a limit; the model is unloaded and VRAM released as soon as the call ends by timeout.", if s.model_loaded { "yes" } else { "no" }, s.call_idle_ms / 1000)).font(type_::LABEL).color(dim()));
+    let headroom = col().w_full().gap(12.0)
+        .child(row().w_full().center().flex_wrap()
+            .child(col().gap(2.0).grow(1.0).min_w(0.0)
+                .child(text("Downgrade models under GPU pressure").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
+                .child(text("When VRAM runs low, step down to a smaller model instead of failing the call.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
+            .child(switch("auto-downgrade", s.auto_downgrade, "Automatic downgrade", toggle_auto_downgrade)))
+        .child(row().w_full().center().flex_wrap()
+            .child(text("Reserve VRAM for other apps").font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
+            .child(el().grow(1.0).min_w(8.0))
+            .child(row().center().gap(8.0)
+                .child(reserve_button("−", -512))
+                .child(text(format!("{} MB", s.vram_reserve)).font(type_::LABEL).color(muted()))
+                .child(reserve_button("+", 512))))
+        .child(text(format!("Keeps {} MB free before a model is considered too large. 0 disables the reserve.", s.vram_reserve)).font(type_::LABEL).color(dim()));
+    let target = col().w_full().gap(10.0)
+        .child(metric("User ID", if s.target_user.text.trim().is_empty() { "not set".to_string() } else { s.target_user.text.clone() }))
+        .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0, line()).center_y()
+            .child(text_input(&s.target_user, type_::BODY).key("target-user").label("Discord user ID").color(ink())
+                .w_full().single_line()
+                .on_edit(|st: &mut State| {
+                    st.target_touched = true;
+                    &mut st.target_user
+                })))
+        .child(row().w_full().center()
+            .child(text(if !s.target_hint.is_empty() {
+                s.target_hint.clone()
+            } else if s.target_saved.is_empty() {
+                "no saved id".to_string()
+            } else {
+                format!("saved id: {}", s.target_saved)
+            }).font(type_::LABEL).color(dim()))
+            .child(el().grow(1.0)))
+        .child(text("The Join button uses this user's current voice channel. If they are not in one, the Call page lists every server and channel.").font(type_::LABEL).color(dim()));
+    let animations = row().w_full().center().flex_wrap()
+        .child(col().gap(2.0).grow(1.0).min_w(0.0)
+            .child(text("Idle animations").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
+            .child(text("Breathing marker and slow background drift.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
+        .child(switch("animations", s.animations, "Idle animations", |st: &mut State| st.animations = !st.animations));
+    col().w_full().gap(18.0)
+        .child(page_title("Settings", "Connection, voice, runtime and interface"))
+        .child(card("FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
+            .child(col().grow(1.0).min_w(0.0).gap(3.0)
+                .child(text("Transcription for the shared Brain").font(type_::BODY).color(ink()).w_full())
+                .child(text("Enables local speech recognition for the shared Brain in duplex calls. Automatic memory still requires each person's memory setting; reconnect after changing it.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
+            .child(switch("asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
+        .child(tts_card(s))
+        .child(card("CONNECTION", connection))
+        .child(card("TARGET USER", target))
+        .child(listening_card(s))
+        .child(card("VOICE", voice_card))
+        .child(card("RUNTIME SETTINGS", list))
+        .child(card("IDLE & POWER", power_card))
+        .child(card("GPU HEADROOM", headroom))
+        .child(card("INTERFACE", animations))
+}fn mood_stepper(field: &'static str, value: u32) -> El {
+    row().center().gap(6.0)
+        .child(text(field).font(type_::LABEL).color(dim()))
+        .child(pressable(el().size(22.0, 22.0).radius(6.0).center().fill(raised()).border(1.0, line())
+            .on_press(move |st: &mut State| adjust_mood(st, field, -5))
+            .child(text("−").font(type_::LABEL).color(ink()))))
+        .child(text(format!("{value}")).font(type_::LABEL).color(ink()))
+        .child(pressable(el().size(22.0, 22.0).radius(6.0).center().fill(raised()).border(1.0, line())
+            .on_press(move |st: &mut State| adjust_mood(st, field, 5))
+            .child(text("+").font(type_::LABEL).color(ink()))))
+}
+
+fn personality_page(s: &State, compact: bool) -> El {
+    let form = &s.personality;
+    let identity = col().w_full().gap(10.0)
+        .child(metric("Name", if s.identity_name.is_empty() { "not set".to_string() } else { s.identity_name.clone() }))
+        .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0, line()).center_y()
+            .child(text_input(&s.name_input, type_::BODY).key("identity-name").label("AI name").color(ink())
+                .w_full().single_line()
+                .on_edit(|st: &mut State| &mut st.name_input)))
+        .child(row().w_full().center().gap(10.0).flex_wrap()
+            .child(text("One name for the sidebar, the Brain self node and every introduction.").font(type_::LABEL).color(dim()).min_w(0.0).max_lines(2).truncate())
+            .child(el().grow(1.0).min_w(8.0))
+            .child(pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
+                .on_press(save_identity_name)
+                .child(text("Save name").font(type_::LABEL).color(ink())))));
+    let mut modes = row().w_full().gap(6.0).flex_wrap();
+    for mode in ["manual", "adaptive", "hybrid"] {
+        let active = form.mode == mode;
+        modes = modes.child(pressable(el().h(28.0).px(12.0).radius(7.0).center()
+            .fill(if active { raised() } else { panel() }).border(1.0, line())
+            .on_press(move |st: &mut State| set_personality_mode(st, mode))
+            .child(text(mode).font(type_::LABEL).color(if active { ink() } else { muted() }))));
+    }
+    let mut presets = col().w_full().gap(4.0);
+    if form.presets.is_empty() {
+        presets = presets.child(text("No presets reported.").font(type_::LABEL).color(dim()));
+    } else {
+        for (i, (_, label, _)) in form.presets.iter().enumerate() {
+            let selected = form.preset == label.as_str();
+            presets = presets.child(pressable(row().w_full().center().padding(8.0).radius(7.0)
+                .fill(if selected { raised() } else { panel() })
+                .on_press(move |st: &mut State| apply_preset(st, i))
+                .child(text(label.clone()).font(type_::LABEL).color(if selected { ink() } else { muted() }))
+                .child(el().grow(1.0))
+                .child(text(if selected { "selected" } else { "" }).font(type_::LABEL).color(dim()))));
+        }
+    }
+    let core = col().w_full().gap(10.0)
+        .child(text("Mode").font(type_::LABEL).color(dim()))
+        .child(modes)
+        .child(text("Presets").font(type_::LABEL).color(dim()))
+        .child(presets);
+    let per_row = if compact { 1 } else { 2 };
+    let mut grid = col().w_full().gap(12.0);
+    let mut start = 0;
+    while start < form.fields.len() {
+        let mut r = row().w_full().gap(14.0);
+        for i in start..(start + per_row).min(form.fields.len()) {
+            let (key, edit) = &form.fields[i];
+            let idx = i;
+            r = r.child(col().grow(1.0).gap(5.0)
+                .child(text(*key).font(type_::LABEL).color(dim()))
+                .child(el().w_full().h(64.0).padding(8.0).radius(8.0).fill(panel()).border(1.0, line())
+                    .child(text_input(edit, type_::BODY).key(format!("trait-{key}")).label(*key).color(ink()).w_full()
+                        .on_edit(move |st: &mut State| &mut st.personality.fields[idx].1))));
+        }
+        grid = grid.child(r);
+        start += per_row;
+    }
+    let mood = col().w_full().gap(12.0)
+        .child(row().w_full().center().gap(12.0).flex_wrap()
+            .child(col().gap(2.0)
+                .child(text(if form.mood_label.is_empty() { "mood".to_string() } else { form.mood_label.clone() }).font(type_::BODY).color(ink()))
+                .child(text(if form.mood_note.is_empty() { "no note".to_string() } else { form.mood_note.clone() }).font(type_::LABEL).color(dim())))
+            .child(el().grow(1.0))
+            .child(mood_stepper("energy", form.mood_energy))
+            .child(mood_stepper("warmth", form.mood_warmth)))
+        .child(el().w_full().h(1.0).fill(line()))
+        .child(row().w_full().center()
+            .child(text("Bond").font(type_::LABEL).color(dim()))
+            .child(el().grow(1.0))
+            .child(text(if form.bond.is_empty() { "–".to_string() } else { form.bond.clone() }).font(type_::LABEL).color(muted())));
+    let mut learned = col().w_full().gap(4.0);
+    if form.adaptive.is_empty() {
+        learned = learned.child(text("Nothing learned yet.").font(type_::BODY).color(muted()));
+    } else {
+        for line in &form.adaptive {
+            learned = learned.child(text(line.clone()).font(type_::LABEL).color(muted()));
+        }
+    }
+    let mut history = col().w_full().gap(4.0);
+    if form.history.is_empty() {
+        history = history.child(text("No history yet.").font(type_::BODY).color(muted()));
+    } else {
+        for h in &form.history {
+            let id = h.id.clone();
+            history = history.child(row().w_full().center().padding(8.0).radius(7.0).fill(panel())
+                .child(col().gap(1.0)
+                    .child(text(h.label.clone()).font(type_::LABEL).color(ink()))
+                    .child(text(if h.at > 0 { ago(h.at) } else { String::new() }).font(type_::LABEL).color(dim())))
+                .child(el().grow(1.0))
+                .child(pressable(el().h(24.0).px(9.0).radius(6.0).center().fill(raised()).border(1.0, line())
+                    .on_press(move |st: &mut State| revert_personality(st, &id))
+                    .child(text("Revert").font(type_::LABEL).color(ink())))));
+        }
+    }
+    let notice = if !form.notice.is_empty() { form.notice.clone() } else if !form.error.is_empty() { form.error.clone() } else if form.loaded { "Up to date".to_string() } else { "Not loaded".to_string() };
+    let mut save = row().w_full().center().gap(12.0)
+        .child(text(notice).font(type_::LABEL).color(if form.error.is_empty() { muted() } else { ink() }))
+        .child(el().grow(1.0));
+    if form.dirty {
+        save = save.child(pressable(el().h(30.0).px(14.0).radius(8.0).center().fill(ink()).gradient(ink(), oklch(0.80, 0.0, 0.0))
+            .on_press(save_personality)
+            .child(text("Save").font(type_::LABEL).color(base()))));
+    } else {
+        save = save.child(text("No unsaved changes").font(type_::LABEL).color(dim()));
+    }
+    col().w_full().gap(18.0)
+        .child(page_title("Personality", "The AI's own identity, character layers and learned state"))
+        .child(card("IDENTITY", identity))
+        .child(card("CORE", core))
+        .child(card("TRAITS · STABLE LAYER", grid))
+        .child(card("MOOD & BOND", mood))
+        .child(card("LEARNED · ADAPTIVE LAYER", learned))
+        .child(card("HISTORY", history))
+        .child(save)
+}
+
+fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
+    let columns = model_grid_columns(cx.window_size().0, compact);
+    let page = match s.tab {
+        Tab::Overview => overview(s, columns),
+        Tab::Call => call_page(s),
+        Tab::Models => col().w_full().gap(18.0)
+            .child(page_title("Models", "Every local model, swappable at runtime"))
+            .child(recommend_card(s))
+            .child(models_card(s, columns)),
+        Tab::Brain => return brain_ui::workspace(s, cx, compact),
+        Tab::Personality => personality_page(s, compact),
+        Tab::Settings => settings_page(s),
+        Tab::Logs => logs_page(s),
+    };
+    // Pages cross-fade on navigation instead of snapping. min_w(0) is the
+    // one rule that keeps a page from pushing the sidebar around: the column
+    // may always shrink to the space the row gives it, and its own content
+    // wraps or ellipsizes inside.
+    col().grow(1.0).min_w(0.0).h_full().padding(26.0).gap(18.0)
+        .scroll(rune::ScrollSpec::default())
+        .key(s.tab.label())
+        .transition(Transition::opacity())
+        .transition_motion(Curve::tween(0.18, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_IN))
+        .child(page)
+}
+
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let (width, height) = cx.window_size();
+    let compact = width < 860.0;
+    col().w_full().h_full().fill(base())
+        // Pointer tracking lives on the root: the foreground covers the backdrop.
+        .on_pointer_move_local(|st: &mut State, ev: PointerEvent, tx: &mut Tx| {
+            track_pointer(st, ev);
+            tx.wake_after(std::time::Duration::from_millis(16));
+        })
+        .on_hover_change(|st: &mut State, inside: bool, _: &mut Tx| {
+            if !inside { st.pointer_active = false; }
+        })
+        .child(backdrop(s, cx.system_reduced_motion(), [width, height]))
+        .child(col().w_full().h_full().min_h(0.0)
+            .child(status_strip(s, width))
+            .child(status_notice(s))
+            .child(row().w_full().grow(1.0).min_h(0.0)
+                .child(sidebar(s, compact))
+                .child(content(s, compact, cx))))
+}
+
+// One pull at startup so the first frame already shows the bot's real state;
+// the Refresh control updates it later. A missing bridge leaves the defaults.
+fn initial() -> State {
+    let mut s = State::default();
+    // HARU_POINTER=x,y pins the eased pointer for headless snapshot checks.
+    if let Ok(pos) = std::env::var("HARU_POINTER") {
+        let mut it = pos.split(',');
+        if let (Some(x), Some(y)) = (it.next().and_then(|v| v.parse::<f32>().ok()), it.next().and_then(|v| v.parse::<f32>().ok())) {
+            s.pointer = [x, y];
+            s.pointer_target = [x, y];
+            s.pointer_active = true;
+        }
+    }
+    // The SSE reader reconnects on its own in the background; polling covers
+    // the time until it is connected (and the case where it never is).
+    s.brain_stream = Some(bridge::BrainStream::start(0));
+    refresh_status(&mut s);
+    refresh_models(&mut s);
+    refresh_events(&mut s);
+    refresh_settings(&mut s);
+    refresh_tts(&mut s);
+    refresh_power(&mut s);
+    refresh_servers(&mut s);
+    refresh_identity(&mut s);
+    refresh_personality(&mut s);
+    let self_name = if s.identity_name.is_empty() { "Kiku".to_string() } else { s.identity_name.clone() };
+    s.brain.set_self(&self_name);
+    s
+}
+
+// Live stats: the runtime calls this while the window is open. One local
+// request per second in rotation (status, events, power, models) keeps the
+// main thread blocked for a few milliseconds instead of a burst.
+fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let mut changed = smooth_pointer(s);
+    changed |= poll_unload(s, now);
+    if changed {
+        tx.wake_after(std::time::Duration::from_millis(16));
+    }
+    changed |= drain_brain(s);
+    sync_target_user(s, now);
+    sync_listen(s);
+    sync_member_search(s);
+    let on_brain = s.tab == Tab::Brain;
+    changed |= brain_ui::tick(s, now, tx, on_brain);
+    tx.wake_after(std::time::Duration::from_secs(1));
+    if now - s.last_poll < 1.0 {
+        return changed;
+    }
+    s.last_poll = now;
+    // GPU, model and call state every second; the slower endpoints rotate.
+    refresh_status(s);
+    s.poll_step = (s.poll_step + 1) % 4;
+    match s.poll_step {
+        0 => if !s.brain_live { refresh_events(s) },
+        1 => refresh_power(s),
+        2 => { refresh_models(s); if s.tab == Tab::Settings { refresh_tts(s); } },
+        _ => refresh_personality(s),
+    }
+    brain_ui::refresh(s);
+    true
+}
+// Dev scene "brain-rich": ~25 synthetic events in the real BrainEvent shape
+// so the Brain page can be reviewed with a full feed. They live only in the
+// in-memory reducer for this run - nothing is ever written to SQLite.
+fn seed_brain(s: &mut State) {
+    let demo: Vec<serde_json::Value> = vec![
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_01", "kind": "memory", "scope": "demo", "category": "preference", "refs": ["person:Alex"], "changed": ["text", "category"]}),
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_02", "kind": "memory", "scope": "demo", "changed": ["text"]}),
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_03", "kind": "memory", "scope": "demo", "category": "fact", "refs": ["person:Alex"], "changed": ["text", "about"]}),
+        serde_json::json!({"type": "EntityCreated", "id": "p_demo_alex", "kind": "person", "scope": "demo", "changed": ["name"]}),
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_04", "kind": "memory", "scope": "demo", "changed": ["text"]}),
+        serde_json::json!({"type": "MemoryRetrieved", "ids": ["mem_demo_01", "mem_demo_02"], "count": 2, "query": "rust project", "scope": "demo"}),
+        serde_json::json!({"type": "MemoryUpdated", "id": "mem_demo_01", "kind": "memory", "scope": "demo", "changed": ["text"]}),
+        serde_json::json!({"type": "PersonSeen", "person": "Alex", "scope": "demo"}),
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_05", "kind": "memory", "scope": "demo", "category": "project", "refs": ["person:Mika"], "changed": ["text", "category"]}),
+        serde_json::json!({"type": "MemoryRetrieved", "ids": ["mem_demo_03", "mem_demo_04", "mem_demo_05"], "count": 3, "query": "voice settings", "category": "preferences", "scope": "demo"}),
+        serde_json::json!({"type": "MemoryArchived", "id": "mem_demo_03", "kind": "memory", "scope": "demo"}),
+        serde_json::json!({"type": "EntityCreated", "id": "p_demo_mika", "kind": "person", "scope": "demo", "changed": ["name"]}),
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_06", "kind": "memory", "scope": "demo", "changed": ["text"]}),
+        serde_json::json!({"type": "PersonSeen", "person": "Mika", "scope": "demo"}),
+        serde_json::json!({"type": "MemoryUpdated", "id": "mem_demo_04", "kind": "memory", "scope": "demo", "changed": ["category", "confidence"]}),
+        serde_json::json!({"type": "MemoryRetrieved", "ids": ["mem_demo_01", "mem_demo_04"], "count": 2, "query": "haru", "scope": "demo"}),
+        serde_json::json!({"type": "MemoryDeleted", "id": "mem_demo_02", "kind": "memory", "count": 1, "scope": "demo"}),
+        serde_json::json!({"type": "EntityCreated", "id": "p_demo_sam", "kind": "person", "scope": "demo", "changed": ["name"]}),
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_07", "kind": "memory", "scope": "demo", "changed": ["text"]}),
+        serde_json::json!({"type": "PersonSeen", "person": "Sam", "scope": "demo"}),
+        serde_json::json!({"type": "ConversationSummarized", "scope": "demo", "summary": "Alex: Hey Haru, can you join the call? Haru: Joining now - I can hear the whole channel. Mika: The voice sounds crisp today. Haru: Thanks - the new pipeline keeps the room tone low. Sam: Could you remember that I prefer short answers? Haru: Noted: short answers for Sam."}),
+        serde_json::json!({"type": "MemoryUpdated", "id": "mem_demo_05", "kind": "memory", "scope": "demo", "changed": ["validTo"]}),
+        serde_json::json!({"type": "MemoryRetrieved", "ids": ["mem_demo_05", "mem_demo_06", "mem_demo_07"], "count": 3, "query": "discord call", "scope": "demo"}),
+        serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_08", "kind": "memory", "scope": "demo", "category": "interest", "refs": ["person:Sam"], "changed": ["text", "category"]}),
+        serde_json::json!({"type": "MemoryDeleted", "ids": ["mem_demo_06", "mem_demo_07"], "kind": "memory", "count": 2, "reason": "demo cleanup", "scope": "demo"}),
+    ];
+    for (i, mut ev) in demo.into_iter().enumerate() {
+        ev["seq"] = serde_json::json!(i as u64 + 1);
+        ev["at"] = serde_json::json!(1_796_671_200_000u64 + i as u64 * 900);
+        if let Some(ev) = brain::BrainEvent::from_json(&ev) {
+            s.brain.push(ev);
+        }
+    }
+    // Fill the self card the same way a loaded identity would.
+    s.identity_name = "Haru".to_string();
+    s.identity_traits = vec!["warm".to_string(), "curious".to_string(), "direct".to_string()];
+    s.identity_mood = "calm · focused".to_string();
+    s.identity_loaded = true;
+    s.name_input = TextEdit::new(&s.identity_name);
+    s.brain.set_self(&s.identity_name);
+    s.brain_live = true;
+    s.brain_ui.dev = true;
+    s.tab = Tab::Brain;
+    let rows = brain_rows(s, 40);
+    s.events = rows;
+}
+// HARU_WINDOW=800x480 lets a resize be checked headlessly.
+fn window_size() -> (f32, f32) {
+    let raw = std::env::var("HARU_WINDOW").unwrap_or_default();
+    let mut it = raw.split('x');
+    match (it.next().and_then(|w| w.parse().ok()), it.next().and_then(|h| h.parse().ok())) {
+        (Some(w), Some(h)) => (w, h),
+        _ => (1100.0, 720.0),
+    }
+}
+
+fn main() {
+    let spec = AppSpec::<State> {
+        poll: Some(poll),
+        scenes: &[
+            ("call", |s| { s.tab = Tab::Call; s.joined = true; }),
+            ("cascade", |s| { s.duplex = false; s.tab = Tab::Models; }),
+            ("brain", |s| s.tab = Tab::Brain),
+            ("overview", |s| s.tab = Tab::Overview),
+            ("models", |s| s.tab = Tab::Models),
+            ("personality", |s| s.tab = Tab::Personality),
+            ("logs", |s| s.tab = Tab::Logs),
+            ("brain-panel", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Controls); }),
+            ("brain-filter", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Filter); }),
+            ("brain-inspector", |s| { s.tab = Tab::Brain; s.brain_ui.inspector_open = true; }),
+            ("brain-activity", |s| { s.tab = Tab::Brain; s.brain_ui.drawer = true; }),
+            ("brain-rich", seed_brain),
+            ("brain-person", |s| {
+                seed_brain(s);
+                s.brain_ui.level = brain_ui::FocusLevel::Person("person:Alex".to_string());
+                s.brain_ui.level_pending = true;
+                // The scene shows the level fully entered (no entry fade).
+                s.brain_ui.view.subgraph_fade = 1.0;
+            }),
+            ("settings", |s| s.tab = Tab::Settings),
+        ],
+        ..AppSpec::new("Kiku", window_size(), initial, view)
+    };
+    // Closing the studio frees the model's VRAM; a refusal (call active) is
+    // ignored and never blocks the exit for long.
+    rune::App::new(spec)
+        .on_close(|_: &mut State, _: &mut Tx| bridge::unload_on_close())
+        .run();
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    #[test]
+    fn selected_model_is_not_reported_running_after_unload() {
+        let mut model = ModelRow { id: "model".into(), label: "Model".into(), detail: String::new(),
+            active: true, loaded: false, installed: true, runtime_ready: None, pipelines: Vec::new(), component: false,
+            role: String::new(), path: String::new(), support: String::new(), support_reason: String::new(), benchmark: serde_json::Value::Null };
+        assert_eq!(model_status(&model), ("SELECTED", false));
+        model.loaded = true;
+        assert_eq!(model_status(&model), ("LOADED", true));
+        model.loaded = false;
+        model.runtime_ready = Some(false);
+        assert_eq!(model_status(&model), ("RUNTIME MISSING", false));
+        model.installed = false;
+        assert_eq!(model_status(&model), ("MISSING", false));
+    }
+
+    fn variant(id: &str, active: bool, installed: bool) -> ModelRow {
+        ModelRow { id:id.into(), label:id.into(), detail:String::new(), active, loaded:false, installed,
+            runtime_ready:None, pipelines:Vec::new(), component:true, role:"dialog".into(), path:String::new(),
+            support:"experimental".into(), support_reason:String::new(), benchmark:serde_json::Value::Null }
+    }
+
+    #[test]
+    fn family_options_are_actual_ids_and_select_their_own_status() {
+        let q6 = variant("dialog-qwen35-4b-q6", true, true);
+        let q8 = variant("dialog-qwen35-4b-q8", false, false);
+        let heretic = variant("dialog-qwen35-heretic", false, true);
+        let members = vec![(&q6,"Q6".into()),(&q8,"Q8".into()),(&heretic,"Heretic".into())];
+        let mut state = State::default();
+        assert_eq!(chosen_model(&state,"family",&members).id,q6.id);
+        state.model_choices.insert("family".into(),heretic.id.clone());
+        assert_eq!(chosen_model(&state,"family",&members).id,heretic.id);
+        state.model_choices.insert("family".into(),q8.id.clone());
+        assert_eq!(chosen_model(&state,"family",&members).id,q8.id);
+        assert_eq!(model_status(chosen_model(&state,"family",&members)),("MISSING",false));
+        state.model_choices.insert("family".into(),"nonexistent".into());
+        assert_eq!(chosen_model(&state,"family",&members).id,q6.id);
+        assert_eq!(model_family(&q6.id).unwrap().0,model_family(&heretic.id).unwrap().0);
+        assert!(model_family("dialog-qwen35-9b-q4").is_none());
+        assert_ne!(model_family("brain-qwen35-2b-q8").unwrap().2,model_family("brain-qwen35-2b-q8-unsloth").unwrap().2);
+        assert!(model_family("tts-qwen-design").is_none());
+    }
+
+    #[test]
+    fn model_columns_follow_available_width() {
+        assert_eq!(model_grid_columns(420.0, true), 1);
+        assert_eq!(model_grid_columns(700.0, true), 1);
+        assert_eq!(model_grid_columns(860.0, false), 2);
+        assert_eq!(model_grid_columns(1100.0, false), 3);
+        assert_eq!(model_grid_columns(1400.0, false), 3);
+    }
+
+    fn grid_test_state() -> State {
+        let mut state = State::default();
+        for id in ["asr-a", "asr-b", "asr-c", "asr-d"] {
+            let mut item = variant(id, false, false);
+            item.role = "asr".into();
+            state.models.push(item);
+        }
+        state
+    }
+
+    fn grid_test_view(state: &State, cx: &mut Cx<State>) -> El {
+        let width = cx.window_size().0;
+        let compact = width < 860.0;
+        let sidebar = if compact { 172.0 } else { 208.0 };
+        let usable = (width - sidebar - 52.0 - 36.0 - 12.0).max(0.0);
+        col().w(usable).child(model_grid(state, state.models.iter(), true, "cascade", model_grid_columns(width, compact)))
+    }
+
+    #[test]
+    fn model_grid_renders_readable_equal_width_rows_headlessly() {
+        for width in [420.0, 700.0, 860.0, 1100.0] {
+            let mut rt = rune::App::new(AppSpec::new("grid test", (width, 800.0), grid_test_state, grid_test_view))
+                .headless_runtime((width, 800.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            let elements = rt.elements();
+            let rect = |id: &str| elements.iter().find(|e| e.key.as_deref() == Some(id)).unwrap().target;
+            let cards = [rect("cascade-asr-a"), rect("cascade-asr-b"), rect("cascade-asr-c"), rect("cascade-asr-d")];
+            let cols = model_grid_columns(width, width < 860.0);
+            assert!(cards[0][2] > 100.0, "{width}: {:?}", cards[0]);
+            if cols > 1 { assert!(cards[0][2] >= 230.0, "{width}: {:?}", cards[0]); }
+            for i in 1..cols {
+                assert!((cards[i][1] - cards[0][1]).abs() < 1.0, "{width}: {cards:?}");
+                assert!((cards[i][2] - cards[0][2]).abs() < 1.0, "{width}: {cards:?}");
+            }
+            assert!(cards[cols][1] > cards[0][1], "{width}: {cards:?}");
+        }
+    }
+
+    fn masonry_test_state() -> State {
+        let mut state = State::default();
+        for id in ["brain-qwen35-2b-q6", "brain-qwen35-2b-q8", "brain-qwen35-2b-q8-unsloth", "asr-a", "asr-b", "asr-c", "asr-d", "asr-e"] {
+            state.models.push(variant(id, false, false));
+        }
+        state
+    }
+
+    #[test]
+    fn taller_family_does_not_stretch_neighbouring_cards() {
+        let width=1100.0;
+        let mut rt = rune::App::new(AppSpec::new("masonry test", (width, 800.0), masonry_test_state, grid_test_view))
+            .headless_runtime((width, 800.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let elements=rt.elements();
+        let rect=|id: &str| elements.iter().find(|e| e.key.as_deref() == Some(id)).unwrap().target;
+        let family=rect("cascade-brain-qwen35-2b-q6");
+        let short=rect("cascade-asr-a");
+        let under_short=rect("cascade-asr-d");
+        assert!(family[3] > short[3] + 10.0, "{family:?} {short:?}");
+        assert!((under_short[1] - (short[1] + short[3] + 8.0)).abs() < 1.0, "{short:?} {under_short:?}");
+        assert!(under_short[1] < family[1] + family[3], "{family:?} {under_short:?}");
+    }
+
+    #[test]
+    fn download_affordance_requires_a_real_installer() {
+        let mut model=variant("tts-qwen-0.6b",false,false);
+        assert!(can_download(&model));
+        model.id="tts-amy".into(); assert!(!can_download(&model));
+        model.id="embedding-e5-small".into(); assert!(!can_download(&model));
+        model.id="asr-parakeet-v3".into(); assert!(can_download(&model));
+        model.support="blocked".into(); assert!(!can_download(&model));
+        model.support="supported".into(); model.installed=true; assert!(!can_download(&model));
+    }
+
+    #[test]
+    fn model_file_labels_handle_both_path_separators() {
+        assert_eq!(model_filename("C:\\weights\\qwen.gguf").as_deref(),Some("qwen.gguf"));
+        assert_eq!(model_filename("/models/qwen/" ).as_deref(),Some("qwen"));
+        assert_eq!(model_filename(""),None);
+    }
+}
