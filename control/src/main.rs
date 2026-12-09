@@ -198,6 +198,8 @@ struct State {
     model_job: serde_json::Value,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
+    model_group_limits: HashMap<String, usize>,
+    model_group_info: std::collections::HashSet<String>,
     asr_sidecar: bool,
     animations: bool,
     pointer: [f32; 2],
@@ -291,6 +293,8 @@ impl Default for State {
             model_job: serde_json::Value::Null,
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
+            model_group_limits: HashMap::new(),
+            model_group_info: std::collections::HashSet::new(),
             asr_sidecar: false,
             animations: true,
             pointer: [0.5, 0.45],
@@ -1833,7 +1837,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     let id = m.id.clone();
     let mut actions = row().w_full().center().gap(6.0)
         .child(model_action_button(use_label,use_enabled,use_action))
-        .child(model_action_button("Benchmark",can_benchmark,move |st: &mut State| run_model_job(st,"benchmark",&id)));
+        .child(model_action_button("Speed test",can_benchmark,move |st: &mut State| run_model_job(st,"benchmark",&id)));
     if is_embedding && m.active {
         let id=m.id.clone();
         actions=actions.child(model_action_button("Disable",!busy_job&&!s.joined,move |st| run_model_job(st,"disable",&id)));
@@ -1944,16 +1948,57 @@ fn model_grid<'a>(s: &State, models: impl IntoIterator<Item = &'a ModelRow>, cas
     grid
 }
 
+fn model_group_description(title: &str) -> &'static str {
+    match title {
+        "Speech recognition" => "Turns spoken audio into text for the conversation.",
+        "Conversation" => "Understands the transcript and generates a character's reply.",
+        "Brain builder" => "Extracts and organizes memories and relationships from conversations.",
+        "Text to speech" => "Turns the character's reply into spoken audio.",
+        "Embeddings" => "Finds related memories by meaning, even when the words differ.",
+        "Speech to speech" => "Processes spoken input and produces spoken output in one voice model.",
+        _ => "Additional components available to the voice system.",
+    }
+}
+
 fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models: &[&ModelRow], cascade: bool, pipeline: &str, columns: usize) -> El {
     let installed = models.iter().filter(|m| m.installed).count();
-    col().w_full().gap(9.0)
+    let mut families: Vec<String> = Vec::new();
+    // Keep active and installed choices visible, even as the catalog grows.
+    let mut sorted = models.to_vec();
+    sorted.sort_by_key(|m| (!m.active, !m.installed));
+    for model in &sorted {
+        let key = model_family(&model.id).map(|(key, _, _)| key.to_string()).unwrap_or_else(|| model.id.clone());
+        if !families.contains(&key) { families.push(key); }
+    }
+    let limit = *s.model_group_limits.get(title).unwrap_or(&6);
+    let shown: Vec<_> = sorted.into_iter().filter(|m| {
+        let key = model_family(&m.id).map(|(key, _, _)| key).unwrap_or(&m.id);
+        families.iter().take(limit).any(|family| family == key)
+    }).collect();
+    let info_open = s.model_group_info.contains(title);
+    let info_key = title.to_string();
+    let more_key = title.to_string();
+    let mut group = col().w_full().gap(9.0)
         .child(row().w_full().center().gap(8.0)
             .child(el().size(26.0,26.0).radius(7.0).center().fill(raised()).child(icon(symbol,14.0).color(muted())))
             .child(text(title.to_string()).font(type_::BODY).color(ink()))
             .child(text(format!("({kind})")).font(type_::LABEL).color(dim()))
+            .child(pressable(el().size(20.0,20.0).radius(10.0).center().border(1.0,line())
+                .label(format!("About {title}"))
+                .on_press(move |st: &mut State| { if !st.model_group_info.remove(&info_key) { st.model_group_info.insert(info_key.clone()); } })
+                .child(text("i").font(micro_tok()).color(muted()))))
             .child(el().grow(1.0))
-            .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())))
-        .child(model_grid(s, models.iter().copied(), cascade, pipeline, columns))
+            .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())));
+    if info_open {
+        group = group.child(text(model_group_description(title)).font(type_::LABEL).color(muted()).w_full());
+    }
+    group = group.child(model_grid(s, shown.iter().copied(), cascade, pipeline, columns));
+    if families.len() > limit {
+        group = group.child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised())
+            .on_press(move |st: &mut State| { let n = st.model_group_limits.entry(more_key.clone()).or_insert(6); *n += 6; })
+            .child(text(format!("Show more models ({})", families.len() - limit)).font(type_::LABEL).color(ink()))));
+    }
+    group
 }
 
 /// Group the cascade library by responsibility instead of mixing every model
