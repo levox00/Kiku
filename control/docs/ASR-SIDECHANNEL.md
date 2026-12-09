@@ -4,6 +4,8 @@
 **Index:** [PIPELINES.md](PIPELINES.md) · [MODELS.md](MODELS.md) · [LIVE_BRAIN.md](LIVE_BRAIN.md) · [BRIDGE.md](BRIDGE.md)
 **Current implementation:** `AsrHub` feeds speech.cpp in 160 ms chunks and, after 120 ms without packets, flushes the remainder and adds an 800 ms silence tail for VAD. The offline Redux worker instead receives a completed five-second frame. A synthetic short-utterance CPU test using real speech.cpp (Nemotron and Parakeet v3), Redux, Piper and Silero completed with stdin still open; this is not a Discord call or a latency guarantee. Capture-time/sample-offset mapping and live-call validation remain outstanding.
 
+Each attached speaker stream gets a fresh random identifier, so its per-stream transcript sequence does not reuse an external ID after reconnecting or restarting.
+
 The following sections preserve the original research and may describe older code or paths.
 
 ## 1. Where the audio is today

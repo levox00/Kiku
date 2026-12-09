@@ -4,6 +4,7 @@
 // small chunks into transcripts for the brain. Nothing here blocks, throws into
 // the voice path, or writes audio to disk.
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { safeChildEnv } from './safe-child-env.js';
 
@@ -86,7 +87,7 @@ export class AsrHub {
     for (const child of this.retiring) { try { child.kill?.(); } catch {} }
   }
   open(userId) {
-    const sp = { userId, name: '', ring: [], buffered: 0, dropped: 0, sent: 0, flushPending: false, child: null, dead: false, logged: false, utterance: '', lastAudioAt: Date.now(), timer: null, flushTimer: null, seq: 0 };
+    const sp = { userId, streamId: randomUUID(), name: '', ring: [], buffered: 0, dropped: 0, sent: 0, flushPending: false, child: null, dead: false, logged: false, utterance: '', lastAudioAt: Date.now(), timer: null, flushTimer: null, seq: 0 };
     this.speakers.set(userId, sp);
     this.start(sp);
     return sp;
@@ -192,7 +193,7 @@ export class AsrHub {
     // brain ingest is idempotent. Callbacks run in try/catch: the voice path
     // and this side channel are never affected by their consumers.
     const seq = ++sp.seq;
-    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: Date.now(), seq, externalId: `asr:${sp.userId}:${seq}` }); } catch {}
+    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: Date.now(), seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
     if (!this.store) return;
     try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
   }

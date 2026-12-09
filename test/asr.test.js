@@ -188,6 +188,15 @@ test('detach kills the speaker child and frees the slot', async t => {
   h.close();
 });
 
+test('reattaching a speaker uses a new segment identity', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),seen=[],h=hub(s,spawnImpl,{onFinal:x=>seen.push(x)});
+  h.tap('20',pcm(20));spawnImpl.children[0].stdout.write(line({type:'transcription',text:'one',final:true}));await tick();
+  h.detach('20');h.tap('20',pcm(20));spawnImpl.children[1].stdout.write(line({type:'transcription',text:'two',final:true}));await tick();
+  assert.equal(seen.length,2);assert.notEqual(seen[0].externalId,seen[1].externalId);
+  assert.ok(seen.every(x=>x.externalId.startsWith('asr:20:')));
+  h.close();
+});
+
 
 test('ASR sends a transcript to the live callback but does not persist it when auto-memory is off', async t => {
   const s=await store(t),spawnImpl=fakeSpawn(),seen=[];
