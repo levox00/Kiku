@@ -190,6 +190,24 @@ test('barge-in returns immediately, drains the old response, and reuses the same
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
+test('Piper falls back to its CLI if the persistent worker fails', async () => {
+  const root=mkdtempSync(join(tmpdir(),'kiku-piper-fallback-'));
+  try {
+    const launches=[];
+    const spawnImpl=(exe)=>{
+      const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.kill=()=>{};launches.push(exe);
+      if(exe==='python')p.stdin.on('data',data=>{const req=JSON.parse(String(data));setImmediate(()=>p.stdout.write(JSON.stringify({id:req.id,error:'worker unavailable'})+'\n'));});
+      else p.stdin.on('finish',()=>setImmediate(()=>{p.stdout.end(Buffer.from([1,0,2,0]));p.emit('exit',0);}));
+      return p;
+    };
+    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'',piperPython:'python',piperExe:'piper',spawnImpl});
+    voices.available=()=>true;voices.piperWorkerAvailable=()=>true;
+    const output=[];for await(const chunk of voices.synthesize('Hello',{language:'en'}))output.push(chunk);
+    assert.ok(Buffer.concat(output).length>0);assert.deepEqual(launches,['python','piper']);
+    voices.stopWorker();
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
 test('Chatterbox reference presets require over five seconds and remain model-scoped', () => {
   const root=mkdtempSync(join(tmpdir(),'kiku-chatter-ref-'));
   try {

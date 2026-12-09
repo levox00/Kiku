@@ -14,8 +14,8 @@ import { safeChildEnv } from './safe-child-env.js';
 
 const clean = v => String(v ?? '').trim();
 export class TtsVoices {
-  constructor({ root, dataDir, python, qwenPython = '', chatterPython = '', ffprobe = 'ffprobe', piperExe, spawnImpl = spawn, probeImpl = spawnSync }) {
-    Object.assign(this, { root, dataDir, python, qwenPython, chatterPython, ffprobe, piperExe, spawnImpl, probeImpl });
+  constructor({ root, dataDir, python, qwenPython = '', chatterPython = '', piperPython = '', ffprobe = 'ffprobe', piperExe, spawnImpl = spawn, probeImpl = spawnSync }) {
+    Object.assign(this, { root, dataDir, python, qwenPython, chatterPython, piperPython, ffprobe, piperExe, spawnImpl, probeImpl });
     this.dir = join(dataDir, 'tts-references');
     this.file = join(dataDir, 'tts-voices.json');
     this.sampleRate = 24000;
@@ -50,6 +50,8 @@ export class TtsVoices {
   qwenSpec(id) { return QWEN_TTS_MODELS.find(m=>m.voiceId===id); }
   kokoroSpec(id) { return KOKORO_MODELS.find(m=>m.voiceId===id); }
   chatterSpec(id) { return id === CHATTERBOX_TURBO.voiceId ? CHATTERBOX_TURBO : null; }
+  isPiper(id) { return !['zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(id) && !this.kokoroSpec(id); }
+  piperWorkerAvailable() { return !!this.piperPython && existsSync(this.piperPython) && existsSync(join(this.root,'setup','piper_worker.py')); }
   extraWeights(spec) {
     return !!spec && spec.files.every(f=>{try{return statSync(join(this.root,'models',spec.dir,f.name)).size===f.size;}catch{return false;}});
   }
@@ -170,20 +172,28 @@ export class TtsVoices {
     const supported = this.view().models.find(item => item.id === model)?.languages ?? [];
     if (language !== 'auto' && !supported.includes(language)) throw new Error('The selected voice does not support the chosen language. Choose a compatible voice or use Auto.');
     const kokoro = this.kokoroSpec(model);
-    if (!['zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(model) && !kokoro) {
-      const tts = new PiperTts({exe:this.piperExe, model:this.modelPath(model), onWorker:(child,previous)=>{
-        if(child){this.transientWorker=child;this.transientWorkerModel=model;}
-        else if(this.transientWorker===previous){this.transientWorker=null;this.transientWorkerModel='';}
+    const piper=this.isPiper(model);
+    const piperFallback = async function* (self) {
+      const tts = new PiperTts({exe:this.piperExe, model:this.modelPath(model), spawnImpl:this.spawnImpl, onWorker:(child,previous)=>{
+        if(child){self.transientWorker=child;self.transientWorkerModel=model;}
+        else if(self.transientWorker===previous){self.transientWorker=null;self.transientWorkerModel='';}
       }});
-      for await (const pcm of tts.synthesize(text, {signal})) yield resamplePcm16(pcm, tts.sampleRate, this.sampleRate);
+      for await (const pcm of tts.synthesize(text, {signal})) yield resamplePcm16(pcm, tts.sampleRate, self.sampleRate);
+    }.bind(this);
+    if (piper && !this.piperWorkerAvailable()) {
+      yield* piperFallback(this);
       return;
     }
-    const ref = kokoro ? null : this.qwenSpec(model)?.design ? this.prompt(model) : this.reference();
-    if (!ref && !kokoro) throw new Error(this.qwenSpec(model)?.design ? 'Select a voice description for this model.' : 'Select a reference recording for this model.');
+    const ref = kokoro || piper ? null : this.qwenSpec(model)?.design ? this.prompt(model) : this.reference();
+    if (!ref && !kokoro && !piper) throw new Error(this.qwenSpec(model)?.design ? 'Select a voice description for this model.' : 'Select a reference recording for this model.');
     this.workerBusy = true;
     try {
       const pcm = await this.generateReference(model, text, ref, signal, language);
       if (!signal?.aborted) yield pcm;
+    } catch (e) {
+      if (!piper || signal?.aborted) throw e;
+      this.stopWorker();
+      yield* piperFallback(this);
     } finally {
       this.workerBusy = false;
       if (this.stopAfterSentence) this.stopWorker();
@@ -212,8 +222,9 @@ export class TtsVoices {
     if (this.worker && this.workerModel !== model) this.stopWorker();
     if (!this.worker) {
       const spec=this.qwenSpec(model), kokoro=this.kokoroSpec(model), chatter=this.chatterSpec(model);
-      const args = kokoro ? [join(this.root,'setup','kokoro_worker.py'),join(this.root,'models',kokoro.dir),String(kokoro.sid)] : chatter ? [join(this.root,'setup','chatterbox_worker.py'),join(this.root,'models',chatter.dir)] : spec ? [join(this.root,'setup','qwen_tts_worker.py'),join(this.root,'models',spec.dir),String(spec.vramEstimateMb)] : model === 'zipvoice' ? [join(this.root,'setup','zipvoice_worker.py'),this.zipDir,join(this.root,'models','tts')] : [join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano'),this.mossDir];
-      const proc = this.spawnImpl(chatter ? this.chatterPython : spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true, env:safeChildEnv()});
+      const piper=this.isPiper(model);
+      const args = piper ? [join(this.root,'setup','piper_worker.py'),this.modelPath(model)] : kokoro ? [join(this.root,'setup','kokoro_worker.py'),join(this.root,'models',kokoro.dir),String(kokoro.sid)] : chatter ? [join(this.root,'setup','chatterbox_worker.py'),join(this.root,'models',chatter.dir)] : spec ? [join(this.root,'setup','qwen_tts_worker.py'),join(this.root,'models',spec.dir),String(spec.vramEstimateMb)] : model === 'zipvoice' ? [join(this.root,'setup','zipvoice_worker.py'),this.zipDir,join(this.root,'models','tts')] : [join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano'),this.mossDir];
+      const proc = this.spawnImpl(piper ? this.piperPython : chatter ? this.chatterPython : spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true, env:safeChildEnv()});
       this.worker = proc;
       this.workerModel = model;
       this.workerDevice = null;
@@ -241,9 +252,9 @@ export class TtsVoices {
       const timer = setTimeout(() => { finish(new Error('Reference voice timed out.')); if (this.worker === proc) this.stopWorker(); }, 180000);
       this.workerPendingCancel = cancel;
       proc.once('exit', exited); proc.once('error', failed);
-      const onLine = line => { try { const result = JSON.parse(line); if (result.id !== id) return; if (result.error) finish(new Error(result.error)); else { this.workerDevice = result.device ?? 'cpu'; finish(null, Buffer.from(result.pcm,'base64')); } } catch (e) { finish(e); } };
+      const onLine = line => { try { const result = JSON.parse(line); if (result.id !== id) return; if (result.error) finish(new Error(result.error)); else { this.workerDevice = result.device ?? 'cpu'; const pcm=Buffer.from(result.pcm,'base64'); finish(null, result.rate ? resamplePcm16(pcm,result.rate,this.sampleRate) : pcm); } } catch (e) { finish(e); } };
       lines.on('line', onLine);
-      const request=this.kokoroSpec(model) ? {text} : this.qwenSpec(model)?.design ? {text, prompt:ref.text} : {text, path:join(this.dir,ref.file), transcript:ref.text};
+      const request=this.isPiper(model) || this.kokoroSpec(model) ? {text} : this.qwenSpec(model)?.design ? {text, prompt:ref.text} : {text, path:join(this.dir,ref.file), transcript:ref.text};
       request.id=id;
       if (this.qwenSpec(model)) request.language=language;
       try { proc.stdin.write(JSON.stringify(request) + '\n'); } catch (e) { finish(e); }
