@@ -12,6 +12,8 @@ recognition, dialogue and speech synthesis models; speech-to-speech models,
 including the upstream Haru-4B, remain available as alternatives. Discord
 carries native Opus. Audio is processed in memory; optional consent-based
 transcription and memory are described in [VOICE-MODELS.md](VOICE-MODELS.md).
+The current overhaul progress, verified tests and remaining integration work
+are recorded in [docs/OVERHAUL-STATUS.md](docs/OVERHAUL-STATUS.md).
 
 The Discord host is JavaScript and the interface is Rust/Rune. Some optional
 TTS, embedding and speech backends require Python and their own local runtimes.
