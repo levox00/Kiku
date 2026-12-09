@@ -8,7 +8,8 @@ import { Studio, commands, UserError } from '../src/index.js';
 import { LiveCalls, liveCommands, isLiveCommand } from '../src/live.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { startControlBridge, createBrainEventStream } from './control-bridge.mjs';
+import { startControlBridge } from './control-bridge.mjs';
+import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
 import { AsrHub } from '../src/asr.js';
 import { ensurePipeline } from '../src/models/catalog.js';
@@ -29,7 +30,7 @@ import { ASR_MODELS } from '../src/models/asr-catalog.js';
 import { AsrModels } from '../src/models/asr-manager.js';
 import { EmbeddingSearch, E5_MODEL } from '../src/models/embedding.js';
 import { searchMembers } from '../src/members.js';
-import { projectGraph, nodeDetails } from '../src/brain-graph.js';
+import { projectGraph } from '../src/brain-graph.js';
 import { cascadeComponents, mergeModelRoster } from '../src/models/cascade.js';
 import { BrainClient } from '../src/brain-client.js';
 import { createBrainRetrieval } from '../src/brain-retrieval.js';
@@ -333,10 +334,9 @@ residentModels=new ResidentModels({roster:modelRoster,manager,textModels,tts:tts
   reserve:()=>{active=true;},release:()=>{active=false;},
 });
   // Local control bridge for the Rust/Rune interface (control/docs/BRIDGE.md).
-// The brain event stream pushes outbox rows over SSE; the store stays the
-// source of truth, so reconnects replay from the client's last seq.
-const brainEvents=createBrainEventStream({store:studio.store,log:console.log});
-brainEvents.attach(studio.store);
+// Snapshots, polling and SSE all use the same scoped Rust service cursor.
+const defaultBrainScope=()=>`${guildId}:${[...operators][0]??''}`;
+const brainEvents=createServiceBrainEventStream({client:brainClient,defaultScope:defaultBrainScope,log:console.log});
 const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:{
   '/api/tts':async({method,body,auth})=>{
     if(!auth)throw new Error('Unauthorized.');
@@ -354,7 +354,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   // Brain service proxy for the Rune graph workspace. Mutations go through the
   // bridge's bearer-token check (control-token); the service itself stays on 127.0.0.1.
-  ...brainBridgeHandlers({client:brainClient,defaultScope:()=>`${guildId}:${[...operators][0]??''}`,log:console.log}),
+  ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,log:console.log}),
   '/api/status':async()=>{
     const h=await manager.health();
     const owner=[...operators][0]??client.user.id,scopeId=`${guildId}:${owner}`;
@@ -461,14 +461,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     return {ok:true,values,settings:Object.entries(ds).map(([key,d])=>({key,type:d.type??'string',scope:d.scope??'bot',reload:!!d.reload,choices:d.choices??null,current:d.current??values[key]??null}))};
   },
   '/api/brain/events/stream':async({url,req,res})=>brainEvents.handle({url,req,res}),
-  '/api/brain/events':async({url})=>{
-    const since=Math.max(0,Number(url.searchParams.get('since'))||0);
-    const limit=Math.min(1000,Math.max(1,Number(url.searchParams.get('limit'))||200));
-    const scope=url.searchParams.get('scope')??undefined;
-    return {ok:true,head:studio.store.eventHead(),events:studio.store.eventsSince(since,{limit,scope})};
-  },
   '/api/brain/graph':async({url})=>({ok:true,...projectGraph(studio.store,{scope:url.searchParams.get('scope')||null})}),
-  '/api/brain/node/*':async({url})=>({...nodeDetails(studio.store,decodeURIComponent(url.pathname.slice('/api/brain/node/'.length)),{scope:url.searchParams.get('scope')||null})}),
   '/api/models/activate':async({body})=>{
     const id=String(body?.id??'').slice(0,80);
     if(!id)throw new Error('Model id required.');

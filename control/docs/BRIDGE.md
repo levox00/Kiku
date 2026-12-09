@@ -44,15 +44,14 @@ a new call after unload.
 
 ## Brain event stream
 
-`GET /api/brain/events/stream?since=<seq>` – Server-Sent Events from the SQLite outbox. Route: `setup/studio-host.mjs`; implementation: `createBrainEventStream` in `setup/control-bridge.mjs`; tests: `test/brain-events-stream.test.js`.
+`GET /api/brain/events/stream?since=<seq>` polls the scoped Rust Brain service and exposes its events as Server-Sent Events. Implementation: `setup/brain-service-stream.mjs`; tests: `test/brain-service-stream.test.js`.
 
 - With the local bearer token, `200` with `Content-Type: text/event-stream; charset=utf-8` and `Cache-Control: no-store`, then an initial `: connected` comment. Requests without the token receive `401`.
 - Cursor: `since`; when it is absent, the `Last-Event-ID` header; otherwise `0`.
-- Replay, then live: rows after the cursor are replayed first (`Store.eventsSince`, 200 per batch), then every committed outbox insert is pushed. The subscriber only holds a cursor – the outbox stays the single source of truth.
-- Frame: `id: <seq>`, `event: brain`, `data: <json>`, then a blank line. The JSON item has the same shape as `/api/brain/events` (`seq`, `id`, `type`, `at` plus the payload).
-- Heartbeat: `: ping` every 15 s.
-- Backpressure: delivery pauses on the socket's `drain`; a subscriber whose buffer exceeds 256 KiB is disconnected. It reconnects with its last `seq` (`since` or `Last-Event-ID`) and the outbox replays exactly what was missed – no gaps, no duplicates.
-- Retention: `src/store.js` prunes the outbox every 512th event, keeping the newest ~5000. If the cursor is older than the oldest retained row, the first replayed `seq` is greater than `since + 1`; the client must treat that gap as a full resync (`/api/brain/events?since=0` or a fresh snapshot).
+- Replay and polling use the same scoped service cursor as `/api/brain/snapshot` and `/api/brain/events`. The server polls at one-second intervals while a client is connected; a failed service request closes the stream so the client can reconnect.
+- Frames contain `id: <seq>`, `event: brain`, and a JSON object with the service's event fields plus its scope and `source: brain-service`. Events carry IDs, not memory text: the UI refreshes its authorized snapshot for changes.
+- Delivery pauses on socket backpressure and resumes on `drain`. Scope-filtered global sequence numbers can have gaps; a gap alone is not evidence of lost events.
+- The old JavaScript outbox remains in the project for legacy data but is not mixed into this service stream. Existing legacy memories are not automatically migrated by this change.
 
 ## Read-only sources (no bridge needed)
 
@@ -66,7 +65,7 @@ a new call after unload.
 - [x] Token file `data/companion-studio/control-token` (generated on first start, mode 0600).
 - [x] Rust client `control/src/bridge.rs` (plain HTTP on localhost, JSON via serde_json).
 - [x] UI pulls at startup and via the **Refresh** control; the **Logs** page has **Reload log**.
-- [x] Brain event stream over SSE (`createBrainEventStream`; tested in `test/brain-events-stream.test.js`).
+- [x] Scoped Brain service events over SSE (`createServiceBrainEventStream`; tested in `test/brain-service-stream.test.js`).
 - [x] Automatic polling: the Rune app polls one bridge route per second in rotation (status, events, power, models) in `control/src/main.rs` (`poll`).
 
 ## Resident model inventory

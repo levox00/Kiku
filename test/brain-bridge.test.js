@@ -17,7 +17,7 @@ function fakeClient() {
   return {
     calls,
     health: async () => ({ status: 'ok' }),
-    snapshot: async (a) => { calls.push(['snapshot', a]); return { revision: 1, nodes: [] }; },
+    snapshot: async (a) => { calls.push(['snapshot', a]); return { revision: 1, nodes: [], edges: [] }; },
     events: async (a) => { calls.push(['events', a]); return { events: [], head: 0 }; },
     pending: async (a) => { calls.push(['pending', a]); return { sessions: [] }; },
     person: async (id, a) => { calls.push(['person', id, a]); return { id }; },
@@ -40,6 +40,14 @@ test('scope and audience validation never trusts raw UI values', () => {
   assert.throws(() => brainAudience(Array.from({ length: 51 }, (_, i) => '1000000000000000' + String(i).padStart(2, '0')), SCOPE), /At most 50/);
 });
 
+test('multi-page graph retries when its service revision changes', async () => {
+  const calls=[];
+  const client={snapshot:async args=>{calls.push(args);const n=calls.length;if(n===1)return {revision:1,nodes:[{id:'p'}],edges:[],has_more:true,next_cursor:1};if(n===2)return {revision:2,nodes:[],edges:[],has_more:false};if(n===3)return {revision:2,nodes:[{id:'p'}],edges:[],has_more:true,next_cursor:1};return {revision:2,nodes:[{id:'p'},{id:'m'}],edges:[{id:'e',from:'p',to:'m'}],has_more:false};}};
+  const handler=brainBridgeHandlers({client,defaultScope:()=>SCOPE})['/api/brain/snapshot'];
+  const result=await handler({method:'GET',url:new URL('http://localhost/api/brain/snapshot')});
+  assert.equal(result.revision,2);assert.deepEqual(result.nodes.map(n=>n.id),['p','m']);assert.equal(result.edges.length,1);assert.equal(calls.length,4);
+});
+
 test('bridge proxies brain reads and token-gates mutations', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'haru-brain-bridge-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -55,6 +63,13 @@ test('bridge proxies brain reads and token-gates mutations', async (t) => {
   assert.equal(snapshot.ok, true);
   assert.equal(snapshot.revision, 1);
   assert.deepEqual(client.calls.at(-1), ['snapshot', { scope: SCOPE, users: [OWNER, GUEST] }]);
+
+  const graph=await (await fetch(`${base}/api/brain/snapshot?scope=${SCOPE}&users=${OWNER}`,{headers})).json();
+  assert.equal(graph.revision,1);assert.deepEqual(client.calls.at(-1),['snapshot',{scope:SCOPE,users:[OWNER],limit:2000,cursor:undefined}]);
+  const events=await (await fetch(`${base}/api/brain/events?scope=${SCOPE}&users=${OWNER}&since=4`,{headers})).json();
+  assert.deepEqual(events.events,[]);assert.deepEqual(client.calls.at(-1),['events',{after:4,scope:SCOPE,users:[OWNER],limit:200}]);
+  await fetch(`${base}/api/brain/node/person%3A${OWNER}?scope=${SCOPE}&users=${OWNER}`,{headers});
+  assert.deepEqual(client.calls.at(-1),['person',OWNER,{scope:SCOPE,users:[OWNER]}]);
 
   const person = await (await fetch(`${base}/api/brain/service/person/42?scope=${SCOPE}`, {headers})).json();
   assert.equal(person.ok, true);

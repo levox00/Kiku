@@ -39,6 +39,7 @@ function audienceOf({ url }, scope) {
 }
 const wrap = (result) => (result && typeof result === 'object' && !Array.isArray(result) ? { ok: true, ...result } : { ok: true, data: result ?? null });
 const tail = (url, prefix) => decodeURIComponent(url.pathname.slice(prefix.length));
+export const serviceEvent = (event, scope) => ({...event, scope, source:'brain-service'});
 
 export function brainBridgeHandlers({ client, defaultScope = () => '', log = () => {} } = {}) {
   if (!client) throw new Error('brainBridgeHandlers needs a brain client.');
@@ -51,7 +52,45 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', log = () 
       throw e instanceof BrainError ? new BrainError(e.code, message, { endpoint: e.endpoint, status: e.status }) : new Error(message);
     }
   };
+  const graphSnapshot = async (ctx) => {
+    const scope = scopeOf(ctx, defaultScope());
+    const users = audienceOf(ctx, scope);
+    // Each service page is a separate transaction. Retry if a commit lands
+    // between pages, so the resulting cursor and graph share one revision.
+    for (let attempt=0;attempt<3;attempt++) {
+      const nodes=new Map(),edges=new Map();let cursor,revision,changed=false;
+      for (let page=0;page<10;page++) {
+        const result=await client.snapshot({scope,users,limit:2000,cursor});
+        if (!Number.isSafeInteger(result.revision) || !Array.isArray(result.nodes) || !Array.isArray(result.edges)) throw new Error('Brain returned an invalid snapshot.');
+        if (revision !== undefined && result.revision !== revision) { changed=true;break; }
+        revision=result.revision;
+        for(const node of result.nodes)if(node?.id!=null)nodes.set(String(node.id),node);
+        for(const edge of result.edges)edges.set(String(edge.id??`${edge.from}:${edge.to}:${edge.kind}`),edge);
+        if (!result.has_more) return {revision,nodes:[...nodes.values()],edges:[...edges.values()]};
+        if (!Number.isSafeInteger(result.next_cursor) || result.next_cursor <= (cursor??0)) throw new Error('Brain snapshot cursor did not advance.');
+        cursor=result.next_cursor;
+      }
+      if (!changed) throw new Error('Brain graph exceeds the supported snapshot size.');
+    }
+    throw new Error('Brain changed while loading its graph. Try again.');
+  };
+  const graphEvents = async ctx => {
+    const scope=scopeOf(ctx,defaultScope());
+    const result=await client.events({scope,users:audienceOf(ctx,scope),after:Number(ctx.url.searchParams.get('since'))||0,limit:Number(ctx.url.searchParams.get('limit'))||200});
+    if (!Array.isArray(result.events)) throw new Error('Brain returned invalid events.');
+    return {...result,events:result.events.map(event=>serviceEvent(event,scope))};
+  };
+  const graphNode = ctx => {
+    const scope=scopeOf(ctx,defaultScope()), users=audienceOf(ctx,scope);
+    const id=tail(ctx.url,'/api/brain/node/');
+    if(id.startsWith('person:'))return client.person(id.slice(7),{scope,users});
+    if(id.startsWith('memory:'))return client.memory(id.slice(7),{scope,users});
+    throw new Error('Unsupported brain node.');
+  };
   return {
+    '/api/brain/snapshot': guarded(graphSnapshot),
+    '/api/brain/events': guarded(graphEvents),
+    '/api/brain/node/*': guarded(graphNode),
     '/api/brain/service/health': guarded(() => client.health()),
     '/api/brain/service/status': guarded(() => client.status()),
     '/api/brain/service/scopes': guarded(() => client.scopes()),

@@ -101,20 +101,8 @@ pub fn encode_component(raw: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Brain data: the Node bridge's /api/brain/* proxy first, then the standalone
-// brain service on 127.0.0.1:8766, then the legacy graph route. Every layer is
-// optional; the UI keeps the event-derived reducer when all of them are absent.
+// Brain data: the authenticated Node bridge proxies one scoped Brain service.
 // ---------------------------------------------------------------------------
-
-/// Base URL of the standalone brain service (`HARU_BRAIN_URL` overrides).
-pub fn brain_service_url() -> String {
-    std::env::var("HARU_BRAIN_URL").unwrap_or_else(|_| "http://127.0.0.1:8766".into())
-}
-
-/// GET a path from the brain service directly (localhost, no token, short timeout).
-pub fn service_get(path: &str) -> Result<serde_json::Value, String> {
-    request_at(&brain_service_url(), "GET", path, None, None, Duration::from_millis(700))
-}
 
 /// GET from the Node bridge with the short timeout live reads use.
 fn get_quick(path: &str) -> Result<serde_json::Value, String> {
@@ -122,63 +110,37 @@ fn get_quick(path: &str) -> Result<serde_json::Value, String> {
     request_at(&endpoint(), "GET", path, None, token.as_deref(), Duration::from_millis(700))
 }
 
-fn first_ok<T>(calls: Vec<Box<dyn FnOnce() -> Result<T, String>>>) -> Result<T, String> {
-    let mut errors = Vec::new();
-    for call in calls {
-        match call() {
-            Ok(value) => return Ok(value),
-            Err(error) => errors.push(error),
-        }
-    }
-    Err(errors.join(" · "))
+fn append_brain_context(query: &mut String, scope: &str, users: &str) {
+    if !scope.trim().is_empty() { query.push_str(&format!("&scope={}", encode_component(scope))); }
+    if !users.trim().is_empty() { query.push_str(&format!("&users={}", encode_component(users))); }
 }
 
-/// Graph snapshot: `/api/brain/snapshot` (bridge), `/snapshot` (service), then
-/// the legacy `/api/brain/graph` projection.
+fn configured_brain_context(query: &mut String) {
+    let scope=std::env::var("HARU_BRAIN_SCOPE").unwrap_or_default();
+    let users=std::env::var("HARU_BRAIN_USERS").unwrap_or_default();
+    append_brain_context(query,&scope,&users);
+}
+
+/// A scoped snapshot and its event cursor come from the same Brain service.
 pub fn brain_snapshot(scope: &str, users: &str, limit: usize) -> Result<serde_json::Value, String> {
     let mut query = format!("limit={}", limit.max(1));
-    if !scope.trim().is_empty() {
-        query.push_str(&format!("&scope={}", encode_component(scope)));
-    }
-    if !users.trim().is_empty() {
-        query.push_str(&format!("&users={}", encode_component(users)));
-    }
-    let legacy = if scope.trim().is_empty() { String::new() } else { format!("?scope={}", encode_component(scope)) };
-    let proxied = query.clone();
-    first_ok(vec![
-        Box::new(move || get_quick(&format!("/api/brain/snapshot?{proxied}"))),
-        Box::new(move || service_get(&format!("/snapshot?{query}"))),
-        Box::new(move || get_quick(&format!("/api/brain/graph{legacy}"))),
-    ])
+    append_brain_context(&mut query,scope,users);
+    get_quick(&format!("/api/brain/snapshot?{query}"))
 }
 
-/// Event rows after `after`: the bridge's durable stream, else the service.
+/// Event rows after `after` from the same service as the snapshot.
 pub fn brain_events(after: u64, limit: usize) -> Result<serde_json::Value, String> {
-    first_ok(vec![
-        Box::new(move || get_quick(&format!("/api/brain/events?since={after}&limit={}", limit.max(1)))),
-        Box::new(move || service_get(&format!("/events?after={after}"))),
-    ])
+    let mut query=format!("since={after}&limit={}",limit.max(1));
+    configured_brain_context(&mut query);
+    get_quick(&format!("/api/brain/events?{query}"))
 }
 
-/// Full details for one graph node: the bridge projection, else the service's
-/// `/person/:id` or `/memory/:id`.
+/// Full details for one graph node, scoped to the same audience as the graph.
 pub fn brain_node(id: &str) -> Result<serde_json::Value, String> {
     let encoded = encode_component(id);
-    let service_path = id.split_once(':').map(|(kind, key)| {
-        let kind = match kind {
-            "person" | "people" | "user" => "person",
-            "memory" | "mem" => "memory",
-            other => other,
-        };
-        format!("/{kind}/{}", encode_component(key))
-    });
-    first_ok(vec![
-        Box::new(move || get_quick(&format!("/api/brain/node/{encoded}"))),
-        Box::new(move || match &service_path {
-            Some(path) => service_get(path),
-            None => Err("no service route for this node".into()),
-        }),
-    ])
+    let mut query=String::from("detail=1");
+    configured_brain_context(&mut query);
+    get_quick(&format!("/api/brain/node/{encoded}?{query}"))
 }
 
 /// POST a JSON body to a control route; the bearer token is read from the
@@ -291,7 +253,9 @@ fn sleep_while(stop: &AtomicBool, total: Duration) {
 /// set. Returns whether the connection reached 200 OK, plus `Ok(())` only when
 /// the loop was stopped on purpose.
 fn read_stream(since: &mut u64, stop: &AtomicBool, tx: &Sender<BrainMsg>) -> (bool, Result<(), String>) {
-    let path = format!("/api/brain/events/stream?since={since}");
+    let mut query=format!("since={since}");
+    configured_brain_context(&mut query);
+    let path = format!("/api/brain/events/stream?{query}");
     let (mut stream, leftover) = match open_stream(&path, stop) {
         Ok(opened) => opened,
         Err(e) => return (false, Err(e)),

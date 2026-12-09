@@ -123,7 +123,7 @@ impl BrainEvent {
         ev.source = take_str(&mut fields, "source");
         ev.refs = take_strs(&mut fields, "refs");
         if ev.at == 0 {
-            for key in ["created_at", "createdAt", "timestamp", "time"] {
+            for key in ["at_ms", "created_at", "createdAt", "timestamp", "time"] {
                 let at = take_u64(&mut fields, key);
                 if at > 0 {
                     ev.at = at;
@@ -840,13 +840,16 @@ impl Reducer {
         }
         // A snapshot already contains everything up to its revision; replaying
         // older events must not duplicate nodes.
-        if ev.seq > self.snapshot_rev {
+        if ev.seq > self.snapshot_rev && ev.source != "brain-service" {
             self.graph.apply(&ev);
         }
         if ev.kind == "person_changed" && ev.discord_person_id().is_none() {
             // Some service events carry no identity; refresh instead of guessing.
             self.resync = true;
         }
+        // Service events contain IDs only, not the current node text/status.
+        // Refresh from the same scoped source rather than inventing details.
+        if ev.source == "brain-service" && ev.seq > self.snapshot_rev { self.resync = true; }
         if matches!(ev.kind.as_str(), "scope_reset" | "ScopeReset") {
             self.resync = true;
         }
@@ -871,6 +874,20 @@ mod tests {
 
     fn event(value: Value) -> BrainEvent {
         BrainEvent::from_json(&value).expect("parses")
+    }
+
+    #[test]
+    fn service_events_trigger_snapshot_refresh_without_inventing_nodes() {
+        let mut reducer=Reducer::new();
+        assert!(reducer.apply_snapshot(&json!({"revision": 4, "nodes": [], "edges": []})));
+        let ev=event(json!({"seq": 5, "kind": "memory_proposed", "entity_id": 7, "at_ms": 1796671200000u64, "source": "brain-service"}));
+        assert_eq!(ev.at,1796671200000u64);
+        assert!(reducer.push(ev));
+        assert!(reducer.needs_resync());
+        assert!(!reducer.graph().nodes.contains_key("7"));
+        assert!(reducer.apply_snapshot(&json!({"revision":5,"nodes":[{"id":"memory:7","kind":"memory","label":"Real value"}],"edges":[]})));
+        assert!(!reducer.needs_resync());
+        assert!(reducer.graph().nodes.contains_key("memory:7"));
     }
 
     #[test]

@@ -94,8 +94,8 @@ export class BrainClient {
   status(opts) { return this.request('GET', '/status', opts); }
   scopes(opts) { return this.request('GET', '/scopes', opts); }
   pending({ scope, ...opts } = {}) { return this.request('GET', '/pending', { ...opts, query: { scope } }); }
-  snapshot({ scope, users = [], ...opts } = {}) {
-    return this.request('GET', '/snapshot', { ...opts, query: { scope, ...audienceFields(users) } });
+  snapshot({ scope, users = [], limit = 500, cursor, ...opts } = {}) {
+    return this.request('GET', '/snapshot', { ...opts, query: { scope, ...audienceFields(users), limit: Math.max(1,Math.min(2000,Number(limit)||500)), cursor } });
   }
   events({ after = 0, scope, users = [], limit = 200, ...opts } = {}) {
     return this.request('GET', '/events', { ...opts, query: { after: Math.max(0, Number(after) || 0), scope, ...audienceFields(users), limit } });
