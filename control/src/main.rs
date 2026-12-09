@@ -108,6 +108,7 @@ struct ModelRow {
     support: String,
     support_reason: String,
     configuration_issue: String,
+    vram_estimate_mb: Option<u64>,
     benchmark: serde_json::Value,
 }
 
@@ -218,6 +219,8 @@ struct State {
     joined: bool,
     vram_used_gb: f32,
     vram_total_gb: f32,
+    gpu_reading_valid: bool,
+    models_valid: bool,
     gpu_load: f32,
     gpu_temp: Option<f32>,
     model: &'static str,
@@ -319,6 +322,8 @@ impl Default for State {
             // Live values start empty; the bridge fills them on the first pull.
             vram_used_gb: 0.0,
             vram_total_gb: 0.0,
+            gpu_reading_valid: false,
+            models_valid: false,
             gpu_load: 0.0,
             gpu_temp: None,
             model: "",
@@ -413,9 +418,14 @@ fn refresh_status(st: &mut State) {
                 serde_json::Value::String(raw) => raw.clone(),
                 _ => String::new(),
             };
+            st.gpu_reading_valid = false;
             if let Some(obj) = gpu.as_object() {
-                let used = obj.get("used").and_then(|x| x.as_f64()).unwrap_or(0.0);
-                let total = obj.get("total").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let used_value = obj.get("used").and_then(|x| x.as_f64());
+                let total_value = obj.get("total").and_then(|x| x.as_f64());
+                st.gpu_reading_valid = used_value.is_some_and(|x| x.is_finite() && x >= 0.0)
+                    && total_value.is_some_and(|x| x.is_finite() && x > 0.0);
+                let used = used_value.unwrap_or(0.0);
+                let total = total_value.unwrap_or(0.0);
                 st.vram_used_gb = (used / 1024.0) as f32;
                 st.vram_total_gb = (total / 1024.0) as f32;
                 st.gpu_load = obj.get("util").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32;
@@ -452,7 +462,7 @@ fn refresh_status(st: &mut State) {
             st.voice_name = v["voice"]["name"].as_str().unwrap_or("").to_string();
             st.snap.error.clear();
         }
-        Err(e) => st.snap.error = e,
+        Err(e) => { st.gpu_reading_valid = false; st.snap.error = e; },
     }
 }
 
@@ -468,6 +478,7 @@ fn refresh_log(st: &mut State) {
 fn refresh_models(st: &mut State) {
     match bridge::get("/api/models") {
         Ok(v) => {
+            st.models_valid = v["models"].is_array();
             let rows = v["models"].as_array().cloned().unwrap_or_default();
             st.models = rows.iter().filter_map(|m| {
                 let id = m["id"].as_str()?.to_string();
@@ -488,6 +499,7 @@ fn refresh_models(st: &mut State) {
                     support: m["support"]["status"].as_str().unwrap_or("").to_string(),
                     support_reason: m["support"]["reason"].as_str().unwrap_or("").to_string(),
                     configuration_issue: m["configurationIssue"].as_str().unwrap_or("").to_string(),
+                    vram_estimate_mb: m["vramEstimateMb"].as_u64(),
                     benchmark: m["benchmark"].clone(),
                 })
             }).collect();
@@ -507,7 +519,7 @@ fn refresh_models(st: &mut State) {
             }}
             st.snap.error.clear();
         }
-        Err(e) => st.snap.error = e,
+        Err(e) => { st.models_valid = false; st.snap.error = e; },
     }
 }
 
@@ -1402,23 +1414,80 @@ fn chip(label: &'static str, value: String, accent: bool) -> El {
         .child(text(value).font(type_::LABEL).color(if accent { ink() } else { muted() }))
 }
 
+#[derive(Debug, PartialEq)]
+enum StackVram {
+    Unknown,
+    Incomplete,
+    Estimate { used_gb: f32, additional_gb: f32, total_gb: f32, reserve_gb: f32 },
+}
+
+/// Live GPU usage already contains loaded models and other applications. Only
+/// add estimates for selected components that are not loaded, never subtract
+/// external allocations or assume that an unknown model costs zero.
+fn stack_vram(s: &State) -> StackVram {
+    if !s.gpu_reading_valid || !s.models_valid || s.vram_total_gb <= 0.0 || s.model_switching || s.model_loading
+        || (s.model_job["running"].as_bool() == Some(true) && matches!(s.model_job["action"].as_str(), Some("load" | "disable"))) {
+        return StackVram::Unknown;
+    }
+    let selected: Vec<&ModelRow> = if s.duplex {
+        let rows: Vec<_> = s.models.iter().filter(|m| !m.component && m.active).collect();
+        if rows.len() != 1 { return StackVram::Incomplete; }
+        rows
+    } else {
+        let mut rows = Vec::new();
+        for role in [0, 1, 3] {
+            let matching: Vec<_> = s.models.iter().filter(|m| m.component && m.active && role_rank(&m.role) == role).collect();
+            if matching.len() != 1 { return StackVram::Incomplete; }
+            rows.push(matching[0]);
+        }
+        rows
+    };
+    let mut additional_mb = 0u64;
+    for model in selected {
+        if !model.loaded {
+            let Some(mb) = model.vram_estimate_mb else { return StackVram::Unknown; };
+            additional_mb = additional_mb.saturating_add(mb);
+        }
+    }
+    StackVram::Estimate { used_gb: s.vram_used_gb, additional_gb: additional_mb as f32 / 1024.0,
+        total_gb: s.vram_total_gb, reserve_gb: s.vram_reserve as f32 / 1024.0 }
+}
+
+fn stack_vram_presentation(s: &State) -> (String, String, rune::Color) {
+    let architecture = if s.duplex { "Speech-to-speech" } else { "Cascade" };
+    match stack_vram(s) {
+        StackVram::Unknown => ("Stack VRAM: unknown".into(), "GPU telemetry or a model estimate is unavailable; fit cannot be determined.".into(), dim()),
+        StackVram::Incomplete => ("Stack VRAM: select models".into(), format!("Select {} to estimate VRAM.", if s.duplex { "a speech-to-speech model" } else { "speech recognition, conversation and voice models" }), dim()),
+        StackVram::Estimate { used_gb, additional_gb, total_gb, reserve_gb } => {
+            let projected = used_gb + additional_gb;
+            let (label, color) = if projected > total_gb { ("over", oklch(0.73, 0.15, 25.0)) }
+                else if projected + reserve_gb > total_gb { ("reserve low", oklch(0.82, 0.12, 80.0)) }
+                else if projected / total_gb >= 0.85 { ("tight", oklch(0.82, 0.12, 80.0)) }
+                else { ("fits", oklch(0.78, 0.11, 150.0)) };
+            let text = format!("Stack ~{projected:.1}/{total_gb:.1} GB · {label}");
+            let description = format!("{architecture} estimate: {used_gb:.1} GB currently used plus {additional_gb:.1} GB for selected models not loaded. Reserve: {reserve_gb:.1} GB. This is not a guarantee or installation check.");
+            (text, description, color)
+        }
+    }
+}
+
+fn model_vram_label(model: &ModelRow) -> String {
+    match model.vram_estimate_mb {
+        Some(0) => "VRAM ~0 GB".into(),
+        Some(mb) => format!("VRAM ~{:.1} GB", mb as f32 / 1024.0),
+        None => "VRAM unknown".into(),
+    }
+}
+
 // GPU and VRAM stay visible even when the status strip gets narrow.
 fn gpu_block(s: &State, compact: bool) -> El {
-    if compact {
-        let vram = if s.vram_total_gb > 0.0 { format!("{:.1}/{:.1} GB", s.vram_used_gb, s.vram_total_gb) } else { "–".into() };
-        return col().gap(1.0)
-            .child(text(format!("GPU {:.0}%", s.gpu_load)).font(type_::LABEL).color(ink()))
-            .child(text(format!("VRAM {vram}")).font(type_::LABEL).color(muted()));
-    }
-    // Two compact lines: GPU util + temp, then VRAM. Kept short so the block
-    // stays around 150 px and never reaches the CALL chip.
+    let (stack, description, color) = stack_vram_presentation(s);
+    let vram = if s.gpu_reading_valid { vram_text(s) } else { "–".into() };
+    let gpu_line = if compact { format!("GPU {:.0}% · VRAM {vram}", s.gpu_load) }
+        else { format!("GPU {:.0}% · {} · VRAM {vram}", s.gpu_load, temp_text(s).replace(' ', "")) };
     col().gap(1.0)
-        .child(row().center().gap(6.0)
-            .child(text("GPU").font(type_::LABEL).color(dim()))
-            .child(text(format!("{:.0}% · {}", s.gpu_load, temp_text(s).replace(' ', ""))).font(type_::LABEL).color(ink())))
-        .child(row().center().gap(6.0)
-            .child(text("VRAM").font(type_::LABEL).color(dim()))
-            .child(text(vram_text(s)).font(type_::LABEL).color(muted())))
+        .child(text(gpu_line).font(type_::LABEL).color(muted()))
+        .child(text(stack.clone()).key("stack-vram").label(stack).description(description).font(type_::LABEL).color(color))
 }
 
 static ICON_KIKU: Icon = Icon { name: "kiku-mark", view: 96.0, body: include_str!("../../assets/kiku-mark-body.svg") };
@@ -1867,7 +1936,8 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     }
     let mut card = col().key(format!("{}-{}", if cascade {"cascade"} else {"model"}, m.id)).w_full().padding(11.0).gap(8.0).radius(9.0)
         .fill(panel()).border(1.0, if m.active || m.loaded { rim() } else { line() })
-        .child(heading).child(variants).child(status_line);
+        .child(heading).child(variants).child(status_line)
+        .child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
     if m.installed && m.runtime_ready == Some(false) {
         card = card.child(text("Runtime missing").font(micro_tok()).color(dim()));
     } else if unsupported {
@@ -2230,11 +2300,12 @@ fn recommend_card(s: &State) -> El {
                 .child(text(if rec.models.len() == 1 { "1 model".to_string() } else { format!("{} models", rec.models.len()) }).font(type_::LABEL).color(dim())));
             for (i, id) in rec.models.iter().enumerate() {
                 let label = s.models.iter().find(|m| &m.id == id).map(|m| m.label.clone()).unwrap_or_else(|| id.clone());
+                let estimate = s.models.iter().find(|m| &m.id == id).map(model_vram_label).unwrap_or_else(|| "VRAM unknown".into());
                 body = body.child(row().w_full().center().padding(9.0).radius(8.0).fill(panel())
                     .gradient(oklcha(0.98, 0.0, 0.0, 0.03), oklcha(0.0, 0.0, 0.0, 0.0))
                     .child(text(format!("{}. {label}", i + 1)).font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
                     .child(el().grow(1.0).min_w(8.0))
-                    .child(text(id.clone()).font(type_::LABEL).color(dim()).min_w(0.0).max_lines(1).truncate()));
+                    .child(text(estimate).font(type_::LABEL).color(dim()).min_w(0.0).max_lines(1).truncate()));
             }
             if !rec.reason.is_empty() {
                 for line in readable_lines(&rec.reason, 70) {
@@ -2272,6 +2343,7 @@ fn cascade_card(s: &State) -> El {
         body = body.child(row().key(format!("ov-cascade-{}", m.id)).w_full().center().gap(8.0)
             .child(text(role_label(&m.role)).font(type_::LABEL).color(dim()).w(112.0).max_lines(1).truncate())
             .child(text(m.label.clone()).font(type_::BODY).color(if hot { ink() } else { muted() }).grow(1.0).max_lines(1).truncate())
+            .child(text(model_vram_label(m)).font(micro_tok()).color(dim()))
             .child(text(state).font(micro_tok()).color(if hot { ink() } else { dim() })));
     }
     card("CASCADE STACK", body.child(text("ASR → dialog → TTS · memory and embeddings separately").font(type_::LABEL).color(dim())))
@@ -3054,7 +3126,7 @@ mod status_tests {
     fn selected_model_is_not_reported_running_after_unload() {
         let mut model = ModelRow { id: "model".into(), label: "Model".into(), detail: String::new(),
             active: true, loaded: false, installed: true, runtime_ready: None, pipelines: Vec::new(), component: false,
-            role: String::new(), path: String::new(), support: String::new(), support_reason: String::new(), configuration_issue: String::new(), benchmark: serde_json::Value::Null };
+            role: String::new(), path: String::new(), support: String::new(), support_reason: String::new(), configuration_issue: String::new(), vram_estimate_mb: None, benchmark: serde_json::Value::Null };
         assert_eq!(model_status(&model), ("SELECTED", false));
         model.loaded = true;
         assert_eq!(model_status(&model), ("LOADED", true));
@@ -3068,7 +3140,7 @@ mod status_tests {
     fn variant(id: &str, active: bool, installed: bool) -> ModelRow {
         ModelRow { id:id.into(), label:id.into(), detail:String::new(), active, loaded:false, installed,
             runtime_ready:None, pipelines:Vec::new(), component:true, role:"dialog".into(), path:String::new(),
-            support:"experimental".into(), support_reason:String::new(), configuration_issue:String::new(), benchmark:serde_json::Value::Null }
+            support:"experimental".into(), support_reason:String::new(), configuration_issue:String::new(), vram_estimate_mb:None, benchmark:serde_json::Value::Null }
     }
 
     #[test]
@@ -3112,6 +3184,65 @@ mod status_tests {
         assert!(rec.models.is_empty());
         assert_eq!(rec.reason, "Not enough VRAM");
         assert_eq!(rec.vram_mb, Some(123));
+    }
+
+    #[test]
+    fn stack_estimate_counts_current_usage_and_only_unloaded_selected_models() {
+        let mut s = State::default();
+        s.gpu_reading_valid = true; s.models_valid = true;
+        s.vram_used_gb = 2.0; s.vram_total_gb = 12.0; s.vram_reserve = 512;
+        let mut asr = variant("asr-cpu", true, true); asr.role = "asr".into(); asr.vram_estimate_mb = Some(0);
+        let mut dialog = variant("dialog-4b", true, true); dialog.role = "dialog".into(); dialog.vram_estimate_mb = Some(4608);
+        let mut voice = variant("tts-voice", true, true); voice.role = "tts".into(); voice.vram_estimate_mb = Some(3072);
+        s.models = vec![asr, dialog, voice];
+        assert_eq!(stack_vram(&s), StackVram::Estimate { used_gb: 2.0, additional_gb: 7.5, total_gb: 12.0, reserve_gb: 0.5 });
+        assert!(stack_vram_presentation(&s).0.contains("fits"));
+        s.models[1].loaded = true;
+        assert_eq!(stack_vram(&s), StackVram::Estimate { used_gb: 2.0, additional_gb: 3.0, total_gb: 12.0, reserve_gb: 0.5 });
+        s.vram_used_gb = 8.0;
+        assert!(stack_vram_presentation(&s).0.contains("tight"));
+        s.vram_used_gb = 9.5;
+        assert!(stack_vram_presentation(&s).0.contains("over"));
+        s.vram_used_gb = 8.75; s.vram_reserve = 512;
+        assert!(stack_vram_presentation(&s).0.contains("reserve low"));
+        s.models[2].vram_estimate_mb = None;
+        assert_eq!(stack_vram(&s), StackVram::Unknown);
+        s.models[2].active = false;
+        assert_eq!(stack_vram(&s), StackVram::Incomplete);
+        s.gpu_reading_valid = false;
+        assert_eq!(stack_vram(&s), StackVram::Unknown);
+    }
+
+    #[test]
+    fn speech_to_speech_estimate_tracks_only_active_model() {
+        let mut s = State::default();
+        s.duplex = true; s.gpu_reading_valid = true; s.models_valid = true;
+        s.vram_used_gb = 1.0; s.vram_total_gb = 12.0;
+        let mut speech = variant("haru-q6", true, true);
+        speech.component = false; speech.vram_estimate_mb = Some(8192);
+        s.models.push(speech);
+        assert_eq!(stack_vram(&s), StackVram::Estimate { used_gb: 1.0, additional_gb: 8.0, total_gb: 12.0, reserve_gb: 0.0 });
+        s.models[0].loaded = true;
+        assert_eq!(stack_vram(&s), StackVram::Estimate { used_gb: 1.0, additional_gb: 0.0, total_gb: 12.0, reserve_gb: 0.0 });
+    }
+
+    #[test]
+    fn stack_estimate_and_unload_remain_visible_in_narrow_header() {
+        fn scene(s: &State, cx: &mut Cx<State>) -> El { status_strip(s, cx.window_size().0) }
+        for width in [420.0, 480.0, 600.0, 800.0, 1100.0] {
+            let mut s = State::default(); s.joined = true; s.duplex = true;
+            s.gpu_reading_valid = true; s.models_valid = true;
+            s.vram_used_gb = 2.0; s.vram_total_gb = 12.0;
+            let mut model = variant("haru-q6", true, true); model.component = false; model.vram_estimate_mb = Some(8192); s.models.push(model);
+            let mut rt = rune::Runtime::new(s, scene, (width, 100.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            let status = rt.presented("stack-vram").expect("stack estimate exists").0;
+            let unload = rt.presented("status-unload").expect("unload exists").0;
+            let leave = rt.presented("status-leave").expect("leave exists").0;
+            assert!(status[0] >= 0.0 && status[0] + status[2] <= width, "status outside {width}: {status:?}");
+            assert!(status[0] + status[2] <= unload[0] + 1.0, "status overlaps unload at {width}: {status:?}, {unload:?}");
+            assert!(leave[0] + leave[2] <= width, "leave outside {width}: {leave:?}");
+        }
     }
 
     #[test]
