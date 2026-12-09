@@ -126,7 +126,7 @@ export class LiveCalls {
     try{
       if(i.commandName==='join')await notify(await this.join(i,notify));
       else if(i.commandName==='leave')await notify(await this.leave(i));
-      else{const x=this.status(i.guildId,i.user.id);await i.editReply({...render({title:'Live call',description:x.voiceChannel,fields:[{name:'Conversation',value:x.conversation},{name:'In call',value:x.inCall?'Yes':'No'},{name:'Can join',value:x.canJoin?'Yes':'No'},{name:'Pipeline',value:x.pipeline==='cascade'?'3-layer cascade (ASR -> brain -> TTS)':'Semi-full-duplex (Haru speech model)'},{name:'Microphone',value:this.cascadeActive?'Processed live; transcripts go to the local brain and no audio recording is saved':(this.asr?.enabled?'Processed live; transcripts go to the brain and no audio recording is saved':'Processed live; no recording or transcript is saved')}]}),flags:IS_COMPONENTS_V2});}
+      else{const x=this.status(i.guildId,i.user.id);await i.editReply({...render({title:'Live call',description:x.voiceChannel,fields:[{name:'Conversation',value:x.conversation},{name:'In call',value:x.inCall?'Yes':'No'},{name:'Can join',value:x.canJoin?'Yes':'No'},{name:'Pipeline',value:x.pipeline==='cascade'?'3-layer cascade (ASR -> brain -> TTS)':'Semi-full-duplex (Haru speech model)'},{name:'Microphone',value:this.cascadeActive||this.asr?.enabled?'Transcribed locally; conversation memory is saved only when enabled. No audio recording is saved.':'Processed live; no recording or transcript is saved'}]}),flags:IS_COMPONENTS_V2});}
     }catch(e){if(!(e instanceof UserError))this.log('[Live] Operation failed:',e?.name??'Error',e?.rawError?JSON.stringify(e.rawError).slice(0,400):(e?.message??''));await notify(e instanceof UserError?e.message:'Could not start or control the live conversation. Try /callstatus, or check the local Kiku console.').catch(()=>{});}
     return true;
   }
@@ -183,8 +183,8 @@ export class LiveCalls {
   // Only claim a transcript is processed when the ASR side channel or the
   // cascade is on. Nothing here promises audio is not recorded unless it is true.
   privacyNotice(){
-    if(this.cascadeActive)return 'Your microphone is processed live, transcribed and sent to the local brain for this server\'s memory; no audio recording is saved. Use /leave to stop.';
-    return this.asr?.enabled?'Your microphone is processed live and transcribed for the brain; no audio recording is saved.':'Your microphone is processed live; no recording or transcript is saved.';
+    if(this.cascadeActive)return 'Your microphone is processed live and transcribed locally for replies. Conversation memory is saved only when automatic memory is enabled; no audio recording is saved. Use /leave to stop.';
+    return this.asr?.enabled?'Your microphone is processed live and transcribed locally. Conversation memory is saved only when automatic memory is enabled; no audio recording is saved.':'Your microphone is processed live; no recording or transcript is saved.';
   }
   attachMic(s,user){
     if(s.mics.has(user))return;

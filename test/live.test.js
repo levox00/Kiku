@@ -312,12 +312,13 @@ test('cascade mode joins without a Haru voice or model and plays cascade PCM', a
   assert.equal(f.calls.busy, false);
 });
 
-test('cascade mode privacy notice names the brain and no audio recording', async t => {
+test('cascade privacy notice distinguishes transcription from optional memory', async t => {
   const cascade = { enabled: true, beginSession: () => {}, endSession: () => {}, onTranscript: () => {}, onSpeechStart: () => {} };
   const f = fixture(t, { snapshot: { ...snap(), voice: null }, cascade });
   const notices = [];
   await f.calls.handle({ ...f.i, editReply: async (v) => notices.push(v2text(v)) });
-  assert.match(notices[0], /transcribed and sent to the local brain/);
+  assert.match(notices[0], /transcribed locally for replies/);
+  assert.match(notices[0], /memory is saved only when automatic memory is enabled/);
   assert.match(notices[0], /no audio recording is saved/);
   await f.calls.handle({ ...f.i, commandName: 'leave' });
 });
