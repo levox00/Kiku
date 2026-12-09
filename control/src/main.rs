@@ -35,6 +35,7 @@ enum Tab {
     Overview,
     Call,
     Models,
+    TestCenter,
     Voices,
     Brain,
     Personality,
@@ -48,6 +49,7 @@ impl Tab {
             Tab::Overview => "Overview",
             Tab::Call => "Call",
             Tab::Models => "Models",
+            Tab::TestCenter => "Test Center",
             Tab::Voices => "Voices",
             Tab::Brain => "Brain",
             Tab::Personality => "Personality",
@@ -55,6 +57,13 @@ impl Tab {
             Tab::Logs => "Logs",
         }
     }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum TestCenterView {
+    #[default]
+    VoiceTest,
+    LoadedModels,
 }
 
 // Everything fetched from the bot's bridge (docs/BRIDGE.md).
@@ -203,6 +212,8 @@ struct State {
     model_job: serde_json::Value,
     resident_models: serde_json::Value,
     resident_notice: String,
+    test_center_view: TestCenterView,
+    recommendations_open: bool,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
     model_group_limits: HashMap<String, usize>,
@@ -309,6 +320,8 @@ impl Default for State {
             model_job: serde_json::Value::Null,
             resident_models: serde_json::Value::Null,
             resident_notice: String::new(),
+            test_center_view: TestCenterView::default(),
+            recommendations_open: false,
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
             model_group_limits: HashMap::new(),
@@ -842,13 +855,13 @@ fn tts_card(s: &State) -> El {
     if let Some(models) = s.tts_view["models"].as_array() {
         let edit_model = if s.tts_edit_model.is_empty() { s.tts_view["model"].as_str().unwrap_or("amy") } else { &s.tts_edit_model };
         if s.tts_choose {
-            body = body.child(pressable(el().h(28.0).px(10.0).radius(7.0).center().fill(raised()).border(1.0,line())
+            body = body.child(pressable(el().h(28.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
                 .on_press(|st: &mut State| st.tts_choose = false)
-                .child(text("Done").font(type_::LABEL).color(ink()))));
+                .child(text("Done").font(type_::LABEL).color(ink()))).key("voices-done"));
         } else {
-            body = body.child(pressable(el().h(28.0).px(10.0).radius(7.0).center().fill(raised()).border(1.0,line())
+            body = body.child(pressable(el().h(28.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
                 .on_press(|st: &mut State| st.tts_choose = true)
-                .child(text("Choose another voice model").font(type_::LABEL).color(ink()))));
+                .child(text("Choose another voice model").font(type_::LABEL).color(ink()))).key("voices-choose"));
         }
         for model in models {
             if !s.tts_choose && model["id"].as_str() != Some(edit_model) { continue; }
@@ -903,7 +916,7 @@ fn tts_card(s: &State) -> El {
                         .child(text_input(&s.tts_transcript,type_::BODY).key("tts-transcript").label("Exact words in the recording").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_transcript)));
                 }
                 let target = edit_model.to_string();
-                body = body.child(pressable(el().key("tts-add-reference").h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0,line())
+                body = body.child(pressable(el().key("tts-add-reference").h(30.0).px(12.0).self_start().radius(8.0).center().fill(raised()).border(1.0,line())
                     .on_press_tx(move |_: &mut State, tx: &mut Tx| {
                         let target = target.clone();
                         let options = rune::FileDialogOptions { title:"Add reference audio".into(), ..Default::default() }.filter("WAV audio", &["wav"]).add_to_recent(false);
@@ -946,7 +959,7 @@ fn tts_card(s: &State) -> El {
                     .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
                         .child(text_input(&s.tts_transcript,type_::BODY).key("tts-prompt-text").label("Voice description").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_transcript)));
                 let target = edit_model.to_string();
-                body = body.child(pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0,line())
+                body = body.child(pressable(el().key("tts-save-prompt").h(30.0).px(12.0).self_start().radius(8.0).center().fill(raised()).border(1.0,line())
                     .on_press(move |st: &mut State| {
                         update_tts(st,serde_json::json!({"action":"prompt-save","model":target,"name":st.tts_preset_name.text,"text":st.tts_transcript.text}));
                         if st.tts_notice == "Voice selection saved." { st.tts_transcript = TextEdit::new(""); st.tts_preset_name = TextEdit::new(""); }
@@ -1582,6 +1595,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 // Monochrome stroke icons (SVG bodies rendered by Rune's icon()).
 static ICON_OVERVIEW: Icon = Icon { name: "overview", view: 16.0, body: r#"<rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" fill="none"/><path d="M2.5 6.5h11M6.5 6.5v7" stroke="currentColor"/>"# };
 static ICON_CALL: Icon = Icon { name: "call", view: 16.0, body: r#"<rect x="6" y="2" width="4" height="8" rx="2" stroke="currentColor" fill="none"/><path d="M4 8a4 4 0 0 0 8 0M8 12v2" stroke="currentColor" fill="none"/>"# };
+static ICON_TEST_CENTER: Icon = Icon { name: "test-center", view: 16.0, body: r#"<path d="M3 8h2l1.5-4 3 8 1.5-4h2" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"# };
 static ICON_MODELS: Icon = Icon { name: "models", view: 16.0, body: r#"<path d="M8 2 14 5.5 8 9 2 5.5 8 2ZM2 8.5 8 12l6-3.5" stroke="currentColor" fill="none"/>"# };
 static ICON_BRAIN: Icon = Icon { name: "brain", view: 16.0, body: r#"<circle cx="8" cy="8" r="2" stroke="currentColor" fill="none"/><circle cx="3" cy="4" r="1.3" stroke="currentColor" fill="none"/><circle cx="13" cy="5" r="1.3" stroke="currentColor" fill="none"/><circle cx="12" cy="12" r="1.3" stroke="currentColor" fill="none"/><path d="M4.2 4.9 6.4 6.9M11.8 5.9 9.6 7.2M9.4 9.4l1.8 1.8" stroke="currentColor"/>"# };
 static ICON_PERSONALITY: Icon = Icon { name: "personality", view: 16.0, body: r#"<circle cx="8" cy="5" r="2.6" stroke="currentColor" fill="none"/><path d="M3.4 13.2c.6-2.6 2.3-3.7 4.6-3.7s4 1.1 4.6 3.7" stroke="currentColor" fill="none"/>"# };
@@ -1593,6 +1607,7 @@ fn tab_icon(tab: Tab) -> &'static Icon {
         Tab::Overview => &ICON_OVERVIEW,
         Tab::Call => &ICON_CALL,
         Tab::Models => &ICON_MODELS,
+        Tab::TestCenter => &ICON_TEST_CENTER,
         Tab::Voices => &ICON_VOICE,
         Tab::Brain => &ICON_BRAIN,
         Tab::Personality => &ICON_PERSONALITY,
@@ -1620,7 +1635,7 @@ fn nav_item(tab: Tab, s: &State) -> El {
         .motion(motion::SNAPPY)
         .hover_fill(oklcha(0.98, 0.0, 0.0, 0.05))
         .press_fill(oklcha(0.98, 0.0, 0.0, 0.09))
-        .on_press(move |st: &mut State| { st.tab = tab; if tab == Tab::Voices { refresh_tts(st); } })
+        .on_press(move |st: &mut State| { st.tab = tab; if tab == Tab::Voices { refresh_tts(st); } if tab == Tab::TestCenter { refresh_test_studio(st); refresh_resident(st); } })
         .child(row().w_full().h_full().px(11.0).center_y().justify_start().gap(10.0)
             .child(indicator)
             .child(icon(tab_icon(tab), 16.0).key("icon").color(if active { ink() } else { muted() }))
@@ -1634,7 +1649,7 @@ fn nav_item(tab: Tab, s: &State) -> El {
 fn sidebar(s: &State, compact: bool) -> El {
     let mut items = col().w_full().gap(3.0);
     let groups: [(&str, &[Tab]); 3] = [
-        ("SYSTEM", &[Tab::Overview, Tab::Call, Tab::Voices]),
+        ("SYSTEM", &[Tab::Overview, Tab::Call, Tab::Voices, Tab::TestCenter]),
         ("MIND", &[Tab::Models, Tab::Brain, Tab::Personality]),
         ("APP", &[Tab::Settings, Tab::Logs]),
     ];
@@ -1657,7 +1672,7 @@ fn sidebar(s: &State, compact: bool) -> El {
             .child(text(vram).font(type_::LABEL).color(ink()))
             .child(text(model).font(type_::LABEL).color(muted()).w_full().max_lines(1).truncate())
             .child(pressable(el().key("resident-nav").w_full().h(25.0).center_y().radius(5.0)
-                .on_press(|st: &mut State| { refresh_resident(st); st.tab = Tab::Models; })
+                .on_press(|st: &mut State| { refresh_resident(st); st.test_center_view = TestCenterView::LoadedModels; st.tab = Tab::TestCenter; })
                 .child(text(s.resident_models["models"].as_array().map(|m| format!("{} loaded · manage", m.len())).unwrap_or_else(|| "Loaded models · manage".into())).font(type_::LABEL).color(ink())))))
         .child(col().w_full().px(4.0).gap(2.0)
             .child(text(s.snap.call.clone()).font(type_::LABEL).color(muted()))
@@ -2171,7 +2186,7 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
             .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())));
     group = group.child(model_grid(s, shown.iter().copied(), cascade, pipeline, columns));
     if families.len() > limit {
-        group = group.child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised())
+        group = group.child(pressable(el().key(format!("model-more-{title}")).h(30.0).px(12.0).self_start().radius(7.0).center().fill(raised())
             .on_press(move |st: &mut State| { let n = st.model_group_limits.entry(more_key.clone()).or_insert(6); *n += 6; })
             .child(text(format!("Show more models ({})", families.len() - limit)).font(type_::LABEL).color(ink()))));
     }
@@ -2250,7 +2265,7 @@ fn models_card(s: &State, columns: usize) -> El {
             card_inner("").child(models_list(s, columns)).child(component_library(s, columns))
         } else {
             card_inner("").child(component_library(s, columns)).child(models_list(s, columns))
-        }))
+        })).key("model-library-card")
 }
 
 fn refresh_resident(st: &mut State) {
@@ -2298,7 +2313,7 @@ fn resident_card(s: &State) -> El {
     if value.is_null() {
         return card("LOADED MODELS", col().w_full().gap(4.0)
             .child(text("Live model status is unavailable.").font(type_::LABEL).color(muted()))
-            .child(text("Check the bot connection or restart it after updating.").font(type_::LABEL).color(dim())));
+            .child(text("Check the bot connection or restart it after updating.").font(type_::LABEL).color(dim()))).key("loaded-models-card").transition(Transition::none());
     }
     let running = value["unloadJob"]["running"].as_bool() == Some(true);
     let phase = value["state"].as_str().unwrap_or("");
@@ -2350,7 +2365,7 @@ fn resident_card(s: &State) -> El {
         body = body.child(text(value["unloadJob"]["error"].as_str().unwrap_or("Unload failed.").to_string()).font(type_::LABEL).color(ink()).w_full().max_lines(3).truncate());
     }
     if !s.resident_notice.is_empty() { body = body.child(text(s.resident_notice.clone()).font(type_::LABEL).color(ink()).w_full().max_lines(3).truncate()); }
-    card("LOADED MODELS", body)
+    card("LOADED MODELS", body).key("loaded-models-card").transition(Transition::none())
 }
 
 fn refresh_test_studio(st: &mut State) {
@@ -2370,6 +2385,12 @@ fn test_selected<'a>(s: &'a State, role: usize) -> Option<&'a ModelRow> {
     s.test_choices.get(key).and_then(|id| candidates.iter().find(|m| &m.id == id).copied())
         .or_else(|| candidates.iter().find(|m| m.active || m.loaded).copied())
         .or_else(|| candidates.first().copied())
+}
+
+fn test_stat(label: &'static str, value: String) -> El {
+    col().w(148.0).padding(10.0).gap(4.0).radius(8.0).fill(panel())
+        .child(text(label).font(type_::LABEL).color(dim()))
+        .child(text(value).font(type_::BODY).color(ink()))
 }
 
 fn test_studio_card(s: &State) -> El {
@@ -2412,7 +2433,7 @@ fn test_studio_card(s: &State) -> El {
             let mut req = serde_json::json!({"asrId":asr,"dialogId":dialog,"ttsId":tts});
             if !st.test_wav_path.is_empty() { req["wavPath"] = serde_json::json!(st.test_wav_path); }
             match bridge::post("/api/test-studio", &req) { Ok(v) => { st.test_status = v; st.test_notice.clear(); }, Err(e) => st.test_notice = e }
-        }));
+        }).key("test-run").self_start());
     }
     if s.test_status.is_null() { body = body.child(text("Restart the Kiku bot to enable the voice speed test.").font(type_::LABEL).color(muted())); }
     if s.joined { body = body.child(text("Leave the call to run the test.").font(type_::LABEL).color(muted())); }
@@ -2427,11 +2448,11 @@ fn test_studio_card(s: &State) -> El {
         if !labels.is_empty() { body = body.child(text(format!("Last test: {}", labels.join(" → "))).font(type_::LABEL).color(muted()).w_full()); }
         let seconds = |key| r[key].as_f64().map(|n| format!("{n:.2} s")).unwrap_or_else(|| "–".into());
         body = body.child(row().w_full().gap(8.0).flex_wrap()
-            .child(metric("To first audio", seconds("firstAudioSec")))
-            .child(metric("Full output", seconds("totalSec")))
-            .child(metric("Speech recognition", seconds("asrSec")))
-            .child(metric("Reply", seconds("dialogSec")))
-            .child(metric("Voice to first audio", seconds("ttsFirstSec"))));
+            .child(test_stat("To first audio", seconds("firstAudioSec")))
+            .child(test_stat("Full output", seconds("totalSec")))
+            .child(test_stat("Speech recognition", seconds("asrSec")))
+            .child(test_stat("Reply", seconds("dialogSec")))
+            .child(test_stat("Voice to first audio", seconds("ttsFirstSec"))));
     }
     if !s.live_timing.is_null() {
         let t = &s.live_timing;
@@ -2441,11 +2462,11 @@ fn test_studio_card(s: &State) -> El {
             .child(text("From the final transcript to the first frame in the bot output queue.").font(type_::LABEL).color(muted()).w_full())
             .child(text("Speech capture, recognition and Discord network are not measured.").font(type_::LABEL).color(muted()).w_full())
             .child(row().w_full().gap(8.0).flex_wrap()
-                .child(metric("First text", value("transcriptToFirstTokenMs")))
-                .child(metric("First voice frame", value("transcriptToFirstTtsMs")))
-                .child(metric("Bot output queue", value("transcriptToFirstPlayoutMs"))));
+                .child(test_stat("First text", value("transcriptToFirstTokenMs")))
+                .child(test_stat("First voice frame", value("transcriptToFirstTtsMs")))
+                .child(test_stat("Bot output queue", value("transcriptToFirstPlayoutMs"))));
     }
-    card("VOICE SPEED TEST", body)
+    card("VOICE SPEED TEST", body).key("voice-speed-card").transition(Transition::none())
 }
 
 fn readable_lines(value: &str, width: usize) -> Vec<String> {
@@ -2460,6 +2481,55 @@ fn readable_lines(value: &str, width: usize) -> Vec<String> {
     }
     if !line.is_empty() { lines.push(line); }
     lines
+}
+
+fn overview_runtime(s: &State) -> El {
+    let count = s.resident_models["models"].as_array().map(|m| format!("{} active model workers", m.len())).unwrap_or_else(|| "Model status unavailable".into());
+    let phase = s.resident_models["state"].as_str().unwrap_or("");
+    let status = match phase {
+        "blocked" => "Setup incomplete", "paused" => "Paused", "warming" => "Starting",
+        "standby" => "Not all models loaded", "ready" | "configured" => "Configured",
+        _ => "Open Test Center for details",
+    };
+    card("MODEL STATUS", row().w_full().center().gap(12.0).flex_wrap()
+        .child(col().grow(1.0).min_w(0.0).gap(3.0)
+            .child(text(count).font(type_::BODY).color(ink()))
+            .child(text(status).font(type_::LABEL).color(muted())))
+        .child(pressable(el().key("overview-loaded-models").h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+            .on_press(|st: &mut State| { refresh_resident(st); st.test_center_view = TestCenterView::LoadedModels; st.tab = Tab::TestCenter; })
+            .child(text("Manage models").font(type_::LABEL).color(ink())))))
+}
+
+fn test_center_page(s: &State) -> El {
+    let mut tabs = row().w_full().gap(6.0).flex_wrap();
+    for (view, label) in [(TestCenterView::VoiceTest, "Voice speed test"), (TestCenterView::LoadedModels, "Loaded models")] {
+        let active = s.test_center_view == view;
+        tabs = tabs.child(pressable(el().key(format!("test-center-{label}")).h(32.0).px(12.0).radius(8.0).center()
+            .fill(if active { raised() } else { panel() }).border(1.0, if active { rim() } else { line() })
+            .on_press(move |st: &mut State| { st.test_center_view = view; if view == TestCenterView::LoadedModels { refresh_resident(st); } else { refresh_test_studio(st); } })
+            .child(text(label).font(type_::LABEL).color(if active { ink() } else { muted() }))));
+    }
+    col().w_full().gap(18.0)
+        .child(page_title("Test Center", "Voice performance and running models"))
+        .child(tabs)
+        .child(match s.test_center_view { TestCenterView::VoiceTest => test_studio_card(s), TestCenterView::LoadedModels => resident_card(s) })
+}
+
+fn recommendations_section(s: &State) -> El {
+    if s.recommendations_open {
+        return col().w_full().gap(8.0)
+            .child(pressable(el().key("recommendations-toggle").h(30.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
+                .on_press(|st: &mut State| st.recommendations_open = false)
+                .child(text("Hide recommendations").font(type_::LABEL).color(ink()))))
+            .child(recommend_card(s));
+    }
+    row().w_full().center().gap(10.0).padding(12.0).radius(9.0).fill(panel()).border(1.0,line())
+        .child(col().grow(1.0).min_w(0.0).gap(2.0)
+            .child(text("Recommended setup").font(type_::BODY).color(ink()))
+            .child(text("Suggested for this PC and your selected models").font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()))
+        .child(pressable(el().key("recommendations-toggle").h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+            .on_press(|st: &mut State| { st.recommendations_open = true; refresh_recommend(st); })
+            .child(text("Show").font(type_::LABEL).color(ink()))))
 }
 
 fn recommend_card(s: &State) -> El {
@@ -2521,17 +2591,16 @@ fn cascade_card(s: &State) -> El {
     card("CASCADE STACK", body.child(text("ASR → dialog → TTS · memory and embeddings separately").font(type_::LABEL).color(dim())))
 }
 
-fn overview(s: &State, columns: usize) -> El {
+fn overview(s: &State) -> El {
     col().w_full().gap(18.0)
         .child(page_title("Overview", if s.snap.error.is_empty() { "Live state of the companion" } else { "Bridge offline – start the bot, then press Refresh" }))
-        .child(resident_card(s))
         .child(row().w_full().gap(18.0).flex_wrap()
             // Below a readable card width the two stack; above it they share
             // the row. 196 is the narrowest content column the app can have.
             .child(col().grow(1.0).min_w(196.0).child(vram_card(s)))
             .child(col().grow(1.0).min_w(196.0).child(voice_card(s))))
         .child(if s.duplex { el().size(0.0, 0.0) } else { cascade_card(s) })
-        .child(models_card(s, columns))
+        .child(overview_runtime(s))
 }
 
 fn notices_card(s: &State) -> El {
@@ -3051,14 +3120,13 @@ fn personality_page(s: &State, compact: bool) -> El {
 fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     let columns = model_grid_columns(cx.window_size().0, compact);
     let page = match s.tab {
-        Tab::Overview => overview(s, columns),
+        Tab::Overview => overview(s),
         Tab::Call => call_page(s),
         Tab::Models => col().w_full().gap(18.0)
             .child(page_title("Models", "Every local model, swappable at runtime"))
-            .child(resident_card(s))
-            .child(recommend_card(s))
-            .child(test_studio_card(s))
+            .child(recommendations_section(s))
             .child(models_card(s, columns)),
+        Tab::TestCenter => test_center_page(s),
         Tab::Voices => col().w_full().gap(18.0)
             .child(page_title("Voices", "Reference recordings and named voice descriptions"))
             .child(tts_card(s)),
@@ -3172,7 +3240,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
         1 => refresh_power(s),
-        2 => { refresh_models(s); refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices) { refresh_tts(s); } if s.tab == Tab::Models { refresh_test_studio(s); } },
+        2 => { refresh_models(s); refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }
     brain_ui::refresh(s);
@@ -3248,6 +3316,7 @@ fn main() {
             ("brain", |s| s.tab = Tab::Brain),
             ("overview", |s| s.tab = Tab::Overview),
             ("models", |s| s.tab = Tab::Models),
+            ("test-center", |s| s.tab = Tab::TestCenter),
             ("personality", |s| s.tab = Tab::Personality),
             ("logs", |s| s.tab = Tab::Logs),
             ("brain-panel", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Controls); }),
@@ -3367,6 +3436,68 @@ mod status_tests {
         assert!(rec.models.is_empty());
         assert_eq!(rec.reason, "Not enough VRAM");
         assert_eq!(rec.vram_mb, Some(123));
+    }
+
+    #[test]
+    fn workspace_pages_keep_catalog_tests_and_loaded_models_separate() {
+        fn scene(s: &State, cx: &mut Cx<State>) -> El { content(s, false, cx) }
+        let s = State::default();
+        let mut rt = rune::Runtime::new(s, scene, (1100.0,1600.0), rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("model-library-card").is_none());
+        assert!(rt.presented("voice-speed-card").is_none());
+        assert!(rt.presented("overview-loaded-models").is_some());
+        rt.update(|st, _| st.tab = Tab::Models); rt.frame(0.1);
+        assert!(rt.presented("model-library-card").is_some());
+        assert!(rt.presented("voice-speed-card").is_none());
+        assert!(rt.presented("loaded-models-card").is_none());
+        rt.update(|st, _| { st.tab = Tab::TestCenter; st.test_center_view = TestCenterView::VoiceTest; }); rt.frame(0.1);
+        assert!(rt.presented("voice-speed-card").is_some());
+        assert!(rt.presented("loaded-models-card").is_none());
+        rt.update(|st, _| st.test_center_view = TestCenterView::LoadedModels); rt.frame(0.1);
+        assert!(rt.presented("loaded-models-card").is_some());
+        assert!(rt.presented("voice-speed-card").is_none());
+    }
+
+    #[test]
+    fn voice_and_test_actions_keep_compact_width() {
+        fn test_scene(s: &State, _: &mut Cx<State>) -> El { col().size(900.0,1000.0).child(test_studio_card(s)) }
+        fn voice_scene(s: &State, _: &mut Cx<State>) -> El { col().size(900.0,1000.0).child(tts_card(s)) }
+        let mut s = State::default();
+        s.test_status = serde_json::json!({"running":false});
+        for (id, role) in [("asr-test", "asr"), ("dialog-test", "dialog"), ("tts-test", "tts")] {
+            let mut m = variant(id, true, true); m.role = role.into(); s.models.push(m);
+        }
+        let mut rt = rune::Runtime::new(s, test_scene, (900.0,1000.0), rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        let run = rt.presented("test-run").expect("test action").0;
+        assert!(run[2] < 240.0, "test action unexpectedly wide: {run:?}");
+        let mut s = State::default();
+        s.tts_view = serde_json::json!({"model":"moss", "models":[{"id":"moss","label":"MOSS","reference":true,"transcriptRequired":false,"available":true}], "references":[]});
+        let mut rt = rune::Runtime::new(s, voice_scene, (900.0,1000.0), rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        let choose = rt.presented("voices-choose").expect("choose action").0;
+        let add = rt.presented("tts-add-reference").expect("reference action").0;
+        assert!(choose[2] < 260.0, "voice chooser unexpectedly wide: {choose:?}");
+        assert!(add[2] < 240.0, "reference action unexpectedly wide: {add:?}");
+    }
+
+    #[test]
+    fn more_models_is_compact_and_reveals_remaining_cards() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            let refs: Vec<_> = s.models.iter().collect();
+            col().size(900.0,1400.0).child(model_group(s, "Conversation", "Text model", &ICON_MODELS, &refs, true, "cascade", 1))
+        }
+        let mut s = State::default();
+        for i in 0..8 { s.models.push(variant(&format!("dialog-example-{i}"), false, false)); }
+        let mut rt = rune::Runtime::new(s, scene, (900.0,1400.0), rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("cascade-dialog-example-7").is_none());
+        let button = rt.presented("model-more-Conversation").expect("more action").0;
+        assert!(button[2] < 240.0, "more action unexpectedly wide: {button:?}");
+        let (x,y) = (button[0] + button[2] * 0.5, button[1] + button[3] * 0.5);
+        rt.pointer_down(x,y); rt.pointer_up(x,y); rt.frame(0.1);
+        assert!(rt.presented("cascade-dialog-example-7").is_some());
     }
 
     #[test]

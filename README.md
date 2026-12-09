@@ -21,9 +21,9 @@ This project is under active development; compatibility varies by model.
 
 - **Choose a voice architecture:** combine speech recognition, a dialogue model and text-to-speech in Cascade, or select a speech-to-speech model.
 - **Browse models locally:** see approximate VRAM per model and an always-visible estimate for the selected voice stack. Estimates include current GPU use and remaining unloaded models; they are not a guarantee of fit or model compatibility.
-- **Manage loaded workers:** inspect Kiku-owned processes, unload an individual model outside a call, and distinguish measured GPU memory from catalog estimates and unknown values. Some Windows drivers do not expose per-process VRAM.
+- **Manage loaded workers:** open Test Center → Loaded models (or use the pinned sidebar shortcut) to inspect Kiku-owned processes, unload an individual model outside a call, and distinguish measured GPU memory from estimates and unknown values. Some Windows drivers do not expose per-process VRAM.
 - **Configure voices:** open Voices from the sidebar or Voice presets on a compatible TTS card. Save named reference recordings or voice-description prompts per supported model; the WAV used by the speed test is a separate input.
-- **Test a voice stack:** run speech recognition, dialogue and speech synthesis sequentially on a local WAV. This measures local processing, not end-to-end Discord network or recording latency. See [the speed test guide](control/docs/TEST_STUDIO.md).
+- **Test a voice stack:** open Test Center → Voice speed test to run speech recognition, dialogue and speech synthesis sequentially on a local WAV. This measures local processing, not end-to-end Discord network or recording latency. See [the speed test guide](control/docs/TEST_STUDIO.md).
 - **Explore memory:** use the Brain graph with local storage and separately configured memory and embedding components.
 
 The mark above is the project's original SVG logo. UI previews should be captured from a verified build with synthetic or anonymized data; the [repository maintenance skill](.agents/skills/kiku-github/SKILL.md) describes how to keep them current.

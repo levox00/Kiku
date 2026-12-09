@@ -6,37 +6,12 @@
 
 ## Layout
 
-```
-┌───────────────────────────────────────────────────────────────────┐
-│ ● HARU CONTROL    VRAM    GPU    MODEL    CALL    [Refresh]       │
-├──────────────────┬────────────────────────────────────────────────┤
-│ HARU             │                                                │
-│ CONTROL SURFACE  │ content area (one page at a time, own scroll)  │
-│                  │                                                │
-│ SYSTEM           │                                                │
-│  Overview        │                                                │
-│  Call            │                                                │
-│ MIND             │                                                │
-│  Models          │                                                │
-│  Brain           │                                                │
-│  Personality     │                                                │
-│ APP              │                                                │
-│  Settings        │                                                │
-│  Logs            │                                                │
-│ ────────────     │                                                │
-│ VRAM 8.3/12.2 GB │                                                │
-│ Haru-4B Q6_K     │                                                │
-│ idle · last event│                                                │
-└──────────────────┴────────────────────────────────────────────────┘
-```
-
-- Status strip (58 px) never scrolls away: VRAM, GPU load and loaded model (GPU and MODEL are hidden in compact mode), call state, Refresh.
-- Sidebar: brand, seven destinations in three captioned groups (SYSTEM: Overview, Call; MIND: Models, Brain, Personality; APP: Settings, Logs), then a pinned status block (VRAM, model, call state, last brain event) at the bottom.
-- Each destination is a row with a 16 px monochrome SVG stroke icon left of its label; no index numbers. The active row gets a raised fill and a thin white marker that breathes.
-- The Brain page is a workspace, not a scrolling dashboard: compact toolbar, the graph canvas as the main area, a collapsible inspector (own scroll, opens on selection, resizable), and a narrow activity bar with a drawer. The graph canvas keeps 89% of the workspace area by default and 65% of its width with the inspector docked; the activity drawer floats over the bottom of the canvas without resizing it.
-- The nav list and the content are separate scroll viewports: the nav scrolls without pushing the status block out of the window, and the page scrolls on its own.
-- Compact below 860 px: the sidebar narrows from 208 to 172 px and the status strip drops the GPU and MODEL chips.
-- Minimum window 420×400 (Rune's default). Verified headlessly at 420×400, 500×400, 700×520, 1100×720 and 1400×900 (`control/tree-*.json`, `control/snap-*.png`).
+- The fixed top strip shows GPU usage, estimated voice-stack fit, call status and the global unload control.
+- The sidebar groups Overview, Call, Voices and Test Center under System; Models, Brain and Personality under Mind; Settings and Logs under App. Its pinned model-status shortcut opens **Test Center → Loaded models**.
+- Overview contains the current system, voice and model summaries. Models contains the model library and an expandable recommendation summary. Test Center switches between the voice speed test and loaded-model management, so each view stays focused.
+- Voices contains reference-recording and voice-description presets for compatible TTS models. Actions use compact intrinsic-width buttons; model selection remains separate from the test WAV.
+- Brain remains a graph workspace with point-based navigation. Its content is separate from the other scrolling pages.
+- The nav list and the content use separate scroll areas. The sidebar narrows below 860 px, and the status strip keeps the stack estimate visible at the minimum window width.
 
 ## Monochrome tokens
 

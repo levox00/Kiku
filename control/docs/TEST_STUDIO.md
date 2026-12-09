@@ -1,5 +1,7 @@
 # Cascade speed test
 
+Open **Test Center → Voice speed test** in the sidebar. The adjacent **Loaded models** view shows model-worker status and individual unload controls.
+
 The local test studio runs the chosen speech recognizer against a WAV recording,
 passes its actual transcript to the selected conversation model, and sends that
 model's actual response to the selected voice. It consumes the generated PCM to
