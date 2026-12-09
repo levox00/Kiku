@@ -348,7 +348,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       else if(body?.action==='prompt-save')ttsVoices.savePrompt(String(body.model??''),body.name,body.text);
       else if(body?.action==='prompt-select')ttsVoices.selectPrompt(String(body.model??''),String(body.id??''));
       else throw new Error('Unknown TTS action.');
-      if(cascade.failures.has('tts')){cascade.failures.delete('tts');if(!cascade.failures.has('dialog'))cascade.dead=false;}
+      cascade.resetFailure('tts');
     }
     return {ok:true,...ttsVoices.view()};
   },

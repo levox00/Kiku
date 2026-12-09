@@ -259,6 +259,7 @@ export class Cascade {
     this.failureCounts = new Map();
     this.dead = false;
     this.disabledUntil = 0;
+    this.pauseReason = '';
     this.closed = false;
     this.sessionId = '';
     this.turns = 0;
@@ -270,6 +271,7 @@ export class Cascade {
     if (this.dead && this.disabledUntil && Date.now() >= this.disabledUntil) {
       this.dead = false;
       this.disabledUntil = 0;
+      this.pauseReason = '';
       this.failureCounts.clear();
     }
     if (this.closed || this.dead) return false;
@@ -288,6 +290,7 @@ export class Cascade {
     this.participants = Array.isArray(participants) ? participants.slice(0, 32) : [];
     this.dead = false;
     this.disabledUntil = 0;
+    this.pauseReason = '';
     this.failures.clear();
     this.failureCounts.clear();
     this.history = [];
@@ -401,6 +404,11 @@ export class Cascade {
     return { turnId:t.turnId, phase:t.phase, transcriptToTurnMs:since(t.turnStartAt), transcriptToFirstTokenMs:since(t.firstTokenAt), transcriptToFirstTtsMs:since(t.firstTtsAt), transcriptToFirstPlayoutMs:since(t.firstPlayoutAt), audioReceiveToTranscriptMs:null };
   }
 
+  resetFailure(kind) {
+    this.failureCounts.delete(kind);
+    if (this.pauseReason === kind) { this.dead=false; this.disabledUntil=0; this.pauseReason=''; }
+  }
+
   noteFailure(kind, error) {
     const message = clean(error?.message ?? error).slice(0, 160);
     if (kind === 'dialog' || kind === 'tts') {
@@ -410,6 +418,7 @@ export class Cascade {
       if (count >= 3) {
         this.dead = true;
         this.disabledUntil = Date.now() + 15000;
+        this.pauseReason = kind;
         for (const speaker of this.speakers.values()) speaker.queue.clear();
       }
       this.log(`[Cascade] ${kind === 'dialog' ? 'Dialogue model' : 'TTS'} unavailable; ${this.dead ? 'paused for 15 seconds' : 'this turn failed'} (${message}). The call continues.`);

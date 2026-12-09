@@ -221,6 +221,8 @@ test('repeated TTS failures pause the cascade and a new call resets it', async (
   assert.equal(cascade.dead, true);
   assert.equal(cascade.onTranscript({ userId: '20', text: 'four' }).queued, false);
   assert.equal(logs.filter((m) => /TTS unavailable/i.test(m)).length, 3);
+  cascade.resetFailure('dialog');assert.equal(cascade.dead,true,'unrelated model changes do not clear a TTS pause');
+  cascade.resetFailure('tts');assert.equal(cascade.dead,false,'changing the failing voice permits an immediate retry');
   cascade.beginSession({ sessionId: 'c2' });
   assert.equal(cascade.dead, false);
 });
