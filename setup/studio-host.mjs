@@ -152,6 +152,7 @@ let live;
 const runtime={
   liveVoice:true,
   languageMode:()=>power.languageMode,
+  voiceMode:()=>cascadeOn()?'cascade':'speech-to-speech',
   async joinCall(i,notify){return live.join(i,notify);},
   async leaveCall(i){return live.leave(i);},
   async changed(){return {applied:false};}, // Profiles are snapshotted at /join or preview, not mutated mid-session.

@@ -412,8 +412,9 @@ export class Studio {
     if(offset||offset+25<all.length)rows.push(row(...(offset?[this.button(c,'Previous',this.go('voiceStudio',offset-25))]:[]),...(offset+25<all.length?[this.button(c,'Next page',this.go('voiceStudio',offset+25))]:[])));
     rows.push(this.nav(c));
     const liveHint=this.runtime.liveVoice?'\nFor a real conversation, click **Join call** or use **/join**. Previews only play a short sample.':'';
+    const architectureHint=this.runtime.voiceMode?.()==='cascade'?'\nThese profiles are for speech-to-speech. Cascade uses the TTS voice and presets selected in the desktop app under **Voices**.':'';
     const description=all.length?(active?`**Active voice: ${active.name}**\nSelect a different voice, listen to a private preview, or play a preview in your current voice channel.`:'**No active voice.**\nChoose a saved voice from the dropdown above the buttons.'):'**No voice profiles yet.**\nClick **Upload voice**, choose a clean recording of one speaker (WAV, MP3, FLAC or M4A; 3–180 seconds), then confirm permission. Your first voice is activated automatically.\nIf the upload dialog is unavailable, use /voice upload.';
-    return this.send(c,{...page(embed(titles.voice,description+liveHint,[['Saved voices',String(all.length)],['Character','Unchanged when switching voices']]),rows),...(status?{content:cut(status,1500)}:{})});
+    return this.send(c,{...page(embed(titles.voice,description+architectureHint+liveHint,[['Saved voices',String(all.length)],['Character','Unchanged when switching voices']]),rows),...(status?{content:cut(status,1500)}:{})});
   }
   async voiceManage(c,offset=0){
     const all=this.voiceList(c),items=all.slice(offset,offset+25),rows=[];

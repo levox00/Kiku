@@ -279,6 +279,11 @@ test('empty Voice Studio has a working upload button and no unusable preview con
   assert.equal(i.response.embeds[0].title,'Voice Studio');assert.match(i.response.content,/Upload or select/);assert.ok(button(i,'Upload voice'));assert.equal(button(i,'Preview'),undefined);assert.equal(button(i,'Preview in call'),undefined);assert.equal(menu(i,'Select active voice'),undefined);
   const m=await click(st,i,button(i,'Upload voice'));assert.deepEqual(m.calls,['showModal']);assert.equal(m.modal.components[1].component.type,19);assert.equal(m.modal.components[2].component.type,23);assert.equal(m.modal.components[2].component.default,false);
 });
+test('Discord voice studio explains that cascade voices are configured separately',async t=>{
+  const st=await ui(t,{voiceMode:()=> 'cascade'});const i=interaction({name:'voice'});await st.handle(i);
+  assert.match(i.response.embeds[0].description,/profiles are for speech-to-speech/i);
+  assert.match(i.response.embeds[0].description,/desktop app under \*\*Voices\*\*/);
+});
 test('upload dialog enforces consent, gives recovery navigation and never downloads without permission',async t=>{
   const st=await ui(t);let fetched=0;st.audio.fetchImpl=()=>{fetched++;throw Error('must not fetch');};
   const i=interaction({name:'voice'});await st.handle(i);const m=await click(st,i,button(i,'Upload voice'));
