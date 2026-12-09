@@ -3,6 +3,8 @@
 Sources (binding): `Brain_Cascade_Starter/AGENTS.md`, `GOAL.md`, `docs/ARCHITECTURE.md`, `docs/ACCEPTANCE.md`, `control/docs/BRAIN_GRAPH.md`.
 Status: starter extracted, `cargo test` green (5/5), model download running.
 
+Current implementation note: established calls now send ordered `/voice` start/end updates to the local Brain service without blocking audio. The service contract was checked against a real local service with a synthetic database and scheduler disabled; scheduler execution and a live Discord call have not yet been verified. The rest of this document remains an integration plan, not a claim that every item below is implemented.
+
 ## 1. Target architecture
 
 ```

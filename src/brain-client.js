@@ -117,6 +117,20 @@ export class BrainClient {
 
   // Mutations. The local control bridge additionally requires its bearer token
   // before it proxies any of these (control/docs/BRIDGE.md).
+  voiceState({ voiceBusy, callEnded, rememberRequested, freeVramMib, ...opts } = {}) {
+    const body = {};
+    for (const [key, value] of [['voice_busy', voiceBusy], ['call_ended', callEnded], ['remember_requested', rememberRequested]]) {
+      if (value !== undefined) {
+        if (typeof value !== 'boolean') return Promise.reject(new BrainError('brain_bad_argument', 'Voice state flags must be booleans.', { endpoint: '/voice' }));
+        body[key] = value;
+      }
+    }
+    if (freeVramMib !== undefined) {
+      if (freeVramMib !== null && (!Number.isSafeInteger(freeVramMib) || freeVramMib < 0)) return Promise.reject(new BrainError('brain_bad_argument', 'Free VRAM must be a non-negative integer.', { endpoint: '/voice' }));
+      body.free_vram_mib = freeVramMib;
+    }
+    return this.request('POST', '/voice', { ...opts, body });
+  }
   ingest({ scope, session, speaker, externalId, atMs = Date.now(), text, ...opts } = {}) {
     const body = { scope: clean(scope), session: clean(session), speaker: clean(speaker), external_id: clean(externalId), at_ms: Math.max(0, Math.round(Number(atMs) || Date.now())), text: String(text ?? '').slice(0, 4096) };
     return this.request('POST', '/ingest', { ...opts, body });

@@ -51,6 +51,16 @@ test('ingest sends the starter field names and an external id', async (t) => {
   assert.deepEqual(bodies[0], { scope: '10:20', session: 'call-1', speaker: '20', external_id: 'asr:20:1', at_ms: 1234, text: 'Hello' });
 });
 
+test('voice state uses the service contract and rejects invalid flags', async t => {
+  let seen;
+  const {url}=await serve(t,async(req,res)=>{let raw='';for await(const chunk of req)raw+=chunk;seen={path:req.url,body:JSON.parse(raw)};res.writeHead(200,{'content-type':'application/json'});res.end('{}');});
+  const client=new BrainClient({baseUrl:url});
+  await client.voiceState({voiceBusy:true,callEnded:false,rememberRequested:false,freeVramMib:2048});
+  assert.deepEqual(seen,{path:'/voice',body:{voice_busy:true,call_ended:false,remember_requested:false,free_vram_mib:2048}});
+  await assert.rejects(client.voiceState({voiceBusy:'yes'}),e=>e.code==='brain_bad_argument');
+  await assert.rejects(client.voiceState({freeVramMib:-1}),e=>e.code==='brain_bad_argument');
+});
+
 test('non-2xx responses raise a BrainError with status, never leaking the query', async (t) => {
   const { url } = await serve(t, (req, res) => { res.writeHead(403, { 'content-type': 'text/plain' }); res.end('denied'); });
   const client = new BrainClient({ baseUrl: url });

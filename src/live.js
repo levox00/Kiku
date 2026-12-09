@@ -33,8 +33,8 @@ export class LiveLease {
   release(s){if(this.current===s)this.current=null;}
 }
 export class LiveCalls {
-  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,onConsent=null,log=console.log}){
-    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,onConsent,log});this.lease=new LiveLease();this.closing=false;
+  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,onConsent=null,notifyBrain=null,log=console.log}){
+    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,onConsent,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
     this.onVoiceState=(old,next)=>{const s=this.lease.current;if(!s||s.closed||next.guild.id!==s.guildId)return;
       if(next.id===s.owner&&(next.channelId!==s.channelId||next.serverMute)){this.stop(s,'Caller left or was server-muted.');return;}
       if(next.id===this.client.user.id){
@@ -282,10 +282,13 @@ export class LiveCalls {
       s.player.play(v.createAudioResource(s.playout,{inputType:v.StreamType.Opus}));
       s.player.on(v.AudioPlayerStatus.Idle,()=>this.stop(s,'Discord playback stopped.'));
       s.metrics=setInterval(()=>{if(s.closed)return;const q=s.output.stats(),inputDrops=this.studio.haru?.inputDrops??0,first=s.audio.firstAt?`${s.audio.firstAt-s.audio.startedAt} ms to first audio`:'no audio yet';this.log(`[Audio] ${first}, buffer=${q.bufferMs}/${q.targetMs} ms, underruns=${q.underruns}, dropped=${q.dropped} frames, played=${q.played} (silent model frames=${q.silentFrames}), inputDrops=${inputDrops}`);},30000);s.metrics.unref?.();
+      check();
       s.state=cascade?'Listening (cascade)':'Listening and speaking';
       // Every live session gets an id, even on the Haru path: the ASR side
       // channel may still feed the brain and must never reuse one session id.
       try{this.cascade?.beginSession?.({sessionId:`discord:${s.guildId}:${s.startedAt}`,guildId:s.guildId,ownerId:s.owner,group:s.group,participants});}catch{}
+      s.brainVoiceStarted=true;
+      try{this.notifyBrain?.({voiceBusy:true,callEnded:false,rememberRequested:false});}catch{}
       this.log(cascade?'[Live] Cascade conversation connected.':'[Live] Conversation connected.');
       return s;
     }catch(e){await this.stop(s,'Call setup failed.');throw e;}
@@ -422,6 +425,7 @@ export class LiveCalls {
   stop(s,reason){
     if(s.stopPromise)return s.stopPromise;
     s.closed=true;s.state='Disconnecting';
+    if(s.brainVoiceStarted){s.brainVoiceStarted=false;try{this.notifyBrain?.({voiceBusy:false,callEnded:true});}catch{}}
     // Set promise before disposing event emitters to avoid recursive teardown.
     s.stopPromise=Promise.resolve().then(async()=>{
       if(this.cascade?.endSession){try{this.cascade.endSession();}catch{}}

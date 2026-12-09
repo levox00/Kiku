@@ -21,6 +21,16 @@ test('playout markers follow their own PCM through buffering, dropping and clear
 });
 test('live command names unique, join has no arguments and describes microphone processing',()=>{assert.equal(new Set(liveCommands.map(x=>x.name)).size,3);assert.equal(liveCommands[0].options,undefined);assert.match(liveCommands[0].description,/microphone is processed live/);assert.equal(isLiveCommand({isChatInputCommand:()=>true,commandName:'join'}),true);assert.equal(isLiveCommand({isChatInputCommand:()=>true,commandName:'voice'}),false);});
 test('one global lease and release cannot evict a newer session',()=>{const l=new LiveLease(),a=l.begin('1','2','3');assert.throws(()=>l.begin('1','4','3'));l.release(a);const b=l.begin('1','2','3');l.release(a);assert.equal(l.current,b);l.release(b);assert.equal(l.current,null);});
+test('brain receives exactly one start and end update for an established call',async t=>{
+  const f=fixture(t),states=[];f.calls.notifyBrain=state=>states.push(state);
+  const s=await f.calls.start(f.i);await f.calls.stop(s,'test');await f.calls.stop(s,'again');
+  assert.deepEqual(states,[{voiceBusy:true,callEnded:false,rememberRequested:false},{voiceBusy:false,callEnded:true}]);
+});
+test('a failed connection does not announce a call to the brain',async t=>{
+  const f=fixture(t),states=[];f.calls.notifyBrain=state=>states.push(state);
+  f.calls.voice.entersState=async()=>{throw new Error('test');};
+  await assert.rejects(f.calls.start(f.i));assert.deepEqual(states,[]);
+});
 test('private call access checks reject another participant, foreign guild and unrelated stop request',()=>{const ch={members:new Map([['owner',{}],['bot',{}]])};assert.ok(soloChannel(ch,'owner','bot'));ch.members.set('other',{});assert.equal(soloChannel(ch,'owner','bot'),false);assert.equal(soloChannel({members:new Map()},'owner','bot'),false);const s={guildId:'g',owner:'owner'};assert.ok(mayStop(s,{guildId:'g',user:{id:'owner'}},()=>false));assert.equal(mayStop(s,{guildId:'g',user:{id:'other'}},()=>false),false);assert.equal(mayStop(s,{guildId:'other',user:{id:'owner'}},()=>true),false);});
 const snap=()=>({character:{name:'Miku',language:'de'},voice:{name:'Voice',reference:'a.wav',consent:{confirmed:true}},reference:Buffer.from('voice'),preferences:{mode:'hybrid',stable:{humor:'dry'}},memories:[{content:'private memory'}]});
 test('live profile names the caller in a private call and never leaks the name into a group call',()=>{

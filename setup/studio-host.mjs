@@ -180,6 +180,10 @@ studio.haru=backend;
 // Cascade never waits on the brain in the audio path.
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':!power.duplex;};
 const brainClient=new BrainClient({baseUrl:process.env.HARU_BRAIN_URL||'http://127.0.0.1:8766',token:process.env.HARU_BRAIN_TOKEN||'',timeoutMs:Number(process.env.HARU_BRAIN_TIMEOUT_MS)||2000,log:console.log});
+// Serialize lifecycle updates so a slow start request cannot arrive after the
+// corresponding call-end request. Neither request blocks Discord audio.
+let brainVoiceQueue=Promise.resolve();
+const notifyBrain=state=>{brainVoiceQueue=brainVoiceQueue.catch(()=>{}).then(()=>brainClient.voiceState(state)).catch(()=>{console.log('[Brain] Voice state update unavailable.');});};
 const piperExe=process.env.HARU_PIPER_EXE||resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'piper.exe':'piper');
 const ttsVoices=new TtsVoices({root:process.cwd(),dataDir,piperExe,ffprobe,python:resolve(process.cwd(),'.venv-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),qwenPython:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),chatterPython:resolve(process.cwd(),'.venv-chatterbox',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
 const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
@@ -236,7 +240,7 @@ const ensureSharedBrain=()=>{
   const brain=textModels.selected.brain;
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
-live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:({guildId:g,userId,name})=>{if(!cascadeOn()&&!power.asrSidecar)return;grantFor(g,userId,name);}});
+live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:({guildId:g,userId,name})=>{if(!cascadeOn()&&!power.asrSidecar)return;grantFor(g,userId,name);}});
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
@@ -525,7 +529,7 @@ client.on(Events.InteractionCreate,i=>{
   if(closing||i.guildId!==guildId)return;
   const p=(isLiveCommand(i)?live.handle(i):studio.handle(i)).catch(()=>console.warn('[Discord] Interaction failed.'));inflight.add(p);p.finally(()=>inflight.delete(p));
 });
-async function shutdown(code=0){if(closing)return;closing=true;clearInterval(headroom);clearInterval(powerTimer);brainEvents.close();try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}await textModels.unloadAll().catch(()=>{});await control.close().catch(()=>{});await live.shutdown();await manager.unload();client.destroy();await Promise.race([Promise.allSettled([...inflight]),new Promise(r=>setTimeout(r,2000))]);if(!inflight.size)studio.close();process.exitCode=code;}
+async function shutdown(code=0){if(closing)return;closing=true;clearInterval(headroom);clearInterval(powerTimer);brainEvents.close();try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}await textModels.unloadAll().catch(()=>{});await control.close().catch(()=>{});await live.shutdown();await brainVoiceQueue;await manager.unload();client.destroy();await Promise.race([Promise.allSettled([...inflight]),new Promise(r=>setTimeout(r,2000))]);if(!inflight.size)studio.close();process.exitCode=code;}
 process.on('SIGINT',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());
 client.once(Events.ClientReady,async()=>{
   try{
