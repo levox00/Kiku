@@ -30,3 +30,10 @@ test('unmanaged port and insufficient GPU are rejected before spawn',async t=>{
   const a=fixture(t,{occupied:true});await assert.rejects(a.service.load('brain-qwen35-2b-q6'),/external server/);assert.equal(a.calls.length,0);
   const b=fixture(t,{free:1000});await assert.rejects(b.service.load('dialog-qwen35-4b-q6'),/VRAM/);assert.equal(b.calls.length,0);
 });
+
+test('community variants have pinned and independently verifiable downloads',async()=>{
+ const {TEXT_MODELS}=await import('../src/models/text-catalog.js');
+ const ids=['dialog-gemma3-4b-heretic-q8','dialog-gemma3-4b-heretic-q4','dialog-qwen3-4b-heretic-q6','dialog-qwen3-4b-heretic-q4','dialog-qwen35-9b-heretic-q4'];
+ for(const id of ids){const m=TEXT_MODELS.find(x=>x.id===id);assert.ok(m,id);assert.match(m.revision,/^[0-9a-f]{40}$/);assert.match(m.files[0].sha256,/^[0-9a-f]{64}$/);assert.ok(m.files[0].size>0);assert.equal(m.support.status,'experimental');}
+ assert.notEqual(TEXT_MODELS.find(x=>x.id===ids[0]).files[0].name,TEXT_MODELS.find(x=>x.id===ids[1]).files[0].name);
+});
