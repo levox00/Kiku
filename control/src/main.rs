@@ -200,7 +200,7 @@ struct State {
     model_action_notice: String,
     model_choices: HashMap<String, String>,
     model_group_limits: HashMap<String, usize>,
-    model_group_info: std::collections::HashSet<String>,
+    model_group_info: Option<String>,
     test_choices: HashMap<String, String>,
     test_wav_path: String,
     test_status: serde_json::Value,
@@ -301,7 +301,7 @@ impl Default for State {
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
             model_group_limits: HashMap::new(),
-            model_group_info: std::collections::HashSet::new(),
+            model_group_info: None,
             test_choices: HashMap::new(),
             test_wav_path: String::new(),
             test_status: serde_json::Value::Null,
@@ -2001,23 +2001,32 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
         let key = model_family(&m.id).map(|(key, _, _)| key).unwrap_or(&m.id);
         families.iter().take(limit).any(|family| family == key)
     }).collect();
-    let info_open = s.model_group_info.contains(title);
+    let info_open = s.model_group_info.as_deref() == Some(title);
     let info_key = title.to_string();
+    let outside_key = info_key.clone();
+    let trigger_key = format!("model-info-{title}");
+    let mut info_button = el().key(trigger_key).size(20.0,20.0).radius(10.0).center().border(1.0,line())
+        .label(format!("About {title}")).description(model_group_description(title)).expanded(info_open)
+        .on_press(move |st: &mut State| {
+            st.model_group_info = if st.model_group_info.as_deref() == Some(&info_key) { None } else { Some(info_key.clone()) };
+        })
+        .child(text("i").font(micro_tok()).color(muted()));
+    if info_open {
+        info_button = info_button.on_any_press(move |st: &mut State, _, p: PointerEvent, _| {
+            if (p.x < 0.0 || p.y < 0.0 || p.x > p.w || p.y > p.h) && st.model_group_info.as_deref() == Some(&outside_key) {
+                st.model_group_info = None;
+            }
+        });
+    }
     let more_key = title.to_string();
     let mut group = col().w_full().gap(9.0)
         .child(row().w_full().center().gap(8.0)
             .child(el().size(26.0,26.0).radius(7.0).center().fill(raised()).child(icon(symbol,14.0).color(muted())))
             .child(text(title.to_string()).font(type_::BODY).color(ink()))
             .child(text(format!("({kind})")).font(type_::LABEL).color(dim()))
-            .child(pressable(el().size(20.0,20.0).radius(10.0).center().border(1.0,line())
-                .label(format!("About {title}"))
-                .on_press(move |st: &mut State| { if !st.model_group_info.remove(&info_key) { st.model_group_info.insert(info_key.clone()); } })
-                .child(text("i").font(micro_tok()).color(muted()))))
+            .child(pressable(info_button))
             .child(el().grow(1.0))
             .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())));
-    if info_open {
-        group = group.child(text(model_group_description(title)).font(type_::LABEL).color(muted()).w_full());
-    }
     group = group.child(model_grid(s, shown.iter().copied(), cascade, pipeline, columns));
     if families.len() > limit {
         group = group.child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised())
@@ -2817,6 +2826,18 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
         .child(page)
 }
 
+fn model_info_tooltip(s: &State) -> El {
+    let Some(title) = s.model_group_info.as_deref() else { return el().size(0.0, 0.0) };
+    let mut tooltip = col().key("model-info-tooltip").role("tooltip").transition(Transition::none())
+        .anchored_fit(format!("model-info-{title}"), rune::Side::Bottom, rune::Align::Start, 7.0)
+        .w(266.0).padding(10.0).gap(3.0).radius(8.0).fill(raised()).border(1.0, rim())
+        .on_escape(|st: &mut State, _| st.model_group_info = None);
+    for line in readable_lines(model_group_description(title), 34) {
+        tooltip = tooltip.child(text(line).font(type_::LABEL).color(ink()));
+    }
+    tooltip
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
     let compact = width < 860.0;
@@ -2836,6 +2857,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(row().w_full().grow(1.0).min_h(0.0)
                 .child(sidebar(s, compact))
                 .child(content(s, compact, cx))))
+        .child(model_info_tooltip(s))
 }
 
 // One pull at startup so the first frame already shows the bot's real state;
@@ -3000,6 +3022,33 @@ fn main() {
 #[cfg(test)]
 mod status_tests {
     use super::*;
+
+    #[test]
+    fn info_tooltip_is_anchored_and_dismisses_without_moving_content() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            col().size(600.0, 400.0)
+                .child(model_group(s, "Embeddings", "Embedding model", &ICON_EMBED, &[], true, "cascade", 1))
+                .child(el().key("after-group").size(30.0, 20.0))
+                .child(model_info_tooltip(s))
+        }
+        let mut rt = rune::Runtime::new(State::default(), scene, (600.0, 400.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let trigger = rt.presented("model-info-Embeddings").unwrap().0;
+        let following = rt.presented("after-group").unwrap().0;
+        let (x, y) = (trigger[0] + trigger[2] * 0.5, trigger[1] + trigger[3] * 0.5);
+        rt.pointer_down(x, y); rt.pointer_up(x, y); rt.frame(0.1);
+        let tip = rt.presented("model-info-tooltip").expect("tooltip shown").0;
+        assert_eq!(rt.presented("after-group").unwrap().0, following);
+        assert!(tip[1] >= trigger[1] + trigger[3]);
+        rt.pointer_down(590.0, 380.0); rt.pointer_up(590.0, 380.0); rt.frame(0.2);
+        assert!(rt.state.model_group_info.is_none());
+        assert!(rt.presented("model-info-tooltip").is_none());
+        rt.pointer_down(x, y); rt.pointer_up(x, y); rt.frame(0.1);
+        assert!(rt.presented("model-info-tooltip").is_some());
+        rt.pointer_down(x, y); rt.pointer_up(x, y); rt.frame(0.1);
+        assert!(rt.state.model_group_info.is_none());
+        assert!(rt.presented("model-info-tooltip").is_none());
+    }
 
     #[test]
     fn selected_model_is_not_reported_running_after_unload() {
