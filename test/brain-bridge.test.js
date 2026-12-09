@@ -50,12 +50,13 @@ test('bridge proxies brain reads and token-gates mutations', async (t) => {
   const base = `http://127.0.0.1:${bridge.port}`;
   const token = (await readFile(bridge.tokenFile, 'utf8')).trim();
 
-  const snapshot = await (await fetch(`${base}/api/brain/service/snapshot?scope=${SCOPE}&users=${OWNER},${GUEST}`)).json();
+  const headers = { authorization: `Bearer ${token}` };
+  const snapshot = await (await fetch(`${base}/api/brain/service/snapshot?scope=${SCOPE}&users=${OWNER},${GUEST}`, {headers})).json();
   assert.equal(snapshot.ok, true);
   assert.equal(snapshot.revision, 1);
   assert.deepEqual(client.calls.at(-1), ['snapshot', { scope: SCOPE, users: [OWNER, GUEST] }]);
 
-  const person = await (await fetch(`${base}/api/brain/service/person/42?scope=${SCOPE}`)).json();
+  const person = await (await fetch(`${base}/api/brain/service/person/42?scope=${SCOPE}`, {headers})).json();
   assert.equal(person.ok, true);
   assert.deepEqual(client.calls.at(-1), ['person', '42', { scope: SCOPE, users: [OWNER] }]);
 
@@ -68,7 +69,7 @@ test('bridge proxies brain reads and token-gates mutations', async (t) => {
   assert.deepEqual(await approved.json(), { ok: true, approved: 3 });
   assert.deepEqual(client.calls.at(-1), ['approve', { scope: SCOPE, id: 3 }]);
 
-  const bad = await fetch(`${base}/api/brain/service/snapshot?scope=not-a-scope`);
+  const bad = await fetch(`${base}/api/brain/service/snapshot?scope=not-a-scope`, {headers});
   assert.equal(bad.status, 500);
   assert.match((await bad.json()).error, /Scope must look like/);
 });

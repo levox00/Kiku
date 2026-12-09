@@ -46,7 +46,7 @@ a new call after unload.
 
 `GET /api/brain/events/stream?since=<seq>` – Server-Sent Events from the SQLite outbox. Route: `setup/studio-host.mjs`; implementation: `createBrainEventStream` in `setup/control-bridge.mjs`; tests: `test/brain-events-stream.test.js`.
 
-- `200` with `Content-Type: text/event-stream; charset=utf-8` and `Cache-Control: no-store`, then an initial `: connected` comment. It is a GET on localhost, so no bearer token is required.
+- With the local bearer token, `200` with `Content-Type: text/event-stream; charset=utf-8` and `Cache-Control: no-store`, then an initial `: connected` comment. Requests without the token receive `401`.
 - Cursor: `since`; when it is absent, the `Last-Event-ID` header; otherwise `0`.
 - Replay, then live: rows after the cursor are replayed first (`Store.eventsSince`, 200 per batch), then every committed outbox insert is pushed. The subscriber only holds a cursor – the outbox stays the single source of truth.
 - Frame: `id: <seq>`, `event: brain`, `data: <json>`, then a blank line. The JSON item has the same shape as `/api/brain/events` (`seq`, `id`, `type`, `at` plus the payload).
@@ -98,4 +98,4 @@ UI must not present VRAM release as verified.
 
 - [ ] Commands are authorized like Discord: operator or administrator, checked inside the bot.
 - [ ] Every mutation goes through the same Studio methods as the Discord UI (no second code path).
-- [ ] The token is required for every non-GET call; GETs are localhost-only.
+- [x] The token is required for every non-GET call and for private brain, personality, member, log, server and live-timing reads; remaining GET routes are localhost-only.

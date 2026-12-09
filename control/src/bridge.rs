@@ -76,9 +76,10 @@ fn request_at(base: &str, method: &str, path: &str, body: Option<&str>, token: O
     serde_json::from_str(body).map_err(|e| format!("bad json: {e}"))
 }
 
-/// GET a JSON endpoint (read-only routes need no token).
+/// Send the local bearer token on reads too; private routes require it.
 pub fn get(path: &str) -> Result<serde_json::Value, String> {
-    request("GET", path, None, None)
+    let token = token().ok();
+    request("GET", path, None, token.as_deref())
 }
 
 /// Authenticated reads for private local data such as reference transcripts.
@@ -117,7 +118,8 @@ pub fn service_get(path: &str) -> Result<serde_json::Value, String> {
 
 /// GET from the Node bridge with the short timeout live reads use.
 fn get_quick(path: &str) -> Result<serde_json::Value, String> {
-    request_at(&endpoint(), "GET", path, None, None, Duration::from_millis(700))
+    let token = token().ok();
+    request_at(&endpoint(), "GET", path, None, token.as_deref(), Duration::from_millis(700))
 }
 
 fn first_ok<T>(calls: Vec<Box<dyn FnOnce() -> Result<T, String>>>) -> Result<T, String> {
@@ -319,6 +321,10 @@ fn read_stream(since: &mut u64, stop: &AtomicBool, tx: &Sender<BrainMsg>) -> (bo
 
 /// Connect, send the SSE request and read through the response head.
 /// Returns the socket plus any body bytes that arrived with the head.
+fn stream_request_head(host: &str, path: &str, token: &str) -> String {
+    format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAuthorization: Bearer {token}\r\n\r\n")
+}
+
 fn open_stream(path: &str, stop: &AtomicBool) -> Result<(TcpStream, Vec<u8>), String> {
     let url = endpoint();
     let host = url.trim_start_matches("http://").trim_end_matches('/');
@@ -326,9 +332,8 @@ fn open_stream(path: &str, stop: &AtomicBool) -> Result<(TcpStream, Vec<u8>), St
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(300)).map_err(|e| format!("bridge offline: {e}"))?;
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(2000)));
-    let head = format!(
-        "GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n"
-    );
+    let token = token()?;
+    let head = stream_request_head(host, path, &token);
     stream.write_all(head.as_bytes()).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
@@ -541,6 +546,13 @@ mod tests {
             }
             other => panic!("unexpected message: {other:?}"),
         }
+    }
+
+    #[test]
+    fn brain_stream_request_authenticates_the_read() {
+        let head = stream_request_head("127.0.0.1:8765", "/api/brain/events/stream?since=5", "test-token");
+        assert!(head.starts_with("GET /api/brain/events/stream?since=5 HTTP/1.1\r\n"));
+        assert!(head.contains("Authorization: Bearer test-token\r\n"));
     }
 
     #[test]

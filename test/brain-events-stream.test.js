@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp, rm} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store, scope} from '../src/store.js';
@@ -22,7 +23,8 @@ async function fixture(t){
     try{store.close();}catch{}
     await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});
   });
-  return {dir,store,hub,bridge,base:`http://127.0.0.1:${bridge.port}`};
+  const token=readFileSync(bridge.tokenFile,'utf8').trim();
+  return {dir,store,hub,bridge,base:`http://127.0.0.1:${bridge.port}`,headers:{Authorization:`Bearer ${token}`}};
 }
 
 function parseFrame(raw){
@@ -80,10 +82,10 @@ async function waitFor(check,{timeout=3000,interval=20}={}){
 }
 
 test('the SSE endpoint replays outbox events after the since cursor',async t=>{
-  const {store,base}=await fixture(t);
+  const {store,base,headers}=await fixture(t);
   store.remember(A,{category:'food',content:'tea'});
   const second=store.remember(A,{category:'food',content:'coffee'}).memory;
-  const response=await fetch(`${base}/api/brain/events/stream?since=1`);
+  const response=await fetch(`${base}/api/brain/events/stream?since=1`,{headers});
   assert.equal(response.status,200);
   assert.match(response.headers.get('content-type'),/^text\/event-stream/);
   assert.match(response.headers.get('cache-control'),/no-store/);
@@ -99,8 +101,8 @@ test('the SSE endpoint replays outbox events after the since cursor',async t=>{
 });
 
 test('live events are pushed to an already subscribed client',async t=>{
-  const {store,base}=await fixture(t);
-  const response=await fetch(`${base}/api/brain/events/stream?since=0`);
+  const {store,base,headers}=await fixture(t);
+  const response=await fetch(`${base}/api/brain/events/stream?since=0`,{headers});
   const stream=frames(response);
   const memory=store.remember(A,{category:'music',content:'Alex plays bass'}).memory;
   const event=await stream.next();
@@ -116,11 +118,11 @@ test('live events are pushed to an already subscribed client',async t=>{
 });
 
 test('multiple subscribers each get every event exactly once',async t=>{
-  const {store,base}=await fixture(t);
+  const {store,base,headers}=await fixture(t);
   const older=store.remember(A,{category:'food',content:'tea'});
   const [a,b]=await Promise.all([
-    fetch(`${base}/api/brain/events/stream?since=0`),
-    fetch(`${base}/api/brain/events/stream?since=1`),
+    fetch(`${base}/api/brain/events/stream?since=0`,{headers}),
+    fetch(`${base}/api/brain/events/stream?since=1`,{headers}),
   ]);
   const sa=frames(a),sb=frames(b);
   // Subscriber A replays the existing event, B starts after it.
@@ -135,9 +137,9 @@ test('multiple subscribers each get every event exactly once',async t=>{
 });
 
 test('a disconnected subscriber is removed from the hub',async t=>{
-  const {hub,base}=await fixture(t);
+  const {hub,base,headers}=await fixture(t);
   const controller=new AbortController();
-  const response=await fetch(`${base}/api/brain/events/stream?since=0`,{signal:controller.signal});
+  const response=await fetch(`${base}/api/brain/events/stream?since=0`,{headers,signal:controller.signal});
   assert.equal(response.status,200);
   assert.equal(hub.subscribers,1);
   controller.abort();
@@ -145,8 +147,8 @@ test('a disconnected subscriber is removed from the hub',async t=>{
 });
 
 test('closing the server ends open streams and the hub',async t=>{
-  const {hub,bridge,base}=await fixture(t);
-  const response=await fetch(`${base}/api/brain/events/stream?since=0`);
+  const {hub,bridge,base,headers}=await fixture(t);
+  const response=await fetch(`${base}/api/brain/events/stream?since=0`,{headers});
   const stream=frames(response);
   assert.equal(hub.subscribers,1);
   await bridge.close();

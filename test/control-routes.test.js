@@ -19,6 +19,17 @@ async function bridge(t,handlers,dataDir){
   return {b,dir,token:readFileSync(join(dir,'control-token'),'utf8').trim(),base:`http://127.0.0.1:${b.port}`};
 }
 
+test('private control reads require a token, while public status remains available', async t => {
+  const paths=['/api/brain/snapshot','/api/brain/events','/api/brain/events/stream','/api/brain/node/one','/api/personality','/api/log','/api/members','/api/servers','/api/live-timing'];
+  const handlers=Object.fromEntries([...paths,'/api/status'].map(path=>[path,async()=>({ok:true})]));
+  const {base,token}=await bridge(t,handlers);
+  for (const path of paths) {
+    assert.equal((await fetch(base+path)).status,401,path);
+    assert.equal((await fetch(base+path,{headers:{Authorization:`Bearer ${token}`}})).status,200,path);
+  }
+  assert.equal((await fetch(base+'/api/status')).status,200);
+});
+
 test('model unload starts only with a bearer token and reports its asynchronous result', async t => {
   const manager={client:{id:'m'},activeId:'haru-q4',switching:false,unloaded:0,async unload(){this.unloaded++;this.client=null;},async gpuProbe(){return {total:12227,used:1400,free:10827,util:5,temp:60};}};
   const controller=createModelUnloader({root:'unused',manager,live:{lease:{current:null}},unloadServers:async()=>({unloaded:[],warnings:[]}),probePort:async()=>false});
@@ -37,7 +48,7 @@ test('model unload starts only with a bearer token and reports its asynchronous 
   assert.equal(manager.unloaded,1);
 });
 
-test('GET /api/personality is local, POST is token-gated and returns the updated view', async t => {
+test('personality reads and writes require the token and return the updated view', async t => {
   const dir=await mkdtemp(join(tmpdir(),'haru-routes-store-'));
   const store=new Store(dir);
   t.after(async()=>{try{store.close();}catch{}await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
@@ -46,7 +57,8 @@ test('GET /api/personality is local, POST is token-gated and returns the updated
       ? {ok:true,...applyPersonality(store,body??{},body?.scope??url.searchParams.get('scope')??undefined)}
       : {ok:true,...personalityView(store,url.searchParams.get('scope')??undefined)},
   });
-  const get=await fetch(`${base}/api/personality`);
+  assert.equal((await fetch(`${base}/api/personality`)).status,401);
+  const get=await fetch(`${base}/api/personality`,{headers:{Authorization:`Bearer ${token}`}});
   assert.equal(get.status,200);
   const view=await get.json();
   assert.equal(view.mode,'manual');

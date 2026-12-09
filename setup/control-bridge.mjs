@@ -7,6 +7,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MAX_BODY = 64 * 1024;
+const PRIVATE_GETS = new Set(['/api/personality', '/api/members', '/api/log', '/api/live-timing', '/api/servers']);
+const privateGet = path => path.startsWith('/api/brain/') || PRIVATE_GETS.has(path);
 // A route returns STREAM after taking over the response itself (SSE, ...).
 export const STREAM = Symbol('stream');
 
@@ -53,7 +55,7 @@ export function startControlBridge({ dataDir, port = 8765, handlers = {}, onRequ
       if (!route) return send(res, 404, { error: 'Not found.' });
       const method = req.method ?? 'GET';
       const auth = authorized(req);
-      if (method !== 'GET' && !auth) return send(res, 401, { error: 'Unauthorized.' });
+      if ((method !== 'GET' || privateGet(url.pathname)) && !auth) return send(res, 401, { error: 'Unauthorized.' });
       let body = null;
       if (method !== 'GET') {
         let raw = '';
