@@ -31,6 +31,14 @@ test('a failed connection does not announce a call to the brain',async t=>{
   f.calls.voice.entersState=async()=>{throw new Error('test');};
   await assert.rejects(f.calls.start(f.i));assert.deepEqual(states,[]);
 });
+test('voice packets carry locally captured UTC and monotonic times into ASR',async t=>{
+  const received=[];const asr={tap:(...args)=>received.push(args),resume:()=>true,detach:()=>{}};
+  const f=fixture(t,{asr});const s=await f.calls.start(f.i);const before=Date.now();
+  f.mic.write(upsample(mono(1111)));await delay(5);
+  assert.equal(received.length,1);const capture=received[0][3];
+  assert.ok(capture.utcMs>=before&&capture.utcMs<=Date.now());assert.ok(Number.isFinite(capture.monotonicMs));
+  await f.calls.stop(s,'test');
+});
 test('private call access checks reject another participant, foreign guild and unrelated stop request',()=>{const ch={members:new Map([['owner',{}],['bot',{}]])};assert.ok(soloChannel(ch,'owner','bot'));ch.members.set('other',{});assert.equal(soloChannel(ch,'owner','bot'),false);assert.equal(soloChannel({members:new Map()},'owner','bot'),false);const s={guildId:'g',owner:'owner'};assert.ok(mayStop(s,{guildId:'g',user:{id:'owner'}},()=>false));assert.equal(mayStop(s,{guildId:'g',user:{id:'other'}},()=>false),false);assert.equal(mayStop(s,{guildId:'other',user:{id:'owner'}},()=>true),false);});
 const snap=()=>({character:{name:'Miku',language:'de'},voice:{name:'Voice',reference:'a.wav',consent:{confirmed:true}},reference:Buffer.from('voice'),preferences:{mode:'hybrid',stable:{humor:'dry'}},memories:[{content:'private memory'}]});
 test('live profile names the caller in a private call and never leaks the name into a group call',()=>{

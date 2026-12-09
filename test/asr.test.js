@@ -197,6 +197,56 @@ test('reattaching a speaker uses a new segment identity', async t => {
   h.close();
 });
 
+test('capture timestamps use ASR sample offsets and exclude synthetic silence', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),seen=[],h=hub(s,spawnImpl,{onFinal:x=>seen.push(x),flushAfterMs:20});
+  const wall=1700000000000;h.tap('20',pcm(100),'Alex',{utcMs:wall,monotonicMs:1000});
+  await new Promise(resolve=>setTimeout(resolve,70));
+  const child=spawnImpl.children[0];
+  child.stdout.write(line({type:'input_audio_buffer.speech_started',item_id:'a',audio_start_ms:0}));
+  child.stdout.write(line({type:'input_audio_buffer.speech_stopped',item_id:'a',audio_end_ms:900}));
+  child.stdout.write(line({type:'conversation.item.input_audio_transcription.completed',item_id:'a',transcript:'hello'}));
+  await tick();
+  assert.equal(seen[0].startedAt,wall-100);assert.equal(seen[0].endedAt,wall);
+  assert.equal(seen[0].at,wall-100);assert.equal(seen[0].timeQuality,'arrival_estimate');
+  assert.ok(seen[0].finalizedAt>wall);
+  h.close();
+});
+
+test('ASR item IDs keep overlapping utterances and their capture intervals separate', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),seen=[],h=hub(s,spawnImpl,{onFinal:x=>seen.push(x)});
+  const wall=1700000000000;
+  h.tap('20',pcm(160),'Alex',{utcMs:wall,monotonicMs:1000});
+  h.tap('20',pcm(160),'Alex',{utcMs:wall+160,monotonicMs:1160});
+  const child=spawnImpl.children[0];
+  for(const event of [
+    {type:'input_audio_buffer.speech_started',item_id:'a',audio_start_ms:0},
+    {type:'input_audio_buffer.speech_stopped',item_id:'a',audio_end_ms:160},
+    {type:'input_audio_buffer.speech_started',item_id:'b',audio_start_ms:160},
+    {type:'input_audio_buffer.speech_stopped',item_id:'b',audio_end_ms:320},
+    {type:'conversation.item.input_audio_transcription.completed',item_id:'b',transcript:'second'},
+    {type:'conversation.item.input_audio_transcription.completed',item_id:'a',transcript:'first'},
+  ])child.stdout.write(line(event));
+  await tick();assert.deepEqual(seen.map(x=>[x.text,x.startedAt]),[['second',wall],['first',wall-160]]);
+  assert.notEqual(seen[0].externalId,seen[1].externalId);h.close();
+});
+
+test('workers without sample offsets report finalization time as uncertain', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),seen=[],h=hub(s,spawnImpl,{onFinal:x=>seen.push(x)});
+  h.backend='transcribe.cpp';h.tap('20',pcm(20));spawnImpl.children[0].stdout.write(line({type:'transcript.completed',text:'hello'}));await tick();
+  assert.equal(seen[0].timeQuality,'finalized_only');assert.equal(seen[0].startedAt,null);assert.equal(seen[0].at,seen[0].finalizedAt);h.close();
+});
+
+test('a wall clock jump leaves sample ordering monotonic and marks the estimate uncertain', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),seen=[],h=hub(s,spawnImpl,{onFinal:x=>seen.push(x)});
+  const wall=1700000000000;h.tap('20',pcm(160),'Alex',{utcMs:wall,monotonicMs:1000});
+  h.tap('20',pcm(160),'Alex',{utcMs:wall-5000,monotonicMs:1160});
+  const child=spawnImpl.children[0];
+  child.stdout.write(line({type:'input_audio_buffer.speech_started',item_id:'a',audio_start_ms:0}));
+  child.stdout.write(line({type:'input_audio_buffer.speech_stopped',item_id:'a',audio_end_ms:320}));
+  child.stdout.write(line({type:'conversation.item.input_audio_transcription.completed',item_id:'a',transcript:'hello'}));await tick();
+  assert.equal(seen[0].startedAt,wall-160);assert.equal(seen[0].endedAt,wall+160);assert.equal(seen[0].timeQuality,'arrival_estimate_uncertain');h.close();
+});
+
 
 test('ASR sends a transcript to the live callback but does not persist it when auto-memory is off', async t => {
   const s=await store(t),spawnImpl=fakeSpawn(),seen=[];

@@ -18,7 +18,7 @@ let final;
 let deadline;
 const completed = new Promise(resolve => { final = resolve; });
 const hub = new AsrHub({ exe, reduxExe: exe, model, vad, device: 'cpu', enabled: () => true,
-  onFinal: () => final(Date.now()), log: () => {} });
+  onFinal: segment => final(segment), log: () => {} });
 if (mode === 'redux') hub.backend = 'transcribe.cpp';
 try {
   for (let offset = 0; offset < pcm.length; offset += 960) {
@@ -26,7 +26,8 @@ try {
     hub.tap('synthetic-speaker', pcm.subarray(offset, offset + 960));
     await sleep(20);
   }
-  const endedAt = await Promise.race([completed, new Promise(resolve => { deadline = setTimeout(() => resolve(null), 45000); })]);
-  if (!endedAt) throw new Error('No final ASR event while stdin remained open.');
-  console.log(JSON.stringify({ completed: true, inputMs: pcm.length / 48, afterLastPacketMs: endedAt - lastPacket, stdinStayedOpen: true }));
+  const segment = await Promise.race([completed, new Promise(resolve => { deadline = setTimeout(() => resolve(null), 45000); })]);
+  if (!segment) throw new Error('No final ASR event while stdin remained open.');
+  if (mode !== 'redux' && (segment.timeQuality !== 'arrival_estimate' || segment.startedAt > segment.endedAt || segment.endedAt > segment.finalizedAt)) throw new Error('ASR capture time mapping failed.');
+  console.log(JSON.stringify({ completed: true, inputMs: pcm.length / 48, afterLastPacketMs: segment.finalizedAt - lastPacket, stdinStayedOpen: true, timeQuality:segment.timeQuality }));
 } finally { clearTimeout(deadline); hub.close(); }

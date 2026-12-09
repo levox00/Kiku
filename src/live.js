@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import { ensure, UserError } from './store.js';
 import { downsample, upsample, PcmQueue, FRAME_BYTES, mixFrames } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
@@ -203,10 +204,11 @@ export class LiveCalls {
     // path is untouched: tap() is best-effort and never awaited.
     m.subscription.on('data',packet=>{
       if(s.closed||s.mics.get(user)!==m)return;
+      const capture={utcMs:Date.now(),monotonicMs:performance.now()};
       // The listening filter is re-read per packet, so changing it applies without a restart.
       let allowed=true;try{allowed=this.canListen(user)!==false;}catch{}
       if(!allowed){if(!m.filtered){m.filtered=true;this.log('[Live] Not listening to '+user+': the listening allow-list does not include this user.');}return;}
-      try{const pcm=downsample(Buffer.from(m.decoder.decode(packet)));s.lastActivity=Date.now();try{this.asr?.tap?.(user,pcm,name);}catch{}m.input.push(pcm);}catch{if(++m.errors>20)failed();}
+      try{const pcm=downsample(Buffer.from(m.decoder.decode(packet)));s.lastActivity=Date.now();try{this.asr?.tap?.(user,pcm,name,capture);}catch{}m.input.push(pcm);}catch{if(++m.errors>20)failed();}
     });
     m.subscription.on('error',failed);m.subscription.on('close',failed);
   }

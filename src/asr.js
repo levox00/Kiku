@@ -5,8 +5,10 @@
 // the voice path, or writes audio to disk.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import { safeChildEnv } from './safe-child-env.js';
+import { CaptureTimeline } from './asr-timeline.js';
 
 export const ASR_RATE = 24000;
 export const ASR_RING_MS = 30000;
@@ -54,7 +56,7 @@ export class AsrHub {
     return {stopped:results.filter(Boolean).length,unconfirmed:results.filter(x=>!x).length};
   }
   resume() { if (!this.closed && this.retiring.size===0) this.paused = false; return !this.paused; }
-  tap(userId, pcm, name = '') {
+  tap(userId, pcm, name = '', capture = null) {
     try {
       if (!this.enabled || !Buffer.isBuffer(pcm) || !pcm.length) return;
       const id = String(userId ?? '');
@@ -65,8 +67,13 @@ export class AsrHub {
         sp = this.open(id);
       }
       if (name) sp.name = String(name).slice(0, 80);
+      const mono = Number.isFinite(capture?.monotonicMs) ? capture.monotonicMs : performance.now();
+      const wall = Number.isFinite(capture?.utcMs) ? capture.utcMs : Date.now();
+      if (!sp.clockAnchor) sp.clockAnchor = {mono, wall};
+      if (Math.abs(wall - (sp.clockAnchor.wall + mono - sp.clockAnchor.mono)) > 1000) sp.clockUncertain = true;
       sp.lastAudioAt = Date.now();
-      this.buffer(sp, pcm);
+      const captureStart = sp.clockAnchor.wall + (mono - sp.clockAnchor.mono) - pcm.length / BYTES_PER_MS;
+      this.buffer(sp, pcm, captureStart);
       this.pump(sp);
       clearTimeout(sp.flushTimer);
       sp.flushTimer = setTimeout(() => this.flushAudio(sp), this.flushAfterMs);
@@ -87,7 +94,7 @@ export class AsrHub {
     for (const child of this.retiring) { try { child.kill?.(); } catch {} }
   }
   open(userId) {
-    const sp = { userId, streamId: randomUUID(), name: '', ring: [], buffered: 0, dropped: 0, sent: 0, flushPending: false, child: null, dead: false, logged: false, utterance: '', lastAudioAt: Date.now(), timer: null, flushTimer: null, seq: 0 };
+    const sp = { userId, streamId: randomUUID(), name: '', ring: [], buffered: 0, dropped: 0, sent: 0, flushPending: false, clockAnchor: null, clockUncertain: false, timeline: new CaptureTimeline(), utterances: new Map(), child: null, dead: false, logged: false, lastAudioAt: Date.now(), timer: null, flushTimer: null, seq: 0 };
     this.speakers.set(userId, sp);
     this.start(sp);
     return sp;
@@ -122,24 +129,25 @@ export class AsrHub {
       this.arm(sp);
     } catch { sp.dead = true; }
   }
-  buffer(sp, pcm) {
-    sp.ring.push(Buffer.from(pcm));
+  buffer(sp, pcm, captureStart = null) {
+    sp.ring.push({data:Buffer.from(pcm), captureStart});
     sp.buffered += pcm.length;
     // Bounded ring: drop the OLDEST audio, never grow past ringMs.
     while (sp.buffered > this.ringBytes) {
       const first = sp.ring[0], over = sp.buffered - this.ringBytes;
-      if (first.length <= over) { sp.ring.shift(); sp.buffered -= first.length; sp.dropped += first.length; }
-      else { sp.ring[0] = first.subarray(over); sp.buffered -= over; sp.dropped += over; }
+      if (first.data.length <= over) { sp.ring.shift(); sp.buffered -= first.data.length; sp.dropped += first.data.length; }
+      else { first.data = first.data.subarray(over); if (first.captureStart !== null) first.captureStart += over / BYTES_PER_MS; sp.buffered -= over; sp.dropped += over; }
     }
   }
   take(sp, n) {
     const parts = [];
     let left = n;
     while (left > 0) {
-      const first = sp.ring[0], use = Math.min(first.length, left);
-      parts.push(first.subarray(0, use));
+      const first = sp.ring[0], use = Math.min(first.data.length, left);
+      parts.push(first.data.subarray(0, use));
+      sp.timeline.add(sp.sent + (n-left), use, first.captureStart, sp.dropped > 0 || sp.clockUncertain);
       left -= use;
-      if (use === first.length) sp.ring.shift(); else sp.ring[0] = first.subarray(use);
+      if (use === first.data.length) sp.ring.shift(); else { first.data = first.data.subarray(use); if (first.captureStart !== null) first.captureStart += use / BYTES_PER_MS; }
     }
     sp.buffered -= n;
     return parts.length === 1 ? parts[0] : Buffer.concat(parts, n);
@@ -175,25 +183,34 @@ export class AsrHub {
     try { msg = JSON.parse(line); } catch { return; }
     if (msg.error || msg.type === 'error') { this.fail(sp, 'reported an error'); return; }
     const type = String(msg.type ?? msg.event ?? '');
-    if (type === 'speech_started' || type.endsWith('.speech_started')) { sp.utterance = ''; try { this.onSpeechStart?.(sp.userId); } catch {} this.arm(sp); return; }
+    const key = typeof msg.item_id === 'string' && msg.item_id ? msg.item_id.slice(0,200) : '__legacy__';
+    let segment = sp.utterances.get(key);
+    if (!segment) { segment = {text:'', startMs:null, endMs:null}; sp.utterances.set(key, segment); }
+    // Bound incomplete or malformed worker events; never mix different IDs.
+    if (sp.utterances.size > 64) sp.utterances.delete(sp.utterances.keys().next().value);
+    if (type === 'speech_started' || type.endsWith('.speech_started')) { segment.text = ''; if(Number.isFinite(msg.audio_start_ms))segment.startMs=msg.audio_start_ms; try { this.onSpeechStart?.(sp.userId); } catch {} this.arm(sp); return; }
+    if ((type === 'speech_stopped' || type.endsWith('.speech_stopped')) && Number.isFinite(msg.audio_end_ms)) segment.endMs=msg.audio_end_ms;
     const text = typeof msg.text === 'string' ? msg.text : typeof msg.transcript === 'string' ? msg.transcript : typeof msg.delta === 'string' ? msg.delta : typeof msg.completed === 'string' ? msg.completed : '';
     if (text) {
-      if (/delta|partial/.test(type)) sp.utterance = (sp.utterance + text).slice(-ASR_MAX_TRANSCRIPT);
-      else sp.utterance = (text || sp.utterance).slice(-ASR_MAX_TRANSCRIPT);
-      const final = msg.final === true || msg.is_final === true || typeof msg.completed === 'string' || /completed|committed|final|stopped/.test(type);
-      if (final) this.flush(sp);
+      if (/delta|partial/.test(type)) segment.text = (segment.text + text).slice(-ASR_MAX_TRANSCRIPT);
+      else segment.text = (text || segment.text).slice(-ASR_MAX_TRANSCRIPT);
     }
+    const final = msg.final === true || msg.is_final === true || typeof msg.completed === 'string' || /completed|final/.test(type) || (!!text && /committed|stopped/.test(type));
+    if (final) this.flush(sp, key);
     this.arm(sp);
   }
-  flush(sp) {
-    const said = sp.utterance.replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
-    sp.utterance = '';
+  flush(sp, key = '__legacy__') {
+    const segment = sp.utterances.get(key);
+    sp.utterances.delete(key);
+    const said = String(segment?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
     if (!said) return;
     // A finalized segment carries an immutable per-session external id so the
     // brain ingest is idempotent. Callbacks run in try/catch: the voice path
     // and this side channel are never affected by their consumers.
     const seq = ++sp.seq;
-    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: Date.now(), seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
+    const finalizedAt = Date.now();
+    const times = sp.timeline.interval(segment.startMs, segment.endMs);
+    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: times?.startedAt ?? finalizedAt, startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt, timeQuality:times?.quality ?? 'finalized_only', seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
     if (!this.store) return;
     try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
   }
