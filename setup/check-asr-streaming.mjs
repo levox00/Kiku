@@ -28,6 +28,6 @@ try {
   }
   const segment = await Promise.race([completed, new Promise(resolve => { deadline = setTimeout(() => resolve(null), 45000); })]);
   if (!segment) throw new Error('No final ASR event while stdin remained open.');
-  if (mode !== 'redux' && (segment.timeQuality !== 'arrival_estimate' || segment.startedAt > segment.endedAt || segment.endedAt > segment.finalizedAt)) throw new Error('ASR capture time mapping failed.');
-  console.log(JSON.stringify({ completed: true, inputMs: pcm.length / 48, afterLastPacketMs: segment.finalizedAt - lastPacket, stdinStayedOpen: true, timeQuality:segment.timeQuality }));
+  if (mode !== 'redux' && (segment.timeQuality !== 'arrival_estimate' || segment.startedAt > segment.endedAt || segment.endedAt > segment.finalizedAt || !Number.isFinite(segment.audioEndToTranscriptMs))) throw new Error('ASR capture time mapping failed.');
+  console.log(JSON.stringify({ completed: true, inputMs: pcm.length / 48, afterLastPacketMs: segment.finalizedAt - lastPacket, stdinStayedOpen: true, timeQuality:segment.timeQuality, audioEndToTranscriptMs:segment.audioEndToTranscriptMs }));
 } finally { clearTimeout(deadline); hub.close(); }

@@ -377,7 +377,7 @@ export class Cascade {
     if (!speaker) return;
     const value = speaker.queue.shift();
     if (!value) return;
-    const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsAt: null, firstPlayoutAt: null, phase: 'processing' };
+    const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsAt: null, firstPlayoutAt: null, audioEndToTranscriptMs:Number.isFinite(value.audioEndToTranscriptMs) && value.audioEndToTranscriptMs>=0 ? value.audioEndToTranscriptMs : null, phase: 'processing' };
     const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '', timing };
     timing.turnId = turn.id;
     this.latestTiming = timing;
@@ -394,14 +394,13 @@ export class Cascade {
 
   async drain() { while (this.running.size) await Promise.allSettled([...this.running]); }
 
-  // Process-local latency only. ASR currently provides no reliable mapping of
-  // child events back to microphone sample times, so speech-end-to-transcript
-  // and Discord recipient playback are deliberately left unmeasured.
+  // Process-local latency only. Audio timing is a packet-arrival estimate,
+  // and remains absent when the adapter cannot map offsets reliably.
   liveTiming() {
     const t = this.latestTiming;
     if (!t) return null;
     const since = (at) => at == null ? null : Math.max(0, Math.round(at - t.transcriptAt));
-    return { turnId:t.turnId, phase:t.phase, transcriptToTurnMs:since(t.turnStartAt), transcriptToFirstTokenMs:since(t.firstTokenAt), transcriptToFirstTtsMs:since(t.firstTtsAt), transcriptToFirstPlayoutMs:since(t.firstPlayoutAt), audioReceiveToTranscriptMs:null };
+    return { turnId:t.turnId, phase:t.phase, transcriptToTurnMs:since(t.turnStartAt), transcriptToFirstTokenMs:since(t.firstTokenAt), transcriptToFirstTtsMs:since(t.firstTtsAt), transcriptToFirstPlayoutMs:since(t.firstPlayoutAt), audioReceiveToTranscriptMs:t.audioEndToTranscriptMs };
   }
 
   resetFailure(kind) {

@@ -76,6 +76,13 @@ test('live timing tracks one turn through transcript, first token, TTS and its q
   assert.ok(!JSON.stringify(cascade.liveTiming()).includes('private words'));
 });
 
+test('live timing preserves a measured audio arrival estimate without exposing transcript text', async () => {
+  const {cascade}=setup();cascade.beginSession({sessionId:'s'});
+  cascade.onTranscript({userId:'20',text:'private words',audioEndToTranscriptMs:245});await cascade.drain();
+  assert.equal(cascade.liveTiming().audioReceiveToTranscriptMs,245);
+  assert.ok(!JSON.stringify(cascade.liveTiming()).includes('private words'));
+});
+
 test('interrupted or older turns cannot receive a later playout timestamp', async () => {
   let now=100;const gate=deferred(),callbacks=[];
   const {cascade}=setup({now:()=>now,play:async(_,meta)=>{callbacks.push(meta.onFirstPlayout);await gate.promise;}});

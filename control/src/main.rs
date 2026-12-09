@@ -2460,9 +2460,9 @@ fn test_studio_card(s: &State) -> El {
         let value = |key| t[key].as_f64().map(|ms| format!("{:.2} s", ms / 1000.0)).unwrap_or_else(|| "–".into());
         let phase = t["phase"].as_str().unwrap_or("processing");
         body = body.child(text(format!("Last Discord turn · {phase}")).font(type_::BODY).color(ink()))
-            .child(text("From the final transcript to the first frame in the bot output queue.").font(type_::LABEL).color(muted()).w_full())
-            .child(text("Speech capture, recognition and Discord network are not measured.").font(type_::LABEL).color(muted()).w_full())
+            .child(text("Speech-end timing is estimated from local packet arrival when supported. Discord network playback is not measured.").font(type_::LABEL).color(muted()).w_full())
             .child(row().w_full().gap(8.0).flex_wrap()
+                .child(test_stat("Speech end to transcript · est.", value("audioReceiveToTranscriptMs")))
                 .child(test_stat("First text", value("transcriptToFirstTokenMs")))
                 .child(test_stat("First voice frame", value("transcriptToFirstTtsMs")))
                 .child(test_stat("Bot output queue", value("transcriptToFirstPlayoutMs"))));

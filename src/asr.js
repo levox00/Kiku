@@ -210,7 +210,10 @@ export class AsrHub {
     const seq = ++sp.seq;
     const finalizedAt = Date.now();
     const times = sp.timeline.interval(segment.startMs, segment.endMs);
-    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: times?.startedAt ?? finalizedAt, startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt, timeQuality:times?.quality ?? 'finalized_only', seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
+    const endMono=times?.quality==='arrival_estimate' && sp.clockAnchor ? sp.clockAnchor.mono + (times.endedAt - sp.clockAnchor.wall) : null;
+    const elapsed=endMono===null ? null : performance.now()-endMono;
+    const audioEndToTranscriptMs=Number.isFinite(elapsed) && elapsed>=0 ? Math.round(elapsed) : null;
+    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: times?.startedAt ?? finalizedAt, startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt, timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs, seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
     if (!this.store) return;
     try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
   }
