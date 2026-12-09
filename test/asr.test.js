@@ -18,9 +18,9 @@ async function store(t){
 }
 function fakeSpawn({consume=true}={}){
   const children=[];
-  const spawnImpl=(exe,args)=>{
+  const spawnImpl=(exe,args,options)=>{
     const child=new EventEmitter();
-    child.exe=exe;child.args=args;child.killed=false;
+    child.exe=exe;child.args=args;child.spawnOptions=options;child.killed=false;
     child.stdin=consume?new PassThrough():new Writable({write(){/* never drains */}});
     child.stdin.received=[];
     child.stdin.on('data',(d)=>child.stdin.received.push(Buffer.from(d)));
@@ -173,4 +173,26 @@ test('ASR sends a transcript to the live callback but does not persist it when a
   assert.equal(s.list('10:20','person')[0].transcript,'');
   assert.ok(!JSON.stringify(s.eventsSince(0)).includes('private phrase'));
   h.close();
+});
+
+test('Redux uses its dedicated worker per speaker and keeps transcript identity',async t=>{
+ const s=await store(t),spawnImpl=fakeSpawn(),heard=[];
+ const h=hub(s,spawnImpl,{reduxExe:'redux.exe',onFinal:r=>heard.push(r)});h.backend='transcribe.cpp';h.model='redux.gguf';
+ h.tap('20',pcm(5000),'Alex');h.tap('21',pcm(5000),'Sam');
+ assert.equal(spawnImpl.children.length,2);
+ for(const c of spawnImpl.children){assert.equal(c.exe,'redux.exe');assert.deepEqual(c.args,['redux.gguf']);}
+ spawnImpl.children[0].stdout.write(line({type:'transcript.completed',text:'Hi Alex'}));
+ spawnImpl.children[1].stdout.write(line({type:'transcript.completed',text:'Hi Sam'}));await tick();
+ assert.deepEqual(heard.map(x=>[x.userId,x.text]),[['20','Hi Alex'],['21','Hi Sam']]);
+ assert.deepEqual(await h.pause(),{stopped:2,unconfirmed:0});h.close();
+});
+
+test('ASR child environment removes access keys and preserves runtime paths',async()=>{
+ const {safeChildEnv}=await import('../src/safe-child-env.js');
+ assert.deepEqual(safeChildEnv({PATH:'runtime',AWS_ACCESS_KEY_ID:'dummy',PRIVATE_KEY:'dummy',PASSWD:'dummy',PASSPHRASE:'dummy',API_KEY:'dummy',HARU_TOKEN:'dummy',SAFE:'yes'}),{PATH:'runtime',SAFE:'yes'});
+});
+test('ASR worker process does not inherit credentials',async t=>{
+ const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl);
+ const key='KIKU_ASR_TEST_TOKEN',old=process.env[key];process.env[key]='test-only-secret';
+ try{h.tap('20',pcm(20),'Test');assert.equal(spawnImpl.children[0].spawnOptions.env[key],undefined);}finally{if(old===undefined)delete process.env[key];else process.env[key]=old;h.close();}
 });

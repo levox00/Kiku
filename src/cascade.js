@@ -11,6 +11,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { safeChildEnv } from './safe-child-env.js';
 
 export const CASCADE_OUTPUT_RATE = 24000;
 
@@ -126,10 +127,10 @@ export function piperSampleRate(configPath) {
 // instead of a WAV container. The old 2023 binary's --model/--output_file flags
 // are not accepted by this build.
 export class PiperTts {
-  constructor({ exe = 'piper', model = '', config = '', voice = '', sampleRate = null, spawnImpl = spawn, log = () => {} } = {}) {
+  constructor({ exe = 'piper', model = '', config = '', voice = '', sampleRate = null, spawnImpl = spawn, onWorker = null, log = () => {} } = {}) {
     const configPath = String(config ?? '').trim() || (String(model ?? '').toLowerCase().endsWith('.onnx') ? model + '.json' : '');
     const detected = piperSampleRate(configPath);
-    Object.assign(this, { exe, model, config: configPath, voice, sampleRate: clampInt(sampleRate ?? detected ?? 22050, 8000, 48000, 22050), spawnImpl, log });
+    Object.assign(this, { exe, model, config: configPath, voice, sampleRate: clampInt(sampleRate ?? detected ?? 22050, 8000, 48000, 22050), spawnImpl, onWorker, log });
   }
   get configured() { return !!this.model; }
   async *synthesize(text, { signal = null } = {}) {
@@ -138,7 +139,8 @@ export class PiperTts {
     if (this.config) args.push('-c', this.config);
     args.push('-f', '-', '--output-raw');
     if (this.voice) args.push('--speaker', String(this.voice));
-    const child = this.spawnImpl(this.exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
+    const child = this.spawnImpl(this.exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env:safeChildEnv() });
+    this.onWorker?.(child);
     let tail = '';
     child.stderr?.on('data', (d) => { tail = (tail + String(d)).slice(-400); });
     child.stdin?.on('error', () => {});
@@ -160,6 +162,7 @@ export class PiperTts {
     } finally {
       signal?.removeEventListener('abort', abort);
       try { child.kill(); } catch {}
+      this.onWorker?.(null, child);
     }
   }
 }

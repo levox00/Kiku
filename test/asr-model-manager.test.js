@@ -19,7 +19,7 @@ function fixture(t){
  mkdirSync(join(root,'assets'),{recursive:true});const exe=join(root,'speech.exe');writeFileSync(exe,'stub');
  const manager={dataDir:join(root,'data'),benchFile:join(root,'data','bench.json'),dirFor:m=>join(root,m.dir),benchmarks:async()=>({})};
  const hub={model:'old',speakers:new Map(),retiring:new Set()};const calls=[];
- const models=new AsrModels({root,manager,hub,exe,exec:async(file,args)=>{calls.push({file,args});return {stdout:JSON.stringify({text:'Hello there'})};},env:{}});
+ const models=new AsrModels({root,manager,hub,exe,exec:async(file,args,options)=>{calls.push({file,args,options});return {stdout:JSON.stringify({text:'Hello there'})};},env:{}});
  models.path=()=>join(root,'model.gguf');return {root,exe,manager,hub,models,calls};
 }
 test('ASR selection persists and default benchmark uses WAV duration on CPU',async t=>{
@@ -58,4 +58,19 @@ test('missing or malformed WAV/config gives an actionable error before invoking 
  writeFileSync(join(f.root,'invalid.wav'),pcmWav({seconds:1,bits:8}));
  await assert.rejects(f.models.benchmark('asr-nemotron35'),/16\/24\/32-bit/);
  assert.equal(f.calls.length,0);
+});
+
+test('Redux uses its own runtime and refuses selection when it is missing',async t=>{
+ const f=fixture(t),before=f.hub.model;
+ const row=f.models.list().find(m=>m.id==='asr-parakeet-redux');
+ assert.equal(row.support.status,'experimental');assert.equal(row.runtimeReady,false);
+ await assert.rejects(f.models.load('asr-parakeet-redux'),/install-redux/);
+ await assert.rejects(f.models.transcribeTest('asr-parakeet-redux'),/install-redux/);
+ assert.equal(f.hub.model,before);assert.equal(f.calls.length,0);
+ const reduxExe=join(f.root,'redux.exe');writeFileSync(reduxExe,'stub');f.hub.reduxExe=reduxExe;
+ const wav=join(f.root,'test.wav');writeFileSync(wav,pcmWav({seconds:1}));
+ await f.models.load('asr-parakeet-redux');assert.equal(f.hub.backend,'transcribe.cpp');
+ await f.models.transcribeTest('asr-parakeet-redux',{wavPath:wav});
+ assert.equal(f.calls[0].file,reduxExe);assert.deepEqual(f.calls[0].args,[join(f.root,'model.gguf'),'--wav',wav]);assert.deepEqual(f.calls[0].options.env,{});
+ await f.models.load('asr-nemotron35');assert.equal(f.hub.backend,'speech.cpp');
 });

@@ -18,6 +18,8 @@
 | GET | `/api/status` | GPU/VRAM, loaded model, call state, uptime | [x] |
 | GET | `/api/models` | Catalog with installed/active/loaded flags | [x] |
 | POST | `/api/models/activate` | Switch model (live swap during a call) | [x] |
+| GET | `/api/models/resident` | Owned running model workers, optional process-level VRAM and required-model status (bearer token) | [x] |
+| POST | `/api/models/resident/unload` | Start unloading one owned model, by ID (bearer token) | [x] |
 | POST | `/api/models/unload` | Begin unloading the app's managed models (bearer token) | [x] |
 | GET | `/api/models/unload/status` | Read progress and any unload warnings | [x] |
 | GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
@@ -66,6 +68,31 @@ a new call after unload.
 - [x] UI pulls at startup and via the **Refresh** control; the **Logs** page has **Reload log**.
 - [x] Brain event stream over SSE (`createBrainEventStream`; tested in `test/brain-events-stream.test.js`).
 - [x] Automatic polling: the Rune app polls one bridge route per second in rotation (status, events, power, models) in `control/src/main.rs` (`poll`).
+
+## Resident model inventory
+
+`GET /api/models/resident` returns the selected pipeline, active-call flag,
+required component states and actual owned workers in `models`. The mandatory
+ASR and TTS workers may load on demand; `configured` does not guarantee a
+successful inference. A missing selection, files, runtime, unsupported model
+or missing voice configuration is reported as `blocked`; a previously unloaded
+text/speech model while idle is `standby`; an active paused call is `paused`.
+
+Each resident model reports `memorySource`: `measured` only for an unambiguous
+owned process with an available NVIDIA per-process measurement; `cpu` for an
+explicit CPU worker; otherwise `unknown`. A `null` GPU measurement is not zero.
+`estimateMb` is catalog metadata and is not a measurement. On Windows drivers
+that return `N/A`, real per-process VRAM is unknown. Short-lived Piper workers
+are listed only while they are actually running. External models and
+unregistered servers are not attributed to Kiku.
+
+`POST /api/models/resident/unload` accepts `{"id":"..."}` and returns an
+asynchronous job; poll the inventory's `unloadJob` for `done` or `error`.
+The route refuses an active call, preview or competing model action and never
+kills an external process or a worker shared by multiple models. Selection is
+preserved. ASR, TTS and embedding workers may start again on demand. A worker
+whose termination could not be confirmed remains listed as stopping, and the
+UI must not present VRAM release as verified.
 
 ## Rules
 

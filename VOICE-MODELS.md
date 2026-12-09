@@ -7,7 +7,7 @@ Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den C
 1. `START.cmd` startet den Bot und, wenn die vorhandene SQLite-Datenbank bereits migriert wurde, bei Bedarf auch den lokalen Brain-Dienst. Ein fehlender oder nicht migrierter Datenbestand wird dabei nicht automatisch migriert.
 2. In **Models** können unterstützte Modelle einzeln heruntergeladen, ausgewählt und gemessen werden. Ein Wechsel zu einem Dialogmodell entlädt das aktive Duplexmodell; beim Wechsel zu einem Duplexmodell wird der von der App gestartete Dialogprozess beendet. Fremde Prozesse werden nicht beendet.
 3. Die erste Cascade-Auswahl ist Nemotron 3.5 ASR Q8, Qwen3.5 4B Q6 und Qwen3.5 2B Q6 als CPU-Brain. Falls die Dateien noch nicht vorhanden sind, zuerst **Download** wählen. Dialog und Brain werden beim Callstart geladen; der Brain-Worker läuft ausschließlich auf CPU.
-4. In **Settings → Cascade Voice** eine weibliche englische WAV-Referenz und ihren exakten Transkripttext hinzufügen, dann **Qwen3-TTS 0.6B Base** auswählen. Änderungen wirken ab dem nächsten Satz. Qwen verwendet hier satzweise Generierung; tokenweises TTS-Streaming ist nicht implementiert.
+4. Unter **Voices** oder über **Voice presets** auf der Modellkarte eine weibliche englische WAV-Referenz und ihren exakten Transkripttext für **Qwen3-TTS 0.6B Base** hinzufügen und das Modell auswählen. Änderungen wirken ab dem nächsten Satz. Qwen verwendet hier satzweise Generierung; tokenweises TTS-Streaming ist nicht implementiert.
 5. Für neue Erinnerungen in Duplex-Calls unter **Settings → Full-duplex memory** die zusätzliche lokale Transkription einschalten. Das persönliche Auto-Memory bleibt eine separate Einstellung und ist standardmäßig aus. Ohne Sidechannel kann der Duplex-Pfad vorhandenen freigegebenen Kontext beim Callstart lesen, aber keine neuen Transkripte erzeugen.
 
 ## Aktuell angebundene Modelle
@@ -21,6 +21,44 @@ Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den C
 - Duplex: die bestehenden PersonaPlex- und Moshika-Backends. PersonaPlex kann beim Start einen kurzen Charakter- und autorisierten Erinnerungskontext übernehmen; Moshika unterstützt diesen Prompt in der vorhandenen Runtime nicht. Modell- und Sprachunterstützung beachten.
 
 Nicht alle weiteren in der Wunschliste genannten Modelle besitzen bereits Adapter. Modelle ohne integrierte Runtime werden nicht als lauffähig ausgegeben. Vorhandene Gewichte bleiben erhalten. Downloads verwenden feste Revisionen und prüfen für große Dateien die veröffentlichte SHA-256-Prüfsumme.
+
+## Weitere englische TTS-Optionen
+
+- **Kokoro 82M INT8:** Drei weibliche US-englische Preset-Stimmen (Heart, Bella, Nova) teilen sich dieselben Modellgewichte. Die optionale Ausführung verwendet `sherpa-onnx >= 2.0`, das US-Lexikon und CPU; seit Version 2.0 ignoriert sherpa das frühere eSpeak-Datenverzeichnis. Unbekannte Wörter können deshalb bei der Aussprache problematisch sein. Die Stimmen unterstützen weder Referenzklonen noch Textbeschreibungen. [Modell und Stimmenzuordnung](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html), [konvertierte Gewichte](https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_0).
+- **Chatterbox Turbo 350M:** Englisch mit einer eigenen Referenzaufnahme von **mehr als 5 bis höchstens 30 Sekunden**; ein Transkript ist nicht nötig. Das Modell bestimmt den Stimmcharakter aus der Aufnahme. [Offizielles Modell und Laufzeit](https://huggingface.co/ResembleAI/chatterbox-turbo). Die ca. 4 GB VRAM sind eine grobe Schätzung, kein auf diesem PC gemessener Wert. Nicht gleichzeitig geladene Komponenten müssen zusätzlich eingeplant werden.
+
+Diese experimentellen Adapter sind an die lokale App angebunden. Für Kokoro ist das bereits separat installierte `.venv-tts` mit `sherpa-onnx >= 2.0` nötig. Chatterbox benötigt eine eigene `.venv-chatterbox` mit Python 3.11 und `chatterbox-tts`; die offizielle Dokumentation beschreibt die Installation. Das Python-Paket, Torch und ggf. CUDA sind groß und werden **nicht** automatisch beim Anzeigen der Modellkarte installiert. In der Modellbibliothek zeigt „Runtime missing“, wenn die jeweilige Laufzeit fehlt. Bei einem ausdrücklichen Download werden ausschließlich die dort gelisteten, versionsgebundenen Gewichte geholt; Referenzen werden lokal gespeichert. Die neuen Gewichte wurden nicht heruntergeladen, und weder eine echte Synthese noch Laufzeit oder Qualität wurden auf diesem PC verifiziert. Die Protokolle wurden mit simulierten Workern getestet.
+
+Wer Chatterbox ausprobieren möchte, kann die separate Runtime anschließend manuell einrichten (Python 3.11 und Internet erforderlich):
+
+```powershell
+py -3.11 -m venv .venv-chatterbox
+.\.venv-chatterbox\Scripts\python.exe -m pip install chatterbox-tts==0.1.7
+```
+
+Das Paket installiert eigene große Abhängigkeiten; ob PyTorch auf der lokalen GPU läuft, hängt von der installierten Torch-/CUDA-Kombination ab. Eine Windows-Installation oder GPU-Synthese wurde hier nicht überprüft.
+
+## Parakeet Redux (experimentell)
+
+Parakeet Redux 0.6B ist eine ternäre Variante von Moondream. Die verwendete
+[TQ1_G128/Q8-GGUF](https://huggingface.co/Nairod785/parakeet-redux-gguf)
+belegt etwa 159 MB auf der Festplatte und benötigt die separate, gepinnte
+[transcribe.cpp-Laufzeit](https://github.com/NairoDorian/transcribe.cpp/tree/18184bff7cd17ce2f0e35570c08d9139738c6c5b);
+das bestehende `speech.cpp` kann diesen speziellen GGUF-Typ nicht laden.
+
+Auf Windows lässt sich der CPU-Worker mit Git, CMake und Visual Studio C++
+Build Tools erstellen: `powershell -NoProfile -File setup/install-redux.ps1`.
+Das Skript lädt Quellcode, aber keine Modellgewichte. Das Modell wird separat
+über die Modellkarte heruntergeladen. Die aktuelle Maschine hat das Modell
+mit SHA-256 geprüft; ein echter WAV-Test und ein isolierter Test durch den
+24-kHz-Audio-Hub lieferten eine Transkription, und der Test-Worker wurde
+bestätigt beendet. Ein echter Discord-Call mit Redux wurde nicht getestet.
+
+Redux verarbeitet feste fünfsekündige Abschnitte mit einfacher Energie-Grenze,
+keine native Streaming-ASR und kein Silero-VAD. Audio wird für den Worker im
+Arbeitsspeicher auf 16 kHz umgerechnet und nicht auf Platte zwischengespeichert.
+Kurze Äußerungen und Wortgrenzen können an Segmentgrenzen beeinträchtigt sein;
+Geschwindigkeit und Erkennungsqualität müssen im eigenen Call geprüft werden.
 
 ## Messungen
 

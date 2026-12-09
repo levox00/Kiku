@@ -3,6 +3,7 @@ import {promisify} from 'node:util';
 import {existsSync,readFileSync,statSync,mkdirSync,writeFileSync,openSync,readSync,closeSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {ASR_MODELS} from './asr-catalog.js';
+import {safeChildEnv} from '../safe-child-env.js';
 import {findAsrGguf} from './cascade.js';
 const execFileAsync=promisify(execFile);
 // Read only the RIFF headers, not the audio payload. This works for files with
@@ -49,12 +50,12 @@ export class AsrModels {
   constructor({root,manager,hub,exe,exec=execFileAsync,env=process.env}){
     Object.assign(this,{root,manager,hub,exe,exec,env});this.statePath=join(manager.dataDir,'asr-model.json');
     let id='';try{id=JSON.parse(readFileSync(this.statePath,'utf8')).id;}catch{id='asr-nemotron35';}
-    const m=ASR_MODELS.find(x=>x.id===id);if(!this.env.HARU_ASR_MODEL&&m&&this.path(m))this.hub.model=this.path(m);
+    const m=ASR_MODELS.find(x=>x.id===id);if(!this.env.HARU_ASR_MODEL&&m&&this.path(m)){this.hub.model=this.path(m);this.hub.backend=m.backend;}
   }
   path(m){const local=join(this.manager.dirFor(m),m.files[0].name);try{if(statSync(local).size===m.files[0].size)return local;}catch{}
     if(m.id==='asr-parakeet-v3'){const base=this.env.LOCALAPPDATA?join(this.env.LOCALAPPDATA,'speech.cpp','models'):'';return findAsrGguf(base)||null;}return null;}
-  list(bench={}){return ASR_MODELS.map(m=>{const path=this.path(m);return {...m,files:undefined,path:path??'',installed:!!path,active:this.hub.model===path||this.hub.model===m.speechName,loaded:(this.hub.model===path||this.hub.model===m.speechName)&&[...this.hub.speakers.values()].some(s=>s.child&&!s.dead),benchmark:bench[m.id]??null};});}
-  async load(id){const m=ASR_MODELS.find(x=>x.id===id);const path=m&&this.path(m);if(!path)throw new Error('Download this ASR model first.');if(this.hub.speakers.size||this.hub.retiring.size)throw new Error('Speech recognition is still stopping.');this.hub.model=path;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.statePath,JSON.stringify({id}));return {selected:true,id};}
+  list(bench={}){return ASR_MODELS.map(m=>{const path=this.path(m);const runtimeReady=m.backend==='transcribe.cpp'?!!this.hub.reduxExe&&existsSync(this.hub.reduxExe):undefined;return {...m,files:undefined,path:path??'',installed:!!path,...(runtimeReady===undefined?{}:{runtimeReady}),active:this.hub.model===path||this.hub.model===m.speechName,loaded:(this.hub.model===path||this.hub.model===m.speechName)&&[...this.hub.speakers.values()].some(s=>s.child&&!s.dead),benchmark:bench[m.id]??null};});}
+  async load(id){const m=ASR_MODELS.find(x=>x.id===id);const path=m&&this.path(m);if(!path)throw new Error('Download this ASR model first.');if(m.backend==='transcribe.cpp'&&(!this.hub.reduxExe||!existsSync(this.hub.reduxExe)))throw new Error('Install the Redux runtime: run setup/install-redux.ps1.');if(this.hub.speakers.size||this.hub.retiring.size)throw new Error('Speech recognition is still stopping.');this.hub.model=path;this.hub.backend=m.backend;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.statePath,JSON.stringify({id}));return {selected:true,id};}
   benchmarkWav(){
     const config=join(this.manager.dataDir,'asr-benchmark.json');
     if(existsSync(config)){
@@ -75,10 +76,13 @@ export class AsrModels {
   async transcribeTest(id,{wavPath}={}){
     const m=ASR_MODELS.find(x=>x.id===id),path=m&&this.path(m);
     if(!path)throw new Error('Download this ASR model first.');
-    if(!this.exe||!existsSync(this.exe))throw new Error('speech.cpp runtime is unavailable.');
+    const redux=m.backend==='transcribe.cpp';
+    const exe=redux?this.hub.reduxExe:this.exe;
+    if(!exe||!existsSync(exe))throw new Error(redux?'Install the Redux runtime: run setup/install-redux.ps1.':'speech.cpp runtime is unavailable.');
     const {wav,audioSec}=this.testWav(wavPath);
     const start=Date.now();
-    const {stdout}=await this.exec(this.exe,['asr',path,'--format','json','--device','cpu','--threads','4',wav],{windowsHide:true,timeout:120000,maxBuffer:65536});
+    const args=redux?[path,'--wav',wav]:['asr',path,'--format','json','--device','cpu','--threads','4',wav];
+    const {stdout}=await this.exec(exe,args,{windowsHide:true,timeout:120000,maxBuffer:65536,env:safeChildEnv(this.env)});
     let parsed;try{parsed=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));}catch{throw new Error('ASR returned invalid benchmark output.');}
     if(!String(parsed.text??'').trim())throw new Error('ASR returned no transcription.');
     const wallSec=(Date.now()-start)/1000;

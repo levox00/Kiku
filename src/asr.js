@@ -4,6 +4,8 @@
 // ~5 s chunks into transcripts for the brain. Nothing here blocks, throws into
 // the voice path, or writes audio to disk.
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { safeChildEnv } from './safe-child-env.js';
 
 export const ASR_RATE = 24000;
 export const ASR_RING_MS = 30000;
@@ -13,8 +15,8 @@ export const ASR_MAX_TRANSCRIPT = 500;
 const BYTES_PER_MS = ASR_RATE * 2 / 1000;
 
 export class AsrHub {
-  constructor({ exe, model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs = ASR_CHUNK_MS, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
-    Object.assign(this, { exe, model, device, vad, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkBytes: chunkMs * BYTES_PER_MS, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs = ASR_CHUNK_MS, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkBytes: chunkMs * BYTES_PER_MS, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -87,9 +89,12 @@ export class AsrHub {
     return sp;
   }
   start(sp) {
-    if (!this.exe) { sp.dead = true; return; }
+    const redux = this.backend === 'transcribe.cpp';
+    const exe = redux ? this.reduxExe : this.exe;
+    if (!exe) { sp.dead = true; return; }
     try {
-      const child = this.spawnImpl(this.exe, ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
+      const args = redux ? [this.model] : ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device];
+      const child = this.spawnImpl(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env:safeChildEnv() });
       sp.child = child;
       child.stdin.on('error', () => {});
       child.stdout.setEncoding?.('utf8');

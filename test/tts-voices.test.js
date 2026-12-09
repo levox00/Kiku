@@ -99,3 +99,89 @@ test('voice description presets are named, model-specific and persist', () => {
     assert.throws(()=>restored.selectPrompt('qwen-0.6b',first.id),/not found/);
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { KOKORO_MODELS } from '../src/models/kokoro-tts.js';
+import { CHATTERBOX_TURBO } from '../src/models/chatterbox-tts.js';
+
+test('new English TTS models expose honest voice capabilities and use offline worker protocols', async () => {
+  const root=mkdtempSync(join(tmpdir(),'kiku-tts-adapters-'));
+  try {
+    const launches=[];
+    const spawnImpl=(exe,args,options)=>{
+      const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.kill=()=>{p.killed=true;};
+      const launch={exe,args,options,requests:[],p};launches.push(launch);
+      p.stdin.on('data',data=>{launch.requests.push(JSON.parse(String(data)));setImmediate(()=>p.stdout.write(JSON.stringify({pcm:Buffer.from([1,0,2,0]).toString('base64'),device:'cpu'})+'\n'));});
+      return p;
+    };
+    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'tts-python',chatterPython:'chatter-python',piperExe:'',spawnImpl});
+    voices.available=()=>true;
+    const modelInfo=voices.view().models;
+    for (const spec of KOKORO_MODELS) {
+      const info=modelInfo.find(m=>m.id===spec.voiceId);
+      assert.equal(info.reference,false);assert.equal(info.transcriptRequired,false);
+      assert.deepEqual(spec.languages,['en']);
+    }
+    const chatter=modelInfo.find(m=>m.id===CHATTERBOX_TURBO.voiceId);
+    assert.equal(chatter.reference,true);assert.equal(chatter.transcriptRequired,false);assert.equal(chatter.referenceMinSeconds,5);assert.equal(chatter.referenceMaxSeconds,30);
+    process.env.KIKU_TEST_TOKEN='local-test-only';
+    voices.selectModel('kokoro-heart');
+    const audio=[];for await(const chunk of voices.synthesize('Hello'))audio.push(chunk);
+    assert.deepEqual(Buffer.concat(audio),Buffer.from([1,0,2,0]));
+    assert.equal(launches[0].options.env.KIKU_TEST_TOKEN,undefined);
+    assert.ok(Object.keys(launches[0].options.env).some(k=>k.toLowerCase()==='path'));
+    delete process.env.KIKU_TEST_TOKEN;
+    assert.equal(launches[0].exe,'tts-python');assert.match(launches[0].args[1],/kokoro_worker\.py$/);assert.equal(launches[0].args[3],'3');
+    assert.deepEqual(launches[0].requests,[{text:'Hello'}]);
+    assert.equal(voices.workerDevice,'cpu');
+    mkdirSync(voices.dir,{recursive:true});writeFileSync(join(voices.dir,'ref.wav'),'fixture');
+    voices.state.references.push({id:'c',file:'ref.wav',model:'chatterbox-turbo',name:'Female',text:''});
+    voices.selectReference('c','chatterbox-turbo');voices.selectModel('chatterbox-turbo');
+    assert.equal(voices.workerDevice,null);
+    const more=[];for await(const chunk of voices.synthesize('How are you?'))more.push(chunk);
+    assert.deepEqual(Buffer.concat(more),Buffer.from([1,0,2,0]));
+    assert.equal(launches[1].exe,'chatter-python');assert.match(launches[1].args[1],/chatterbox_worker\.py$/);
+    assert.equal(launches[1].requests[0].text,'How are you?');assert.match(launches[1].requests[0].path,/ref\.wav$/);
+    assert.equal(launches[0].p.killed,true);
+    voices.stopWorker();
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+test('Chatterbox reference presets require over five seconds and remain model-scoped', () => {
+  const root=mkdtempSync(join(tmpdir(),'kiku-chatter-ref-'));
+  try {
+    let seconds=5, probeOptions;
+    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'',piperExe:'',probeImpl:(exe,args,options)=>{probeOptions=options;return {status:0,stdout:String(seconds)};}});
+    process.env.KIKU_TEST_TOKEN='local-test-only';
+    const wav=join(root,'voice.wav');writeFileSync(wav,'fixture');
+    assert.throws(()=>voices.importReference(wav,'','Short','chatterbox-turbo'),/longer than 5 seconds/);
+    assert.equal(probeOptions.env.KIKU_TEST_TOKEN,undefined);
+    assert.ok(Object.keys(probeOptions.env).some(k=>k.toLowerCase()==='path'));
+    delete process.env.KIKU_TEST_TOKEN;
+    seconds=6;
+    voices.importReference(wav,'','Named voice','chatterbox-turbo');
+    const ref=voices.reference('chatterbox-turbo');
+    assert.equal(ref.name,'Named voice');assert.equal(ref.text,'');
+    assert.equal(voices.configurationIssue('chatterbox-turbo'),'');
+    assert.match(voices.configurationIssue('zipvoice'),/reference/);
+    const restored=new TtsVoices({root,dataDir:join(root,'data'),python:'',piperExe:''});
+    assert.equal(restored.reference('chatterbox-turbo').name,'Named voice');
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+test('missing TTS runtime errors expose the worker startup cause', async () => {
+  const root=mkdtempSync(join(tmpdir(),'kiku-tts-error-'));
+  try {
+    const spawnImpl=()=>{
+      const p=new EventEmitter();p.stdin=new PassThrough();p.stdout=new PassThrough();p.stderr=new PassThrough();p.kill=()=>{};
+      p.stdin.on('data',()=>setImmediate(()=>{p.stderr.write("ModuleNotFoundError: No module named 'chatterbox'\n");p.emit('exit',1);}));
+      return p;
+    };
+    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'',chatterPython:'fake',piperExe:'',spawnImpl});
+    voices.available=()=>true;
+    mkdirSync(voices.dir,{recursive:true});writeFileSync(join(voices.dir,'ref.wav'),'fixture');
+    voices.state.references.push({id:'c',file:'ref.wav',model:'chatterbox-turbo',name:'Female',text:''});
+    voices.selectReference('c','chatterbox-turbo');voices.selectModel('chatterbox-turbo');
+    await assert.rejects(async()=>{for await(const _ of voices.synthesize('Hello')){}}, /No module named 'chatterbox'/);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});

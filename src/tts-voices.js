@@ -1,29 +1,36 @@
 // Local, cascade-only English voice selection. Reference recordings are copied
 // into the app's data directory, never mixed with Haru S2S voice profiles.
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { PiperTts, resamplePcm16 } from './cascade.js';
 import { QWEN_TTS_MODELS } from './models/qwen-tts.js';
 import { PIPER_VOICES } from './models/piper-voices.js';
+import { KOKORO_MODELS } from './models/kokoro-tts.js';
+import { CHATTERBOX_TURBO } from './models/chatterbox-tts.js';
+import { safeChildEnv } from './safe-child-env.js';
 
 const clean = v => String(v ?? '').trim();
 export class TtsVoices {
-  constructor({ root, dataDir, python, qwenPython = '', ffprobe = 'ffprobe', piperExe }) {
-    Object.assign(this, { root, dataDir, python, qwenPython, ffprobe, piperExe });
+  constructor({ root, dataDir, python, qwenPython = '', chatterPython = '', ffprobe = 'ffprobe', piperExe, spawnImpl = spawn, probeImpl = spawnSync }) {
+    Object.assign(this, { root, dataDir, python, qwenPython, chatterPython, ffprobe, piperExe, spawnImpl, probeImpl });
     this.dir = join(dataDir, 'tts-references');
     this.file = join(dataDir, 'tts-voices.json');
     this.sampleRate = 24000;
     this.worker = null;
+    this.workerDevice = null;
+    this.workerErrorTail = '';
+    this.transientWorker = null;
+    this.transientWorkerModel = '';
     this.workerBusy = false;
     this.stopAfterSentence = false;
     try { this.state = JSON.parse(readFileSync(this.file, 'utf8')); } catch { this.state = {}; }
     if (!Array.isArray(this.state.references)) this.state.references = [];
     if (!Array.isArray(this.state.promptPresets)) this.state.promptPresets = [];
     if (!this.state.activePrompts || typeof this.state.activePrompts !== 'object') this.state.activePrompts = {};
-    if (!['amy', 'lessac', 'zipvoice', 'moss', ...QWEN_TTS_MODELS.map(m=>m.voiceId), ...PIPER_VOICES.map(m=>m.voiceId)].includes(this.state.model)) this.state.model = 'amy';
+    if (!['amy', 'lessac', 'zipvoice', 'moss', ...QWEN_TTS_MODELS.map(m=>m.voiceId), ...PIPER_VOICES.map(m=>m.voiceId), ...KOKORO_MODELS.map(m=>m.voiceId), CHATTERBOX_TURBO.voiceId].includes(this.state.model)) this.state.model = 'amy';
     if (!this.state.activeReference) this.state.activeReference = '';
     if (!this.state.activeReferences || typeof this.state.activeReferences !== 'object') this.state.activeReferences = {};
     if (this.state.activeReference && !this.state.activeReferences[this.state.model]) this.state.activeReferences[this.state.model] = this.state.activeReference;
@@ -36,6 +43,22 @@ export class TtsVoices {
     return id === 'amy' ? join(this.root, 'models', 'tts', 'amy.onnx') : join(this.root, 'Brain_Cascade_Starter', 'models', 'tts', 'en_US-lessac-medium.onnx');
   }
   qwenSpec(id) { return QWEN_TTS_MODELS.find(m=>m.voiceId===id); }
+  kokoroSpec(id) { return KOKORO_MODELS.find(m=>m.voiceId===id); }
+  chatterSpec(id) { return id === CHATTERBOX_TURBO.voiceId ? CHATTERBOX_TURBO : null; }
+  extraWeights(spec) {
+    return !!spec && spec.files.every(f=>{try{return statSync(join(this.root,'models',spec.dir,f.name)).size===f.size;}catch{return false;}});
+  }
+  kokoroRuntime() {
+    if (!this.python || !existsSync(this.python) || !existsSync(join(this.root,'setup','kokoro_worker.py'))) return false;
+    if (process.platform !== 'win32') return true; // worker reports missing/incompatible Python packages
+    const site=join(this.root,'.venv-tts','Lib','site-packages');
+    try { return readdirSync(site).some(n=>/^sherpa_onnx-([2-9]\d*|[1-9]\d+)\./i.test(n)); } catch { return false; }
+  }
+  chatterRuntime() {
+    if (!this.chatterPython || !existsSync(this.chatterPython) || !existsSync(join(this.root,'setup','chatterbox_worker.py'))) return false;
+    if (process.platform !== 'win32') return true;
+    return existsSync(join(this.root,'.venv-chatterbox','Lib','site-packages','chatterbox','tts_turbo.py'));
+  }
   qwenRuntime() {
     const site=process.platform==='win32' ? join(this.root,'.venv-qwen-tts','Lib','site-packages') : join(this.root,'.venv-qwen-tts','lib');
     return !!this.qwenPython && existsSync(this.qwenPython) && existsSync(join(this.root,'setup','qwen_tts_worker.py')) && existsSync(join(site,'qwen_tts'));
@@ -44,6 +67,9 @@ export class TtsVoices {
     return !!spec && spec.files.every(f=>{try{return statSync(join(this.root,'models',spec.dir,f.name)).size===f.size;}catch{return false;}});
   }
   available(id) {
+    const kokoro=this.kokoroSpec(id);
+    if(kokoro)return this.kokoroRuntime() && this.extraWeights(kokoro);
+    if(this.chatterSpec(id))return this.chatterRuntime() && this.extraWeights(CHATTERBOX_TURBO);
     const spec=this.qwenSpec(id);
     if(spec)return this.qwenRuntime() && this.qwenWeights(spec);
     if (id === 'zipvoice') return [this.python,join(this.root,'setup','zipvoice_worker.py'), ...['encoder.int8.onnx','decoder.int8.onnx','tokens.txt','lexicon.txt'].map(f=>join(this.zipDir,f)), ...['vocos_24khz.onnx','lexicon-en-us.txt'].map(f=>join(this.root,'models','tts',f))].every(p => p && existsSync(p));
@@ -57,7 +83,7 @@ export class TtsVoices {
   }
   configurationIssue(model = this.state.model) {
     if (this.qwenSpec(model)?.design) return this.prompt(model) ? '' : 'Add and select a voice description for this model.';
-    if (['zipvoice','moss',...QWEN_TTS_MODELS.filter(m=>!m.design).map(m=>m.voiceId)].includes(model)) {
+    if (['zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.filter(m=>!m.design).map(m=>m.voiceId)].includes(model)) {
       const ref = this.reference(model);
       if (!ref) return 'Add and select a reference recording for this model.';
       if ((model === 'zipvoice' || this.qwenSpec(model)) && !clean(ref.text)) return 'Add the exact transcript for the selected reference recording.';
@@ -66,12 +92,12 @@ export class TtsVoices {
   }
   view() {
     return { model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
-      models: [{ id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'English · voice description · sentence-level':'English · reference audio and transcript · sentence-level',reference:!m.design,prompt:!!m.design,downloadId:m.id})), ...PIPER_VOICES.map(m=>({id:m.voiceId,label:m.label,detail:m.detail,reference:false,downloadId:m.id}))].map(m => ({...m, available:this.available(m.id),configurationIssue:this.configurationIssue(m.id)})),
+      models: [{ id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true, transcriptRequired:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true, transcriptRequired:false }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'English · voice description · sentence-level':'English · reference audio and transcript · sentence-level',reference:!m.design,transcriptRequired:!m.design,prompt:!!m.design,downloadId:m.id})), ...PIPER_VOICES.map(m=>({id:m.voiceId,label:m.label,detail:m.detail,reference:false,downloadId:m.id})), ...KOKORO_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:'English (US) · Kokoro · female preset',reference:false,downloadId:m.id})), {id:CHATTERBOX_TURBO.voiceId,label:CHATTERBOX_TURBO.label,detail:'English · female reference WAV over 5 seconds',reference:true,transcriptRequired:false,referenceMinSeconds:5,referenceMinExclusive:true,downloadId:CHATTERBOX_TURBO.id}].map(m => ({...m, transcriptRequired:!!m.transcriptRequired, referenceMinSeconds:m.reference ? (m.referenceMinSeconds ?? 1) : null, referenceMaxSeconds:m.reference ? 30 : null, available:this.available(m.id),configurationIssue:this.configurationIssue(m.id)})),
       references: this.state.references.map(({id,name,text,model}) => ({id,name,text,model:model || ''})), promptPresets:this.state.promptPresets, activePrompts:this.state.activePrompts };
   }
   save() { mkdirSync(this.dataDir, {recursive:true}); writeFileSync(this.file, JSON.stringify(this.state,null,2)); }
   selectModel(id) {
-    if (!['amy','lessac','zipvoice','moss',...QWEN_TTS_MODELS.map(m=>m.voiceId),...PIPER_VOICES.map(m=>m.voiceId)].includes(id) || !this.available(id)) throw new Error('This TTS model is not installed.');
+    if (!['amy','lessac','zipvoice','moss',...QWEN_TTS_MODELS.map(m=>m.voiceId),...PIPER_VOICES.map(m=>m.voiceId),...KOKORO_MODELS.map(m=>m.voiceId),CHATTERBOX_TURBO.voiceId].includes(id) || !this.available(id)) throw new Error('This TTS model is not installed.');
     if (this.state.model !== id) { if (this.workerBusy) this.stopAfterSentence = true; else this.stopWorker(); }
     const selectedReference = this.reference(id);
     if (selectedReference) this.state.activeReferences[id] = selectedReference.id;
@@ -90,7 +116,7 @@ export class TtsVoices {
     return this.state.references.find(r => r.id === id && (!r.model || r.model === model) && existsSync(join(this.dir, r.file)));
   }
   importReference(path, transcript, name, model = this.state.model) {
-    if (!['zipvoice','moss',...QWEN_TTS_MODELS.filter(m=>!m.design).map(m=>m.voiceId)].includes(model)) throw new Error('This model does not support reference audio.');
+    if (!['zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.filter(m=>!m.design).map(m=>m.voiceId)].includes(model)) throw new Error('This model does not support reference audio.');
     const source = resolve(clean(path)), text = clean(transcript), title = clean(name) || basename(source, extname(source));
     if (extname(source).toLowerCase() !== '.wav') throw new Error('Choose a WAV recording.');
     if (title.length > 80) throw new Error('Preset name must be at most 80 characters.');
@@ -98,9 +124,10 @@ export class TtsVoices {
     if ((model === 'zipvoice' || this.qwenSpec(model)) && !text) throw new Error('This model needs the exact reference transcript.');
     const stat = statSync(source);
     if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error('Recording must be a WAV file under 20 MB.');
-    const probe = spawnSync(this.ffprobe, ['-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',source], {encoding:'utf8', windowsHide:true, timeout:5000});
+    const probe = this.probeImpl(this.ffprobe, ['-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',source], {encoding:'utf8', windowsHide:true, timeout:5000, env:safeChildEnv()});
     const seconds = Number(probe.stdout?.trim());
     if (probe.status !== 0 || !Number.isFinite(seconds) || seconds < 1 || seconds > 30) throw new Error('Use a readable WAV recording between 1 and 30 seconds.');
+    if (model === 'chatterbox-turbo' && seconds <= 5) throw new Error('Chatterbox Turbo needs a reference recording longer than 5 seconds.');
     if (this.state.references.length >= 50) throw new Error('Maximum 50 reference recordings.');
     const id = randomUUID(), file = id + '.wav';
     mkdirSync(this.dir, {recursive:true}); copyFileSync(source, join(this.dir, file));
@@ -121,20 +148,24 @@ export class TtsVoices {
     if (!this.state.promptPresets.some(p=>p.id===id&&p.model===model)) throw new Error('Voice description not found for this model.');
     this.state.activePrompts[model]=id;this.save();
   }
-  stopWorker() { this.stopAfterSentence = false; if (this.worker) { this.worker.kill(); this.worker = null; } }
+  stopWorker() { this.stopAfterSentence = false; if (this.worker) { this.worker.kill(); this.worker = null; } this.workerDevice = null; }
   async *synthesize(text, {signal} = {}) {
     // Capture the selection for the entire sentence, so changing a voice never
     // changes the sample rate half way through an utterance.
     const model = this.state.model;
     const issue = this.configurationIssue(model);
     if (issue) throw new Error(issue);
-    if (!['zipvoice','moss',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(model)) {
-      const tts = new PiperTts({exe:this.piperExe, model:this.modelPath(model)});
+    const kokoro = this.kokoroSpec(model);
+    if (!['zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(model) && !kokoro) {
+      const tts = new PiperTts({exe:this.piperExe, model:this.modelPath(model), onWorker:(child,previous)=>{
+        if(child){this.transientWorker=child;this.transientWorkerModel=model;}
+        else if(this.transientWorker===previous){this.transientWorker=null;this.transientWorkerModel='';}
+      }});
       for await (const pcm of tts.synthesize(text, {signal})) yield resamplePcm16(pcm, tts.sampleRate, this.sampleRate);
       return;
     }
-    const ref = this.qwenSpec(model)?.design ? this.prompt(model) : this.reference();
-    if (!ref) throw new Error(this.qwenSpec(model)?.design ? 'Select a voice description for this model.' : 'Select a reference recording for this model.');
+    const ref = kokoro ? null : this.qwenSpec(model)?.design ? this.prompt(model) : this.reference();
+    if (!ref && !kokoro) throw new Error(this.qwenSpec(model)?.design ? 'Select a voice description for this model.' : 'Select a reference recording for this model.');
     this.workerBusy = true;
     try {
       const pcm = await this.generateReference(model, text, ref, signal);
@@ -148,14 +179,16 @@ export class TtsVoices {
     if (signal?.aborted) throw new Error('aborted');
     if (this.worker && this.workerModel !== model) this.stopWorker();
     if (!this.worker) {
-      const spec=this.qwenSpec(model);
-      const args = spec ? [join(this.root,'setup','qwen_tts_worker.py'),join(this.root,'models',spec.dir),String(spec.vramEstimateMb)] : model === 'zipvoice' ? [join(this.root,'setup','zipvoice_worker.py'),this.zipDir,join(this.root,'models','tts')] : [join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano'),this.mossDir];
-      const proc = spawn(spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true});
+      const spec=this.qwenSpec(model), kokoro=this.kokoroSpec(model), chatter=this.chatterSpec(model);
+      const args = kokoro ? [join(this.root,'setup','kokoro_worker.py'),join(this.root,'models',kokoro.dir),String(kokoro.sid)] : chatter ? [join(this.root,'setup','chatterbox_worker.py'),join(this.root,'models',chatter.dir)] : spec ? [join(this.root,'setup','qwen_tts_worker.py'),join(this.root,'models',spec.dir),String(spec.vramEstimateMb)] : model === 'zipvoice' ? [join(this.root,'setup','zipvoice_worker.py'),this.zipDir,join(this.root,'models','tts')] : [join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano'),this.mossDir];
+      const proc = this.spawnImpl(chatter ? this.chatterPython : spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true, env:safeChildEnv()});
       this.worker = proc;
       this.workerModel = model;
-      proc.stderr.on('data', () => {});
+      this.workerDevice = null;
+      this.workerErrorTail = '';
+      proc.stderr.on('data', data => { this.workerErrorTail = (this.workerErrorTail + String(data)).slice(-600); });
       proc.on('error', () => {});
-      proc.once('exit', () => { if (this.worker === proc) this.worker = null; });
+      proc.once('exit', () => { if (this.worker === proc) { this.worker = null; this.workerDevice = null; } });
     }
     const proc = this.worker;
     return await new Promise((resolvePromise, reject) => {
@@ -166,14 +199,14 @@ export class TtsVoices {
         proc.off('exit', exited); proc.off('error', failed); signal?.removeEventListener('abort', abort);
         if (error) reject(error); else resolvePromise(value);
       };
-      const exited = () => finish(new Error('Reference voice worker stopped.'));
+      const exited = () => { const detail=this.workerErrorTail.trim().split(/\r?\n/).at(-1)?.slice(0,200); finish(new Error(detail ? `Voice worker stopped: ${detail}` : 'Voice worker stopped. Check the model runtime.')); };
       const failed = e => finish(e);
       const abort = () => { this.stopWorker(); finish(new Error('aborted')); };
       const timer = setTimeout(() => { this.stopWorker(); finish(new Error('Reference voice timed out.')); }, 180000);
       proc.once('exit', exited); proc.once('error', failed); signal?.addEventListener('abort', abort, {once:true});
       lines.once('line', line => { try { const result = JSON.parse(line); if (result.error) finish(new Error(result.error)); else { this.workerDevice = result.device ?? 'cpu'; finish(null, Buffer.from(result.pcm,'base64')); } } catch (e) { finish(e); } });
       proc.stdin.on('error', () => {});
-      proc.stdin.write(JSON.stringify(this.qwenSpec(model)?.design ? {text, prompt:ref.text} : {text, path:join(this.dir,ref.file), transcript:ref.text}) + '\n');
+      proc.stdin.write(JSON.stringify(this.kokoroSpec(model) ? {text} : this.qwenSpec(model)?.design ? {text, prompt:ref.text} : {text, path:join(this.dir,ref.file), transcript:ref.text}) + '\n');
     });
   }
 }

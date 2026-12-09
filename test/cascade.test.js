@@ -239,9 +239,9 @@ test('the async bounded queue drops the oldest entry and wakes its consumer', as
 
 function fakePiper({ fail = false } = {}) {
   const children = [];
-  const spawnImpl = (exe, args) => {
+  const spawnImpl = (exe, args, options) => {
     const child = new EventEmitter();
-    Object.assign(child, { exe, args, killed: false });
+    Object.assign(child, { exe, args, options, killed: false });
     child.stdin = new PassThrough();
     child.stdin.received = '';
     child.stdin.on('data', (d) => { child.stdin.received += String(d); });
@@ -258,12 +258,18 @@ function fakePiper({ fail = false } = {}) {
 
 test('PiperTts uses the piper1-gpl CLI and streams raw PCM from stdout', async () => {
   const spawnImpl = fakePiper();
-  const tts = new PiperTts({ exe: 'piper.exe', model: 'voice.onnx', config: 'voice.onnx.json', spawnImpl, log: () => {} });
+  process.env.KIKU_TEST_TOKEN = 'local-test-only';
+  const workers = [];
+  const tts = new PiperTts({ exe: 'piper.exe', model: 'voice.onnx', config: 'voice.onnx.json', spawnImpl, onWorker:(worker,previous)=>workers.push([worker,previous]), log: () => {} });
   assert.equal(tts.sampleRate, 22050, 'thorsten medium default');
   const chunks = [];
   const run = (async () => { for await (const chunk of tts.synthesize('Hallo Welt')) chunks.push(chunk); })();
   const child = spawnImpl.children[0];
   assert.equal(child.exe, 'piper.exe');
+  assert.equal(workers[0][0],child);
+  assert.equal(child.options.env.KIKU_TEST_TOKEN, undefined);
+  assert.ok(Object.keys(child.options.env).some(k=>k.toLowerCase()==='path'));
+  delete process.env.KIKU_TEST_TOKEN;
   assert.deepEqual(child.args, ['-m', 'voice.onnx', '-c', 'voice.onnx.json', '-f', '-', '--output-raw']);
   await new Promise((r) => setImmediate(r));
   assert.equal(child.stdin.received, 'Hallo Welt\n');
@@ -273,6 +279,7 @@ test('PiperTts uses the piper1-gpl CLI and streams raw PCM from stdout', async (
   await run;
   assert.deepEqual(Buffer.concat(chunks), Buffer.from([1, 2, 3, 4]));
   assert.equal(child.killed, true);
+  assert.deepEqual(workers[1],[null,child]);
 });
 
 test('PiperTts derives the sample rate from the voice config and stays overridable', async (t) => {
