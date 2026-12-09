@@ -52,6 +52,26 @@ export class AsyncBoundedQueue {
   [Symbol.asyncIterator]() { return this; }
 }
 
+// Unlike transcript queues, playback must not drop audio under pressure.
+// One producer and one consumer wait for space/data, with bounded storage.
+class AudioPipe {
+  constructor(limit = 2) { this.limit=limit; this.items=[]; this.closed=false; this.reader=null; this.writer=null; }
+  async put(item) {
+    while (!this.closed && this.items.length >= this.limit) await new Promise(resolve => { this.writer=resolve; });
+    if (this.closed) return false;
+    this.items.push(item); const wake=this.reader; this.reader=null; wake?.(); return true;
+  }
+  async take() {
+    while (!this.closed && !this.items.length) await new Promise(resolve => { this.reader=resolve; });
+    if (!this.items.length) return null;
+    const item=this.items.shift(); const wake=this.writer; this.writer=null; wake?.(); return item;
+  }
+  close(discard = false) {
+    this.closed=true;if(discard)this.items.length=0;
+    const reader=this.reader,writer=this.writer;this.reader=null;this.writer=null;reader?.();writer?.();
+  }
+}
+
 // ----------------------------- sentence split ------------------------------
 // Turns token deltas into speakable sentences so TTS can start before the
 // LLM has finished. Long unpunctuated runs are cut at a word boundary.
@@ -529,8 +549,34 @@ export class Cascade {
 
   async runTts(turn, segment) {
     const { signal } = turn.controller;
-    for await (const sentence of turn.sentences) {
-      if (signal.aborted || this.dead) break;
+    const audio = new AudioPipe(2);
+    const onAbort = () => audio.close(true);
+    signal.addEventListener('abort', onAbort, {once:true});
+    if (signal.aborted) onAbort();
+    const playback = (async () => {
+      try {
+        for (;;) {
+          const pcm = await audio.take();
+          if (pcm === null || signal.aborted || this.dead) break;
+          if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
+          if (!this.play) continue;
+          let onFirstPlayout;
+          if (!turn.playoutMarkerRegistered) {
+            turn.playoutMarkerRegistered = true;
+            onFirstPlayout = () => {
+              if (signal.aborted || this.latestTiming !== turn.timing || turn.timing.firstPlayoutAt !== null) return;
+              turn.timing.firstPlayoutAt = this.now();
+              turn.timing.phase = 'output';
+            };
+          }
+          await this.play(pcm, { speaker: segment.userId, name: segment.name ?? '', signal, onFirstPlayout });
+        }
+      } catch (e) {
+        if (!signal.aborted) this.noteFailure('tts', e);
+      } finally { audio.close(true); }
+    })();
+    try { for await (const sentence of turn.sentences) {
+      if (signal.aborted || this.dead || audio.closed) break;
       if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
       try {
         for await (const pcm of this.tts.synthesize(sentence, { signal, language: turn.language })) {
@@ -539,23 +585,16 @@ export class Cascade {
           if (!pcm?.length || !this.play) continue;
           if (turn.timing.firstTtsAt === null) turn.timing.firstTtsAt = this.now();
           const frame = resamplePcm16(Buffer.from(pcm), this.tts.sampleRate ?? this.outputRate, this.outputRate);
-          if (frame.length) {
-            let onFirstPlayout;
-            if (!turn.playoutMarkerRegistered) {
-              turn.playoutMarkerRegistered = true;
-              onFirstPlayout = () => {
-                if (signal.aborted || this.latestTiming !== turn.timing || turn.timing.firstPlayoutAt !== null) return;
-                turn.timing.firstPlayoutAt = this.now();
-                turn.timing.phase = 'output';
-              };
-            }
-            await this.play(frame, { speaker: segment.userId, name: segment.name ?? '', signal, onFirstPlayout });
-          }
+          if (frame.length && !(await audio.put(frame))) break;
         }
-        if (!signal.aborted) this.failureCounts.delete('tts');
+        if (!signal.aborted && !audio.closed) this.failureCounts.delete('tts');
       } catch (e) {
         if (!signal.aborted) { this.noteFailure('tts', e); break; }
       }
+    }} finally {
+      audio.close(signal.aborted);
+      await playback;
+      signal.removeEventListener('abort', onAbort);
     }
   }
 

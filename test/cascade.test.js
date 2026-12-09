@@ -127,6 +127,27 @@ test('the configured language reaches the prompt and speech synthesis', async ()
   assert.equal(spokenLanguage,'de');
 });
 
+test('the next sentence is synthesized while the first is still playing', async () => {
+  const gate=deferred(),synthesized=[],played=[];
+  const tts={sampleRate:24000,async *synthesize(text){synthesized.push(text);yield Buffer.from([synthesized.length,0]);}};
+  const {cascade}=setup({tts,dialog:{fetchImpl:dialogFetch(()=>reply('First sentence. Second sentence.'))},play:async pcm=>{played.push(pcm[0]);if(played.length===1)await gate.promise;}});
+  cascade.beginSession({sessionId:'c'});cascade.onTranscript({userId:'20',text:'Hi'});
+  await waitFor(()=>synthesized.length===2);
+  assert.deepEqual(played,[1]);
+  gate.resolve();await cascade.drain();
+  assert.deepEqual(played,[1,2]);
+});
+
+test('barge-in discards buffered lookahead audio', async () => {
+  const gate=deferred(),synthesized=[],played=[];
+  const tts={sampleRate:24000,async *synthesize(text){synthesized.push(text);yield Buffer.from([synthesized.length,0]);}};
+  const {cascade}=setup({tts,dialog:{fetchImpl:dialogFetch(()=>reply('First sentence. Second sentence.'))},play:async pcm=>{played.push(pcm[0]);await gate.promise;}});
+  cascade.beginSession({sessionId:'c'});cascade.onTranscript({userId:'20',text:'Hi'});
+  await waitFor(()=>synthesized.length===2);
+  cascade.onSpeechStart('20');gate.resolve();await cascade.drain();
+  assert.deepEqual(played,[1]);
+});
+
 test('two speakers keep separate scopes and never see each other memories', async () => {
   const brain = fakeBrain(({ scope }) => (scope === '10:20' ? [{ predicate: 'likes', value: 'coffee' }] : [{ predicate: 'owns', value: 'a cat' }]));
   const fetch = dialogFetch(() => reply('Okay.'));

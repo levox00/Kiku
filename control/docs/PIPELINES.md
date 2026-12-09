@@ -8,6 +8,8 @@
 
 A single dialogue or TTS failure ends that turn, rather than disabling the call. Three consecutive failures in the same component pause the cascade for 15 seconds; the next utterance after that interval can retry. A successful component run clears its failure count. This recovery is covered by isolated automated tests; it has not yet been verified in a live Discord call.
 
+TTS output passes through a bounded two-chunk playback buffer without dropping queued audio. The next sentence can start synthesizing while the previous one plays; barge-in discards the buffered output. Ordering and cancellation have automated tests, and an isolated synthetic test observed the overlap with real Piper. Discord playout latency has not yet been measured for this change.
+
 ```
 Discord Opus per user → VAD → Parakeet ASR (speaker label) → Brain (text LLM, memory, personality) → Kokoro TTS → Opus
 ```
