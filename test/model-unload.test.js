@@ -8,6 +8,13 @@ import {tmpdir} from 'node:os';
 
 const settle = async job => { for(let i=0;i<100 && job.status().running;i++) await new Promise(resolve=>setImmediate(resolve)); assert.equal(job.status().running,false); return job.status(); };
 
+test('model unload cannot stop the models during a voice test',()=>{
+  let stopped=0;
+  const job=createModelUnloader({root:'unused',manager:{client:null},blocked:()=>true,tts:{worker:{},stopWorker(){stopped++;}}});
+  assert.throws(()=>job.start(),/voice test finishes/);
+  assert.equal(stopped,0);assert.equal(job.status().running,false);
+});
+
 test('unload pauses a live speech model without ending the Discord call',async()=>{
   const session={pipeline:'semi-full-duplex',closed:false};
   const manager={client:{},switching:false,async unload(){this.client=null;this.lastUnload={released:true};}};

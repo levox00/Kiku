@@ -1,10 +1,11 @@
 // A single background job for model downloads and live-backend benchmarks.
 // Calls never run model operations on the control bridge request thread.
 export class ModelJobs {
-  constructor({ manager, benchmark, isBusy = () => false, extraModels = [], installExtra = null, loadExtra = null, disableExtra = null } = {}) {
+  constructor({ manager, benchmark, isBusy = () => false, blockAll = () => false, extraModels = [], installExtra = null, loadExtra = null, disableExtra = null } = {}) {
     this.manager = manager;
     this.benchmark = benchmark;
     this.isBusy = isBusy;
+    this.blockAll = blockAll;
     this.extraModels = extraModels;
     this.installExtra = installExtra;
     this.loadExtra = loadExtra;
@@ -13,6 +14,7 @@ export class ModelJobs {
   }
   status() { return this.job ? { ...this.job } : { running: false }; }
   start(action, id) {
+    if (this.blockAll()) throw new Error('Wait until the voice test finishes.');
     if (!['download', 'benchmark', 'load', 'disable'].includes(action)) throw new Error('Unknown model action.');
     const model = this.manager.catalog.find(m => m.id === id) ?? this.extraModels.find(m => m.id === id);
     if (!model) throw new Error('Unknown model.');

@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { PiperTts, resamplePcm16 } from './cascade.js';
 import { QWEN_TTS_MODELS } from './models/qwen-tts.js';
+import { PIPER_VOICES } from './models/piper-voices.js';
 
 const clean = v => String(v ?? '').trim();
 export class TtsVoices {
@@ -22,14 +23,18 @@ export class TtsVoices {
     if (!Array.isArray(this.state.references)) this.state.references = [];
     if (!Array.isArray(this.state.promptPresets)) this.state.promptPresets = [];
     if (!this.state.activePrompts || typeof this.state.activePrompts !== 'object') this.state.activePrompts = {};
-    if (!['amy', 'lessac', 'zipvoice', 'moss', ...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(this.state.model)) this.state.model = 'amy';
+    if (!['amy', 'lessac', 'zipvoice', 'moss', ...QWEN_TTS_MODELS.map(m=>m.voiceId), ...PIPER_VOICES.map(m=>m.voiceId)].includes(this.state.model)) this.state.model = 'amy';
     if (!this.state.activeReference) this.state.activeReference = '';
     if (!this.state.activeReferences || typeof this.state.activeReferences !== 'object') this.state.activeReferences = {};
     if (this.state.activeReference && !this.state.activeReferences[this.state.model]) this.state.activeReferences[this.state.model] = this.state.activeReference;
   }
   get zipDir() { return join(this.root, 'models', 'tts', 'sherpa-onnx-zipvoice-distill-int8-zh-en-emilia'); }
   get mossDir() { return join(this.root, 'models', 'tts', 'moss'); }
-  modelPath(id) { return id === 'amy' ? join(this.root, 'models', 'tts', 'amy.onnx') : join(this.root, 'Brain_Cascade_Starter', 'models', 'tts', 'en_US-lessac-medium.onnx'); }
+  modelPath(id) {
+    const piper = PIPER_VOICES.find(m => m.voiceId === id);
+    if (piper) return join(this.root, 'models', piper.dir, piper.files[0].name);
+    return id === 'amy' ? join(this.root, 'models', 'tts', 'amy.onnx') : join(this.root, 'Brain_Cascade_Starter', 'models', 'tts', 'en_US-lessac-medium.onnx');
+  }
   qwenSpec(id) { return QWEN_TTS_MODELS.find(m=>m.voiceId===id); }
   qwenRuntime() {
     const site=process.platform==='win32' ? join(this.root,'.venv-qwen-tts','Lib','site-packages') : join(this.root,'.venv-qwen-tts','lib');
@@ -46,20 +51,27 @@ export class TtsVoices {
       const tts = join(this.mossDir,'MOSS-TTS-Nano-100M-ONNX'), codec = join(this.mossDir,'MOSS-Audio-Tokenizer-Nano-ONNX');
       return [this.python,join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano','onnx_tts_runtime.py'),...['browser_poc_manifest.json','tts_browser_onnx_meta.json','tokenizer.model','moss_tts_prefill.onnx','moss_tts_decode_step.onnx','moss_tts_local_decoder.onnx','moss_tts_local_cached_step.onnx','moss_tts_local_fixed_sampled_frame.onnx','moss_tts_global_shared.data','moss_tts_local_shared.data'].map(f=>join(tts,f)),...['codec_browser_onnx_meta.json','moss_audio_tokenizer_encode.onnx','moss_audio_tokenizer_encode.data','moss_audio_tokenizer_decode_full.onnx','moss_audio_tokenizer_decode_step.onnx','moss_audio_tokenizer_decode_shared.data'].map(f=>join(codec,f))].every(p=>p && existsSync(p));
     }
+    const piper = PIPER_VOICES.find(m=>m.voiceId===id);
     const path = this.modelPath(id);
-    return existsSync(this.piperExe) && existsSync(path) && existsSync(path + '.json');
+    return !!this.piperExe && existsSync(this.piperExe) && (piper ? piper.files.every(f=>{try{return statSync(join(this.root,'models',piper.dir,f.name)).size===f.size;}catch{return false;}}) : existsSync(path) && existsSync(path + '.json'));
+  }
+  configurationIssue(model = this.state.model) {
+    if (this.qwenSpec(model)?.design) return this.prompt(model) ? '' : 'Add and select a voice description for this model.';
+    if (['zipvoice','moss',...QWEN_TTS_MODELS.filter(m=>!m.design).map(m=>m.voiceId)].includes(model)) {
+      const ref = this.reference(model);
+      if (!ref) return 'Add and select a reference recording for this model.';
+      if ((model === 'zipvoice' || this.qwenSpec(model)) && !clean(ref.text)) return 'Add the exact transcript for the selected reference recording.';
+    }
+    return '';
   }
   view() {
-    return { model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null,
-      models: [{ id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'English · voice description · sentence-level':'English · reference audio and transcript · sentence-level',reference:!m.design,prompt:!!m.design,downloadId:m.id}))].map(m => ({...m, available:this.available(m.id)})),
+    return { model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
+      models: [{ id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'English · voice description · sentence-level':'English · reference audio and transcript · sentence-level',reference:!m.design,prompt:!!m.design,downloadId:m.id})), ...PIPER_VOICES.map(m=>({id:m.voiceId,label:m.label,detail:m.detail,reference:false,downloadId:m.id}))].map(m => ({...m, available:this.available(m.id),configurationIssue:this.configurationIssue(m.id)})),
       references: this.state.references.map(({id,name,text,model}) => ({id,name,text,model:model || ''})), promptPresets:this.state.promptPresets, activePrompts:this.state.activePrompts };
   }
   save() { mkdirSync(this.dataDir, {recursive:true}); writeFileSync(this.file, JSON.stringify(this.state,null,2)); }
   selectModel(id) {
-    if (!['amy','lessac','zipvoice','moss',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(id) || !this.available(id)) throw new Error('This TTS model is not installed.');
-    if (['zipvoice','moss',...QWEN_TTS_MODELS.filter(m=>!m.design).map(m=>m.voiceId)].includes(id) && !this.reference(id)) throw new Error('Add and select a reference recording for this model first.');
-    if ((id === 'zipvoice' || (this.qwenSpec(id) && !this.qwenSpec(id).design)) && !clean(this.reference(id)?.text)) throw new Error('This model needs the exact transcript of the selected reference.');
-    if (this.qwenSpec(id)?.design && !this.prompt(id)) throw new Error('Add and select a voice description for this model first.');
+    if (!['amy','lessac','zipvoice','moss',...QWEN_TTS_MODELS.map(m=>m.voiceId),...PIPER_VOICES.map(m=>m.voiceId)].includes(id) || !this.available(id)) throw new Error('This TTS model is not installed.');
     if (this.state.model !== id) { if (this.workerBusy) this.stopAfterSentence = true; else this.stopWorker(); }
     const selectedReference = this.reference(id);
     if (selectedReference) this.state.activeReferences[id] = selectedReference.id;
@@ -114,6 +126,8 @@ export class TtsVoices {
     // Capture the selection for the entire sentence, so changing a voice never
     // changes the sample rate half way through an utterance.
     const model = this.state.model;
+    const issue = this.configurationIssue(model);
+    if (issue) throw new Error(issue);
     if (!['zipvoice','moss',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(model)) {
       const tts = new PiperTts({exe:this.piperExe, model:this.modelPath(model)});
       for await (const pcm of tts.synthesize(text, {signal})) yield resamplePcm16(pcm, tts.sampleRate, this.sampleRate);

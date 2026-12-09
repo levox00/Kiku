@@ -68,7 +68,7 @@ export class LiveCalls {
   callIdleMs(){const s=this.lease.current;return s&&!s.closed?Date.now()-(s.lastActivity??s.startedAt):0;}
   // Cascade audio out: the same 24 kHz mono queue the Haru bridge writes into,
   // so Discord playback (upsample -> Opus) is shared. Never throws into TTS.
-  async playCascade(pcm,{signal}={}){
+  async playCascade(pcm,{signal,onFirstPlayout}={}){
     const s=this.lease.current;
     if(!s||s.closed||!s.output||signal?.aborted)return false;
     // TTS may return an entire sentence at once. Feed the bounded jitter queue
@@ -82,7 +82,7 @@ export class LiveCalls {
         continue;
       }
       const count=Math.min(available,bytes.length-offset);
-      s.output.push(bytes.subarray(offset,offset+count));
+      s.output.push(bytes.subarray(offset,offset+count),offset===0?{onPlay:onFirstPlayout}:undefined);
       offset+=count;
       s.lastActivity=Date.now();
     }

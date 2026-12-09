@@ -64,6 +64,30 @@ function setup(overrides = {}) {
   return { cascade, played };
 }
 
+test('live timing tracks one turn through transcript, first token, TTS and its queue frame', async () => {
+  let time=100,playout;
+  const {cascade}=setup({now:()=>time,dialog:{fetchImpl:dialogFetch(()=>{time=150;return reply('Hello.');})},tts:{sampleRate:24000,async *synthesize(){time=180;yield Buffer.alloc(960,1);}},play:async(_,meta)=>{playout=meta.onFirstPlayout;}});
+  assert.equal(cascade.liveTiming(),null);
+  cascade.beginSession({sessionId:'s'});cascade.onTranscript({userId:'20',text:'private words'});
+  await cascade.drain();
+  assert.deepEqual(cascade.liveTiming(),{turnId:1,phase:'generated',transcriptToTurnMs:0,transcriptToFirstTokenMs:50,transcriptToFirstTtsMs:80,transcriptToFirstPlayoutMs:null,audioReceiveToTranscriptMs:null});
+  time=210;playout();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,110);assert.equal(cascade.liveTiming().phase,'output');
+  time=240;playout();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,110);
+  assert.ok(!JSON.stringify(cascade.liveTiming()).includes('private words'));
+});
+
+test('interrupted or older turns cannot receive a later playout timestamp', async () => {
+  let now=100;const gate=deferred(),callbacks=[];
+  const {cascade}=setup({now:()=>now,play:async(_,meta)=>{callbacks.push(meta.onFirstPlayout);await gate.promise;}});
+  cascade.beginSession({sessionId:'s'});cascade.onTranscript({userId:'20',text:'one'});
+  await waitFor(()=>callbacks.length===1);cascade.onSpeechStart('20');assert.equal(cascade.liveTiming().phase,'interrupted');
+  now=200;callbacks[0]();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,null);
+  gate.resolve();await cascade.drain();
+  cascade.onTranscript({userId:'20',text:'two'});await cascade.drain();
+  assert.equal(cascade.liveTiming().turnId,2);now=300;callbacks[0]();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,null);
+  callbacks[1]();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,100);
+});
+
 test('a finalized transcript runs retrieval -> dialogue -> sentence TTS for its speaker', async () => {
   const brain = fakeBrain();
   const tts = fakeTts();

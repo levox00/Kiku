@@ -1,0 +1,43 @@
+# Cascade speed test
+
+The local test studio runs the chosen speech recognizer against a WAV recording,
+passes its actual transcript to the selected conversation model, and sends that
+model's actual response to the selected voice. It consumes the generated PCM to
+measure first output and total generation; it does not play or save the audio.
+
+This is a **sequential offline test**, not a Discord call. It does not include
+microphone capture, network transport, Brain retrieval, personality context or
+the sentence-streaming overlap of a live conversation. It cannot determine
+recognition or answer quality. Use the same short recording when comparing
+models. The recognizer uses speech.cpp on CPU with four threads. The local
+dialog model and TTS voice become the active choices for subsequent calls.
+
+The timer starts just before ASR on the completed recording. `firstAudioSec`
+measures until the first generated TTS PCM chunk; `totalSec` measures until
+all output has been generated. The input duration is reported separately.
+Loading the dialog model and selecting the voice happen before the timer. ASR
+process startup and any voice worker/Piper startup are included, so results
+can differ between cold and warm runs. No single result guarantees call latency.
+Tests are blocked during a call, preview or competing model operation, and
+calls, unloads and model jobs are blocked until the test finishes.
+
+`GET /api/test-studio` returns status, phase, the configured/default WAV path
+and whether the path exists. `POST /api/test-studio` requires the local bearer
+token and `{ "asrId", "dialogId", "ttsId", "wavPath" }`. The WAV path is
+optional; an empty path uses the configured default. A one-off path does not
+change the saved benchmark configuration. Input must be a readable RIFF/WAV of
+at most 120 seconds using 16/24/32-bit PCM or 32-bit floating-point samples.
+
+Phases are `preparing`, `listening`, `thinking`, `speaking`, `done` and
+`error`. The result contains `inputAudioSec`, `asrSec`, `dialogSec`,
+`ttsFirstSec`, `ttsCompleteSec`, `firstAudioSec`, `totalSec`, `outputAudioSec`
+and `mode: "offline-sequential"`. Neither transcript nor generated speech is
+persisted by this test. ASR, text response and TTS each have timeouts, and a
+failed run releases the operation lock.
+
+One local isolated check used Nemotron 3.5 ASR on CPU, Qwen3.5 4B Q6_K via
+llama.cpp and Piper Amy. A 5.17-second WAV took 0.895 seconds for ASR, 0.553
+seconds for the text response and 0.736 seconds to the first TTS PCM, or 2.184
+seconds end-to-first-audio; all audio was generated in 2.353 seconds. This is
+one machine/run, includes the ASR and Piper process startup, and excludes
+dialog-model loading and all Discord latency; it is not a performance promise.

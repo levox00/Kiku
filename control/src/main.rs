@@ -107,6 +107,7 @@ struct ModelRow {
     path: String,
     support: String,
     support_reason: String,
+    configuration_issue: String,
     benchmark: serde_json::Value,
 }
 
@@ -200,6 +201,11 @@ struct State {
     model_choices: HashMap<String, String>,
     model_group_limits: HashMap<String, usize>,
     model_group_info: std::collections::HashSet<String>,
+    test_choices: HashMap<String, String>,
+    test_wav_path: String,
+    test_status: serde_json::Value,
+    live_timing: serde_json::Value,
+    test_notice: String,
     asr_sidecar: bool,
     animations: bool,
     pointer: [f32; 2],
@@ -228,6 +234,7 @@ struct State {
     name_input: TextEdit,
     personality: PersonalityForm,
     recommend: Option<Recommendation>,
+    preferred_model: String,
     auto_downgrade: bool,
     vram_reserve: u32,
     // Persisted Discord user ID (GET/POST /api/target-user).
@@ -295,6 +302,11 @@ impl Default for State {
             model_choices: HashMap::new(),
             model_group_limits: HashMap::new(),
             model_group_info: std::collections::HashSet::new(),
+            test_choices: HashMap::new(),
+            test_wav_path: String::new(),
+            test_status: serde_json::Value::Null,
+            live_timing: serde_json::Value::Null,
+            test_notice: String::new(),
             asr_sidecar: false,
             animations: true,
             pointer: [0.5, 0.45],
@@ -321,6 +333,7 @@ impl Default for State {
             name_input: TextEdit::new(""),
             personality: PersonalityForm::default(),
             recommend: None,
+            preferred_model: String::new(),
             auto_downgrade: false,
             vram_reserve: 0,
             target_loaded: false,
@@ -474,18 +487,24 @@ fn refresh_models(st: &mut State) {
                     path: m["path"].as_str().unwrap_or("").to_string(),
                     support: m["support"]["status"].as_str().unwrap_or("").to_string(),
                     support_reason: m["support"]["reason"].as_str().unwrap_or("").to_string(),
+                    configuration_issue: m["configurationIssue"].as_str().unwrap_or("").to_string(),
                     benchmark: m["benchmark"].clone(),
                 })
             }).collect();
             if let Ok(job) = bridge::get("/api/models/jobs") {
                 let completed = st.model_job["running"].as_bool() == Some(true) && job["phase"].as_str() == Some("done");
                 st.model_job = job;
-                if completed { refresh_tts(st); }
+                if completed {
+                    let action = st.model_job["action"].as_str().unwrap_or("").to_string();
+                    let id = st.model_job["id"].as_str().unwrap_or("").to_string();
+                    refresh_tts(st);
+                    if action == "load" && (id.starts_with("asr-") || id.starts_with("dialog-")) { set_recommend_anchor(st, &id); }
+                }
             }
             // The bridge may embed the recommendation in the roster response.
-            if let Some(rec) = parse_recommend(&v["recommend"], pipeline_name(st.duplex)) {
+            if st.preferred_model.is_empty() { if let Some(rec) = parse_recommend(&v["recommend"], pipeline_name(st.duplex)) {
                 st.recommend = Some(rec);
-            }
+            }}
             st.snap.error.clear();
         }
         Err(e) => st.snap.error = e,
@@ -790,8 +809,9 @@ fn refresh_tts(st: &mut State) {
 }
 fn update_tts(st: &mut State, body: serde_json::Value) {
     st.model_action_notice.clear();
+    let chosen = if body["action"].as_str() == Some("model") { body["id"].as_str().map(|id| format!("tts-{id}")) } else { None };
     match bridge::post("/api/tts", &body) {
-        Ok(v) => { st.tts_view = v; st.tts_notice = "Voice selection saved.".into(); st.model_action_notice.clear(); refresh_models(st); }
+        Ok(v) => { st.tts_view = v; st.tts_notice = "Voice selection saved.".into(); st.model_action_notice.clear(); refresh_models(st); if let Some(id) = chosen { set_recommend_anchor(st, &id); } }
         Err(e) => { st.tts_notice = e.clone(); st.model_action_notice = e; },
     }
 }
@@ -1047,20 +1067,18 @@ fn parse_recommend(v: &serde_json::Value, pipeline: &str) -> Option<Recommendati
         }).collect(),
         _ => Vec::new(),
     };
-    if models.is_empty() {
-        return None;
-    }
     Some(Recommendation {
         pipeline: pipeline.to_string(),
         models,
         reason: node.get("reason").or_else(|| node.get("why")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
-        vram_mb: node.get("vramMb").or_else(|| node.get("vram")).or_else(|| node.get("estimatedVramMb")).and_then(|x| x.as_u64()),
+        vram_mb: node.get("vramMb").or_else(|| node.get("vram")).or_else(|| node.get("estimatedVramMb")).or_else(|| node.get("vramEstimateMb")).and_then(|x| x.as_u64()),
     })
 }
 
 fn refresh_recommend(st: &mut State) {
     let pipeline = pipeline_name(st.duplex);
-    match bridge::get(&format!("/api/models/recommend?pipeline={pipeline}")) {
+    let preferred = if st.preferred_model.is_empty() || st.duplex { String::new() } else { format!("&preferred={}", bridge::encode_component(&st.preferred_model)) };
+    match bridge::get(&format!("/api/models/recommend?pipeline={pipeline}{preferred}")) {
         Ok(v) => {
             if let Some(rec) = parse_recommend(&v, pipeline) {
                 st.recommend = Some(rec);
@@ -1074,6 +1092,11 @@ fn refresh_recommend(st: &mut State) {
             }
         }
     }
+}
+
+fn set_recommend_anchor(st: &mut State, id: &str) {
+    st.preferred_model = id.to_string();
+    refresh_recommend(st);
 }
 
 fn set_duplex(st: &mut State, value: bool) {
@@ -1781,7 +1804,7 @@ static ICON_DUPLEX: Icon = Icon { name: "model-duplex", view: 16.0, body: r#"<pa
 
 fn can_download(m: &ModelRow) -> bool {
     !m.installed && matches!(m.support.as_str(), "supported" | "experimental")
-        && !(m.id.starts_with("tts-") && !m.id.starts_with("tts-qwen-"))
+        && !(m.id.starts_with("tts-") && !m.id.starts_with("tts-qwen-") && !m.id.starts_with("tts-piper-"))
         && !m.id.starts_with("embedding-")
 }
 
@@ -1853,6 +1876,9 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         card = card.child(text(m.support_reason.clone()).font(micro_tok()).color(dim()).w_full().max_lines(2).truncate());
     } else if !m.installed && !can_download(m) {
         card = card.child(text("Files or runtime missing").font(micro_tok()).color(dim()));
+    }
+    if m.active && !m.configuration_issue.is_empty() {
+        card = card.child(text(m.configuration_issue.clone()).font(type_::LABEL).color(muted()).w_full().max_lines(3).truncate());
     }
     if actionable && m.installed { card = card.child(actions); }
     if let Some(rtf) = m.benchmark["rtf"].as_f64() {
@@ -2076,6 +2102,115 @@ fn models_card(s: &State, columns: usize) -> El {
         }))
 }
 
+fn refresh_test_studio(st: &mut State) {
+    if let Ok(v) = bridge::get_private("/api/live-timing") { st.live_timing = v["timing"].clone(); }
+    if let Ok(status) = bridge::get_private("/api/test-studio") {
+        let completed = st.test_status["running"].as_bool() == Some(true) && status["phase"].as_str() == Some("done");
+        let dialog = status["models"]["dialogId"].as_str().unwrap_or("").to_string();
+        st.test_status = status;
+        if completed && !dialog.is_empty() { refresh_models(st); set_recommend_anchor(st, &dialog); }
+    }
+}
+
+fn test_selected<'a>(s: &'a State, role: usize) -> Option<&'a ModelRow> {
+    let key = match role { 0 => "asr", 1 => "dialog", _ => "tts" };
+    let eligible = |m: &&ModelRow| m.component && role_rank(&m.role) == role && m.installed && m.runtime_ready != Some(false) && matches!(m.support.as_str(), "supported" | "experimental");
+    let candidates: Vec<_> = s.models.iter().filter(eligible).collect();
+    s.test_choices.get(key).and_then(|id| candidates.iter().find(|m| &m.id == id).copied())
+        .or_else(|| candidates.iter().find(|m| m.active || m.loaded).copied())
+        .or_else(|| candidates.first().copied())
+}
+
+fn test_studio_card(s: &State) -> El {
+    let running = s.test_status["running"].as_bool() == Some(true);
+    let mut body = col().w_full().gap(10.0)
+        .child(text("Speech → transcription → reply → voice").font(type_::BODY).color(ink()))
+        .child(text("Local WAV test. Speech recognition includes cold startup.").font(type_::LABEL).color(muted()).w_full())
+        .child(text("Discord, recording, VAD and streaming overlap are not measured.").font(type_::LABEL).color(muted()).w_full())
+        .child(text("The chosen conversation model and voice become active.").font(type_::LABEL).color(muted()).w_full());
+    for (role, key, label) in [(0, "asr", "Speech recognition"), (1, "dialog", "Conversation"), (3, "tts", "Voice")] {
+        let selected = test_selected(s, role).map(|m| m.id.as_str());
+        let mut choices = row().w_full().gap(6.0).flex_wrap();
+        let mut count = 0;
+        for model in s.models.iter().filter(|m| m.component && role_rank(&m.role) == role && m.installed && m.runtime_ready != Some(false) && matches!(m.support.as_str(), "supported" | "experimental")) {
+            count += 1;
+            let id = model.id.clone();
+            let active = selected == Some(id.as_str());
+            let mut choice = el().h(28.0).px(9.0).radius(7.0).center().border(1.0, line())
+                .fill(if active { raised() } else { panel() })
+                .child(text(model.label.clone()).font(type_::LABEL).color(if active { ink() } else { dim() }));
+            if !running { choice = pressable(choice.on_press(move |st: &mut State| { st.test_choices.insert(key.into(), id.clone()); })); }
+            choices = choices.child(choice);
+        }
+        if count == 0 { choices = choices.child(text("No compatible installed model").font(type_::LABEL).color(dim())); }
+        body = body.child(text(label).font(type_::LABEL).color(muted())).child(choices);
+    }
+    let wav_label = if s.test_wav_path.is_empty() { "Choose test WAV".to_string() } else { format!("Test WAV: {}", model_filename(&s.test_wav_path).unwrap_or_default()) };
+    let mut wav = el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0, line()).child(text(wav_label).font(type_::LABEL).color(ink()));
+    if !running { wav = pressable(wav.on_press_tx(|_: &mut State, tx: &mut Tx| {
+        let opts = rune::FileDialogOptions { title:"Choose speech test WAV".into(), ..Default::default() }.filter("WAV audio", &["wav"]).add_to_recent(false);
+        tx.open_file(opts, |st: &mut State, result, _| match result { Ok(Some(path)) => { st.test_wav_path = path.to_string_lossy().to_string(); st.test_notice.clear(); }, Ok(None) => {}, Err(e) => st.test_notice = e.to_string() });
+    })); }
+    body = body.child(row().w_full().center().gap(8.0).flex_wrap().child(wav)
+        .child(text(if s.test_wav_path.is_empty() && s.test_status["defaultWavExists"].as_bool() == Some(true) { "Configured local test WAV is available" } else if s.test_wav_path.is_empty() { "Choose a WAV to test spoken input" } else { "Local file only" }).font(type_::LABEL).color(dim())));
+    let ids = (test_selected(s, 0), test_selected(s, 1), test_selected(s, 3));
+    let enabled = !s.test_status.is_null() && !running && !s.joined && s.model_job["running"].as_bool() != Some(true) && ids.0.is_some() && ids.1.is_some() && ids.2.is_some();
+    if let (Some(asr), Some(dialog), Some(tts)) = ids {
+        let (asr, dialog, tts) = (asr.id.clone(), dialog.id.clone(), tts.id.clone());
+        body = body.child(model_action_button(if running { "Testing…" } else { "Test full voice flow" }, enabled, move |st: &mut State| {
+            let mut req = serde_json::json!({"asrId":asr,"dialogId":dialog,"ttsId":tts});
+            if !st.test_wav_path.is_empty() { req["wavPath"] = serde_json::json!(st.test_wav_path); }
+            match bridge::post("/api/test-studio", &req) { Ok(v) => { st.test_status = v; st.test_notice.clear(); }, Err(e) => st.test_notice = e }
+        }));
+    }
+    if s.test_status.is_null() { body = body.child(text("Restart the Kiku bot to enable the voice speed test.").font(type_::LABEL).color(muted())); }
+    if s.joined { body = body.child(text("Leave the call to run the test.").font(type_::LABEL).color(muted())); }
+    if !s.test_notice.is_empty() { body = body.child(text(s.test_notice.clone()).font(type_::LABEL).color(ink()).w_full()); }
+    let phase = s.test_status["phase"].as_str().unwrap_or("");
+    if phase == "error" { body = body.child(text(s.test_status["error"].as_str().unwrap_or("Test failed.").to_string()).font(type_::LABEL).color(ink()).w_full()); }
+    else if running { body = body.child(text(format!("Running: {phase}…")).font(type_::LABEL).color(muted())); }
+    else if phase == "done" {
+        let r = &s.test_status["result"];
+        let tested = &s.test_status["models"];
+        let labels: Vec<String> = ["asrId", "dialogId", "ttsId"].iter().filter_map(|key| tested[*key].as_str()).map(|id| s.models.iter().find(|m| m.id == id).map(|m| m.label.clone()).unwrap_or_else(|| id.to_string())).collect();
+        if !labels.is_empty() { body = body.child(text(format!("Last test: {}", labels.join(" → "))).font(type_::LABEL).color(muted()).w_full()); }
+        let seconds = |key| r[key].as_f64().map(|n| format!("{n:.2} s")).unwrap_or_else(|| "–".into());
+        body = body.child(row().w_full().gap(8.0).flex_wrap()
+            .child(metric("To first audio", seconds("firstAudioSec")))
+            .child(metric("Full output", seconds("totalSec")))
+            .child(metric("Speech recognition", seconds("asrSec")))
+            .child(metric("Reply", seconds("dialogSec")))
+            .child(metric("Voice to first audio", seconds("ttsFirstSec"))));
+    }
+    if !s.live_timing.is_null() {
+        let t = &s.live_timing;
+        let value = |key| t[key].as_f64().map(|ms| format!("{:.2} s", ms / 1000.0)).unwrap_or_else(|| "–".into());
+        let phase = t["phase"].as_str().unwrap_or("processing");
+        body = body.child(text(format!("Last Discord turn · {phase}")).font(type_::BODY).color(ink()))
+            .child(text("From the final transcript to the first frame in the bot output queue.").font(type_::LABEL).color(muted()).w_full())
+            .child(text("Speech capture, recognition and Discord network are not measured.").font(type_::LABEL).color(muted()).w_full())
+            .child(row().w_full().gap(8.0).flex_wrap()
+                .child(metric("First text", value("transcriptToFirstTokenMs")))
+                .child(metric("First voice frame", value("transcriptToFirstTtsMs")))
+                .child(metric("Bot output queue", value("transcriptToFirstPlayoutMs"))));
+    }
+    card("VOICE SPEED TEST", body)
+}
+
+fn readable_lines(value: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in value.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + word.chars().count() + 1 > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() { line.push(' '); }
+        line.push_str(word);
+    }
+    if !line.is_empty() { lines.push(line); }
+    lines
+}
+
 fn recommend_card(s: &State) -> El {
     let mut body = col().w_full().gap(10.0);
     match &s.recommend {
@@ -2093,10 +2228,12 @@ fn recommend_card(s: &State) -> El {
                     .child(text(id.clone()).font(type_::LABEL).color(dim()).min_w(0.0).max_lines(1).truncate()));
             }
             if !rec.reason.is_empty() {
-                body = body.child(text(rec.reason.clone()).font(type_::BODY).color(muted()));
+                for line in readable_lines(&rec.reason, 70) {
+                    body = body.child(text(line).font(type_::LABEL).color(muted()).w_full());
+                }
             }
             if let Some(mb) = rec.vram_mb {
-                body = body.child(metric("Estimated VRAM", format!("{mb} MB")));
+                body = body.child(metric("Additional VRAM estimate", format!("{mb} MB")));
             }
             if rec.models.len() == 1 {
                 let id = rec.models[0].clone();
@@ -2108,6 +2245,7 @@ fn recommend_card(s: &State) -> El {
                 body = body.child(text("Cascade uses these together - activate them from the list below.").font(type_::LABEL).color(dim()));
             }
         }
+        Some(rec) if !rec.reason.is_empty() => body = body.child(text(rec.reason.clone()).font(type_::BODY).color(muted())),
         _ => body = body.child(text("No recommendation from the bot yet.").font(type_::BODY).color(muted())),
     }
     card("RECOMMENDED FOR YOUR PC", body)
@@ -2660,6 +2798,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
         Tab::Models => col().w_full().gap(18.0)
             .child(page_title("Models", "Every local model, swappable at runtime"))
             .child(recommend_card(s))
+            .child(test_studio_card(s))
             .child(models_card(s, columns)),
         Tab::Brain => return brain_ui::workspace(s, cx, compact),
         Tab::Personality => personality_page(s, compact),
@@ -2721,6 +2860,8 @@ fn initial() -> State {
     refresh_settings(&mut s);
     refresh_tts(&mut s);
     refresh_power(&mut s);
+    refresh_recommend(&mut s);
+    refresh_test_studio(&mut s);
     refresh_servers(&mut s);
     refresh_identity(&mut s);
     refresh_personality(&mut s);
@@ -2755,7 +2896,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
         1 => refresh_power(s),
-        2 => { refresh_models(s); if s.tab == Tab::Settings { refresh_tts(s); } },
+        2 => { refresh_models(s); if s.tab == Tab::Settings { refresh_tts(s); } if s.tab == Tab::Models { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }
     brain_ui::refresh(s);
@@ -2864,7 +3005,7 @@ mod status_tests {
     fn selected_model_is_not_reported_running_after_unload() {
         let mut model = ModelRow { id: "model".into(), label: "Model".into(), detail: String::new(),
             active: true, loaded: false, installed: true, runtime_ready: None, pipelines: Vec::new(), component: false,
-            role: String::new(), path: String::new(), support: String::new(), support_reason: String::new(), benchmark: serde_json::Value::Null };
+            role: String::new(), path: String::new(), support: String::new(), support_reason: String::new(), configuration_issue: String::new(), benchmark: serde_json::Value::Null };
         assert_eq!(model_status(&model), ("SELECTED", false));
         model.loaded = true;
         assert_eq!(model_status(&model), ("LOADED", true));
@@ -2878,7 +3019,7 @@ mod status_tests {
     fn variant(id: &str, active: bool, installed: bool) -> ModelRow {
         ModelRow { id:id.into(), label:id.into(), detail:String::new(), active, loaded:false, installed,
             runtime_ready:None, pipelines:Vec::new(), component:true, role:"dialog".into(), path:String::new(),
-            support:"experimental".into(), support_reason:String::new(), benchmark:serde_json::Value::Null }
+            support:"experimental".into(), support_reason:String::new(), configuration_issue:String::new(), benchmark:serde_json::Value::Null }
     }
 
     #[test]
@@ -2900,6 +3041,28 @@ mod status_tests {
         assert!(model_family("dialog-qwen35-9b-q4").is_none());
         assert_ne!(model_family("brain-qwen35-2b-q8").unwrap().2,model_family("brain-qwen35-2b-q8-unsloth").unwrap().2);
         assert!(model_family("tts-qwen-design").is_none());
+    }
+
+    #[test]
+    fn test_studio_respects_selection_and_installed_runtime() {
+        let mut s = State::default();
+        let mut first = variant("dialog-first", true, true);
+        let mut second = variant("dialog-second", false, true);
+        first.role = "dialog".into(); second.role = "dialog".into();
+        s.models = vec![first, second];
+        assert_eq!(test_selected(&s, 1).unwrap().id, "dialog-first");
+        s.test_choices.insert("dialog".into(), "dialog-second".into());
+        assert_eq!(test_selected(&s, 1).unwrap().id, "dialog-second");
+        s.models[1].runtime_ready = Some(false);
+        assert_eq!(test_selected(&s, 1).unwrap().id, "dialog-first");
+    }
+
+    #[test]
+    fn empty_recommendation_preserves_reason_and_actual_vram_field() {
+        let rec = parse_recommend(&serde_json::json!({"models":[],"why":"Not enough VRAM", "vramEstimateMb":123}), "cascade").unwrap();
+        assert!(rec.models.is_empty());
+        assert_eq!(rec.reason, "Not enough VRAM");
+        assert_eq!(rec.vram_mb, Some(123));
     }
 
     #[test]

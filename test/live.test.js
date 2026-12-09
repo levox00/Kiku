@@ -10,6 +10,15 @@ const mono=(v,n=FRAME_BYTES/2)=>{const b=Buffer.alloc(n*2);for(let i=0;i<n;i++)b
 test('mono 24k / stereo 48k conversions maintain 20ms and signed amplitudes',()=>{for(const v of [-32768,-22000,0,12000,32767]){const pcm=mono(v);const stereo=upsample(pcm);assert.equal(stereo.length,3840);assert.deepEqual(downsample(stereo),pcm);}assert.throws(()=>downsample(Buffer.alloc(6)));assert.throws(()=>upsample(Buffer.alloc(3)));});
 test('downsampling averages both channels and samples; interpolation avoids a step',()=>{const a=Buffer.alloc(8);[100,-100,300,100].forEach((v,i)=>a.writeInt16LE(v,i*2));assert.equal(downsample(a).readInt16LE(),100);const b=Buffer.alloc(4);b.writeInt16LE(-100,0);b.writeInt16LE(100,2);assert.equal(upsample(b).readInt16LE(4),0);});
 test('jitter queue emits silence until prebuffered, preserves partial chunks, and caps lag',()=>{const q=new PcmQueue({maxFrames:3,prebuffer:2});q.push(mono(100,240));assert.deepEqual(q.take(),SILENCE);q.push(mono(100,240));q.push(mono(200));assert.deepEqual(q.take(),mono(100));assert.deepEqual(q.take(),mono(200));assert.deepEqual(q.take(),SILENCE);for(let i=1;i<=5;i++)q.push(mono(i));assert.equal(q.dropped,2);assert.equal(q.take().readInt16LE(),3);assert.equal(q.take().readInt16LE(),4);assert.equal(q.take().readInt16LE(),5);q.clear();assert.deepEqual(q.take(),SILENCE);});
+
+test('playout markers follow their own PCM through buffering, dropping and clear',()=>{
+  const q=new PcmQueue({maxFrames:3,prebuffer:2}),seen=[];
+  q.push(mono(1));q.push(mono(2),{onPlay:()=>seen.push('second')});
+  assert.deepEqual(seen,[]);q.takeFrame();assert.deepEqual(seen,[]);q.takeFrame();assert.deepEqual(seen,['second']);
+  q.clear();q.push(mono(3),{onPlay:()=>seen.push('cleared')});q.clear();
+  q.push(mono(4),{onPlay:()=>seen.push('dropped')});q.push(Buffer.alloc(FRAME_BYTES*3,1));
+  q.takeFrame();assert.deepEqual(seen,['second']);
+});
 test('live command names unique, join has no arguments and describes microphone processing',()=>{assert.equal(new Set(liveCommands.map(x=>x.name)).size,3);assert.equal(liveCommands[0].options,undefined);assert.match(liveCommands[0].description,/microphone is processed live/);assert.equal(isLiveCommand({isChatInputCommand:()=>true,commandName:'join'}),true);assert.equal(isLiveCommand({isChatInputCommand:()=>true,commandName:'voice'}),false);});
 test('one global lease and release cannot evict a newer session',()=>{const l=new LiveLease(),a=l.begin('1','2','3');assert.throws(()=>l.begin('1','4','3'));l.release(a);const b=l.begin('1','2','3');l.release(a);assert.equal(l.current,b);l.release(b);assert.equal(l.current,null);});
 test('private call access checks reject another participant, foreign guild and unrelated stop request',()=>{const ch={members:new Map([['owner',{}],['bot',{}]])};assert.ok(soloChannel(ch,'owner','bot'));ch.members.set('other',{});assert.equal(soloChannel(ch,'owner','bot'),false);assert.equal(soloChannel({members:new Map()},'owner','bot'),false);const s={guildId:'g',owner:'owner'};assert.ok(mayStop(s,{guildId:'g',user:{id:'owner'}},()=>false));assert.equal(mayStop(s,{guildId:'g',user:{id:'other'}},()=>false),false);assert.equal(mayStop(s,{guildId:'other',user:{id:'owner'}},()=>true),false);});
@@ -274,6 +283,10 @@ test('cascade mode joins without a Haru voice or model and plays cascade PCM', a
   assert.match(events[0][1].sessionId, /^discord:10:\d+$/);
   assert.equal(await f.calls.playCascade(Buffer.alloc(1920, 1)), true);
   assert.ok(s.output.stats().bufferMs > 0);
+  let marker=0;
+  assert.equal(await f.calls.playCascade(Buffer.alloc(1920,2),{onFirstPlayout:()=>marker++}),true);
+  s.output.takeFrame();s.output.takeFrame();assert.equal(marker,0,'older buffered audio does not start the next turn');
+  s.output.takeFrame();assert.equal(marker,1,'the callback follows the actual turn audio');
   f.calls.clearCascadeOutput();
   assert.equal(s.output.stats().bufferMs, 0);
   await f.calls.stop(s, 'test');

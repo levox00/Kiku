@@ -31,7 +31,7 @@ function wavDuration(path){
           encoding=f.readUInt16LE(24);
         }
         const channels=f.readUInt16LE(2),sampleRate=f.readUInt32LE(4),byteRate=f.readUInt32LE(8),align=f.readUInt16LE(12),bits=f.readUInt16LE(14);
-        if(![1,3].includes(encoding)||!channels||channels>32||!sampleRate||!bits||bits%8||!align||align!==channels*(bits/8)||byteRate!==sampleRate*align||(encoding===3&&![32,64].includes(bits))||(encoding===1&&![8,16,24,32].includes(bits)))throw new Error('unsupported or inconsistent PCM WAV format');
+        if(![1,3].includes(encoding)||!channels||channels>32||!sampleRate||!bits||bits%8||!align||align!==channels*(bits/8)||byteRate!==sampleRate*align||(encoding===3&&bits!==32)||(encoding===1&&![16,24,32].includes(bits)))throw new Error('unsupported or inconsistent PCM WAV format; use 16/24/32-bit PCM or 32-bit float');
         format={byteRate,align};
       }else if(id==='data'){
         if(hasData)throw new Error('multiple WAV data chunks are unsupported');
@@ -64,19 +64,29 @@ export class AsrModels {
     }
     return join(this.root,'assets','benchmark-english.wav');
   }
-  async benchmark(id){
+  testWav(wavPath){
+    if(wavPath!=null && (typeof wavPath!=='string' || wavPath.includes('\0') || wavPath.length>2048))throw new Error('Invalid WAV path.');
+    const wav=wavPath?.trim()?resolve(this.root,wavPath.trim()):this.benchmarkWav();
+    if(!existsSync(wav))throw new Error(wavPath?.trim()?'The selected WAV file does not exist.':'Benchmark audio is missing. Choose a local WAV, configure data/companion-studio/asr-benchmark.json using wavPath, or add assets/benchmark-english.wav.');
+    const audioSec=wavDuration(wav);
+    if(audioSec>120)throw new Error('Choose a WAV recording of at most 120 seconds.');
+    return {wav,audioSec};
+  }
+  async transcribeTest(id,{wavPath}={}){
     const m=ASR_MODELS.find(x=>x.id===id),path=m&&this.path(m);
     if(!path)throw new Error('Download this ASR model first.');
     if(!this.exe||!existsSync(this.exe))throw new Error('speech.cpp runtime is unavailable.');
-    const wav=this.benchmarkWav();
-    if(!existsSync(wav))throw new Error('Benchmark audio is missing. Configure a local WAV in data/companion-studio/asr-benchmark.json using wavPath, or add assets/benchmark-english.wav.');
-    const audioSec=wavDuration(wav);
+    const {wav,audioSec}=this.testWav(wavPath);
     const start=Date.now();
     const {stdout}=await this.exec(this.exe,['asr',path,'--format','json','--device','cpu','--threads','4',wav],{windowsHide:true,timeout:120000,maxBuffer:65536});
     let parsed;try{parsed=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));}catch{throw new Error('ASR returned invalid benchmark output.');}
     if(!String(parsed.text??'').trim())throw new Error('ASR returned no transcription.');
     const wallSec=(Date.now()-start)/1000;
-    const result={wallSec,audioSec,rtf:wallSec/audioSec,transcript:String(parsed.text).slice(0,200),measuredAt:new Date().toISOString()};
+    return {wallSec,audioSec,rtf:wallSec/audioSec,transcript:String(parsed.text).trim().slice(0,4000),measuredAt:new Date().toISOString()};
+  }
+  async benchmark(id){
+    const result=await this.transcribeTest(id);
+    result.transcript=result.transcript.slice(0,200);
     const all=await this.manager.benchmarks();all[id]=result;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.manager.benchFile,JSON.stringify(all,null,2));return result;
   }
 }

@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { Studio, commands, UserError } from '../src/index.js';
 import { LiveCalls, liveCommands, isLiveCommand } from '../src/live.js';
 import { resolve } from 'node:path';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { startControlBridge, createBrainEventStream } from './control-bridge.mjs';
 import { ModelManager } from '../src/models/manager.js';
 import { AsrHub } from '../src/asr.js';
@@ -17,7 +17,9 @@ import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/pow
 import { gpuStats, modelState, personalityView, applyPersonality, revertPersonality, controlCallStatus } from '../src/control-api.js';
 import { createModelUnloader } from '../src/model-unload.js';
 import { ModelJobs } from '../src/model-jobs.js';
+import { TestStudio } from '../src/test-studio.js';
 import { QWEN_TTS_MODELS } from '../src/models/qwen-tts.js';
+import { PIPER_VOICES } from '../src/models/piper-voices.js';
 import { TEXT_MODELS } from '../src/models/text-catalog.js';
 import { TextModels } from '../src/models/text-manager.js';
 import { ASR_MODELS } from '../src/models/asr-catalog.js';
@@ -101,7 +103,12 @@ const backend={
   get inputDrops(){return manager.client?.inputDrops??0;},
 };
 const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates],allowedMentions:{parse:[]}});
-const operators=new Set(ids.split(',').filter(Boolean));let active=false,closing=false,previewConnection=null;
+const operators=new Set(ids.split(',').filter(Boolean));let active=false,closing=false,previewConnection=null,directModelOperations=0;
+async function directModelOperation(run){
+  if(active)throw new UserError('Wait until the current voice operation finishes.');
+  directModelOperations++;
+  try{return await run();}finally{directModelOperations--;}
+}
 const inflight=new Set();
 function authorizedChannel(i,allowExisting=false){
   // Bridge-driven joins may target any server the bot is in; Discord interactions stay guild-bound.
@@ -154,12 +161,12 @@ const runtime={
   models:{
     list:()=>manager.list(),
     current:async()=>{const h=await manager.health();return {...h.active,gpu:h.gpu,switching:h.switching};},
-    install:(id,onProgress)=>manager.install(id,{onProgress}),
+    install:(id,onProgress)=>directModelOperation(()=>manager.install(id,{onProgress})),
     // Switching during a call swaps the backend under the live session; the call itself stays up.
-    activate:async(id,opts)=>{if(modelJobs?.status().running)throw new UserError('A model operation is running.');if(unloadController?.status().running)throw new UserError('Models are unloading. Try again when it finishes.');if(active)throw new UserError('End the voice preview before switching models.');if(live?.busy)return live.swapModel(id,opts);await textModels.unload('dialog');ttsVoices.stopWorker();return manager.activate(id,opts);},
+    activate:(id,opts)=>directModelOperation(async()=>{if(modelJobs?.status().running)throw new UserError('A model operation is running.');if(unloadController?.status().running)throw new UserError('Models are unloading. Try again when it finishes.');if(live?.busy)return live.swapModel(id,opts);await textModels.unload('dialog');ttsVoices.stopWorker();return manager.activate(id,opts);}),
     setAutoDegrade:(on)=>manager.setAutoDegrade(on),
-    remove:(id)=>manager.remove(id),
-    benchmark:(id,args)=>manager.benchmark(id,args),
+    remove:(id)=>directModelOperation(()=>manager.remove(id)),
+    benchmark:(id,args)=>directModelOperation(()=>manager.benchmark(id,args)),
   },
 };
 const studio=new Studio({dataDir,runtime,audioOptions:{python,ffmpeg,ffprobe},isOperator:i=>operators.has(i.user.id),liveStats:true,log:entry=>console.warn('[Studio]',typeof entry==='string'?entry:JSON.stringify(entry))});
@@ -229,8 +236,9 @@ const ensureSharedBrain=()=>{
 live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:({guildId:g,userId,name})=>{if(!cascadeOn()&&!power.asrSidecar)return;grantFor(g,userId,name);}});
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
-unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active});
-const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,
+let testStudio;
+unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active,blocked:()=>!!testStudio?.status().running});
+const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...PIPER_VOICES,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||directModelOperations>0,
   installExtra:async(model,onProgress)=>{for(const file of model.files)await manager.downloadFile(model,file,{onProgress});return {installed:true};},
   disableExtra:async(model)=>{if(model.role!=='embedding')throw new Error('Only embeddings can be disabled here.');return embedding.disable();},
   loadExtra:async(model)=>{if(model.role==='embedding')return embedding.load(model.id);if(model.role==='asr')return asrModels.load(model.id);if(model.role==='dialog'&&manager.client)await manager.unload();return textModels.load(model.id);},
@@ -241,7 +249,7 @@ const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...TEXT_M
       if(id===E5_MODEL.id)return await embedding.benchmark(manager);
       if(ASR_MODELS.some(m=>m.id===id))return await asrModels.benchmark(id);
       if(TEXT_MODELS.some(m=>m.id===id))return await textModels.benchmark(id);
-      const ttsModel=QWEN_TTS_MODELS.find(m=>m.id===id)??existingTts.find(m=>m.id===id);
+      const ttsModel=QWEN_TTS_MODELS.find(m=>m.id===id)??PIPER_VOICES.find(m=>m.id===id)??existingTts.find(m=>m.id===id);
       if(ttsModel){
         const voiceId=ttsModel.voiceId??ttsModel.id.slice(4);
         if(ttsVoices.state.model!==voiceId||!ttsVoices.available(voiceId))throw new UserError('Select the installed voice and an authorized reference first.');
@@ -266,6 +274,33 @@ const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...TEXT_M
   },
 });
 const globalCallStatus=()=>controlCallStatus(live,previewConnection);
+testStudio=new TestStudio({
+  isBusy:()=>active||live.busy||closing||manager.switching||directModelOperations>0||modelJobs.status().running||!!unloadController?.status().running,
+  reserve:()=>{active=true;},release:()=>{active=false;},
+  prepare:async({asrId,dialogId,ttsId},{wavPath})=>{
+    asrModels.testWav(wavPath);
+    if(!speechExe || !existsSync(speechExe))throw new Error('speech.cpp runtime is unavailable.');
+    const asr=ASR_MODELS.find(m=>m.id===asrId),dialog=TEXT_MODELS.find(m=>m.id===dialogId&&m.role==='dialog');
+    const voiceId=ttsId.startsWith('tts-')?ttsId.slice(4):'';
+    if(!asr||!asrModels.path(asr))throw new Error('Download the selected speech recognition model first.');
+    if(!dialog||!textModels.installed(dialog))throw new Error('Download the selected conversation model first.');
+    if(!voiceId||!ttsVoices.view().models.some(m=>m.id===voiceId&&m.available))throw new Error('Install the selected voice model first.');
+    const voiceIssue=ttsVoices.configurationIssue(voiceId);
+    if(voiceIssue)throw new Error(voiceIssue);
+    // This switches the same active conversation model and voice used by calls.
+    // Prepare is excluded from the measured response time.
+    ttsVoices.selectModel(voiceId);
+    if(manager.client)await manager.unload();
+    await textModels.load(dialogId);
+  },
+  transcribe:(id,options)=>asrModels.transcribeTest(id,options),
+  reply:async transcript=>{
+    const res=await fetch('http://127.0.0.1:8081/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'local',messages:[{role:'system',content:'Respond briefly and naturally to the speaker.'},{role:'user',content:transcript}],max_tokens:120,temperature:0.7,stream:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(120000)});
+    if(!res.ok)throw new Error(`Conversation model returned HTTP ${res.status}.`);
+    return String((await res.json())?.choices?.[0]?.message?.content??'').trim();
+  },
+  synthesize:(text,options)=>ttsVoices.synthesize(text,options),sampleRate:ttsVoices.sampleRate,
+});
 let controlJoin={pending:false,error:'',message:''};
 live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'GPU pressure during the call',switchModel:(id,opts)=>live.swapModel(id,opts)});
 // The model roster the UI and the recommender share: loadable speech models
@@ -278,9 +313,10 @@ live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'
     const activeTts=selected.models.find(m=>m.id===selected.model);
     const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:'en',support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead)}:{}),language:lang(c.id)}));
     const bench=await manager.benchmarks();
-    const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:'en',benchmark:bench[m.id]??null,path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
-    const otherVoices=existingTts.map(m=>({...m,installed:ttsVoices.available(m.id.slice(4)),active:ttsVoices.state.model===m.id.slice(4),loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.id.slice(4),benchmark:bench[m.id]??null}));
-    return {mode,models:mergeModelRoster(models,[...components.filter(c=>!['asr','tts','dialog','brain'].includes(c.role)),...asrModels.list(bench),...otherVoices,...qwen,...textModels.list(bench),...embedding.list(bench)])};
+    const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:'en',benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
+    const otherVoices=existingTts.map(m=>({...m,installed:ttsVoices.available(m.id.slice(4)),active:ttsVoices.state.model===m.id.slice(4),loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.id.slice(4),benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.id.slice(4))}));
+    const piperVoices=PIPER_VOICES.map(m=>({...m,files:undefined,short:m.label,installed:manager.installed(m),runtimeReady:existsSync(piperExe),active:ttsVoices.state.model===m.voiceId,loaded:false,language:'en',benchmark:bench[m.id]??null,path:manager.dirFor(m)}));
+    return {mode,models:mergeModelRoster(models,[...components.filter(c=>!['asr','tts','dialog','brain'].includes(c.role)),...asrModels.list(bench),...otherVoices,...qwen,...piperVoices,...textModels.list(bench),...embedding.list(bench)])};
   };
   // Local control bridge for the Rust/Rune interface (control/docs/BRIDGE.md).
 // The brain event stream pushes outbox rows over SSE; the store stays the
@@ -291,6 +327,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   '/api/tts':async({method,body,auth})=>{
     if(!auth)throw new Error('Unauthorized.');
     if(method==='POST'){
+      if(testStudio.status().running)throw new Error('Wait until the voice test finishes.');
       if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));
       else if(body?.action==='reference')ttsVoices.selectReference(String(body.id??''),String(body.model||ttsVoices.state.model));
       else if(body?.action==='import')ttsVoices.importReference(body.path,body.text,body.name,String(body.model||ttsVoices.state.model));
@@ -436,6 +473,12 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     if(method==='POST')return {ok:true,...modelJobs.start(String(body?.action??''),String(body?.id??''))};
     return {ok:true,...modelJobs.status()};
   },
+  '/api/live-timing':async({auth})=>{if(!auth)throw new Error('Unauthorized.');return {ok:true,timing:cascade.liveTiming()};},
+  '/api/test-studio':async({method,body})=>{
+    if(method==='POST')return {ok:true,...testStudio.start(body)};
+    let defaultWav='',defaultWavExists=false;try{defaultWav=asrModels.benchmarkWav();defaultWavExists=existsSync(defaultWav);}catch{}
+    return {ok:true,...testStudio.status(),defaultWav,defaultWavExists};
+  },
   '/api/models/unload':async({method})=>{
     if(method!=='POST')throw new Error('Use POST.');
     if(modelJobs.status().running)throw new UserError('A model operation is running.');
@@ -444,10 +487,11 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
   '/api/models/recommend':async({url})=>{
     const pipeline=url.searchParams.get('pipeline')||'semi-full-duplex';
+    const preferred=url.searchParams.get('preferred')||null;
     let language=url.searchParams.get('language')||'en';
     if(!url.searchParams.get('language')){try{const owner=[...operators][0]??client.user.id,s=`${guildId}:${owner}`,p=studio.store.prefs(s);if(p.character)language=studio.store.get(s,'character',p.character).language||'en';}catch{}}
     const models=(await modelRoster()).models,gpu=await manager.gpuProbe();
-    return {ok:true,...recommend({gpu,catalog:models,installed:models.filter((m)=>m.installed).map((m)=>m.id),pipeline,language})};
+    return {ok:true,...recommend({gpu,catalog:models,installed:models.filter((m)=>m.installed).map((m)=>m.id),pipeline,language,preferred,reserveMb:manager.vramReserveMb})};
   },
   '/api/models':async()=>{const {mode,models}=await modelRoster();return {ok:true,mode,models:models.filter(m=>!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{

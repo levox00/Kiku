@@ -35,6 +35,15 @@ test('configured WAV is resolved locally, wins over legacy default and uses its 
  writeFileSync(join(f.manager.dataDir,'asr-benchmark.json'),JSON.stringify({wavPath:'custom.wav'}));
  const result=await f.models.benchmark('asr-nemotron35');assert.equal(result.audioSec,2.5);assert.equal(f.calls[0].args.at(-1),wav);
 });
+test('one-off test WAV overrides configuration without changing it',async t=>{
+ const f=fixture(t),wav=join(f.root,'chosen.wav');writeFileSync(wav,pcmWav({seconds:3}));
+ mkdirSync(f.manager.dataDir,{recursive:true});const config=join(f.manager.dataDir,'asr-benchmark.json');
+ const original=JSON.stringify({wavPath:'other.wav'});writeFileSync(config,original);
+ const result=await f.models.transcribeTest('asr-nemotron35',{wavPath:'chosen.wav'});
+ assert.equal(result.audioSec,3);assert.equal(f.calls[0].args.at(-1),wav);
+ const {readFileSync}=await import('node:fs');assert.equal(readFileSync(config,'utf8'),original);
+ await assert.rejects(f.models.transcribeTest('asr-nemotron35',{wavPath:'missing.wav'}),/selected WAV file does not exist/);
+});
 test('missing or malformed WAV/config gives an actionable error before invoking ASR',async t=>{
  const f=fixture(t);
  await assert.rejects(f.models.benchmark('asr-nemotron35'),/Benchmark audio is missing.*wavPath/);
@@ -46,5 +55,7 @@ test('missing or malformed WAV/config gives an actionable error before invoking 
  await assert.rejects(f.models.benchmark('asr-nemotron35'),/truncated/);
  const invalid=pcmWav({seconds:1});invalid.writeUInt32LE(3,12+10+16);writeFileSync(join(f.root,'invalid.wav'),invalid);
  await assert.rejects(f.models.benchmark('asr-nemotron35'),/inconsistent/);
+ writeFileSync(join(f.root,'invalid.wav'),pcmWav({seconds:1,bits:8}));
+ await assert.rejects(f.models.benchmark('asr-nemotron35'),/16\/24\/32-bit/);
  assert.equal(f.calls.length,0);
 });

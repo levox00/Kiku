@@ -80,3 +80,40 @@ test('an unknown pipeline is rejected with the valid names', () => {
   assert.deepEqual(r.models,[]);
   assert.match(r.why,/semi-full-duplex or cascade/);
 });
+
+test('a preferred model anchors the cascade and active choices guide the rest', () => {
+  const catalog=[part('asr','asr',0),part('dialog-a','dialog',5000),{...part('dialog-b','dialog',4000),active:true},part('tts-a','tts',2000),{...part('tts-b','tts',1000),active:true}];
+  const initial=recommend({gpu:gpu12,catalog,installed:catalog.map(m=>m.id),pipeline:'cascade'});
+  assert.deepEqual(initial.models,['asr','dialog-b','tts-b']);
+  const changed=recommend({gpu:gpu12,catalog,installed:catalog.map(m=>m.id),pipeline:'cascade',preferred:'dialog-a'});
+  assert.deepEqual(changed.models,['asr','dialog-a','tts-b']);
+  assert.match(changed.why,/Based on your choice of dialog-a/);
+});
+
+test('an unsuitable preferred model never silently changes to a different one', () => {
+  const catalog=[part('asr','asr',0),part('dialog-small','dialog',3000),part('dialog-big','dialog',9000),part('tts','tts',2000)];
+  const r=recommend({gpu:gpu12,catalog,pipeline:'cascade',preferred:'dialog-big',reserveMb:512});
+  assert.deepEqual(r.models,[]);
+  assert.match(r.why,/free VRAM|fits/);
+  const missing=recommend({gpu:gpu12,catalog,pipeline:'cascade',preferred:'dialog-missing'});
+  assert.deepEqual(missing.models,[]);
+  assert.match(missing.why,/not currently usable/);
+});
+
+test('recommendations exclude models whose runtime is missing and honor the VRAM reserve', () => {
+  const catalog=[part('asr','asr',0),{...part('dialog','dialog',7000),runtimeReady:false},part('tts','tts',2000)];
+  const absent=recommend({gpu:gpu12,catalog,pipeline:'cascade'});
+  assert.deepEqual(absent.models,[]);
+  const fixed=catalog.map(m=>m.id==='dialog'?{...m,runtimeReady:true}:m);
+  const reserved=recommend({gpu:gpu12,catalog:fixed,pipeline:'cascade',reserveMb:2000});
+  assert.deepEqual(reserved.models,[]);
+  const fits=recommend({gpu:gpu12,catalog:fixed,pipeline:'cascade',reserveMb:512});
+  assert.deepEqual(fits.models,['asr','dialog','tts']);
+});
+
+test('unknown GPU memory does not claim that a cascade fits', () => {
+  const catalog=[part('asr','asr',0),part('dialog','dialog',5000),part('tts','tts',2000)];
+  const r=recommend({gpu:null,catalog,pipeline:'cascade'});
+  assert.deepEqual(r.models,['asr','dialog','tts']);
+  assert.match(r.why,/unknown, so fit cannot be confirmed/);
+});

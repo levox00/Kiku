@@ -10,6 +10,7 @@
 // - One turn at a time globally (single voice output), FIFO per speaker.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
 
 export const CASCADE_OUTPUT_RATE = 24000;
 
@@ -218,6 +219,7 @@ export class Cascade {
     requestTimeoutMs = 30000,
     outputRate = CASCADE_OUTPUT_RATE,
     fetchImpl = globalThis.fetch,
+    now = () => performance.now(),
     log = console.log,
   } = {}) {
     Object.assign(this, { brain, personality, tts, play, audience, scopeFor, language, onBargeIn, setting: enabled, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
@@ -235,6 +237,8 @@ export class Cascade {
     this.closed = false;
     this.sessionId = '';
     this.turns = 0;
+    this.now = now;
+    this.latestTiming = null;
   }
 
   get enabled() {
@@ -255,6 +259,7 @@ export class Cascade {
     this.dead = false;
     this.failures.clear();
     this.history = [];
+    this.latestTiming = null;
     this.speakers.clear();
     this.active = null;
     return this;
@@ -283,6 +288,7 @@ export class Cascade {
   cancel(reason = 'cancelled') {
     const turn = this.active;
     if (!turn) return false;
+    if (turn.timing) turn.timing.phase = 'interrupted';
     try { turn.controller.abort(new Error(reason)); } catch {}
     turn.sentences?.clear();
     try { this.onBargeIn?.(reason); } catch {}
@@ -296,6 +302,7 @@ export class Cascade {
 
   // Finalized ASR segment. Returns immediately; the turn runs off the audio path.
   onTranscript(segment = {}) {
+    const transcriptAt = this.now();
     const userId = String(segment.userId ?? segment.user_id ?? '');
     const text = clean(segment.text ?? segment.transcript);
     if (!userId || !text) return { queued: false, reason: 'empty' };
@@ -304,7 +311,7 @@ export class Cascade {
     this.ingest(segment, text);
     if (!this.enabled) return { queued: false, reason: 'disabled' };
     if (this.active) this.cancel('barge-in');
-    const dropped = this.speaker(userId).queue.push({ ...segment, userId, text });
+    const dropped = this.speaker(userId).queue.push({ ...segment, userId, text, transcriptAt });
     this.pump();
     return { queued: true, dropped };
   }
@@ -335,7 +342,10 @@ export class Cascade {
     if (!speaker) return;
     const value = speaker.queue.shift();
     if (!value) return;
-    const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '' };
+    const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsAt: null, firstPlayoutAt: null, phase: 'processing' };
+    const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '', timing };
+    timing.turnId = turn.id;
+    this.latestTiming = timing;
     this.active = turn;
     const run = this.runTurn(turn, value)
       .catch((e) => this.noteFailure('turn', e))
@@ -348,6 +358,16 @@ export class Cascade {
   }
 
   async drain() { while (this.running.size) await Promise.allSettled([...this.running]); }
+
+  // Process-local latency only. ASR currently provides no reliable mapping of
+  // child events back to microphone sample times, so speech-end-to-transcript
+  // and Discord recipient playback are deliberately left unmeasured.
+  liveTiming() {
+    const t = this.latestTiming;
+    if (!t) return null;
+    const since = (at) => at == null ? null : Math.max(0, Math.round(at - t.transcriptAt));
+    return { turnId:t.turnId, phase:t.phase, transcriptToTurnMs:since(t.turnStartAt), transcriptToFirstTokenMs:since(t.firstTokenAt), transcriptToFirstTtsMs:since(t.firstTtsAt), transcriptToFirstPlayoutMs:since(t.firstPlayoutAt), audioReceiveToTranscriptMs:null };
+  }
 
   noteFailure(kind, error) {
     if (this.failures.has(kind)) return;
@@ -410,6 +430,7 @@ export class Cascade {
     try {
       await this.streamDialog(messages, turn, (delta) => {
         if (this.dead) return;
+        if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
         turn.reply += delta;
         for (const sentence of chunker.push(delta)) turn.sentences.push(sentence);
       });
@@ -420,6 +441,8 @@ export class Cascade {
       turn.sentences.close();
     }
     await ttsRun;
+    if (!signal.aborted && this.dead) turn.timing.phase = 'failed';
+    else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
     if (!signal.aborted && clean(turn.reply)) {
       this.history.push({ role: 'user', content: `${name}: ${segment.text}`.slice(0, 1000) });
       this.history.push({ role: 'assistant', content: clean(turn.reply).slice(0, 2000) });
@@ -494,8 +517,20 @@ export class Cascade {
           if (signal.aborted || this.dead) break;
           if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
           if (!pcm?.length || !this.play) continue;
+          if (turn.timing.firstTtsAt === null) turn.timing.firstTtsAt = this.now();
           const frame = resamplePcm16(Buffer.from(pcm), this.tts.sampleRate ?? this.outputRate, this.outputRate);
-          if (frame.length) await this.play(frame, { speaker: segment.userId, name: segment.name ?? '', signal });
+          if (frame.length) {
+            let onFirstPlayout;
+            if (!turn.playoutMarkerRegistered) {
+              turn.playoutMarkerRegistered = true;
+              onFirstPlayout = () => {
+                if (signal.aborted || this.latestTiming !== turn.timing || turn.timing.firstPlayoutAt !== null) return;
+                turn.timing.firstPlayoutAt = this.now();
+                turn.timing.phase = 'output';
+              };
+            }
+            await this.play(frame, { speaker: segment.userId, name: segment.name ?? '', signal, onFirstPlayout });
+          }
         }
       } catch (e) {
         if (!signal.aborted) { this.noteFailure('tts', e); break; }

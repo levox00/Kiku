@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TtsVoices } from '../src/tts-voices.js';
 
-test('English TTS selection and multiple references survive a restart', () => {
+test('English TTS selection and multiple references survive a restart', async () => {
   const root = mkdtempSync(join(tmpdir(), 'haru-voices-'));
   try {
     const dataDir = join(root, 'data'), models = join(root, 'models', 'tts');
@@ -16,7 +16,10 @@ test('English TTS selection and multiple references survive a restart', () => {
     const args = {root,dataDir,python:join(root,'python'),piperExe:join(root,'piper')};
     const voices = new TtsVoices(args);
     assert.equal(voices.view().model, 'amy');
-    assert.throws(() => voices.selectModel('zipvoice'), /reference/);
+    voices.selectModel('zipvoice');
+    assert.equal(voices.view().model, 'zipvoice');
+    assert.match(voices.view().configurationIssue, /reference/);
+    await assert.rejects(async () => { for await (const _ of voices.synthesize('Hello')) {} }, /reference/);
     mkdirSync(voices.dir, {recursive:true});
     writeFileSync(join(voices.dir,'a.wav'), 'fixture');
     writeFileSync(join(voices.dir,'b.wav'), 'fixture');
@@ -26,6 +29,7 @@ test('English TTS selection and multiple references survive a restart', () => {
     assert.equal(restored.view().model, 'zipvoice');
     assert.equal(restored.view().activeReference, 'b');
     assert.equal(restored.view().references.length, 2);
+    assert.equal(restored.view().configurationIssue, '');
     assert.equal('file' in restored.view().references[0], false);
     assert.throws(() => restored.selectReference('unknown'), /not found/);
     assert.throws(() => restored.selectModel('lessac'), /not installed/);
@@ -35,6 +39,23 @@ test('English TTS selection and multiple references survive a restart', () => {
     assert.throws(() => restored.selectReference('c'), /transcript/);
     assert.equal(restored.view().activeReference, 'b');
   } finally { rmSync(root, {recursive:true,force:true}); }
+});
+
+test('MOSS can be selected before its reference is configured but cannot synthesize yet', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kiku-moss-select-'));
+  try {
+    const voices = new TtsVoices({root,dataDir:join(root,'data'),python:'',piperExe:''});
+    voices.available = id => id === 'moss';
+    voices.selectModel('moss');
+    assert.equal(voices.state.model, 'moss');
+    assert.match(voices.view().configurationIssue, /reference/);
+    await assert.rejects(async () => { for await (const _ of voices.synthesize('Hello')) {} }, /reference/);
+    mkdirSync(voices.dir, {recursive:true});
+    writeFileSync(join(voices.dir,'moss.wav'),'fixture');
+    voices.state.references.push({id:'moss',file:'moss.wav',name:'Voice',model:'moss',text:''});
+    voices.selectReference('moss', 'moss');
+    assert.equal(voices.view().configurationIssue, '');
+  } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
 
