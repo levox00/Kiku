@@ -71,7 +71,7 @@ test('nothing is spawned, buffered or transcribed while the setting is off', asy
   h.close();
 });
 
-test('the tap buffers audio and sends ~5 s chunks without losing any', async t => {
+test('the tap buffers audio and sends configured chunks without losing any', async t => {
   const s=await store(t),spawnImpl=fakeSpawn();
   const h=hub(s,spawnImpl,{chunkMs:1000,ringMs:5000});
   h.tap('20',pcm(3500),'Alex');
@@ -82,6 +82,31 @@ test('the tap buffers audio and sends ~5 s chunks without losing any', async t =
   assert.deepEqual(child.args.slice(0,3),['asr','parakeet-tdt-0.6b-v3:q8_0','-']);
   assert.ok(child.args.includes('silero-vad'));
   assert.equal(child.args[child.args.indexOf('--device')+1],'cpu');
+  h.close();
+});
+
+test('default streaming flushes a short utterance and one silence tail without ending stdin', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl);
+  const input=pcm(1200);h.tap('20',input,'Alex');
+  const child=spawnImpl.children[0];
+  await new Promise(resolve=>setTimeout(resolve,220));
+  const written=Buffer.concat(child.stdin.received);
+  assert.equal(written.length,(1200+800)*48);
+  assert.deepEqual(written.subarray(0,input.length),input);
+  assert.ok(written.subarray(input.length).every(byte=>byte===0));
+  assert.equal(child.stdin.writable,true);
+  await new Promise(resolve=>setTimeout(resolve,150));
+  assert.equal(Buffer.concat(child.stdin.received).length,written.length,'the silence tail is not repeated');
+  h.close();
+});
+
+test('Redux pads a short utterance to one complete offline worker frame', async t => {
+  const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl,{flushAfterMs:20});
+  h.backend='transcribe.cpp';h.tap('20',pcm(1200),'Alex');
+  await new Promise(resolve=>setTimeout(resolve,70));
+  const written=Buffer.concat(spawnImpl.children[0].stdin.received);
+  assert.equal(written.length,5000*48);
+  assert.ok(written.subarray(1200*48).every(byte=>byte===0));
   h.close();
 });
 

@@ -2,7 +2,9 @@
 
 **Goal:** when someone speaks in a live call, their transcript reaches the brain immediately *as that person*, without changing the speech-to-speech voice path.
 **Index:** [PIPELINES.md](PIPELINES.md) · [MODELS.md](MODELS.md) · [LIVE_BRAIN.md](LIVE_BRAIN.md) · [BRIDGE.md](BRIDGE.md)
-**Status:** research only. No code changed.
+**Current implementation:** `AsrHub` feeds speech.cpp in 160 ms chunks and, after 120 ms without packets, flushes the remainder and adds an 800 ms silence tail for VAD. The offline Redux worker instead receives a completed five-second frame. A synthetic short-utterance CPU test using real speech.cpp (Nemotron and Parakeet v3), Redux, Piper and Silero completed with stdin still open; this is not a Discord call or a latency guarantee. Capture-time/sample-offset mapping and live-call validation remain outstanding.
+
+The following sections preserve the original research and may describe older code or paths.
 
 ## 1. Where the audio is today
 

@@ -1,7 +1,7 @@
 // ASR side channel (control/docs/ASR-SIDECHANNEL.md, M1-M3).
 // Per-speaker audio is tapped AFTER downsample (24 kHz mono s16le) and copied
 // into bounded in-memory rings. One `speech asr` child per active speaker turns
-// ~5 s chunks into transcripts for the brain. Nothing here blocks, throws into
+// small chunks into transcripts for the brain. Nothing here blocks, throws into
 // the voice path, or writes audio to disk.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -9,14 +9,14 @@ import { safeChildEnv } from './safe-child-env.js';
 
 export const ASR_RATE = 24000;
 export const ASR_RING_MS = 30000;
-export const ASR_CHUNK_MS = 5000;
+export const ASR_CHUNK_MS = 160;
 export const ASR_MAX_STDIN_BYTES = 512 * 1024;
 export const ASR_MAX_TRANSCRIPT = 500;
 const BYTES_PER_MS = ASR_RATE * 2 / 1000;
 
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs = ASR_CHUNK_MS, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
-    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkBytes: chunkMs * BYTES_PER_MS, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs = ASR_CHUNK_MS, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkBytes: chunkMs * BYTES_PER_MS, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -67,6 +67,9 @@ export class AsrHub {
       sp.lastAudioAt = Date.now();
       this.buffer(sp, pcm);
       this.pump(sp);
+      clearTimeout(sp.flushTimer);
+      sp.flushTimer = setTimeout(() => this.flushAudio(sp), this.flushAfterMs);
+      sp.flushTimer.unref?.();
     } catch { /* the voice path is never affected */ }
   }
   detach(userId) {
@@ -83,7 +86,7 @@ export class AsrHub {
     for (const child of this.retiring) { try { child.kill?.(); } catch {} }
   }
   open(userId) {
-    const sp = { userId, name: '', ring: [], buffered: 0, dropped: 0, child: null, dead: false, logged: false, utterance: '', lastAudioAt: Date.now(), timer: null, seq: 0 };
+    const sp = { userId, name: '', ring: [], buffered: 0, dropped: 0, sent: 0, flushPending: false, child: null, dead: false, logged: false, utterance: '', lastAudioAt: Date.now(), timer: null, flushTimer: null, seq: 0 };
     this.speakers.set(userId, sp);
     this.start(sp);
     return sp;
@@ -97,6 +100,7 @@ export class AsrHub {
       const child = this.spawnImpl(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env:safeChildEnv() });
       sp.child = child;
       child.stdin.on('error', () => {});
+      child.stdin.on('drain', () => this.pump(sp));
       child.stdout.setEncoding?.('utf8');
       let tail = '';
       child.stdout.on('data', (d) => {
@@ -144,8 +148,25 @@ export class AsrHub {
     while (sp.buffered >= this.chunkBytes) {
       // Child is behind: keep the audio in the bounded ring and let it drop.
       if (sp.child.stdin.writableLength > ASR_MAX_STDIN_BYTES) return;
-      try { sp.child.stdin.write(this.take(sp, this.chunkBytes)); } catch { return; }
+      try { const data = this.take(sp, this.chunkBytes); sp.child.stdin.write(data); sp.sent += data.length; } catch { return; }
     }
+    if (sp.flushPending && sp.buffered && sp.child.stdin.writableLength <= ASR_MAX_STDIN_BYTES) {
+      try { const data = this.take(sp, sp.buffered); sp.child.stdin.write(data); sp.sent += data.length; } catch { return; }
+    }
+    if (!sp.buffered) sp.flushPending = false;
+  }
+  flushAudio(sp) {
+    if (sp.dead || !this.enabled || this.speakers.get(sp.userId) !== sp) return;
+    // speech.cpp's VAD needs a short silence tail after Discord stops sending
+    // packets. Redux is an offline fixed-frame adapter, so complete its frame.
+    const frame = 5000 * BYTES_PER_MS;
+    const pending = sp.sent + sp.buffered;
+    const silence = this.backend === 'transcribe.cpp'
+      ? (frame - pending % frame) % frame
+      : 800 * BYTES_PER_MS;
+    if (silence) this.buffer(sp, Buffer.alloc(silence));
+    sp.flushPending = true;
+    this.pump(sp);
   }
   message(sp, line) {
     if (sp.dead || !this.enabled) return;
@@ -190,11 +211,13 @@ export class AsrHub {
     if (sp.dead) return;
     sp.dead = true;
     clearTimeout(sp.timer);
+    clearTimeout(sp.flushTimer);
     try { sp.child?.kill?.(); } catch {}
     if (!sp.logged) { sp.logged = true; this.log(`[ASR] Transcription for one speaker is off (${reason}); the call continues.`); }
   }
   kill(sp) {
     clearTimeout(sp.timer);
+    clearTimeout(sp.flushTimer);
     sp.dead = true;
     try { sp.child?.stdin?.end?.(); } catch {}
     try { sp.child?.kill?.(); } catch {}
