@@ -284,6 +284,12 @@ test('Discord voice studio explains that cascade voices are configured separatel
   assert.match(i.response.embeds[0].description,/profiles are for speech-to-speech/i);
   assert.match(i.response.embeds[0].description,/desktop app under \*\*Voices\*\*/);
 });
+test('Discord memory studio explains the separate cascade store and deletion boundary',async t=>{
+  const st=await ui(t,{voiceMode:()=> 'cascade'});const i=interaction({name:'memory',sub:'studio'});await st.handle(i);
+  assert.match(i.response.embeds[0].description,/separate from Cascade Brain/);
+  const clear=interaction({name:'memory',sub:'clear'});await st.handle(clear);
+  assert.match(clear.response.embeds[0].description,/Cascade Brain memories are not deleted/);
+});
 test('upload dialog enforces consent, gives recovery navigation and never downloads without permission',async t=>{
   const st=await ui(t);let fetched=0;st.audio.fetchImpl=()=>{fetched++;throw Error('must not fetch');};
   const i=interaction({name:'voice'});await st.handle(i);const m=await click(st,i,button(i,'Upload voice'));
