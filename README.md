@@ -10,22 +10,34 @@ Kiku is a self-hosted AI voice companion for Discord on Windows. Run speech reco
 conversation and voice synthesis on your hardware, choose the models for each stage,
 and use the desktop app to manage models, measure latency and explore saved memories.
 
-[Getting started](#getting-started) · [Models and memory](#models-and-memory) · [Benchmark report](docs/BENCHMARKS.md) · [Contributing](CONTRIBUTING.md)
+[How a reply works](#how-a-reply-works) · [Getting started](#getting-started) · [Desktop tour](#desktop-tour) · [Benchmarks](#benchmarks) · [Contributing](CONTRIBUTING.md)
 
 ![Kiku Test Center with selectable speech, dialogue and voice models and one completed offline test](docs/media/kiku-test-center.png)
 
 *The Windows app, rendered with demo data and a recorded offline test result.*
 
-## What you can do
+## How a reply works
 
-- **Build a voice pipeline.** Cascade mode combines separate speech recognition,
-  dialogue and text-to-speech models. Duplex mode can use Haru-4B Q6_K on Vulkan.
-- **See what is running.** The Models and Test Center pages show selected and loaded
-  models, VRAM estimates and controls to unload individual workers.
-- **Compare latency on your hardware.** Run the same local WAV through different model
-  combinations and see when audio starts and how long synthesis takes.
-- **Explore saved context.** The Brain workspace shows people, facts and relationships.
-  Memory features are optional and have separate consent and visibility controls.
+Choose **Cascade** to swap the recognizer, dialogue model and voice individually.
+Choose **Duplex** to run a speech-to-speech model such as Haru-4B Q6_K on Vulkan.
+
+```mermaid
+flowchart TD
+    Voice["Discord voice input"] --> Mode{"Voice mode"}
+    Mode -->|Cascade| ASR["Speech recognition"]
+    Mode -->|Duplex| Duplex["Speech-to-speech model"]
+    ASR --> Brain{"Brain context available?"}
+    Brain -->|Yes| Search["Search memories allowed for the listeners"]
+    Brain -->|No| Dialog["Dialogue model"]
+    Search --> Dialog
+    Dialog --> TTS["Text-to-speech"]
+    TTS --> Reply["Audio back to Discord"]
+    Duplex --> Reply
+```
+
+In Cascade, Brain can use embeddings to rank eligible memories. It can also
+search by keyword while the embedding worker starts. The dialogue model can
+reply without saved context. [Brain and consent](control/docs/LIVE_BRAIN.md)
 
 ## Getting started
 
@@ -38,48 +50,78 @@ gigabytes of free disk space. GPU requirements depend on the stack you choose.
 2. Fill in `DISCORD_TOKEN` and `DISCORD_GUILD_ID` in the local `.env` file.
 3. Build the desktop app with `cargo build --manifest-path control/Cargo.toml`.
 4. Run `KIKU-START.cmd`, then open `KIKU-CONTROL.cmd`. Use **Models** to download
-   or select the speech recognizer, dialogue model and voice for Cascade. A first launch can download the 5.61 GB Haru Q6_K weights.
-5. Join a Discord voice channel and use `/join`. Use `/leave` when you finish.
-   For an offline check first, open **Test Center → Voice speed test** and choose a WAV.
+   or select the speech recognizer, dialogue model and voice for Cascade.
 
-A fresh checkout contains source code. Set up the model runtimes and any
-reference-based voice you want to use. In **Settings → Dialog Runtime**, choose CUDA or Vulkan and adjust the dialog GPU offload. [Runtime settings](control/docs/MODELS.md#dialog-gpu-offload)
-
-For the optional Brain service, follow the
-database and build instructions in the model guide. [Model and runtime setup](VOICE-MODELS.md) · [Brain service](Brain_Cascade_Starter/README.md)
-
-## Models and memory
-
-**Cascade** is the modular voice pipeline. Start with Qwen3.5 4B Q6_K for dialogue
-and a Piper voice for your language. For voice cloning, choose a compatible TTS
-model and provide a reference you have permission to use.
-
-**Duplex** runs a speech-to-speech model. Haru-4B Q6_K is the Haru variant offered
-by Kiku. PersonaPlex and Moshika are separate English-language backends with their
-own capabilities and requirements. [Model catalog](control/docs/MODELS.md)
-
-**Brain** stores approved context locally when enabled. Optional embeddings help
-retrieve relevant memories, and audience permissions govern what can be used in a
-reply. [Brain and consent](control/docs/LIVE_BRAIN.md)
+> [!TIP]
+> Try **Test Center → Voice speed test** with a WAV before joining a Discord call.
 
 <details>
-<summary>Desktop screenshots and navigation demo</summary>
+<summary>First Discord call checklist</summary>
 
-![Models page with Haru 4B Q6_K selected and other speech-to-speech backends listed](docs/media/kiku-models.png)
+- [ ] Confirm the bot can connect to and speak in your voice channel.
+- [ ] Join the channel and run `/join`.
+- [ ] Say a short sentence and listen for Kiku's reply.
+- [ ] Run `/leave` to end the session.
 
-![Kiku Brain workspace showing a synthetic conversation-memory graph](docs/media/kiku-brain.png)
+</details>
+
+<details>
+<summary>Model runtimes and optional Brain setup</summary>
+
+A fresh checkout contains source code. Follow the model guide to set up the
+runtimes and any reference-based voice you want to use. A first launch can
+download the 5.61 GB Haru Q6_K weights. For local Cascade dialogue, **Settings →
+Dialog Runtime** lets you choose CUDA or Vulkan and adjust GPU offload.
+The optional Brain service has its own build and database setup.
+[Model and runtime setup](VOICE-MODELS.md) · [Runtime settings](control/docs/MODELS.md#dialog-gpu-offload) · [Brain service](Brain_Cascade_Starter/README.md)
+
+</details>
+
+## Desktop tour
+
+The screenshots show the Windows app with demo data. Click a preview to view
+it at full size.
+
+| Models | Dialog Runtime |
+| --- | --- |
+| [![Models page with Haru 4B Q6_K selected and alternative speech-to-speech models listed](docs/media/kiku-models.png)](docs/media/kiku-models.png) | [![Settings page with Auto, CUDA and Vulkan choices and GPU layer controls](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png) |
+
+<details>
+<summary>Brain graph and personality presets</summary>
+
+[![Brain workspace showing a synthetic conversation-memory graph](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
+
+[![Personality page with the AI name, editing modes and three demo presets](docs/media/kiku-personality.png)](docs/media/kiku-personality.png)
+
+</details>
+
+<details>
+<summary>Navigation demo</summary>
 
 ![Short recording of navigation in the Kiku desktop app](docs/media/kiku-tour.gif)
 
 </details>
 
+<details>
+<summary>Which models should I start with?</summary>
+
+For Cascade, start with Qwen3.5 4B Q6_K and a Piper voice for your language.
+For voice cloning, choose a compatible TTS model and provide a reference you have
+permission to use. For Duplex, Haru-4B Q6_K is the Haru option. PersonaPlex and
+Moshika are separate English-language backends. [Model catalog](control/docs/MODELS.md)
+
+</details>
+
 ## Benchmarks
 
-The app's WAV test records offline stage timings. Local Opus replay measures a
-different interval, from the end of replayed speech to the first audible packet
-at a local receiver. Results depend on the GPU, models, backend, warm-up and
-background load. The benchmark report lists the test setup, sample sizes,
-accuracy checks and which latency improvements were measured. [Benchmark report](docs/BENCHMARKS.md) · [Test Center guide](control/docs/TEST_STUDIO.md)
+| Method | What it measures |
+| --- | --- |
+| Test Center WAV | Offline timings for speech recognition, dialogue and synthesis |
+| Local Opus replay | Time from the end of replayed speech to the first audible packet at a local receiver |
+
+Results depend on the hardware, models, backend, warm-up and background load.
+The benchmark report includes setup, sample sizes and accuracy checks.
+[Benchmark report](docs/BENCHMARKS.md) · [Test Center guide](control/docs/TEST_STUDIO.md)
 
 ## Star History
 
