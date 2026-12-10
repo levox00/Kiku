@@ -43,7 +43,9 @@ gigabytes of free disk space. GPU requirements depend on the stack you choose.
    For an offline check first, open **Test Center → Voice speed test** and choose a WAV.
 
 A fresh checkout contains source code. Set up the model runtimes and any
-reference-based voice you want to use. For the optional Brain service, follow the
+reference-based voice you want to use. In **Settings → Dialog Runtime**, choose CUDA or Vulkan and adjust the dialog GPU offload. [Runtime settings](control/docs/MODELS.md#dialog-gpu-offload)
+
+For the optional Brain service, follow the
 database and build instructions in the model guide. [Model and runtime setup](VOICE-MODELS.md) · [Brain service](Brain_Cascade_Starter/README.md)
 
 ## Models and memory

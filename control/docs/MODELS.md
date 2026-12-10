@@ -39,3 +39,19 @@
 - [x] The UI shows installed / loaded / active and the VRAM estimate per model.
 - [ ] Role slots: exactly one model per role is active per pipeline; switching a slot never touches the others.
 - [ ] Downloads happen in the bot's model directory with size + SHA checks (existing manager behaviour).
+
+## Dialog GPU offload
+
+In **Settings → Dialog Runtime**, select **Auto**, **CUDA** or **Vulkan**.
+The control app saves the runtime and GPU offload selection for the next local
+llama.cpp load. Select **Full**, **22 layers** or **26 layers**. A layer limit puts
+the remaining dialog layers on the CPU. The model's VRAM check still uses its
+catalog estimate and the configured reserve. End the call and unload the
+dialog and Brain models before changing these settings.
+
+Windows Vulkan setup uses the pinned
+`setup/install-llama-vulkan.ps1` installer. Put the compatible Windows CUDA
+build and its libraries under `vendor/llama.cpp`. Explicit runtime selection
+checks that the corresponding device is available in that build.
+These settings apply to Kiku's local model, while externally managed servers
+use their own startup arguments. [llama.cpp build 13075](https://github.com/ggml-org/llama.cpp/releases/tag/b13075)

@@ -138,3 +138,15 @@ test('language mode defaults to auto, validates and resolves per-model overrides
   assert.throws(() => mergePowerSettings(d,{modelLanguages:{'haru-q4':'xx'}}), /Language for haru-q4/);
   assert.throws(() => mergePowerSettings(d,{modelLanguages:[]}), /must be an object/);
 });
+
+
+test('dialog GPU offload settings persist validated limits independently of the backend', () => {
+  assert.equal(powerSettings().dialogGpuLayers, 99);
+  assert.equal(powerSettings({dialogGpuLayers:'26'}).dialogGpuLayers, 99);
+  const updated=mergePowerSettings(powerSettings(),{dialogBackend:'cuda',dialogGpuLayers:26});
+  assert.equal(powerSettings(updated).dialogGpuLayers,26);
+  assert.equal(powerSettings(updated).dialogBackend,'cuda');
+  assert.equal(mergePowerSettings(updated,{dialogGpuLayers:22}).dialogGpuLayers,22);
+  assert.throws(()=>mergePowerSettings(updated,{dialogGpuLayers:0}), /Choose 22 layers/);
+  assert.throws(()=>mergePowerSettings(updated,{dialogGpuLayers:24.5}), /Choose 22 layers/);
+});

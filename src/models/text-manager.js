@@ -1,4 +1,5 @@
-import {spawn} from 'node:child_process';
+import {spawn, execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {existsSync, readFileSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -7,8 +8,10 @@ import {TEXT_MODELS} from './text-catalog.js';
 // Owns only child processes started by this instance. Never kills a server
 // already listening on a port; the user may be running it for another app.
 export class TextModels {
-  constructor({root,manager,spawnImpl=spawn,fetchImpl=fetch,log=()=>{}}){
-    Object.assign(this,{root,manager,spawnImpl,fetchImpl,log});this.running=new Map();
+  constructor({root,manager,spawnImpl=spawn,fetchImpl=fetch,log=()=>{},backend='auto',probeImpl=promisify(execFile),dialogOptions={}}){
+    Object.assign(this,{root,manager,spawnImpl,fetchImpl,log,backend,probeImpl});
+    this.dialogOptions={gpuLayers:99,...dialogOptions};
+    this.running=new Map();
     this.statePath=join(manager.dataDir,'cascade-text-models.json');
     try{this.selected=JSON.parse(readFileSync(this.statePath,'utf8'));}catch{
       // Prefer the requested baseline when its verified files are present.
@@ -18,6 +21,21 @@ export class TextModels {
     }
   }
   spec(id){return TEXT_MODELS.find(m=>m.id===id);}
+  runtimePath(backend=this.backend){
+    return join(this.root,'vendor',backend==='vulkan'?'llama.cpp-vulkan-b13075':'llama.cpp','llama-server.exe');
+  }
+  async validateBackend(backend){
+    if(!['auto','cuda','vulkan'].includes(backend))throw new Error('Choose Auto, CUDA or Vulkan.');
+    const exe=this.runtimePath(backend);
+    if(!existsSync(exe))throw new Error(backend==='vulkan'?'Vulkan dialog runtime is not installed. Run setup/install-llama-vulkan.ps1.':`${backend} dialog runtime is not installed.`);
+    if(backend==='cuda'||backend==='vulkan'){
+      let output;
+      try{output=await this.probeImpl(exe,['--list-devices'],{timeout:10000,windowsHide:true});}
+      catch{throw new Error(`Could not check the ${backend} dialog runtime.`);}
+      if(!new RegExp(`\\b${backend}0\\b`,'i').test(`${output.stdout??''}\n${output.stderr??''}`))throw new Error(`No ${backend} device is available in this runtime.`);
+    }
+    return exe;
+  }
   port(role){return role==='brain'?8082:8081;}
   path(m){
     const current=join(this.manager.dirFor(m),m.files[0].name);
@@ -38,8 +56,8 @@ export class TextModels {
   async load(id){
     const m=this.spec(id);if(!m)throw new Error('Unknown text model.');
     if(!this.installed(m))throw new Error('Download this model first.');
-    const exe=join(this.root,'vendor','llama.cpp','llama-server.exe');if(!existsSync(exe))throw new Error('llama.cpp server is not installed.');
     const role=m.role,port=this.port(role),old=this.running.get(role);
+    const exe=await this.validateBackend(this.backend);
     if(old?.id===id&&old.process.exitCode===null&&await this.healthy(port))return {loaded:true};
     if(old)await this.unload(role);
     if(await this.healthy(port))throw new Error(`Port ${port} is already used by an external server; stop it yourself before switching.`);
@@ -48,7 +66,8 @@ export class TextModels {
       const gpu=await this.manager.gpuProbe();
       if(!gpu||gpu.free<m.vramEstimateMb+(this.manager.vramReserveMb??512))throw new Error('Not enough confirmed free VRAM for this dialog model and reserve.');
     }
-    const args=['-m',this.path(m),'--host','127.0.0.1','--port',String(port),'-c','8192','-np','1','-ngl',role==='brain'?'0':'99','-t',role==='brain'?'4':'6','--sleep-idle-seconds','300'];
+    const args=['-m',this.path(m),'--host','127.0.0.1','--port',String(port),'-c','8192','-np','1','-ngl',role==='brain'?'0':String(this.dialogOptions.gpuLayers),'-t',role==='brain'?'4':'6','--sleep-idle-seconds','300'];
+    if(role==='dialog' && this.backend!=='auto')args.push('--device',this.backend==='cuda'?'CUDA0':'Vulkan0');
     const child=this.spawnImpl(exe,args,{cwd:this.root,windowsHide:true,stdio:['ignore','ignore','pipe'],shell:false});
     let error=null,tail='';child.once('error',e=>{error=e;});child.stderr?.on('data',buf=>{tail=(tail+String(buf)).slice(-600);});
     const record={id,process:child};this.running.set(role,record);

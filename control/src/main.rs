@@ -258,6 +258,9 @@ struct State {
     recommend: Option<Recommendation>,
     preferred_model: String,
     auto_downgrade: bool,
+    dialog_backend: String,
+    dialog_backend_notice: String,
+    dialog_gpu_layers: u64,
     vram_reserve: u32,
     // Persisted Discord user ID (GET/POST /api/target-user).
     target_loaded: bool,
@@ -367,6 +370,9 @@ impl Default for State {
             recommend: None,
             preferred_model: String::new(),
             auto_downgrade: false,
+            dialog_backend: "auto".into(),
+            dialog_backend_notice: String::new(),
+            dialog_gpu_layers: 99,
             vram_reserve: 0,
             target_loaded: false,
             target_touched: false,
@@ -730,9 +736,25 @@ fn refresh_power(st: &mut State) {
             st.auto_downgrade = v["autoDowngrade"].as_bool().unwrap_or(false);
             st.asr_sidecar = v["asrSidecar"].as_bool().unwrap_or(false);
             st.duplex = v["duplex"].as_bool().unwrap_or(st.duplex);
+            st.dialog_backend = v["dialogBackend"].as_str().unwrap_or("auto").to_string();
+            st.dialog_gpu_layers = v["dialogGpuLayers"].as_u64().unwrap_or(99);
             st.vram_reserve = v["vramReserveMb"].as_u64().unwrap_or(0) as u32;
         }
         Err(e) => st.snap.error = e,
+    }
+}
+
+fn set_dialog_backend(st: &mut State, backend: &'static str) {
+    match bridge::post("/api/power", &serde_json::json!({"dialogBackend": backend})) {
+        Ok(_) => { st.dialog_backend_notice = "Saved for the next dialog model load.".into(); refresh_power(st); }
+        Err(e) => st.dialog_backend_notice = e,
+    }
+}
+
+fn set_dialog_gpu_layers(st: &mut State, layers: u64) {
+    match bridge::post("/api/power", &serde_json::json!({"dialogGpuLayers": layers})) {
+        Ok(_) => { st.dialog_backend_notice = "Saved for the next dialog model load.".into(); refresh_power(st); }
+        Err(e) => st.dialog_backend_notice = e,
     }
 }
 
@@ -3054,6 +3076,20 @@ fn settings_page(s: &State) -> El {
         .child(stepper_row("Unload the model when idle", s.idle_unload, "idleUnloadMinutes"))
         .child(stepper_row("Leave the call after inactivity", s.call_idle, "callIdleMinutes"))
         .child(text(format!("Model loaded: {}. Call idle: {}s. 0 minutes disables a limit; the model is unloaded and VRAM released as soon as the call ends by timeout.", if s.model_loaded { "yes" } else { "no" }, s.call_idle_ms / 1000)).font(type_::LABEL).color(dim()));
+    let runtime_card = col().w_full().gap(10.0)
+        .child(text("Dialog model backend").font(type_::BODY).color(ink()))
+        .child(text("Select the llama.cpp runtime for the dialog model. Unload dialog and Brain models and leave the call before switching. ASR and voice synthesis use their own runtimes.").font(type_::LABEL).color(dim()).w_full())
+        .child(row().gap(8.0).flex_wrap()
+            .child(model_action_button(if s.dialog_backend == "auto" { "Auto · selected" } else { "Auto" }, true, |st| set_dialog_backend(st,"auto")))
+            .child(model_action_button(if s.dialog_backend == "cuda" { "CUDA · selected" } else { "CUDA" }, true, |st| set_dialog_backend(st,"cuda")))
+            .child(model_action_button(if s.dialog_backend == "vulkan" { "Vulkan · selected" } else { "Vulkan" }, true, |st| set_dialog_backend(st,"vulkan"))))
+        .child(text("Dialog GPU offload").font(type_::BODY).color(ink()))
+        .child(row().gap(8.0).flex_wrap()
+            .child(model_action_button(if s.dialog_gpu_layers == 99 { "Full · selected" } else { "Full" }, true, |st| set_dialog_gpu_layers(st, 99)).key("dialog-gpu-offload-99"))
+            .child(model_action_button(if s.dialog_gpu_layers == 22 { "22 layers · selected" } else { "22 layers" }, true, |st| set_dialog_gpu_layers(st, 22)).key("dialog-gpu-offload-22"))
+            .child(model_action_button(if s.dialog_gpu_layers == 26 { "26 layers · selected" } else { "26 layers" }, true, |st| set_dialog_gpu_layers(st, 26)).key("dialog-gpu-offload-26")))
+        .child(text("A layer limit places the remaining dialog layers on the CPU.").font(type_::LABEL).color(dim()).w_full())
+        .child(text(if s.dialog_backend_notice.is_empty() { "The selected runtime must be installed and detect its device.".to_string() } else { s.dialog_backend_notice.clone() }).font(type_::LABEL).color(muted()));
     let headroom = col().w_full().gap(12.0)
         .child(row().w_full().center().flex_wrap()
             .child(col().gap(2.0).grow(1.0).min_w(0.0)
@@ -3110,6 +3146,7 @@ fn settings_page(s: &State) -> El {
         .child(card("VOICE", voice_card))
         .child(card("RUNTIME SETTINGS", list))
         .child(card("IDLE & POWER", power_card))
+        .child(card("DIALOG RUNTIME", runtime_card))
         .child(card("GPU HEADROOM", headroom))
         .child(card("INTERFACE", animations))
 }fn mood_stepper(field: &'static str, value: u32) -> El {

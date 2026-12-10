@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { Studio, commands, UserError } from '../src/index.js';
 import { LiveCalls, liveCommands, isLiveCommand } from '../src/live.js';
 import { resolve } from 'node:path';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { startControlBridge } from './control-bridge.mjs';
 import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
@@ -49,7 +49,17 @@ const manager=new ModelManager({root:process.cwd(),dataDir,exe:speechExe,device:
 // - a call with no audio in either direction for N minutes → leave it and unload
 const powerFile=resolve(dataDir,'control-settings.json');
 function readPowerFile(){try{return JSON.parse(readFileSync(powerFile,'utf8'));}catch{return {};}}
-function writePower(v){try{writeFileSync(powerFile,JSON.stringify(v,null,2));}catch(e){console.log('[Power] Could not save settings: '+(e?.message??e));}}
+function writePower(v){
+  const temp=powerFile+'.tmp';
+  try {
+    writeFileSync(temp,JSON.stringify(v,null,2));
+    renameSync(temp,powerFile);
+    return true;
+  } catch(e) {
+    console.log('[Power] Could not save settings: '+(e?.message??e));
+    return false;
+  }
+}
 // Idle/power plus the automatic-downgrade knobs read by ModelManager.enforceHeadroom.
 let power=powerSettings(readPowerFile(),manager.pressureSettings());
 // The duplex model is unnecessary in cascade mode: do not occupy VRAM on startup.
@@ -243,7 +253,8 @@ const ensureSharedBrain=()=>{
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
 live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:({guildId:g,userId,name})=>{if(!cascadeOn()&&!power.asrSidecar)return;grantFor(g,userId,name);}});
-const textModels=new TextModels({root:process.cwd(),manager,log:console.log});
+const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,
+  dialogOptions:{gpuLayers:power.dialogGpuLayers}});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active,blocked:()=>!!testStudio?.status().running||!!residentModels?.status().running});
@@ -444,8 +455,29 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   '/api/power':async({method,body})=>{
     if(method==='POST'){
-      power=mergePowerSettings(power,body??{});
-      writePower(power);
+      const patch=body??{};
+      let next=mergePowerSettings(power,patch);
+      const backendChanged=next.dialogBackend!==power.dialogBackend;
+      const layersChanged=next.dialogGpuLayers!==power.dialogGpuLayers;
+      if(backendChanged||layersChanged){
+        const requireIdle=()=>{
+          if(live.busy||active||textModels.running.size||directModelOperations||
+              modelJobs.status().running||testStudio?.status().running||residentModels?.status().running||
+              unloadController?.status().running){
+            throw new UserError('Unload the dialog and Brain models and wait for voice or model operations to finish.');
+          }
+        };
+        requireIdle();
+        if(backendChanged){
+          await textModels.validateBackend(next.dialogBackend);
+          requireIdle();
+          next=mergePowerSettings(power,patch);
+        }
+      }
+      if(!writePower(next))throw new UserError('Could not save the power settings.');
+      power=next;
+      textModels.backend=power.dialogBackend;
+      textModels.dialogOptions.gpuLayers=power.dialogGpuLayers;
       manager.applyPowerSettings(power);
       // Keep model-state.json in sync with the same switch the /model page uses.
       if(Object.hasOwn(body??{},'autoDowngrade'))await manager.setAutoDegrade(power.autoDowngrade).catch(()=>{});

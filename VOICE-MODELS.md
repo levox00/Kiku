@@ -10,6 +10,8 @@ Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den C
 4. Unter **Voices** oder über **Voice presets** auf der Modellkarte eine WAV-Referenz und ihren exakten Transkripttext für **Qwen3-TTS 0.6B Base** hinzufügen und das Modell auswählen. Änderungen wirken ab dem nächsten Satz. Qwen verwendet hier satzweise Generierung; tokenweises TTS-Streaming ist nicht implementiert.
 5. Für neue Erinnerungen in Duplex-Calls unter **Settings → Full-duplex memory** die zusätzliche lokale Transkription einschalten. Das persönliche Auto-Memory bleibt eine separate Einstellung und ist standardmäßig aus. Ohne Sidechannel kann der Duplex-Pfad vorhandenen freigegebenen Kontext beim Callstart lesen, aber keine neuen Transkripte erzeugen.
 
+Unter **Settings → Dialog Runtime** lassen sich Auto, CUDA oder Vulkan und das GPU-Limit für den lokalen Dialogprozess wählen. **22 layers** und **26 layers** verlagern die übrigen Schichten auf die CPU. Die Auswahl gilt beim nächsten Laden. [Einrichtung und Speicherabschätzung](control/docs/MODELS.md#dialog-gpu-offload)
+
 ## Aktuell angebundene Modelle
 
 - ASR: Parakeet TDT 0.6B v3, Nemotron 3.5 ASR 0.6B, Qwen3-ASR 0.6B und 1.7B jeweils Q8 via speech.cpp. Der bestehende Discord-Pfad arbeitet mit VAD/Segmenten; native End-to-End-Streaming-Latenz ist nicht zugesichert.

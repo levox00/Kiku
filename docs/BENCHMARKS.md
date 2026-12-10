@@ -102,6 +102,28 @@ reduced the longest warm delay in this series. The earlier 20-layer
 standard run reached a 1,213 ms median, showing variance across runs.
 Speculative decoding remains an experiment. [Timing fields](../control/docs/TEST_STUDIO.md#separating-dialogue-and-synthesis-timing)
 
+## CUDA offload at 26 layers
+
+A follow-up with 26 CUDA layers used the same eight German questions. A replay
+with the 2,048-token context and four dialog threads from the earlier
+comparison recorded a 1,039 ms warm median. A separate replay used the desktop
+host's 8,192-token context and six dialog threads and recorded a 942 ms warm
+median. That run began its first reply 700 ms after speech end, and its slowest
+warm reply began after 1,209 ms.
+
+| Qwen3.5 4B Q6_K configuration | Warm median | Correct and fully delivered replies | Dialog VRAM after replay |
+| --- | ---: | ---: | ---: |
+| 22 CUDA layers, 2,048 context, 4 threads | 1,270 ms | 8/8 | 2,587 MiB |
+| 26 CUDA layers, 2,048 context, 4 threads | 1,039 ms | 8/8 | 2,949 MiB |
+| 26 CUDA layers, 8,192 context, 6 threads | 942 ms | 8/8 | 3,101 MiB |
+
+These are separate local development replays with the reusable prompt and
+prewarm enabled. The last row used the desktop host's model load parameters.
+The replays measured the full local audio path and used snapshots of dedicated
+memory. Discord network playback and game frame times were outside the test.
+The offload limit can be selected in the desktop app under
+**Settings → Dialog Runtime → Dialog GPU offload**.
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record
