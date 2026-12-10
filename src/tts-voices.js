@@ -6,6 +6,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { PiperTts, resamplePcm16 } from './cascade.js';
+import { AUDIBLE_RMS } from './live-audio.js';
 import { QWEN_TTS_MODELS } from './models/qwen-tts.js';
 import { PIPER_VOICES } from './models/piper-voices.js';
 import { KOKORO_MODELS } from './models/kokoro-tts.js';
@@ -13,6 +14,21 @@ import { CHATTERBOX_TURBO } from './models/chatterbox-tts.js';
 import { safeChildEnv } from './safe-child-env.js';
 
 const clean = v => String(v ?? '').trim();
+// Piper can generate several silent frames before the first phoneme. Keep
+// 20 ms of lead-in and leave the waveform unchanged if no onset is found.
+function trimPiperLeadIn(pcm, sampleRate) {
+  const samples = Math.floor(sampleRate / 100);
+  const frameBytes = samples * 2;
+  const end = Math.min(pcm.length, frameBytes * 40);
+  const threshold = samples * (32768 * AUDIBLE_RMS) ** 2;
+  for (let offset = 0; offset + frameBytes <= end; offset += frameBytes) {
+    let power = 0;
+    for (let i = offset; i < offset + frameBytes; i += 2) power += pcm.readInt16LE(i) ** 2;
+    if (power >= threshold) return pcm.subarray(Math.max(0, offset - 2 * frameBytes));
+  }
+  return pcm;
+}
+
 export class TtsVoices {
   constructor({ root, dataDir, python, qwenPython = '', chatterPython = '', piperPython = '', ffprobe = 'ffprobe', piperExe, spawnImpl = spawn, probeImpl = spawnSync }) {
     Object.assign(this, { root, dataDir, python, qwenPython, chatterPython, piperPython, ffprobe, piperExe, spawnImpl, probeImpl });
@@ -163,7 +179,15 @@ export class TtsVoices {
     this.workerLines?.close(); this.workerLines = null;
     if (proc) { try { proc.kill(); } catch {} }
   }
-  async *synthesize(text, {signal, language='auto'} = {}) {
+  // Prepare only lightweight Piper voices during call setup. Discard the synthetic
+  // audio; no user speech, reference recording or generated audio is persisted.
+  async warmPiper(signal) {
+    const model = this.state.model;
+    if (!this.isPiper(model) || !this.piperWorkerAvailable() || !this.available(model)) return false;
+    await this.generateReference(model, 'Ready.', null, signal);
+    return true;
+  }
+  async *synthesize(text, {signal, language='auto', firstSentence=false} = {}) {
     // Capture the selection for the entire sentence, so changing a voice never
     // changes the sample rate half way through an utterance.
     const model = this.state.model;
@@ -189,7 +213,7 @@ export class TtsVoices {
     this.workerBusy = true;
     try {
       const pcm = await this.generateReference(model, text, ref, signal, language);
-      if (!signal?.aborted) yield pcm;
+      if (!signal?.aborted) yield piper && firstSentence ? trimPiperLeadIn(pcm, this.sampleRate) : pcm;
     } catch (e) {
       if (!piper || signal?.aborted) throw e;
       this.stopWorker();

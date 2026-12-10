@@ -11,6 +11,35 @@ test('mono 24k / stereo 48k conversions maintain 20ms and signed amplitudes',()=
 test('downsampling averages both channels and samples; interpolation avoids a step',()=>{const a=Buffer.alloc(8);[100,-100,300,100].forEach((v,i)=>a.writeInt16LE(v,i*2));assert.equal(downsample(a).readInt16LE(),100);const b=Buffer.alloc(4);b.writeInt16LE(-100,0);b.writeInt16LE(100,2);assert.equal(upsample(b).readInt16LE(4),0);});
 test('jitter queue emits silence until prebuffered, preserves partial chunks, and caps lag',()=>{const q=new PcmQueue({maxFrames:3,prebuffer:2});q.push(mono(100,240));assert.deepEqual(q.take(),SILENCE);q.push(mono(100,240));q.push(mono(200));assert.deepEqual(q.take(),mono(100));assert.deepEqual(q.take(),mono(200));assert.deepEqual(q.take(),SILENCE);for(let i=1;i<=5;i++)q.push(mono(i));assert.equal(q.dropped,2);assert.equal(q.take().readInt16LE(),3);assert.equal(q.take().readInt16LE(),4);assert.equal(q.take().readInt16LE(),5);q.clear();assert.deepEqual(q.take(),SILENCE);});
 
+test('a finished reply emits its partial final Opus frame and empties the queue', () => {
+  const queue = new PcmQueue({maxFrames:3,prebuffer:2});
+  const tail = mono(200, 120);
+  let heard = 0;
+  queue.push(tail, {onPlay: () => heard++, audible:true});
+  assert.equal(queue.takeFrame().kind, 'prefill');
+  queue.finish();
+  assert.deepEqual(queue.takeFrame().frame, Buffer.concat([tail, Buffer.alloc(FRAME_BYTES-tail.length)]));
+  assert.equal(heard, 1);
+  assert.equal(queue.buffer.length, 0);
+  assert.equal(queue.takeFrame().kind, 'prefill');
+  assert.equal(queue.underruns, 0);
+  queue.push(mono(300));
+  assert.equal(queue.takeFrame().kind, 'prefill');
+});
+
+test('audible playout timing skips initial silent frames and fires once', () => {
+  const queue = new PcmQueue();
+  let marks = 0;
+  queue.push(SILENCE,{audible:true,onPlay:()=>marks++});
+  queue.push(mono(200));
+  queue.push(mono(200));
+  queue.takeFrame();
+  assert.equal(marks,0);
+  queue.takeFrame();
+  queue.takeFrame();
+  assert.equal(marks,1);
+});
+
 test('playout markers follow their own PCM through buffering, dropping and clear',()=>{
   const q=new PcmQueue({maxFrames:3,prebuffer:2}),seen=[];
   q.push(mono(1));q.push(mono(2),{onPlay:()=>seen.push('second')});
@@ -71,6 +100,22 @@ test('another participant joins: stop immediately and release lease',async t=>{c
 test('voice upload missing or preview busy rejects join without starting a bridge',async t=>{const f=fixture(t,{snapshot:{...snap(),voice:null}});await assert.rejects(f.calls.start(f.i),/No active voice/);assert.equal(f.calls.busy,false);assert.equal(f.child,undefined);const g=fixture(t,{previewBusy:()=>true});await assert.rejects(g.calls.start(g.i),/busy/);assert.equal(g.child,undefined);});
 test('parameter-free join sends notice before subscribing, duplicate join is harmless, owner-bound leave',async t=>{const f=fixture(t);const messages=[];await f.calls.handle({...f.i,editReply:async v=>{if(!messages.length)assert.equal(f.microphones.size,0);messages.push(v2text(v));}});assert.match(messages[0],/microphone is processed live/);assert.match(messages[1],/connected/);const s=f.calls.lease.current;assert.equal(s.limit,undefined);await f.calls.handle(f.i);assert.match(v2text(f.i.response),/already talking/);assert.equal(f.calls.lease.current,s);await f.calls.handle({...f.i,commandName:'leave',user:{id:'21'},editReply:async v=>{assert.match(v2text(v),/Only the caller/);}});assert.equal(f.calls.lease.current,s);await f.calls.handle({...f.i,commandName:'leave'});assert.equal(f.calls.busy,false);});
 test('cancellation while Haru session creation pending holds lease until setup unwinds',async t=>{let release;const waiting=new Promise(r=>release=r);const f=fixture(t,{sessionWait:waiting});const pending=f.calls.start(f.i);pending.catch(()=>{});for(let i=0;i<20&&!f.sessionArgs;i++)await delay(5);assert.ok(f.sessionArgs);const s=f.calls.lease.current;await f.calls.stop(s,'cancel');assert.equal(f.calls.busy,true);await assert.rejects(f.calls.start(f.i),/busy/);release();await assert.rejects(pending,/cancelled/);assert.equal(f.calls.busy,false);assert.equal(f.child,undefined);});
+test('leaving during cascade setup aborts the dialog prewarm', async t=>{
+  const f=fixture(t,{cascade:{enabled:true}});
+  const entered=Promise.withResolvers();
+  f.calls.ensureCascadeModels=async({signal})=>{
+    entered.resolve(signal);
+    await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+  };
+  const pending=f.calls.start(f.i);
+  const signal=await Promise.race([entered.promise,pending.then(()=>assert.fail('The call joined before prewarm was cancelled.'))]);
+  await f.calls.stop(f.calls.lease.current,'cancel');
+  await assert.rejects(pending,/cancelled/i);
+  assert.equal(signal.aborted,true);
+  assert.equal(f.calls.busy,false);
+  assert.equal(f.joinOpts,undefined);
+});
+
 test('bridge failure before handshake does not report a connected call',async t=>{const f=fixture(t,{autoHandshake:false});const pending=f.calls.start(f.i);pending.catch(()=>{});for(let i=0;i<20&&!f.child;i++)await delay(5);assert.ok(f.child);f.child.stderr.write('HARU_LIVE_ERROR RuntimeError\n');await assert.rejects(pending,/reported an error/);assert.equal(f.calls.busy,false);assert.equal(f.conn.destroyed,true);});
 
 test('live commands reply as Components V2 without legacy content or embeds',async t=>{const f=fixture(t);let flags;const i={...f.i,commandName:'callstatus',deferReply:async o=>{flags=o.flags;},editReply:async v=>{i.response=v;}};await f.calls.handle(i);assert.equal(flags,64);assert.equal(i.response.flags,32768);assert.equal(i.response.components[0].type,17);assert.equal(i.response.content,undefined);assert.equal(i.response.embeds,undefined);assert.match(v2text(i.response),/Live call/);const g=fixture(t);const notices=[];await g.calls.handle({...g.i,editReply:async v=>{notices.push(v);}});assert.equal(notices[0].components[0].type,17);assert.match(v2text(notices[0]),/microphone is processed live/);assert.equal(notices[0].embeds,undefined);});

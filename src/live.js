@@ -83,11 +83,15 @@ export class LiveCalls {
         continue;
       }
       const count=Math.min(available,bytes.length-offset);
-      s.output.push(bytes.subarray(offset,offset+count),offset===0?{onPlay:onFirstPlayout}:undefined);
+      s.output.push(bytes.subarray(offset,offset+count),offset===0?{onPlay:onFirstPlayout,audible:true}:undefined);
       offset+=count;
       s.lastActivity=Date.now();
     }
     return true;
+  }
+  finishCascadeOutput(){
+    const s=this.lease.current;
+    if(s&&!s.closed)s.output?.finish();
   }
   // Barge-in: drop frames that are already buffered for playback.
   clearCascadeOutput(){
@@ -222,7 +226,7 @@ export class LiveCalls {
     ensure(!this.closing&&!this.previewBusy()&&!this.busy,'Kiku is busy with another operation. Use /leave if a call is active.');
     const ch=this.channelFor(i);ensure(ch?.members?.has(i.user.id),'Join a voice channel where Kiku can connect and speak.');
     ensure(group||soloChannel(ch,i.user.id,this.client.user.id),'The channel is no longer private. Use /join again.');
-    const s=this.lease.begin(i.guildId,i.user.id,ch.id,group);s.setupPending=true;s.lastActivity=Date.now();
+    const s=this.lease.begin(i.guildId,i.user.id,ch.id,group);s.setupPending=true;s.setupAbort=new AbortController();s.lastActivity=Date.now();
     const check=()=>{ensure(!s.closed,'Call cancelled.');ensure(ch.members.has(s.owner)&&(s.group||soloChannel(ch,s.owner,this.client.user.id)),'Your voice channel changed.');};
     try{
       this.studio.store.bootstrap(`${s.guildId}:${s.owner}`);
@@ -234,7 +238,7 @@ export class LiveCalls {
       // Freeze architecture for the lifetime of this session; settings
       // changed during the call take effect for the next one.
       s.pipeline=cascade?'cascade':'semi-full-duplex';
-      if(cascade&&this.ensureCascadeModels){await this.ensureCascadeModels();check();}
+      if(cascade&&this.ensureCascadeModels){await this.ensureCascadeModels({name:callerName,signal:s.setupAbort.signal});check();}
       if(!cascade)this.ensureSharedBrain?.();
       const inputs=await this.studio.sessionInputs(s.guildId,s.owner,{group:s.group,participants});
       // Both architectures read the same Brain service. Keep group context
@@ -294,7 +298,7 @@ export class LiveCalls {
       this.log(cascade?'[Live] Cascade conversation connected.':'[Live] Conversation connected.');
       return s;
     }catch(e){await this.stop(s,'Call setup failed.');throw e;}
-    finally{s.setupPending=false;if(s.closed)this.lease.release(s);}
+    finally{s.setupPending=false;s.setupAbort=null;if(s.closed)this.lease.release(s);}
   }
   async openBridge(s,args){
     const session=await this.studio.haru.session(args);
@@ -427,6 +431,7 @@ export class LiveCalls {
   stop(s,reason){
     if(s.stopPromise)return s.stopPromise;
     s.closed=true;s.state='Disconnecting';
+    s.setupAbort?.abort();
     if(s.brainVoiceStarted){s.brainVoiceStarted=false;try{this.notifyBrain?.({voiceBusy:false,callEnded:true});}catch{}}
     // Set promise before disposing event emitters to avoid recursive teardown.
     s.stopPromise=Promise.resolve().then(async()=>{

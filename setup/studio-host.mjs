@@ -212,6 +212,8 @@ const cascade=new Cascade({
   brain:cascadeBrain,
   tts:ttsVoices,
   dialog:{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000},
+  reuseDialogContext:()=>!process.env.HARU_DIALOG_URL &&
+    ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
   language:()=>power.languageMode,
   scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,
@@ -228,6 +230,7 @@ const cascade=new Cascade({
     return characterOptions(character??{},language==='auto'?(character?.language||'en'):language,{...p,includeLanguageDirective:false},false,studio.store.identity().name).persona;
   },
   play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
+  finishPlayback:()=>live?.finishCascadeOutput(),
   onBargeIn:()=>live?.clearCascadeOutput?.(),
   log:console.log,
 });
@@ -241,12 +244,23 @@ const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
     return lines.join('\n').slice(0,900);
   } catch { return ''; }
 };
-const ensureCascadeModels=async()=>{
+const ensureCascadeModels=async({name,signal})=>{
   if(embedding.enabled)void embedding.warm().catch(()=>{});
+  const voiceWarm=ttsVoices.warmPiper(signal).catch(error=>{
+    if(!signal.aborted)console.warn('[Voice] Prewarm unavailable: '+error.message);
+  });
   const id=textModels.selected.dialog;
   if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
   else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
-  ensureSharedBrain();
+  const session=live?.lease?.current;
+  if(session&&!session.group&&!signal.aborted){
+    const scope=`${session.guildId}:${session.owner}`;
+    await cascade.prepareDialogContext({scope,userId:session.owner,name,signal}).catch(()=>{
+      if(!signal.aborted)console.warn('[Cascade] Dialog context prewarm unavailable.');
+    });
+  }
+  await voiceWarm;
+  if(!signal.aborted)ensureSharedBrain();
 };
 const ensureSharedBrain=()=>{
   const brain=textModels.selected.brain;

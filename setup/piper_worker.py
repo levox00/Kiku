@@ -1,14 +1,29 @@
 """Persistent local Piper voice: JSON lines in, one PCM sentence out."""
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 
+import onnxruntime as ort
+from piper_tts import PiperVoice
+from piper_tts.config import PiperConfig
+
 sys.stdin.reconfigure(encoding='utf-8')
 sys.stdout.reconfigure(encoding='utf-8')
-from piper_tts import PiperVoice
 
-voice = PiperVoice.load(str(Path(sys.argv[1]).resolve(strict=True)), use_cuda=False)
+model = Path(sys.argv[1]).resolve(strict=True)
+with model.with_suffix(model.suffix + '.json').open(encoding='utf-8') as config_file:
+    config = PiperConfig.from_dict(json.load(config_file))
+
+# Keep CPU capacity for the recognizer and Brain while this voice stays loaded.
+options = ort.SessionOptions()
+options.intra_op_num_threads = min(4, os.cpu_count() or 1)
+options.inter_op_num_threads = 1
+options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+options.add_session_config_entry('session.inter_op.allow_spinning', '0')
+voice = PiperVoice(config=config, session=ort.InferenceSession(str(model), options, providers=['CPUExecutionProvider']))
+
 for line in sys.stdin:
     req = {}
     try:

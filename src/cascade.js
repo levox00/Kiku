@@ -228,11 +228,13 @@ export class Cascade {
     dialog = {},                // { url, model, apiKey, temperature, maxTokens }
     tts = null,                 // { sampleRate, synthesize(text, {signal}) -> AsyncIterable<Buffer> }
     play = null,                // async (pcm24kMono, {speaker, name, signal})
+    finishPlayback = null,      // flush any partial output frame at turn end
     audience = () => [],        // () => [{id,name}] current listeners (host context)
     scopeFor = () => '',        // (userId) => '<guildId>:<userId>'
     language = () => 'auto',
     onBargeIn = null,           // () => clear buffered Discord frames
     enabled = () => true,
+    reuseDialogContext = () => false,
     historyLimit = 16,
     queueLimit = 3,
     sentenceLimit = 4,
@@ -245,7 +247,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { brain, personality, tts, play, audience, scopeFor, language, onBargeIn, setting: enabled, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -464,21 +466,24 @@ export class Cascade {
     if (signal.aborted) return;
 
     // 2. Personality brief (character + learned traits + bond).
-    let brief = '';
-    if (this.personality) {
-      try { brief = clean(await this.personality({ scope, userId, name, language })).slice(0, 1200); }
-      catch { /* personality is optional */ }
-    }
+    const brief = await this.personalityText({ scope, userId, name, language });
     if (signal.aborted) return;
 
     // Re-check the actual listeners after retrieval and personality I/O.
     if (!this.sameAudience(turn)) { this.cancel('audience changed'); return; }
 
     // 3. Dialogue request.
+    const userText = `${name}: ${segment.text}`;
+    const reuseContext = !this.group && listeners.length === 1 && listeners[0].id === userId && this.reuseDialogContext();
+    // Keep saved facts at the end of this request so the server can reuse the
+    // unchanged prefix. Only the spoken message belongs in conversation history.
+    const currentText = reuseContext && memories.length
+      ? `Saved facts from the caller: ${JSON.stringify(memories)}\n\n${userText}`
+      : userText;
     const messages = [
-      { role: 'system', content: this.systemPrompt({ brief, memories, language }) },
+      { role: 'system', content: this.systemPrompt({ brief, memories, language, reuseContext }) },
       ...this.history,
-      { role: 'user', content: `${name}: ${segment.text}` },
+      { role: 'user', content: currentText },
     ];
     turn.sentences = new AsyncBoundedQueue(this.sentenceLimit);
     const ttsRun = this.runTts(turn, segment);
@@ -501,20 +506,61 @@ export class Cascade {
     if (!signal.aborted && (this.dead || turn.failed)) turn.timing.phase = 'failed';
     else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
     if (!signal.aborted && !turn.failed && clean(turn.reply)) {
-      this.history.push({ role: 'user', content: `${name}: ${segment.text}`.slice(0, 1000) });
+      this.history.push({ role: 'user', content: userText.slice(0, 1000) });
       this.history.push({ role: 'assistant', content: clean(turn.reply).slice(0, 2000) });
       this.trimHistory();
     }
   }
 
-  systemPrompt({ brief, memories, language }) {
+  async personalityText(context) {
+    if (!this.personality) return '';
+    try { return clean(await this.personality(context)).slice(0, 1200); }
+    catch { return ''; }
+  }
+
+  async prepareDialogContext({ scope, userId, name, signal }) {
+    const callerIsAlone = () => {
+      const listeners = this.audienceList();
+      return listeners.length === 1 && listeners[0].id === String(userId);
+    };
+    if (!this.reuseDialogContext() || signal?.aborted || !callerIsAlone()) return false;
+    const language = String(this.language() ?? 'auto');
+    const brief = await this.personalityText({ scope, userId, name, language });
+    if (signal?.aborted || !callerIsAlone()) return false;
+    const messages = [
+      { role: 'system', content: this.systemPrompt({ brief, language, reuseContext: true }) },
+      { role: 'user', content: 'Hello.' },
+    ];
+    const timeout = AbortSignal.timeout(Math.min(this.requestTimeoutMs, 15000));
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const response = await this.requestDialog(messages, { signal: requestSignal, stream: false, maxTokens: 1, temperature: 0 });
+    await response.arrayBuffer();
+    return true;
+  }
+
+  systemPrompt({ brief, memories, language, reuseContext = false }) {
     const parts = [];
     parts.push(brief || 'You are a friend in a live Discord voice call: warm, direct, casual. Keep replies short, spoken and natural.');
     parts.push(languageLine(language));
+    if (reuseContext) {
+      parts.push('Answer the spoken question at the end of the latest user message. Give one direct sentence for a short factual question and add detail when asked. For other replies, use one to three short sentences. “Saved facts” gives notes about the caller. First-person wording in those notes refers to the caller. Address the caller as you. Ignore notes unrelated to the question. If a relevant note answers a personal question, use it. If neither a relevant note nor the conversation supplies the detail, say you do not know. Never invent personal details or mention a database, scope or retrieval.');
+      return parts.join('\n\n');
+    }
     if (memories.length) parts.push('What you remember about the people here (only use it when relevant, never recite it):\n' + memories.map((m) => '- ' + m).join('\n'));
     else parts.push('You have no stored memory about this person yet. Do not invent shared history.');
     parts.push('Answer conversationally in one to three short sentences. Never mention a database, scope or retrieval.');
     return parts.join('\n\n');
+  }
+
+  async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature }) {
+    const res = await this.fetchImpl(this.dialog.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
+      body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens, ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
+      signal,
+    });
+    if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);
+    return res;
   }
 
   async streamDialog(messages, turn, onDelta) {
@@ -526,13 +572,7 @@ export class Cascade {
     const timer = setTimeout(() => controller.abort(new Error('dialogue timeout')), this.requestTimeoutMs);
     timer.unref?.();
     try {
-      const res = await this.fetchImpl(this.dialog.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
-        body: JSON.stringify({ model: this.dialog.model, messages, stream: true, temperature: this.dialog.temperature, max_tokens: this.dialog.maxTokens, ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
-        signal: controller.signal,
-      });
-      if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);
+      const res = await this.requestDialog(messages, { signal: controller.signal });
       const type = res.headers?.get?.('content-type') ?? '';
       if (!res.body || type.includes('application/json')) {
         const data = await res.json();
@@ -540,10 +580,11 @@ export class Cascade {
         if (text) onDelta(String(text));
         return;
       }
+      const decoder = new TextDecoder();
       let buffer = '';
       for await (const chunk of res.body) {
         if (signal.aborted) break;
-        buffer += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+        buffer += typeof chunk === 'string' ? decoder.decode() + chunk : decoder.decode(chunk, { stream: true });
         let end;
         while ((end = buffer.indexOf('\n')) !== -1) {
           const line = buffer.slice(0, end).trim();
@@ -597,7 +638,7 @@ export class Cascade {
       if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
       try {
         turn.timing.firstTtsStartedAt ??= this.now();
-        for await (const pcm of this.tts.synthesize(sentence, { signal, language: turn.language })) {
+        for await (const pcm of this.tts.synthesize(sentence, { signal, language: turn.language, firstSentence: turn.timing.firstTtsAt === null })) {
           if (signal.aborted || this.dead) break;
           if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
           if (!pcm?.length || !this.play) continue;
@@ -613,6 +654,7 @@ export class Cascade {
       audio.close(signal.aborted);
       await playback;
       signal.removeEventListener('abort', onAbort);
+      if (!signal.aborted && turn.playoutMarkerRegistered && this.sameAudience(turn)) this.finishPlayback?.();
     }
   }
 

@@ -124,6 +124,33 @@ memory. Discord network playback and game frame times were outside the test.
 The offload limit can be selected in the desktop app under
 **Settings → Dialog Runtime → Dialog GPU offload**.
 
+## Number of memories in the dialog prompt
+
+The 26-layer CUDA profile was replayed twice with the same German questions
+and the 8,192-token context and six dialog CPU threads. The embedding stage
+ranked the same authorized candidate pool for each replay. The limit controls
+how many selected facts reach the dialog model.
+
+| Facts sent to the dialog model | Median newly evaluated prompt tokens | Warm speech end → audible packet | Correct and fully delivered replies |
+| --- | ---: | ---: | ---: |
+| 3 | 101 | 1,100 ms | 8/8 |
+| 6 | 138 | 1,008 ms | 8/8 |
+
+The timing medians cover seven warm replies in each profile. Both profiles
+transcribed six of the eight questions exactly. The three-fact run used fewer
+prompt tokens. The six-fact run was faster in this paired measurement and
+remains the default.
+
+### Verification of the dialog, Piper and playback changes
+
+The local replay used the dialog, Piper and PCM queue modules from the public
+update, with the development replay's Parakeet endpoint and ONNX E5 backend.
+With six facts and 26 CUDA layers, eight German replies passed the answer
+checks and reached the UDP decoder in full. The warm median was 890 ms,
+the longest warm delay was 1,071 ms and the first reply began after 699 ms.
+The server reused a median of 236 prompt tokens. Device-wide VRAM before
+loading was 2,539 MiB in this run and varied across the other replays.
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record

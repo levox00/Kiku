@@ -5,6 +5,39 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TtsVoices } from '../src/tts-voices.js';
 
+test('Piper prewarming discards output and skips non-Piper voices', async () => {
+  const voices = new TtsVoices({root:tmpdir(),dataDir:tmpdir(),piperExe:'',piperPython:''});
+  voices.piperWorkerAvailable=()=>true;
+  voices.available=()=>true;
+  const calls=[];
+  voices.generateReference=async (...args)=>{calls.push(args);return Buffer.from('audio');};
+  assert.equal(await voices.warmPiper(),true);
+  assert.deepEqual(calls.map(c=>[c[0],c[1]]),[['amy','Ready.']]);
+  voices.state.model='moss';
+  assert.equal(await voices.warmPiper(),false);
+  assert.equal(calls.length,1);
+});
+
+test('first Piper sentence drops leading silence and preserves the speech and pause', async () => {
+  const voices = new TtsVoices({root:tmpdir(),dataDir:tmpdir(),piperExe:'',piperPython:''});
+  voices.available = () => true;
+  voices.piperWorkerAvailable = () => true;
+  const silence = Buffer.alloc(4800);
+  const speech = Buffer.alloc(960, 8);
+  const tail = Buffer.alloc(960);
+  const pcm = Buffer.concat([silence, speech, tail]);
+  voices.generateReference = async () => pcm;
+  const collect = async options => {
+    const chunks = [];
+    for await (const chunk of voices.synthesize('Hallo.', options)) chunks.push(chunk);
+    return Buffer.concat(chunks);
+  };
+  assert.deepEqual(await collect({firstSentence:true}), Buffer.concat([Buffer.alloc(960),speech,tail]));
+  assert.deepEqual(await collect({firstSentence:false}), pcm);
+  voices.generateReference = async () => silence;
+  assert.deepEqual(await collect({firstSentence:true}), silence);
+});
+
 test('English TTS selection and multiple references survive a restart', async () => {
   const root = mkdtempSync(join(tmpdir(), 'haru-voices-'));
   try {

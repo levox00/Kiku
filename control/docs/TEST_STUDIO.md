@@ -56,3 +56,20 @@ Subtract `transcriptToTtsStartMs` from `transcriptToFirstTtsMs` to
 measure the synthesizer's first-audio delay. Unreached stages report null.
 Compare the intervals per turn before summarizing a series. The timings
 contain no transcript or generated text.
+
+### Reusable dialog context for local Qwen
+
+When only the caller is present and the dialog model is local Qwen3.5 4B Q4 or Q6, Kiku
+warms the stable system prompt before listening. The warmup request generates
+one token and uses no retrieved facts. Each real question fetches the facts the
+current audience can access and includes them only in that request. The
+conversation history retains the spoken question and reply.
+Leaving during setup aborts the warmup.
+
+Piper can load the selected local voice in parallel with the dialog model.
+The warmup uses a fixed synthetic word and discards its audio. Piper's first
+sentence trims leading silence while keeping a short lead-in.
+
+The output queue completes a reply with a zero-padded final 20 ms frame
+when needed. This lets short replies and partial endings play in full.
+A cancelled turn discards queued audio through the existing interruption path.

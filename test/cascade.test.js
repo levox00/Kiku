@@ -134,6 +134,79 @@ test('the configured language reaches the prompt and speech synthesis', async ()
   assert.equal(spokenLanguage,'de');
 });
 
+test('a reusable dialog prefix keeps prior saved facts out of the conversation history', async () => {
+  let audience = [{id:'20', name:'Alex'}];
+  const fetch = dialogFetch(() => reply('I see.'));
+  const brain = fakeBrain(({query}) => {
+    if (query === 'First question') return [{value:'PRIVATE-OLD'}];
+    if (query === 'Second question') return [{value:'PRIVATE-NEW'}];
+    return [];
+  });
+  const { cascade } = setup({ brain, reuseDialogContext: () => true, audience: () => audience, dialog:{fetchImpl:fetch} });
+  cascade.beginSession({sessionId:'c',ownerId:'20'});
+  cascade.onTranscript({userId:'20',name:'Alex',text:'First question'});
+  await cascade.drain();
+  cascade.onTranscript({userId:'20',name:'Alex',text:'Second question'});
+  await cascade.drain();
+  const [first, second] = fetch.requests.map(request => request.body.messages);
+  assert.equal(first[0].content, second[0].content);
+  assert.match(first.at(-1).content, /PRIVATE-OLD/);
+  assert.equal(second[1].content, 'Alex: First question');
+  assert.doesNotMatch(JSON.stringify(second), /PRIVATE-OLD/);
+  assert.match(second.at(-1).content, /PRIVATE-NEW/);
+
+  audience = [{id:'30',name:'Sam'}];
+  cascade.audienceChanged();
+  cascade.onTranscript({userId:'30',name:'Sam',text:'New audience'});
+  await cascade.drain();
+  const third = fetch.requests.at(-1).body.messages;
+  assert.equal(third.length, 2);
+  assert.equal(third[1].content, 'Sam: New audience');
+});
+
+test('dialog prewarm uses the real system prefix without retrieving or recording saved facts', async () => {
+  let audience = [{id:'20', name:'Alex'}];
+  const fetch = dialogFetch(body => body.stream ? reply('Your bike is purple.') : new Response('{"choices":[]}'));
+  const brain = fakeBrain(() => [{value:'Your bike is purple.'}]);
+  const { cascade, played } = setup({
+    brain, reuseDialogContext: () => true, audience: () => audience,
+    personality: () => 'You are Kiku.', dialog:{fetchImpl:fetch},
+  });
+  const caller = {scope:'10:20',userId:'20',name:'Alex'};
+  audience.push({id:'30',name:'Guest'});
+  assert.equal(await cascade.prepareDialogContext(caller), false);
+  assert.equal(fetch.requests.length, 0);
+  audience = [audience[0]];
+  assert.equal(await cascade.prepareDialogContext(caller), true);
+  assert.equal(brain.calls.length, 0);
+  assert.equal(cascade.history.length, 0);
+  assert.equal(played.length, 0);
+  assert.equal(fetch.requests[0].body.max_tokens, 1);
+  assert.deepEqual(fetch.requests[0].body.messages[1], {role:'user',content:'Hello.'});
+
+  cascade.beginSession({sessionId:'c',ownerId:'20'});
+  cascade.onTranscript({userId:'20',name:'Alex',text:'What color is my bike?'});
+  await cascade.drain();
+  assert.deepEqual(fetch.requests[1].body.messages[0], fetch.requests[0].body.messages[0]);
+  assert.match(fetch.requests[1].body.messages.at(-1).content, /Your bike is purple/);
+});
+
+test('a streamed reply preserves UTF-8 characters split across response chunks', async () => {
+  const expected = 'Du fährst mit der Straßenbahn.';
+  const bytes = Buffer.from(delta(expected));
+  const boundary = bytes.indexOf(Buffer.from('ß')) + 1;
+  const tts = fakeTts();
+  const { cascade } = setup({ tts, dialog: { fetchImpl: async () => ({
+    ok: true,
+    headers: { get: () => 'text/event-stream' },
+    body: [bytes.subarray(0, boundary), bytes.subarray(boundary)],
+  }) } });
+  cascade.beginSession({ sessionId: 'c' });
+  cascade.onTranscript({ userId: '20', text: 'Wie komme ich zur Arbeit?' });
+  await cascade.drain();
+  assert.deepEqual(tts.texts, [expected]);
+});
+
 test('the next sentence is synthesized while the first is still playing', async () => {
   const gate=deferred(),synthesized=[],played=[];
   const tts={sampleRate:24000,async *synthesize(text){synthesized.push(text);yield Buffer.from([synthesized.length,0]);}};

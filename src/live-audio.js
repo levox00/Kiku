@@ -1,6 +1,7 @@
 // In-memory PCM conversion and jitter queues. Discord: 48k stereo; Haru: 24k mono.
 export const FRAME_BYTES=960; // 20ms * 24000 samples/s * 2 bytes
 export const SILENCE=Buffer.alloc(FRAME_BYTES);
+export const AUDIBLE_RMS=0.0015;
 export function downsample(pcm){
   if(!Buffer.isBuffer(pcm)||pcm.length%8)throw new Error('Invalid stereo PCM.');
   const out=Buffer.allocUnsafe(pcm.length/4);
@@ -26,12 +27,32 @@ export class PcmQueue {
   constructor({maxFrames=40,prebuffer=1,adaptive=false}={}){
     if(!Number.isInteger(maxFrames)||!Number.isInteger(prebuffer)||prebuffer<1||maxFrames<prebuffer)throw new Error('Invalid queue size.');
     this.max=maxFrames*FRAME_BYTES;this.base=prebuffer*FRAME_BYTES;this.prebuffer=this.base;this.adaptive=adaptive;
-    this.buffer=Buffer.alloc(0);this.markers=[];this.started=false;this.dropped=0;this.underruns=0;this.pulls=0;this.played=0;this.silent=0;this.loud=0;this.lastRms=0;
+    this.buffer=Buffer.alloc(0);this.markers=[];this.started=false;this.finished=false;this.dropped=0;this.underruns=0;this.pulls=0;this.played=0;this.silent=0;this.loud=0;this.lastRms=0;
   }
-  push(bytes,{onPlay}={}){if(!Buffer.isBuffer(bytes))throw new Error('Expected bytes.');if(bytes.length&&typeof onPlay==='function')this.markers.push({offset:this.buffer.length,onPlay});this.buffer=Buffer.concat([this.buffer,bytes]);if(this.buffer.length>this.max){const drop=Math.ceil((this.buffer.length-this.max)/FRAME_BYTES)*FRAME_BYTES;this.buffer=this.buffer.subarray(drop);this.markers=this.markers.filter(m=>m.offset>=drop).map(m=>({...m,offset:m.offset-drop}));this.dropped+=drop/FRAME_BYTES;}}
+  push(bytes,{onPlay,audible=false}={}){
+    if(!Buffer.isBuffer(bytes))throw new Error('Expected bytes.');
+    if(bytes.length){
+      this.finished=false;
+      if(typeof onPlay==='function')this.markers.push({offset:this.buffer.length,onPlay,audible});
+    }
+    this.buffer=Buffer.concat([this.buffer,bytes]);
+    if(this.buffer.length>this.max){
+      const drop=Math.ceil((this.buffer.length-this.max)/FRAME_BYTES)*FRAME_BYTES;
+      this.buffer=this.buffer.subarray(drop);
+      this.markers=this.markers.filter(m=>m.offset>=drop).map(m=>({...m,offset:m.offset-drop}));
+      this.dropped+=drop/FRAME_BYTES;
+    }
+  }
+  finish(){
+    if(!this.buffer.length){this.started=false;this.finished=false;this.markers=[];return;}
+    // The encoder takes whole 20 ms frames, including the end of a reply.
+    const tail=this.buffer.length%FRAME_BYTES;
+    if(tail)this.push(Buffer.alloc(FRAME_BYTES-tail));
+    this.finished=true;
+  }
   takeFrame(){
     this.pulls++;
-    if(!this.started){if(this.buffer.length<this.prebuffer)return {frame:SILENCE,kind:'prefill'};this.started=true;}
+    if(!this.started){if(this.buffer.length<(this.finished?FRAME_BYTES:this.prebuffer))return {frame:SILENCE,kind:'prefill'};this.started=true;}
     if(this.buffer.length<FRAME_BYTES){
       this.underruns++;
       // Keep the episode single-counted, then re-prime to the adaptive target.
@@ -40,13 +61,25 @@ export class PcmQueue {
       return {frame:SILENCE,kind:'underrun'};
     }
     const frame=this.buffer.subarray(0,FRAME_BYTES);this.buffer=this.buffer.subarray(FRAME_BYTES);
-    const ready=this.markers.filter(m=>m.offset<FRAME_BYTES);this.markers=this.markers.filter(m=>m.offset>=FRAME_BYTES).map(m=>({...m,offset:m.offset-FRAME_BYTES}));for(const m of ready)try{m.onPlay();}catch{}
-    this.played++;const level=rms(frame);this.lastRms=level;
-    if(level<0.0015)this.silent++;else this.loud++;
+    const level = rms(frame);
+    const pending = [];
+    for (const marker of this.markers) {
+      const sampleOffset = marker.offset + marker.offset % 2;
+      const markerRms = sampleOffset === 0 ? level : sampleOffset < FRAME_BYTES ? rms(frame.subarray(sampleOffset)) : 0;
+      if (marker.offset < FRAME_BYTES && (!marker.audible || markerRms >= AUDIBLE_RMS)) {
+        try { marker.onPlay(); } catch {}
+      } else {
+        pending.push({...marker, offset:Math.max(0,marker.offset-FRAME_BYTES)});
+      }
+    }
+    this.markers = pending;
+    if(this.finished&&!this.buffer.length){this.finished=false;this.started=false;this.markers=[];}
+    this.played++;this.lastRms=level;
+    if(level<AUDIBLE_RMS)this.silent++;else this.loud++;
     return {frame,kind:'audio',rms:level};
   }
   take(){return this.takeFrame().frame;}
-  clear(){this.buffer=Buffer.alloc(0);this.markers=[];this.started=false;this.prebuffer=this.base;}
+  clear(){this.buffer=Buffer.alloc(0);this.markers=[];this.started=false;this.finished=false;this.prebuffer=this.base;}
   stats(){return {bufferMs:Math.round(this.buffer.length/48),targetMs:Math.round(this.prebuffer/48),maxMs:Math.round(this.max/48),underruns:this.underruns,dropped:this.dropped,pulls:this.pulls,played:this.played,silentFrames:this.silent,loudFrames:this.loud,rms:+this.lastRms.toFixed(4)};}
 }
 
