@@ -81,6 +81,16 @@ at a local receiver. Results depend on the GPU, models, backend, warm-up and
 background load. The benchmark report lists the test setup, sample sizes,
 accuracy checks and which latency improvements were measured. [Benchmark report](docs/BENCHMARKS.md) · [Test Center guide](control/docs/TEST_STUDIO.md)
 
+## Star History
+
+<a href="https://www.star-history.com/?repos=levox00%2FKiku&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=levox00%2FKiku&amp;type=date&amp;theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=levox00%2FKiku&amp;type=date&amp;theme=light">
+    <img alt="GitHub stars over time for levox00/Kiku" src="https://api.star-history.com/chart?repos=levox00%2FKiku&amp;type=date">
+  </picture>
+</a>
+
 ## Contributing
 
 Issues and pull requests are welcome. Bug reports are easiest to reproduce when
