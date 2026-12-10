@@ -1,5 +1,7 @@
 # Cascade speed test
 
+See the [voice benchmark report](../../docs/BENCHMARKS.md) for replay results and measured optimizations.
+
 Open **Test Center → Voice speed test** in the sidebar. The adjacent **Loaded models** view shows model-worker status and individual unload controls.
 
 The local test studio runs the chosen speech recognizer against a WAV recording,

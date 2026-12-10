@@ -1,0 +1,82 @@
+# Voice benchmark report
+
+## Test setup
+
+The local Windows test system used an AMD Ryzen 9 9900X3D and an NVIDIA RTX 5070
+with 12 GB of VRAM. Treat results as observations for the configurations below.
+The replay runs measured local audio delivery. Game frame times and live
+Discord network latency were outside the measurement.
+
+**Offline WAV test.** A single 5.17 s WAV through CPU Nemotron 3.5 ASR,
+Qwen3.5 4B Q6_K and Piper Amy reached the first generated PCM at **2.184 s**.
+This includes ASR and Piper startup and excludes dialog model loading.
+[Test Center protocol](../control/docs/TEST_STUDIO.md)
+
+**Local Opus replay.** Synthetic questions were encoded and replayed in
+real time. Audio passed through recognition, Brain retrieval and E5
+embeddings, dialogue, Piper synthesis and the Discord library's audio player
+to a local UDP receiver. The latency clock runs from the last input speech
+frame to the first audible decoded output frame. Warm medians omit the
+initial turn. VRAM figures below are Windows dedicated-memory snapshots for
+the dialog process after replay.
+
+## Low-VRAM comparison
+
+The two Vulkan dialogue profiles used a 2,048-token context and four dialogue
+CPU threads. Speech recognition used two CPU threads. Each run checked eight
+German replies, including a request for a name missing from memory.
+
+| Dialog and recognition profile | Warm median | Correct replies | Dialog VRAM after replay |
+| --- | ---: | ---: | ---: |
+| Qwen3.5 2B Q6_K, 20 Vulkan layers, Parakeet v3 | 686 ms | 6/8 | 1,632 MiB |
+| Qwen3.5 4B Q4_K_M, 12 Vulkan layers, Parakeet v3 | 1,435 ms | 8/8 | 1,344 MiB |
+
+The 2B model made a mistake on the allergy question and invented the missing
+name. The 4B model produced the intended answer on both. In a separate
+2B replay with eight Vulkan layers, the dialog process used about 775 MiB
+at startup and reached first decoded audio in a 1,324 ms warm median.
+These Qwen dialogue models belong to Cascade. Haru-4B Q6_K is the separate
+speech-to-speech option.
+
+## What improved the prototype
+
+| Change | Observed effect |
+| --- | --- |
+| Trimmed leading silence from the first Piper sentence | In a two-question CPU-ASR/CUDA replay, warm latency went from 681 ms across five replies to 385 ms across eight. |
+| Reused E5 vectors for authorized passages | With the same passage count, warm embedding reranking took roughly 8 ms after caching, down from a 117 ms median. |
+| Tested Cohere Transcribe 2 Nano Q4_K_M on two CPU threads | In a paired repeat with 4B dialogue and 12 Vulkan layers, transcription fell from 307 to 218 ms and first audible output from 1,305 to 1,216 ms. Exact transcripts went from 6/8 to 7/8. Both paths answered all eight questions correctly. |
+| Trialed 16 Vulkan layers with Cohere Nano | The warm median stayed near 1,215 ms. The slowest of seven warm replies fell from 1,786 to 1,339 ms, while dedicated VRAM after replay rose from 1,344 to 1,816 MiB. |
+
+Cohere Nano was a completed-clip prototype with a scripted 120 ms packet gap.
+Its behavior with natural pauses, continuous silence packets and overlapping
+speakers remains unverified. These experiments include development changes.
+Users can run the shipped WAV test directly from Test Center.
+[Cohere Transcribe documentation](https://docs.cohere.com/v2/docs/transcribe) · [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)
+
+## Compare on your system
+
+Use the same WAV and language in **Test Center → Voice speed test**. Record
+one first run and several repeats, and verify that the transcript and reply
+make sense. Include GPU, driver, runtime, model IDs, background load and the
+first-audio and full-output measurements. Compare timings from the same
+measurement method. [Test Center guide](../control/docs/TEST_STUDIO.md)
+
+
+## Historical Haru speech-to-speech measurements
+
+These earlier speech.cpp 0.12.0 Vulkan tests used the same German reference
+and measured a different audio path from Cascade. Cold and warm appearances
+reflect the recorded state of each run, so compare them with that condition
+in mind. Fortnite and Wallpaper Engine were active during part of the session.
+
+| Haru variant and run | First audio | Real-time factor | Total GPU memory peak |
+| --- | ---: | ---: | ---: |
+| Q6_K, warm | 910 ms | 0.311 | 9,890 MiB |
+| Q5_K, cold | 6,830 ms | 0.816 | 10,088 MiB |
+| Q4_K, clean run | 4,367 ms | 0.551 | 7,428 MiB |
+| Q4_K, warm | 1,091 ms | 0.288 | 9,833 MiB |
+| Q8_0, clean run | 751 ms | 0.241 | 9,406 MiB |
+| Q8_0, warm | 916 ms | 0.493 | 9,797 MiB |
+
+These figures measure speed and memory. Haru-4B Q6_K is the current Haru
+option because it produced usable replies in the maintainer's setup.
