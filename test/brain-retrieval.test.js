@@ -1,3 +1,68 @@
-import {test}from'node:test';import assert from'node:assert/strict';import{createBrainRetrieval}from'../src/brain-retrieval.js';
-test('semantic retrieval forwards the audience and ranks only active authorized memory nodes',async()=>{let snapshotArgs,passages;const client={snapshot:async a=>{snapshotArgs=a;return {nodes:[{kind:'memory',status:'active',label:'coffee'},{kind:'memory',status:'review',label:'private review'},{kind:'memory',status:'active',label:'tea'}]}},retrieve:async()=>{throw Error('unexpected fallback')}};const embedding={enabled:true,rank:async(q,p)=>{passages=p;return [.2,.9]}};const args={scope:'10:20',users:['20','30'],query:'tea',limit:1};const result=await createBrainRetrieval(client,embedding)(args);assert.deepEqual(snapshotArgs,{scope:'10:20',users:['20','30']});assert.deepEqual(passages,['coffee','tea']);assert.equal(result.memories[0].value,'tea');});
-test('semantic errors and missing audience use scoped keyword search',async()=>{let calls=0;const args={scope:'a',users:['1'],query:'x',limit:2};const client={snapshot:async()=>{throw Error('offline')},retrieve:async a=>{calls++;assert.equal(a,args);return {memories:[]}}};const result=await createBrainRetrieval(client,{enabled:true,rank:async()=>[]})(args);assert.deepEqual(result,{memories:[]});assert.equal(calls,1);});
+import {test}from'node:test';import assert from'node:assert/strict';import{createBrainRetrieval,prepareBrainRetrieval}from'../src/brain-retrieval.js';
+test('semantic retrieval forwards the audience and ranks only active authorized memory nodes',async()=>{let snapshotArgs,passages;const client={snapshot:async a=>{snapshotArgs=a;return {nodes:[{kind:'memory',status:'active',label:'coffee'},{kind:'memory',status:'review',label:'private review'},{kind:'memory',status:'active',label:'tea'}]}},retrieve:async()=>{throw Error('unexpected fallback')}};const embedding={enabled:true,readyForSearch:true,select:async(q,p,limit)=>{passages=p;assert.equal(limit,1);return [{index:1,score:.9}]}};const args={scope:'10:20',users:['20','30'],query:'tea',limit:1};const result=await createBrainRetrieval(client,embedding)(args);assert.deepEqual(snapshotArgs,{scope:'10:20',users:['20','30']});assert.deepEqual(passages,['coffee','tea']);assert.equal(result.memories[0].value,'tea');});
+test('semantic errors and missing audience use scoped keyword search',async()=>{let calls=0;const args={scope:'a',users:['1'],query:'x',limit:2};const client={snapshot:async()=>{throw Error('offline')},retrieve:async a=>{calls++;assert.equal(a,args);return {memories:[]}}};const result=await createBrainRetrieval(client,{enabled:true,readyForSearch:true,select:async()=>[]})(args);assert.deepEqual(result,{memories:[]});assert.equal(calls,1);});
+
+test('prewarming respects a changing solo audience and does not replace a fresh lookup',async()=>{
+  let current=true, reads=0;
+  const cached=[];
+  const args={scope:'10:20',users:['20']};
+  const client={snapshot:async request=>{
+    assert.deepEqual(request,args);
+    return {nodes:[
+      {kind:'memory',status:'review',label:'not approved'},
+      {kind:'memory',status:'active',label:++reads===1?'old preference':'new preference'},
+    ]};
+  }};
+  const embedding={enabled:true,readyForSearch:true,prime:async nodes=>{cached.push(...nodes);return nodes.length;},select:async(_,nodes,limit)=>{
+    assert.deepEqual(nodes,['new preference']);
+    assert.equal(limit,1);
+    return [{index:0,score:0.9}];
+  }};
+  assert.equal(await prepareBrainRetrieval(client,embedding,{...args,users:['20','30']}),0);
+  assert.equal(await prepareBrainRetrieval(client,embedding,{...args,isCurrent:()=>current}),1);
+  assert.deepEqual(await createBrainRetrieval(client,embedding)({...args,query:'preference',limit:1}),{memories:[{value:'new preference',score:0.9}]});
+  const pending=prepareBrainRetrieval(client,embedding,{...args,isCurrent:()=>current});
+  current=false;
+  assert.equal(await pending,0);
+  assert.deepEqual(cached,['old preference']);
+});
+
+test('cold embeddings immediately use scoped keyword search and warm in the background', async () => {
+  const started=Promise.withResolvers();
+  let requests=0;
+  const args={scope:'10:20',users:['20'],query:'bicycle',limit:6};
+  const client={
+    snapshot:async()=>{throw new Error('cold retrieval should go straight to keyword search');},
+    retrieve:async request=>{assert.equal(request,args);return {memories:[{value:'Violet bicycle'}]};},
+  };
+  const embedding={enabled:true,readyForSearch:false,warm:()=>{requests++;return started.promise;}};
+  try {
+    assert.deepEqual(await createBrainRetrieval(client,embedding)(args),{memories:[{value:'Violet bicycle'}]});
+    assert.equal(requests,1);
+  } finally { started.resolve(); }
+});
+
+test('invalid semantic selection falls back to the same scoped request', async () => {
+  const args = {scope:'10:20', users:['20','30'], query:'tea', limit:2};
+  const fallback = {memories:[{value:'tea'}]};
+  const client = {
+    snapshot: async () => ({nodes:[
+      {kind:'memory',status:'active',label:'coffee'},
+      {kind:'memory',status:'active',label:'tea'},
+      {kind:'memory',status:'review',label:'unapproved note'},
+    ]}),
+    retrieve: async request => {
+      assert.deepEqual(request,args);
+      return fallback;
+    },
+  };
+  const embedding = {
+    enabled:true,readyForSearch:true,
+    select: async (query, passages) => {
+      assert.equal(query,args.query);
+      assert.deepEqual(passages,['coffee','tea']);
+      return [{index:2,score:1},{index:1,score:0.9}];
+    },
+  };
+  assert.deepEqual(await createBrainRetrieval(client,embedding)(args),fallback);
+});

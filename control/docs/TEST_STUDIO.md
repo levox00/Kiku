@@ -73,3 +73,31 @@ sentence trims leading silence while keeping a short lead-in.
 The output queue completes a reply with a zero-padded final 20 ms frame
 when needed. This lets short replies and partial endings play in full.
 A cancelled turn discards queued audio through the existing interruption path.
+
+### CPU embeddings and the first reply
+
+Kiku can use the installed Multilingual E5 Small weights through ONNX Runtime
+on the CPU. The worker keeps up to 512 passage vectors in process memory.
+Each lookup fetches the passages allowed for the current audience. When the
+worker is still starting or semantic lookup fails, Kiku uses the Brain's
+audience-scoped keyword search.
+
+The ONNX export uses the local model files and checks tokenizer and vector
+parity before it publishes the graph and its local manifest. The graph takes
+about 470 MB on disk. Use a Python environment that already has Torch and
+Transformers for the one-time export. Install ONNX and ONNX Runtime there if
+needed, then run from the project root:
+
+```powershell
+$model = 'Brain_Cascade_Starter/models/embedding/e5-small'
+$exportPython = '.\.venv-qwen-tts\Scripts\python.exe'
+& $exportPython -m pip install onnx onnxruntime
+& $exportPython setup/export-e5-onnx.py $model "$model/kiku-e5.onnx"
+```
+
+For inference in a separate CPU environment, create `.venv-embedding` in the
+project root and install `onnxruntime`, `numpy` and `tokenizers` there. Kiku
+uses that environment when present, or the existing `.venv-qwen-tts`
+otherwise. With the default environment, missing or stale exports fall back
+to Transformers if it is installed. Download or select the E5 model through
+**Models** as usual. [Measured ONNX and Transformers comparison](../../docs/BENCHMARKS.md#cpu-embedding-startup)

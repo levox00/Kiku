@@ -1,15 +1,36 @@
 // Search only data the Brain service returned for the complete current audience.
 // Semantic ranking is optional and never replaces the scoped FTS fallback.
+async function candidates(client,scope,users){
+  const snapshot=await client.snapshot({scope,users});
+  return (snapshot?.nodes??[])
+    .filter(node=>node.kind==='memory'&&node.status==='active'&&typeof node.label==='string'&&node.label.trim())
+    .slice(0,50);
+}
+
+export async function prepareBrainRetrieval(client,embedding,{scope,users,isCurrent=()=>true}){
+  if(!embedding.enabled || !scope || users?.length!==1 || !isCurrent())return 0;
+  const nodes=await candidates(client,scope,users);
+  if(!nodes.length || !isCurrent())return 0;
+  return embedding.prime(nodes.map(node=>node.label),isCurrent);
+}
+
 export function createBrainRetrieval(client,embedding){
   return async args=>{
     if(embedding.enabled&&args.users?.length){
+      if(!embedding.readyForSearch){
+        // Serve the scoped keyword lookup while the embedding worker starts.
+        void embedding.warm().catch(()=>{});
+        return client.retrieve(args);
+      }
       try{
-        const snapshot=await client.snapshot({scope:args.scope,users:args.users});
-        const nodes=(snapshot?.nodes??[]).filter(n=>n.kind==='memory'&&n.status==='active'&&typeof n.label==='string'&&n.label.trim()).slice(0,50);
+        const nodes=await candidates(client,args.scope,args.users);
         if(nodes.length){
-          const scores=await embedding.rank(args.query,nodes.map(n=>n.label));
-          if(Array.isArray(scores)&&scores.length===nodes.length&&scores.every(Number.isFinite)){
-            return {memories:nodes.map((n,i)=>({value:n.label,score:scores[i]})).sort((a,b)=>b.score-a.score).slice(0,args.limit)};
+          const count = Math.min(args.limit ?? nodes.length,nodes.length);
+          const selected = await embedding.select(args.query,nodes.map(node=>node.label),count);
+          if (Array.isArray(selected) && selected.length===count &&
+              selected.every(row=>Number.isInteger(row?.index) && nodes[row.index] && Number.isFinite(row.score)) &&
+              new Set(selected.map(row=>row.index)).size===count) {
+            return {memories:selected.map(({index,score})=>({value:nodes[index].label,score}))};
           }
         }
       }catch{/* Scoped keyword fallback below. */}

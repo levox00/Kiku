@@ -33,7 +33,7 @@ import { searchMembers } from '../src/members.js';
 import { projectGraph } from '../src/brain-graph.js';
 import { cascadeComponents, mergeModelRoster } from '../src/models/cascade.js';
 import { BrainClient } from '../src/brain-client.js';
-import { createBrainRetrieval } from '../src/brain-retrieval.js';
+import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrieval.js';
 import { Cascade } from '../src/cascade.js';
 import { TtsVoices } from '../src/tts-voices.js';
 import { brainBridgeHandlers } from './brain-bridge.mjs';
@@ -198,7 +198,10 @@ let brainVoiceQueue=Promise.resolve();
 const notifyBrain=state=>{brainVoiceQueue=brainVoiceQueue.catch(()=>{}).then(()=>brainClient.voiceState(state)).catch(()=>{console.log('[Brain] Voice state update unavailable.');});};
 const piperExe=process.env.HARU_PIPER_EXE||resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'piper.exe':'piper');
 const ttsVoices=new TtsVoices({root:process.cwd(),dataDir,piperExe,ffprobe,piperPython:resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),python:resolve(process.cwd(),'.venv-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),qwenPython:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),chatterPython:resolve(process.cwd(),'.venv-chatterbox',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
-const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
+const embeddingPython=resolve(process.cwd(),'.venv-embedding',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python');
+const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSync(embeddingPython)
+  ? embeddingPython
+  : resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
 const existingTts=ttsVoices.view().models.filter(m=>!m.downloadId).map(m=>({id:'tts-'+m.id,label:m.label,short:m.label,role:'tts',component:true,backend:m.detail.split(' · ')[1]||'local',quantization:'',languages:m.languages??['en'],pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},support:{status:m.available?'supported':'missing',reason:m.detail}}));
 // Consent grants are fired at microphone attach; ingest waits for that same
 // grant (never on the audio path) so the first finalized segment is not lost.
@@ -245,16 +248,27 @@ const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   } catch { return ''; }
 };
 const ensureCascadeModels=async({name,signal})=>{
-  if(embedding.enabled)void embedding.warm().catch(()=>{});
+  const session=live?.lease?.current;
+  const scope=session?`${session.guildId}:${session.owner}`:'';
+  if(embedding.enabled){
+    const isCurrent=()=>{
+      if(!session||signal.aborted||session.closed||session.group||live?.lease?.current!==session)return false;
+      const listeners=cascade.audienceList();
+      return listeners.length===1 && listeners[0].id===session.owner && studio.store.prefs(scope).autoMemory;
+    };
+    void embedding.warm().then(async()=>{
+      if(embedding.runtime==='onnx'&&isCurrent()){
+        await prepareBrainRetrieval(brainClient,embedding,{scope,users:[session.owner],isCurrent});
+      }
+    }).catch(()=>{});
+  }
   const voiceWarm=ttsVoices.warmPiper(signal).catch(error=>{
     if(!signal.aborted)console.warn('[Voice] Prewarm unavailable: '+error.message);
   });
   const id=textModels.selected.dialog;
   if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
   else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
-  const session=live?.lease?.current;
   if(session&&!session.group&&!signal.aborted){
-    const scope=`${session.guildId}:${session.owner}`;
     await cascade.prepareDialogContext({scope,userId:session.owner,name,signal}).catch(()=>{
       if(!signal.aborted)console.warn('[Cascade] Dialog context prewarm unavailable.');
     });

@@ -151,6 +151,26 @@ the longest warm delay was 1,071 ms and the first reply began after 699 ms.
 The server reused a median of 236 prompt tokens. Device-wide VRAM before
 loading was 2,539 MiB in this run and varied across the other replays.
 
+## CPU embedding startup
+
+Two local replays used the same eight German questions with the 26-layer CUDA
+dialog profile. Embedding and passage preparation ran in the background. The
+first-reply clock started at the end of replayed speech.
+
+| E5 path | 50 passage vectors ready | First Brain lookup | First audible reply | Warm median to audible reply | Correct and fully delivered replies |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ONNX in a dedicated CPU environment | 1.29 s | 8 ms | 702 ms | 948 ms | 8/8 |
+| Transformers with immediate scoped keyword fallback | 6.26 s | 20 ms | 711 ms | 916 ms | 8/8 |
+
+The ONNX vectors were ready before the first question. Transformers was still
+starting at that point, and the scoped keyword lookup returned the correct
+fact. In the earlier Transformers replay that waited for embeddings, the
+first two lookups timed out at the 2.5 s retrieval limit and the model replied
+without the relevant facts. The first reply arrived after 3.22 s. Each
+median omits the first turn. This test measures local UDP playback. The
+dedicated CPU environment ran without Torch or Transformers.
+[CPU embedding setup](../control/docs/TEST_STUDIO.md#cpu-embeddings-and-the-first-reply)
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record
