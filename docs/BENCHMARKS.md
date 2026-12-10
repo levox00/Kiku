@@ -53,6 +53,31 @@ speakers remains unverified. These experiments include development changes.
 Users can run the shipped WAV test directly from Test Center.
 [Cohere Transcribe documentation](https://docs.cohere.com/v2/docs/transcribe) · [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)
 
+## Qwen3.5 4B Q6_K with a reusable dialog prompt
+
+The German replay used CPU Parakeet v3, ONNX E5, Piper Thorsten, a 2,048-token
+context, four dialog CPU threads, two ASR CPU threads and 20 GPU layers.
+Each series checked eight replies, including the first turn. Timings are
+medians over the seven warm turns. The CUDA and Vulkan builds used the
+same llama.cpp revision (build 13075, `c0bdc415b`).
+
+| Backend and prompt | Speech end to audible UDP | Correct replies | Dialog VRAM after replay |
+| --- | ---: | ---: | ---: |
+| Vulkan with a changing system prompt | 1,537 ms | 8/8 | 2,320 MiB |
+| Vulkan with a reusable prefix and prewarm | 1,333 ms | 8/8 | 2,578 MiB |
+| CUDA with a reusable prefix and prewarm | 1,213 ms | 8/8 | 2,405 MiB |
+
+With Vulkan, cached prompt tokens rose from 0 to a median of 236. Median
+prompt processing fell from 628 to 361 ms, and transcript-to-first-token
+latency fell from 659 to 375 ms. The prewarm itself took 354 ms before the
+first question. All replayed replies reached the local receiver in full.
+
+The English Vulkan replay passed all eight answer checks, with a warm
+median of 1,168 ms and seven exact transcripts. In the German CUDA replay,
+it took a median of 452 ms from the first dialog token to the first TTS
+PCM chunk. That interval includes generating the first speakable sentence
+and synthesizing it.
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record
