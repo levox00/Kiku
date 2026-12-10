@@ -5,6 +5,10 @@ checks and reproducible benchmark reports are welcome.
 
 ## Report an issue
 
+Pick the form for a bug, suggestion or performance measurement. Use the private
+reporting path for potential vulnerabilities.
+[Issue chooser](https://github.com/levox00/Kiku/issues/new/choose) · [Security policy](SECURITY.md)
+
 Include your Windows version, GPU and driver, Kiku commit, selected model IDs and
 runtime (CPU, CUDA or Vulkan). Describe the steps, what you expected and what
 happened. For audio issues, say whether you used an offline WAV, local replay or a
@@ -47,6 +51,7 @@ Use the [benchmark report](docs/BENCHMARKS.md) and
 
 ## Community and licensing
 
-Keep feedback respectful and focused on the work. Use only material you have
-permission to contribute and document third-party licenses when adding an asset
-or integration. The repository uses the [PolyForm Noncommercial License](LICENSE).
+Read the [Code of Conduct](CODE_OF_CONDUCT.md) before participating. Use only
+material you have permission to contribute and document third-party licenses when
+adding an asset or integration. The repository uses the
+[PolyForm Noncommercial License](LICENSE).

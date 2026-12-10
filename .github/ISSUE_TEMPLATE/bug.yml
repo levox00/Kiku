@@ -1,0 +1,42 @@
+name: Bug report
+description: Report a reproducible problem in the Kiku desktop app, voice pipeline or Brain.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Remove tokens, Discord IDs, private recordings, transcripts and personal paths. Use the [private report form](https://github.com/levox00/Kiku/security/advisories/new) for security vulnerabilities.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Area
+      options:
+        - Installation or updates
+        - Desktop app or accessibility
+        - Discord connection or playback
+        - Speech recognition
+        - Dialogue or synthesis
+        - Brain or memory
+        - Other or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Kiku commit and Windows version. For model or voice issues, include model names and the backend. Add your GPU and driver if relevant.
+      placeholder: "Kiku commit, Windows version, model names, CPU/CUDA/Vulkan"
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Steps and behavior
+      description: List the steps, what you expected and what happened. For audio issues, say whether you used a WAV, local replay or a Discord call.
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Redacted logs or sample
+      description: Include a short log excerpt, screenshot or synthetic WAV if it helps explain the problem.

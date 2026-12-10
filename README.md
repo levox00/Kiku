@@ -138,7 +138,9 @@ The benchmark report includes setup, sample sizes and accuracy checks.
 Issues and pull requests are welcome. Bug reports are easiest to reproduce when
 they include the Windows version, model, backend and steps to see the issue.
 Read the contribution guide for local checks and what to include with changes.
-[Contribution guide](CONTRIBUTING.md) · [Open an issue](https://github.com/levox00/Kiku/issues/new)
+[Contribution guide](CONTRIBUTING.md) · [Open an issue](https://github.com/levox00/Kiku/issues/new/choose) · [Support](SUPPORT.md)
+
+[Code of Conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md)
 
 Kiku is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 Models and external runtimes carry their own licenses.

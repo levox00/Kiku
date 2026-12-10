@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup and support
+    url: https://github.com/levox00/Kiku/blob/main/SUPPORT.md
+    about: Find installation help, model requirements and troubleshooting guides.
+  - name: Report a security vulnerability privately
+    url: https://github.com/levox00/Kiku/security/advisories/new
+    about: Send a potential security issue to maintainers through GitHub's private form.

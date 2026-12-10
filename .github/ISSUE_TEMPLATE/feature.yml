@@ -1,0 +1,18 @@
+name: Feature or improvement
+description: Suggest an improvement to Kiku, its accessibility or documentation.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe your workflow and where it gets difficult. Mention the relevant view, voice mode or runtime if it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: What would help?
+      description: Describe the outcome you want. Screenshots with demo data and links to related issues are welcome.
+    validations:
+      required: true

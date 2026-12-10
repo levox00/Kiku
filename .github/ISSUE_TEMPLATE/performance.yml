@@ -1,0 +1,22 @@
+name: Benchmark or performance report
+description: Share a reproducible comparison or report latency, memory use or stutter.
+labels: ["performance"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a synthetic or publicly shareable input. [See how Kiku records benchmark results](https://github.com/levox00/Kiku/blob/main/docs/BENCHMARKS.md).
+  - type: textarea
+    id: setup
+    attributes:
+      label: Test setup
+      description: Include the Kiku commit, hardware, driver, runtime, models, GPU offload and relevant background load.
+    validations:
+      required: true
+  - type: textarea
+    id: measurements
+    attributes:
+      label: Method and measurements
+      description: Include the input, test command or steps, number of runs, measurement interval and results. Separate cold and warm runs if measured. For comparisons, include the baseline and any quality changes.
+    validations:
+      required: true
