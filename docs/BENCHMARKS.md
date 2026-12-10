@@ -78,6 +78,30 @@ it took a median of 452 ms from the first dialog token to the first TTS
 PCM chunk. That interval includes generating the first speakable sentence
 and synthesizing it.
 
+## Q6 speculative decoding and time to first audio
+
+A follow-up on CUDA used the same Q6 model file, cached dialog prefix,
+synthetic German questions and CPU recognition and synthesis settings as above.
+The file contains its own multi-token prediction head. In the speculative run,
+llama.cpp drafted up to three tokens per step. The server accepted 54 of 99
+drafted tokens across seven warm turns. [llama.cpp speculative decoding guide](https://github.com/ggml-org/llama.cpp/blob/c0bdc415ba4e845d6d26dc952148a2be50bd4201/docs/speculative.md#--spec-type-type)
+
+| CUDA profile | First token → start synthesis | Synthesis → first PCM | Speech end → first audible packet | Slowest warm reply onset | Dialog VRAM after replay |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 20 layers, standard decoding | 430 ms | 67 ms | 1,317 ms | 1,470 ms | 2,405 MiB |
+| 20 layers, speculative decoding | 346 ms | 71 ms | 1,272 ms | 1,385 ms | 2,617 MiB |
+| 22 layers, standard decoding | 399 ms | 62 ms | 1,270 ms | 1,277 ms | 2,587 MiB |
+
+Each profile passed eight of eight answer checks, had six exact transcripts
+and delivered every response frame. Stage values are medians for the seven
+warm replies, measured per turn. The first interval includes the time to
+produce the first speakable sentence. Piper took 62–71 ms from synthesis
+start to the first PCM. Speculative decoding shortened the sentence interval,
+while prompt processing rose from 384 to 438 ms. The 22-layer standard run
+reduced the longest warm delay in this series. The earlier 20-layer
+standard run reached a 1,213 ms median, showing variance across runs.
+Speculative decoding remains an experiment. [Timing fields](../control/docs/TEST_STUDIO.md#separating-dialogue-and-synthesis-timing)
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record

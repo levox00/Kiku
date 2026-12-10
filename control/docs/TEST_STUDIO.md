@@ -45,3 +45,14 @@ seconds for the text response and 0.736 seconds to the first TTS PCM, or 2.184
 seconds end-to-first-audio; all audio was generated in 2.353 seconds. This is
 one machine/run, includes the ASR and Piper process startup, and excludes
 dialog-model loading and all Discord latency; it is not a performance promise.
+
+### Separating dialogue and synthesis timing
+
+The private local live-timing response exposes `transcriptToTtsStartMs`,
+the elapsed time from the finalized transcript until the first text segment
+is passed to the synthesizer. Subtract `transcriptToFirstTokenMs` to
+measure the time from the first dialog token to the start of synthesis.
+Subtract `transcriptToTtsStartMs` from `transcriptToFirstTtsMs` to
+measure the synthesizer's first-audio delay. Unreached stages report null.
+Compare the intervals per turn before summarizing a series. The timings
+contain no transcript or generated text.

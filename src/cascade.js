@@ -377,7 +377,7 @@ export class Cascade {
     if (!speaker) return;
     const value = speaker.queue.shift();
     if (!value) return;
-    const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsAt: null, firstPlayoutAt: null, audioEndToTranscriptMs:Number.isFinite(value.audioEndToTranscriptMs) && value.audioEndToTranscriptMs>=0 ? value.audioEndToTranscriptMs : null, phase: 'processing' };
+    const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsStartedAt: null, firstTtsAt: null, firstPlayoutAt: null, audioEndToTranscriptMs:Number.isFinite(value.audioEndToTranscriptMs) && value.audioEndToTranscriptMs>=0 ? value.audioEndToTranscriptMs : null, phase: 'processing' };
     const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '', timing };
     timing.turnId = turn.id;
     this.latestTiming = timing;
@@ -400,7 +400,16 @@ export class Cascade {
     const t = this.latestTiming;
     if (!t) return null;
     const since = (at) => at == null ? null : Math.max(0, Math.round(at - t.transcriptAt));
-    return { turnId:t.turnId, phase:t.phase, transcriptToTurnMs:since(t.turnStartAt), transcriptToFirstTokenMs:since(t.firstTokenAt), transcriptToFirstTtsMs:since(t.firstTtsAt), transcriptToFirstPlayoutMs:since(t.firstPlayoutAt), audioReceiveToTranscriptMs:t.audioEndToTranscriptMs };
+    return {
+      turnId: t.turnId,
+      phase: t.phase,
+      transcriptToTurnMs: since(t.turnStartAt),
+      transcriptToFirstTokenMs: since(t.firstTokenAt),
+      transcriptToTtsStartMs: since(t.firstTtsStartedAt),
+      transcriptToFirstTtsMs: since(t.firstTtsAt),
+      transcriptToFirstPlayoutMs: since(t.firstPlayoutAt),
+      audioReceiveToTranscriptMs: t.audioEndToTranscriptMs,
+    };
   }
 
   resetFailure(kind) {
@@ -587,6 +596,7 @@ export class Cascade {
       if (signal.aborted || this.dead || audio.closed) break;
       if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
       try {
+        turn.timing.firstTtsStartedAt ??= this.now();
         for await (const pcm of this.tts.synthesize(sentence, { signal, language: turn.language })) {
           if (signal.aborted || this.dead) break;
           if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
