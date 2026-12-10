@@ -171,6 +171,34 @@ median omits the first turn. This test measures local UDP playback. The
 dedicated CPU environment ran without Torch or Transformers.
 [CPU embedding setup](../control/docs/TEST_STUDIO.md#cpu-embeddings-and-the-first-reply)
 
+## German conversation pauses
+
+Six German turns with annotated pauses were replayed in real time through
+the complete local Cascade and Opus-to-UDP chain. All profiles used CPU
+Parakeet v3 (two threads), ONNX E5, Qwen3.5 4B Q6_K (2,048-token context,
+four CPU threads, 12 Vulkan GPU layers) and Piper Thorsten. The timings
+exclude one warm-up replay. The receiver counted an early reply when it
+heard audio more than 50 ms before the annotated end.
+[LiveKit audio and annotations](https://huggingface.co/datasets/livekit/eot-bench-data)
+
+| Endpoint profile | Median to last transcript | Early audible replies | Median to first audible reply for starts after the end | Word edits in recognized text / last dialogue input |
+| --- | ---: | ---: | ---: | ---: |
+| Standard, 500 ms silence, 160 ms chunks, 300 ms padding | 733 ms | 1/6 | 2,050 ms (5 turns) | 34 / 59 |
+| Fast, 350 ms silence, 80 ms chunks, 90 ms padding | 442 ms | 0/6 | 1,525 ms (6 turns) | 33 / 62 |
+| Fast, 300 ms padding, streaming onset detection and continuation recovery | 536 ms | 0/6 | 1,374 ms (6 turns) | 34 / 34 |
+
+Across the 96 reference words, continuation recovery saved eight fragments
+from four split turns. The last completed dialogue input retained all the
+recognized fragments in this profile. Among the five recordings where the
+standard profile started after the annotated end, the median was 2,050 ms
+for standard and 1,355 ms for the continuation profile.
+
+This was a development replay of one speaker at a time with the same six
+recordings in each profile. The fast endpoint still split four recordings.
+The result supports further testing of continuation recovery on natural
+speech. Live Discord, multiple speakers and a wider set of speaking styles
+remain to be measured.
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record
