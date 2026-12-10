@@ -12,6 +12,7 @@ import { startControlBridge } from './control-bridge.mjs';
 import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
 import { AsrHub } from '../src/asr.js';
+import { localVadConfig } from '../src/streaming-vad.js';
 import { ensurePipeline } from '../src/models/catalog.js';
 import { recommend } from '../src/recommend.js';
 import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/power-settings.js';
@@ -191,6 +192,18 @@ studio.haru=backend;
 // opt-in side channel in duplex mode (CPU by default, so it costs no VRAM).
 // Cascade never waits on the brain in the audio path.
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':!power.duplex;};
+const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
+let missingContinuationVadLogged = false;
+const continuationVadFor = continuationEndpoint ? userId => {
+  const session = live?.lease?.current;
+  if (session?.pipeline !== 'cascade' || session.group || session.owner !== userId) return null;
+  const vad = localVadConfig({root:process.cwd(),python,exe:speechExe});
+  if (!vad && !missingContinuationVadLogged) {
+    missingContinuationVadLogged = true;
+    console.warn('[ASR] Continuation requires Python and the cached Silero model; using the standard endpoint.');
+  }
+  return vad;
+} : null;
 const brainClient=new BrainClient({baseUrl:process.env.HARU_BRAIN_URL||'http://127.0.0.1:8766',token:process.env.HARU_BRAIN_TOKEN||'',timeoutMs:Number(process.env.HARU_BRAIN_TIMEOUT_MS)||2000,log:console.log});
 // Serialize lifecycle updates so a slow start request cannot arrive after the
 // corresponding call-end request. Neither request blocks Discord audio.
@@ -218,6 +231,7 @@ const cascade=new Cascade({
   reuseDialogContext:()=>!process.env.HARU_DIALOG_URL &&
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
+  mergeContinuations:segment=>segment.continuationProfile,
   language:()=>power.languageMode,
   scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,
   audience:()=>{
@@ -237,7 +251,7 @@ const cascade=new Cascade({
   onBargeIn:()=>live?.clearCascadeOutput?.(),
   log:console.log,
 });
-const asrHub=new AsrHub({exe:speechExe,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
+const asrHub=new AsrHub({exe:speechExe,continuationVadFor,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';

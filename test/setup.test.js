@@ -10,6 +10,12 @@ test('installer config: single .env supports BOM, quotes, spaces in paths and op
 test('installer config: default bundled host resolves without an entry setting',t=>{const root=fixture(t);assert.equal(loadConfig(root).entry,join(root,'setup','studio-host.mjs'));});
 test('installer config: blank or missing token, bad server ID and bad operator ID rejected',t=>{const root=fixture(t,config.replace('fixture.not.a.real.token',''));assert.throws(()=>loadConfig(root),/DISCORD_TOKEN/);writeFileSync(join(root,'.env'),config.replace('123456789012345678','invalid'));assert.throws(()=>loadConfig(root),/DISCORD_GUILD_ID/);writeFileSync(join(root,'.env'),config.replace('123456789012345679','invalid'));assert.throws(()=>loadConfig(root),/DISCORD_OPERATOR_IDS/);});
 test('installer config: missing env and missing bot entry fail early',t=>{const root=fixture(t,null);assert.throws(()=>loadConfig(root),/Missing .env/);writeFileSync(join(root,'.env'),config+'BOT_ENTRY=nope.mjs\n');assert.throws(()=>loadConfig(root),/BOT_ENTRY/);});
+test('installer config: the continuation voice profile is optional and validated',t=>{
+  assert.equal(loadConfig(fixture(t)).voiceEndpoint,'standard');
+  assert.equal(loadConfig(fixture(t,config+'KIKU_VOICE_ENDPOINT=continuation\n')).voiceEndpoint,'continuation');
+  const invalid=fixture(t,config+'KIKU_VOICE_ENDPOINT=unknown\n');
+  assert.throws(()=>loadConfig(invalid),/KIKU_VOICE_ENDPOINT/);
+});
 test('installer config: env text is never evaluated as shell code',t=>{const root=fixture(t,config+'HF_TOKEN="$(touch no-file)"\n');assert.equal(loadConfig(root).hf,'$(touch no-file)');});
 test('installer config: child env strips unrelated secrets, tokens and injection variables',()=>{assert.deepEqual(safeEnv({Path:'path',SYSTEMROOT:'root',DISCORD_TOKEN:'secret',OPENAI_API_KEY:'secret',HF_TOKEN:'secret',NODE_OPTIONS:'--require malicious',PYTHONPATH:'malicious'}),{Path:'path',SYSTEMROOT:'root'});});
 test('installer config: tool paths checked and UTF-8 BOM accepted',t=>{const root=fixture(t);assert.throws(()=>loadTools(root),/INSTALL/);const exe=join(root,'setup','studio-host.mjs');const tools={node:exe,python:exe,ffmpeg:exe,ffprobe:exe};writeFileSync(join(root,'setup','tools.json'),'\uFEFF'+JSON.stringify(tools));assert.deepEqual(loadTools(root),tools);rmSync(exe);assert.throws(()=>loadTools(root),/Missing node/);});

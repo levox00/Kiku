@@ -155,6 +155,9 @@ reply without saved context. [Brain and consent](control/docs/LIVE_BRAIN.md)
 
 ## Benchmarks
 
+For solo Cascade with CPU Parakeet v3, the optional continuation profile can
+join speech split at a pause. [Enable the experimental profile](control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile)
+
 | Method | What it measures |
 | --- | --- |
 | Test Center WAV | Offline timings for speech recognition, dialogue and synthesis |

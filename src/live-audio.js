@@ -1,3 +1,5 @@
+import {Readable} from 'node:stream';
+
 // In-memory PCM conversion and jitter queues. Discord: 48k stereo; Haru: 24k mono.
 export const FRAME_BYTES=960; // 20ms * 24000 samples/s * 2 bytes
 export const SILENCE=Buffer.alloc(FRAME_BYTES);
@@ -19,6 +21,20 @@ export function upsample(pcm){
     out.writeInt16LE(a,j);out.writeInt16LE(a,j+2);out.writeInt16LE(m,j+4);out.writeInt16LE(m,j+6);
   }
   return out;
+}
+export function createVoicePlayout(session, onError, onFrame){
+  return new Readable({objectMode:true, highWaterMark:1, read(){
+    if(session.closed)return;
+    try{
+      const result=session.output.takeFrame();
+      session.audio.pulls++;
+      if(result.kind==='underrun')session.audio.underrunFrames++;
+      if(result.kind==='audio'&&!session.audio.firstAt)session.audio.firstAt=Date.now();
+      const packet=Buffer.from(session.encoder.encode(upsample(result.frame),960));
+      onFrame?.(result,packet);
+      this.push(packet);
+    }catch(error){onError(error);}
+  }});
 }
 const rms=frame=>{let sum=0;for(let i=0;i<frame.length;i+=2){const n=frame.readInt16LE(i)/32768;sum+=n*n;}return Math.sqrt(sum/(frame.length/2));};
 // Adaptive jitter buffer. An underrun is an episode, not every silent pull: after a

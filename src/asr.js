@@ -9,17 +9,19 @@ import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import { safeChildEnv } from './safe-child-env.js';
 import { CaptureTimeline } from './asr-timeline.js';
+import { StreamingVad } from './streaming-vad.js';
 
 export const ASR_RATE = 24000;
 export const ASR_RING_MS = 30000;
 export const ASR_CHUNK_MS = 160;
+export const ASR_FAST_CHUNK_MS = 80;
 export const ASR_MAX_STDIN_BYTES = 512 * 1024;
 export const ASR_MAX_TRANSCRIPT = 500;
 const BYTES_PER_MS = ASR_RATE * 2 / 1000;
 
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs = ASR_CHUNK_MS, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
-    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkBytes: chunkMs * BYTES_PER_MS, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, continuationVadFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, continuationVadFor, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -27,25 +29,37 @@ export class AsrHub {
   }
   // Off by default: nothing is spawned, buffered or transcribed while disabled.
   get enabled() { try { return !this.closed && !this.paused && !!this.setting(); } catch { return false; } }
+  get fastEndpointEnabled() { return this.fastEndpoint && this.backend === 'speech.cpp'; }
+  get chunkBytes() { return (this.chunkMs ?? (this.fastEndpointEnabled ? ASR_FAST_CHUNK_MS : ASR_CHUNK_MS)) * BYTES_PER_MS; }
   // Stop every per-speaker worker before freeing models. While paused, audio
   // packets cannot silently create replacement GPU workers in the same call.
   async pause() {
     this.paused = true;
     const speakers = [...this.speakers.values()];
     this.speakers.clear();
-    const children = new Set([...this.retiring, ...speakers.map(sp=>sp.child).filter(Boolean)]);
+    const children = new Set([...this.retiring, ...speakers.flatMap(sp=>[sp.child,sp.earlyVad?.process]).filter(Boolean)]);
     const waits = [...children].map(child => {
       if (!this.retiring.has(child)) {
         this.retiring.add(child);
-        child.once('exit',()=>this.retiring.delete(child));
+        const stopped = () => this.retiring.delete(child);
+        child.once('exit',stopped);
+        child.once('close',stopped);
       }
       return new Promise(resolve => {
         if (child.exitCode != null || child.signalCode != null) return resolve(true);
         let done = false;
-        const finish = result => { if(done)return; done=true; clearTimeout(timer); child.off?.('exit',onExit); resolve(result); };
+        const finish = result => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          child.off?.('exit',onExit);
+          child.off?.('close',onExit);
+          resolve(result);
+        };
         const onExit = () => finish(true);
         const timer = setTimeout(()=>finish(false),this.stopTimeoutMs);
         child.once('exit',onExit);
+        child.once('close',onExit);
       });
     });
     for (const sp of speakers) this.kill(sp);
@@ -75,6 +89,7 @@ export class AsrHub {
       const captureStart = sp.clockAnchor.wall + (mono - sp.clockAnchor.mono) - pcm.length / BYTES_PER_MS;
       this.buffer(sp, pcm, captureStart);
       this.pump(sp);
+      sp.earlyVad?.push(pcm);
       clearTimeout(sp.flushTimer);
       sp.flushTimer = setTimeout(() => this.flushAudio(sp), this.flushAfterMs);
       sp.flushTimer.unref?.();
@@ -103,8 +118,22 @@ export class AsrHub {
     const redux = this.backend === 'transcribe.cpp';
     const exe = redux ? this.reduxExe : this.exe;
     if (!exe) { sp.dead = true; return; }
+    // The tested profile is specific to CPU Parakeet v3. A missing helper
+    // leaves this stream on the normal ASR settings.
+    let continuationVad;
+    if (this.continuationVadFor && this.backend === 'speech.cpp' && this.device === 'cpu' &&
+        /(?:^|[\\/])parakeet-tdt-0\.6b-v3(?::q8_0|-q8_0\.gguf)$/i.test(this.model)) {
+      try { continuationVad = this.continuationVadFor(sp.userId); } catch {}
+    }
+    sp.continuationProfile = !!continuationVad;
+    sp.chunkBytes = continuationVad ? (this.chunkMs ?? ASR_FAST_CHUNK_MS) * BYTES_PER_MS : this.chunkBytes;
+    const earlyVad = continuationVad || this.earlyVad;
     try {
       const args = redux ? [this.model] : ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device];
+      if (continuationVad || this.fastEndpointEnabled) {
+        args.push('--min-silence-duration-ms', '350', '--speech-pad-ms', continuationVad ? '300' : '90');
+      }
+      if (continuationVad) args.push('--threads', '2');
       const child = this.spawnImpl(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env:safeChildEnv() });
       sp.child = child;
       child.stdin.on('error', () => {});
@@ -128,6 +157,21 @@ export class AsrHub {
       child.on('exit', () => this.fail(sp, 'stopped'));
       this.arm(sp);
     } catch { sp.dead = true; }
+    if (!sp.dead && earlyVad) {
+      try {
+        sp.earlyVad = new StreamingVad(earlyVad,this.spawnImpl,() => {
+          if (!sp.dead && this.enabled && this.speakers.get(sp.userId) === sp) {
+            try { this.onSpeechStart?.(sp.userId); } catch {}
+          }
+        },() => {
+          sp.continuationProfile = false;
+          this.log('[ASR] Early voice detection stopped; using ASR speech events.');
+        });
+      } catch {
+        sp.continuationProfile = false;
+        this.log('[ASR] Could not start early voice detection; using ASR speech events.');
+      }
+    }
   }
   buffer(sp, pcm, captureStart = null) {
     sp.ring.push({data:Buffer.from(pcm), captureStart});
@@ -154,10 +198,11 @@ export class AsrHub {
   }
   pump(sp) {
     if (sp.dead || !sp.child?.stdin?.writable) return;
-    while (sp.buffered >= this.chunkBytes) {
+    const chunkBytes = sp.chunkBytes;
+    while (sp.buffered >= chunkBytes) {
       // Child is behind: keep the audio in the bounded ring and let it drop.
       if (sp.child.stdin.writableLength > ASR_MAX_STDIN_BYTES) return;
-      try { const data = this.take(sp, this.chunkBytes); sp.child.stdin.write(data); sp.sent += data.length; } catch { return; }
+      try { const data = this.take(sp, chunkBytes); sp.child.stdin.write(data); sp.sent += data.length; } catch { return; }
     }
     if (sp.flushPending && sp.buffered && sp.child.stdin.writableLength <= ASR_MAX_STDIN_BYTES) {
       try { const data = this.take(sp, sp.buffered); sp.child.stdin.write(data); sp.sent += data.length; } catch { return; }
@@ -166,6 +211,7 @@ export class AsrHub {
   }
   flushAudio(sp) {
     if (sp.dead || !this.enabled || this.speakers.get(sp.userId) !== sp) return;
+    sp.earlyVad?.endUtterance();
     // speech.cpp's VAD needs a short silence tail after Discord stops sending
     // packets. Redux is an offline fixed-frame adapter, so complete its frame.
     const frame = 5000 * BYTES_PER_MS;
@@ -213,7 +259,7 @@ export class AsrHub {
     const endMono=times?.quality==='arrival_estimate' && sp.clockAnchor ? sp.clockAnchor.mono + (times.endedAt - sp.clockAnchor.wall) : null;
     const elapsed=endMono===null ? null : performance.now()-endMono;
     const audioEndToTranscriptMs=Number.isFinite(elapsed) && elapsed>=0 ? Math.round(elapsed) : null;
-    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: times?.startedAt ?? finalizedAt, startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt, timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs, seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
+    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: times?.startedAt ?? finalizedAt, startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt, timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs, streamId:sp.streamId, continuationProfile:sp.continuationProfile, seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
     if (!this.store) return;
     try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
   }
@@ -233,6 +279,7 @@ export class AsrHub {
     sp.dead = true;
     clearTimeout(sp.timer);
     clearTimeout(sp.flushTimer);
+    this.stopEarlyVad(sp);
     try { sp.child?.kill?.(); } catch {}
     if (!sp.logged) { sp.logged = true; this.log(`[ASR] Transcription for one speaker is off (${reason}); the call continues.`); }
   }
@@ -240,8 +287,20 @@ export class AsrHub {
     clearTimeout(sp.timer);
     clearTimeout(sp.flushTimer);
     sp.dead = true;
+    this.stopEarlyVad(sp);
     try { sp.child?.stdin?.end?.(); } catch {}
     try { sp.child?.kill?.(); } catch {}
     sp.child = null;
+  }
+
+  stopEarlyVad(sp) {
+    const worker = sp.earlyVad?.process;
+    if (worker && !this.retiring.has(worker)) {
+      this.retiring.add(worker);
+      const stopped = () => this.retiring.delete(worker);
+      worker.once('exit',stopped);
+      worker.once('close',stopped);
+    }
+    sp.earlyVad?.close();
   }
 }

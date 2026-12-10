@@ -199,6 +199,24 @@ The result supports further testing of continuation recovery on natural
 speech. Live Discord, multiple speakers and a wider set of speaking styles
 remain to be measured.
 
+### Integrated profile with Vulkan and CUDA
+
+The same six recordings were replayed with the integrated continuation
+profile. The dialogue model, 12 GPU layers, 2,048-token context and four
+CPU threads were matched across backends. Both backends joined all eight
+fragment boundaries, with 34 word edits across 96 reference words in
+the final dialogue inputs.
+
+| Dialogue backend | Warm median to first audible reply | Early audible replies | Dedicated dialogue-process VRAM after replay |
+| --- | ---: | ---: | ---: |
+| Vulkan | 1,367 ms | 0/6 | 1,870 MiB |
+| CUDA | 1,388 ms | 0/6 | 1,703 MiB |
+
+The latency difference was 21 ms on this small sample. VRAM figures are
+Windows process snapshots after replies. The integrated profile is opt-in
+for solo Cascade with CPU Parakeet v3.
+[Enable the continuation profile](../control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile)
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record

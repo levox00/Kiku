@@ -15,6 +15,10 @@ import { safeChildEnv } from './safe-child-env.js';
 
 export const CASCADE_OUTPUT_RATE = 24000;
 
+const MAX_CONTINUATION_GAP_MS = 1000;
+const MAX_CAPTURE_OVERLAP_MS = 320;
+const MAX_CONTINUATION_CHARS = 1000;
+
 const clean = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const clampInt = (v, min, max, fallback) => {
   const n = Math.round(Number(v));
@@ -235,6 +239,7 @@ export class Cascade {
     onBargeIn = null,           // () => clear buffered Discord frames
     enabled = () => true,
     reuseDialogContext = () => false,
+    mergeContinuations = false,
     historyLimit = 16,
     queueLimit = 3,
     sentenceLimit = 4,
@@ -247,7 +252,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -265,6 +270,7 @@ export class Cascade {
     this.closed = false;
     this.sessionId = '';
     this.turns = 0;
+    this.unheardFragment = null;
     this.now = now;
     this.latestTiming = null;
   }
@@ -282,6 +288,7 @@ export class Cascade {
 
   beginSession({ sessionId = '', guildId = '', ownerId = '', group = false, participants = [] } = {}) {
     this.cancel('new session');
+    this.unheardFragment = null;
     for (const speaker of this.speakers.values()) speaker.queue.clear();
     this.speakers.clear();
     this.active = null;
@@ -305,6 +312,7 @@ export class Cascade {
   endSession() {
     this.sessionId = '';
     this.cancel('call ended');
+    this.unheardFragment = null;
     for (const speaker of this.speakers.values()) speaker.queue.clear();
     this.speakers.clear();
     this.history = [];
@@ -319,12 +327,50 @@ export class Cascade {
 
   // Called by the ASR hub on VAD speech start: stop talking immediately.
   onSpeechStart(userId = '') {
-    if (this.active) this.cancel(`speech from ${String(userId).slice(0, 20)}`);
+    this.rememberUnheardFragment(String(userId));
+    if (this.active || this.enabled) this.cancel(`speech from ${String(userId).slice(0, 20)}`);
+  }
+
+  rememberUnheardFragment(userId) {
+    if (!this.mergeContinuations || this.group || !this.sessionId || this.ownerId !== userId) return;
+    const turn = this.active;
+    if (!turn || turn.failed || turn.controller.signal.aborted || turn.timing.firstPlayoutAt !== null) return;
+    const {segment, audienceKey, scope} = turn;
+    if (typeof this.mergeContinuations === 'function' && !this.mergeContinuations(segment)) return;
+    if (segment.userId !== userId || segment.timeQuality !== 'arrival_estimate' || !segment.streamId ||
+        !Number.isFinite(segment.endedAt) || audienceKey !== userId || !scope) return;
+    this.unheardFragment = {segment, scope};
+  }
+
+  takeContinuation(segment, userId, text) {
+    const previous = this.unheardFragment;
+    this.unheardFragment = null;
+    if (typeof this.mergeContinuations === 'function' && !this.mergeContinuations(segment)) return null;
+    if (!previous || segment.timeQuality !== 'arrival_estimate' ||
+        previous.segment.userId !== userId || previous.segment.streamId !== segment.streamId ||
+        previous.segment.seq + 1 !== segment.seq || this.audienceKey() !== userId ||
+        this.scopeFor(userId) !== previous.scope) return null;
+
+    const pause = segment.startedAt - previous.segment.endedAt;
+    if (!Number.isFinite(segment.startedAt) || pause < -MAX_CAPTURE_OVERLAP_MS || pause > MAX_CONTINUATION_GAP_MS) return null;
+    const joined = `${previous.segment.text} ${text}`;
+    return joined.length <= MAX_CONTINUATION_CHARS ? {text:joined, scope:previous.scope} : null;
   }
 
   cancel(reason = 'cancelled') {
     const turn = this.active;
-    if (!turn) return false;
+    if (!turn) {
+      // Generation can finish while the output queue still has audible frames.
+      if (!this.latestTiming) return false;
+      try {
+        if (this.onBargeIn?.(reason)) {
+          this.latestTiming.phase = 'interrupted';
+          return true;
+        }
+      } catch {}
+      return false;
+    }
+    if (turn.controller.signal.aborted) return true;
     if (turn.timing) turn.timing.phase = 'interrupted';
     try { turn.controller.abort(new Error(reason)); } catch {}
     turn.sentences?.clear();
@@ -333,6 +379,7 @@ export class Cascade {
   }
 
   cancelAll() {
+    this.unheardFragment = null;
     this.cancel('cancelled');
     for (const speaker of this.speakers.values()) speaker.queue.clear();
   }
@@ -346,11 +393,16 @@ export class Cascade {
     // The consented transcript store is independent of cascade health: a dead
     // TTS must not silently stop transcripts from reaching the brain.
     this.ingest(segment, text);
-    if (!this.enabled) return { queued: false, reason: 'disabled' };
-    if (this.active) this.cancel('barge-in');
-    const dropped = this.speaker(userId).queue.push({ ...segment, userId, text, transcriptAt });
+    if (!this.enabled) {
+      this.unheardFragment = null;
+      return { queued: false, reason: 'disabled' };
+    }
+    this.rememberUnheardFragment(userId);
+    const continuation = this.takeContinuation(segment, userId, text);
+    this.cancel('barge-in');
+    const dropped = this.speaker(userId).queue.push({ ...segment, userId, text, transcriptAt, continuation });
     this.pump();
-    return { queued: true, dropped };
+    return { queued: true, dropped, ...(continuation ? {joined:true} : {}) };
   }
 
   // Consented transcript store: fire-and-forget, never awaited by the caller.
@@ -377,8 +429,13 @@ export class Cascade {
     let speaker = null;
     for (const candidate of this.speakers.values()) if (candidate.queue.size) { speaker = candidate; break; }
     if (!speaker) return;
-    const value = speaker.queue.shift();
-    if (!value) return;
+    const candidate = speaker.queue.shift();
+    if (!candidate) return;
+    const {continuation, ...value} = candidate;
+    // The audience may have changed while cancellation of the old turn drained.
+    if (continuation && this.audienceKey() === value.userId && this.scopeFor(value.userId) === continuation.scope) {
+      value.text = continuation.text;
+    }
     const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsStartedAt: null, firstTtsAt: null, firstPlayoutAt: null, audioEndToTranscriptMs:Number.isFinite(value.audioEndToTranscriptMs) && value.audioEndToTranscriptMs>=0 ? value.audioEndToTranscriptMs : null, phase: 'processing' };
     const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '', timing };
     timing.turnId = turn.id;
@@ -446,6 +503,7 @@ export class Cascade {
     const scope = String(this.scopeFor(userId) ?? '');
     const language = String(this.language() ?? 'auto');
     turn.language = language;
+    turn.scope = scope;
     const listeners = this.audienceList();
     turn.audienceKey = this.audienceKey(listeners);
 

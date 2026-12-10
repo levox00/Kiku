@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process';
-import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { ensure, UserError } from './store.js';
-import { downsample, upsample, PcmQueue, FRAME_BYTES, mixFrames } from './live-audio.js';
+import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
 const script=fileURLToPath(new URL('../bridge/live_audio.py',import.meta.url));
 export const liveCommands=[
@@ -95,8 +94,10 @@ export class LiveCalls {
   }
   // Barge-in: drop frames that are already buffered for playback.
   clearCascadeOutput(){
-    const s=this.lease.current;
-    try{s?.output?.clear();}catch{}
+    const output = this.lease.current?.output;
+    if (!output) return false;
+    const hadAudio = output.buffer.length > 0;
+    try { output.clear(); return hadAudio; } catch { return false; }
   }
   // Describes the bot's real live session. inCall never depends on who asked:
   // the control UI can join by server/channel with no user id.
@@ -282,7 +283,7 @@ export class LiveCalls {
       // The cascade has no Haru input stream: ASR consumes the mic taps directly.
       if(!cascade)this.startClock(s);
       s.player=v.createAudioPlayer({behaviors:{maxMissedFrames:25}});s.player.on('error',()=>this.stop(s,'Discord playback failed.'));
-      s.playout=new Readable({objectMode:true,highWaterMark:1,read:()=>{if(s.closed)return;try{const r=s.output.takeFrame();s.audio.pulls++;if(r.kind==='underrun')s.audio.underrunFrames++;if(r.kind==='audio'&&!s.audio.firstAt)s.audio.firstAt=Date.now();s.playout.push(Buffer.from(s.encoder.encode(upsample(r.frame),960)));}catch{this.stop(s,'Kiku audio encoding failed.');}}});
+      s.playout=createVoicePlayout(s,()=>this.stop(s,'Kiku audio encoding failed.'));
       s.playout.on('error',()=>this.stop(s,'Kiku playback stream failed.'));
       ensure(s.connection.subscribe(s.player),'Could not connect the Discord audio player.');
       s.player.play(v.createAudioResource(s.playout,{inputType:v.StreamType.Opus}));

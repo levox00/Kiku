@@ -85,6 +85,50 @@ test('the tap buffers audio and sends configured chunks without losing any', asy
   h.close();
 });
 
+test('the fast endpoint uses smaller chunks and VAD options with speech.cpp only', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn();
+  const h = hub(s, spawnImpl, {fastEndpoint:true});
+  h.tap('20', pcm(80), 'Alex');
+  assert.deepEqual(spawnImpl.children[0].args.slice(-4), [
+    '--min-silence-duration-ms', '350', '--speech-pad-ms', '90',
+  ]);
+  assert.equal(spawnImpl.children[0].stdin.received[0].length, 80*48);
+  assert.equal(h.flushAfterMs, 120);
+  h.detach('20');
+  h.backend = 'transcribe.cpp';
+  h.tap('20', pcm(80), 'Alex');
+  assert.deepEqual(spawnImpl.children[1].args, [h.model]);
+  assert.equal(spawnImpl.children[1].stdin.received.length, 0);
+  h.close();
+});
+
+test('continuation starts one local onset detector and stops it with the recognizer', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn(), starts = [], transcripts = [];
+  const vad = {python:'python.exe',script:'streaming_vad.py',library:'speech.dll',model:'silero.gguf'};
+  const h = hub(s, spawnImpl, {
+    model:'D:/models/parakeet-tdt-0.6B-v3-Q8_0.gguf',
+    continuationVadFor:id=>id==='20' ? vad : null,
+    onSpeechStart:id=>starts.push(id),
+    onFinal:segment=>transcripts.push(segment),
+  });
+  h.tap('20', pcm(80), 'Alex');
+  h.tap('21', pcm(80), 'Sam');
+  const [dialogAsr, onset, standardAsr] = spawnImpl.children;
+  assert.deepEqual(dialogAsr.args.slice(-6), ['--min-silence-duration-ms','350','--speech-pad-ms','300','--threads','2']);
+  assert.deepEqual(onset.args, ['-u',vad.script,vad.library,vad.model]);
+  assert.equal(standardAsr.args.includes('--speech-pad-ms'), false);
+  assert.equal(standardAsr.stdin.received.length, 0);
+  onset.stdout.write('3840\n');
+  dialogAsr.stdout.write(line({type:'transcription',text:'First part',final:true}));
+  onset.emit('error',new Error('worker malfunction'));
+  dialogAsr.stdout.write(line({type:'transcription',text:'After fallback',final:true}));
+  assert.deepEqual(starts, ['20']);
+  assert.deepEqual(transcripts.map(segment=>segment.continuationProfile), [true,false]);
+  assert.deepEqual(await h.pause(), {stopped:2,unconfirmed:0});
+  assert.ok(spawnImpl.children.every(child=>child.killed));
+  h.close();
+});
+
 test('default streaming flushes a short utterance and one silence tail without ending stdin', async t => {
   const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl);
   const input=pcm(1200);h.tap('20',input,'Alex');

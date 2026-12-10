@@ -10,6 +10,32 @@ Each attached speaker stream gets a fresh random identifier, so its per-stream t
 
 The following sections preserve the original research and may describe older code or paths.
 
+## Experimental continuation profile
+
+For a solo Cascade call with **Parakeet TDT 0.6B v3 Q8_0** on CPU, add the
+following to the local `.env` and restart Kiku. Set the value to `standard`
+to return to the default.
+
+```dotenv
+KIKU_VOICE_ENDPOINT=continuation
+```
+
+The profile uses 80 ms ASR chunks, 350 ms of silence, 300 ms of speech
+padding and two ASR CPU threads. A second local Silero worker uses one CPU
+thread to detect resumed speech promptly. Python 3.12 from `INSTALL.cmd`,
+the bundled speech.cpp 0.12.0 runtime and its cached Silero model are
+required. Start a regular Parakeet session first if the cache is empty.
+Kiku keeps the standard profile when the helper is unavailable when the
+call starts.
+
+When a speaker resumes, Kiku can join consecutive pieces from the same
+stream with a short capture gap, provided the earlier reply has yet to reach
+playback and the audience and memory scope still match. Each original
+segment follows the existing Brain consent path. Group calls and other
+ASR models use their standard endpoint. Verification used a local Opus-to-UDP
+replay and automated checks of the session guards.
+[German conversation-pause benchmark](../../docs/BENCHMARKS.md#german-conversation-pauses)
+
 ## 1. Where the audio is today
 
 ```

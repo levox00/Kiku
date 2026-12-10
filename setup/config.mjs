@@ -11,7 +11,9 @@ export function loadConfig(root) {
   if(ids.some(id=>!/^\d{17,20}$/.test(id))) throw new Error('Invalid DISCORD_OPERATOR_IDS (comma-separated numeric user IDs).');
   const entry=resolve(root,c.BOT_ENTRY?.trim()||'setup/studio-host.mjs');
   if(!existsSync(entry)||! /\.(?:mjs|cjs|js)$/i.test(entry)) throw new Error('BOT_ENTRY is not an existing JavaScript file.');
-  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry};
+  const voiceEndpoint = c.KIKU_VOICE_ENDPOINT?.trim().toLowerCase() || 'standard';
+  if (!['standard','continuation'].includes(voiceEndpoint)) throw new Error('KIKU_VOICE_ENDPOINT must be standard or continuation.');
+  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

@@ -95,6 +95,62 @@ test('interrupted or older turns cannot receive a later playout timestamp', asyn
   callbacks[1]();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,100);
 });
 
+test('an adjacent segment can recover an unheard fragment without changing Brain ingestion', async () => {
+  const gate = deferred();
+  const brain = fakeBrain();
+  const fetch = dialogFetch(async (_body, index) => {
+    if (index === 0) await gate.promise;
+    return reply('Your bicycle is purple.');
+  });
+  const {cascade} = setup({brain, mergeContinuations:segment=>segment.continuationProfile, dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  const timing = {userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate',continuationProfile:true};
+  cascade.onTranscript({...timing,seq:1,startedAt:100,endedAt:800,text:'What color is'});
+  await waitFor(()=>fetch.requests.length===1);
+  cascade.onSpeechStart('20');
+  const next = cascade.onTranscript({...timing,seq:2,startedAt:1410,endedAt:2000,text:'my bicycle?'});
+  assert.equal(next.joined,true);
+  assert.equal(fetch.requests[0].signal.aborted,true);
+  gate.resolve();
+  await cascade.drain();
+
+  assert.deepEqual(brain.ingests.map(segment=>segment.text),['What color is','my bicycle?']);
+  assert.equal(brain.calls.at(-1).query,'What color is my bicycle?');
+  assert.match(fetch.requests[1].body.messages.at(-1).content,/What color is my bicycle\?/);
+});
+
+test('continuation respects playback, stream, audience and the active ASR profile', async () => {
+  for (const boundary of ['heard','stream','audience','profile']) {
+    const gate = deferred();
+    const brain = fakeBrain();
+    const fetch = dialogFetch(async (_body, index) => {
+      if (index === 0 && boundary!=='heard') await gate.promise;
+      return reply('Okay.');
+    });
+    let audiences = [{id:'20',name:'Alex'}];
+    let played = false;
+    const {cascade} = setup({brain, mergeContinuations:segment=>segment.continuationProfile, audience:()=>audiences,
+      dialog:{fetchImpl:fetch}, play:async (_pcm, meta)=>{
+        if (boundary==='heard' && !played) {
+          meta.onFirstPlayout();
+          played = true;
+          await gate.promise;
+        }
+      }});
+    cascade.beginSession({sessionId:'solo',ownerId:'20'});
+    const timing = {userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate',continuationProfile:true};
+    cascade.onTranscript({...timing,seq:1,startedAt:100,endedAt:800,text:'Earlier fragment'});
+    await waitFor(()=>boundary==='heard' ? played : fetch.requests.length===1);
+    cascade.onSpeechStart('20');
+    cascade.onTranscript({...timing,streamId:boundary==='stream'?'mic-b':'mic-a',
+      continuationProfile:boundary!=='profile',seq:2,startedAt:1300,endedAt:2000,text:'Continue.'});
+    if (boundary==='audience') audiences = [...audiences,{id:'30',name:'Sam'}];
+    gate.resolve();
+    await cascade.drain();
+    assert.equal(brain.calls.at(-1).query,'Continue.',boundary);
+  }
+});
+
 test('a finalized transcript runs retrieval -> dialogue -> sentence TTS for its speaker', async () => {
   const brain = fakeBrain();
   const tts = fakeTts();
@@ -226,6 +282,24 @@ test('barge-in discards buffered lookahead audio', async () => {
   await waitFor(()=>synthesized.length===2);
   cascade.onSpeechStart('20');gate.resolve();await cascade.drain();
   assert.deepEqual(played,[1]);
+});
+
+test('a speech onset or audience change discards audio after generation finishes', async () => {
+  let audioQueued = false;
+  const {cascade} = setup({
+    play:async (_,meta) => { audioQueued = true; meta.onFirstPlayout?.(); },
+    onBargeIn:() => { const hadAudio = audioQueued; audioQueued = false; return hadAudio; },
+  });
+  cascade.beginSession({sessionId:'c'});
+  for (const interrupt of [() => cascade.onSpeechStart('20'), () => cascade.audienceChanged()]) {
+    cascade.onTranscript({userId:'20',text:'Hi'});
+    await cascade.drain();
+    assert.equal(cascade.active,null);
+    assert.equal(audioQueued,true);
+    interrupt();
+    assert.equal(audioQueued,false);
+    assert.equal(cascade.liveTiming().phase,'interrupted');
+  }
 });
 
 test('two speakers keep separate scopes and never see each other memories', async () => {
