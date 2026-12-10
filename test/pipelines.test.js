@@ -25,9 +25,9 @@ test('full-duplex speech models are semi-full-duplex, not cascade components', (
 });
 
 test('activation rejects a pipeline the model does not support with a clear message', () => {
-  const haru=modelById('haru-q4');
+  const haru=modelById('haru-q6');
   assert.equal(ensurePipeline(haru, 'semi-full-duplex'), 'semi-full-duplex');
-  assert.throws(() => ensurePipeline(haru, 'cascade'), /Haru-4B Q4_K does not support the 3-layer cascade/);
+  assert.throws(() => ensurePipeline(haru, 'cascade'), /Haru-4B Q6_K does not support the 3-layer cascade/);
   assert.throws(() => ensurePipeline(haru, 'turbo'), /Unknown pipeline/);
 });
 
@@ -39,5 +39,5 @@ test('the manager list keeps pipelines on every model', async t => {
   const list=await mgr.list();
   assert.equal(list.length, CATALOG.length);
   assert.ok(list.every((m) => Array.isArray(m.pipelines) && m.pipelines.length));
-  assert.deepEqual(modelById('haru-q4').pipelines, ['semi-full-duplex']);
+  assert.deepEqual(modelById('haru-q6').pipelines, ['semi-full-duplex']);
 });

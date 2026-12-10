@@ -2188,10 +2188,7 @@ fn model_family(id: &str) -> Option<(&'static str, &'static str, &'static str)> 
         "brain-qwen35-2b-q6" => Some(("brain-qwen35-2b", "Qwen3.5 2B", "Standard · Q6_K")),
         "brain-qwen35-2b-q8" => Some(("brain-qwen35-2b", "Qwen3.5 2B", "gguf · Q8_0")),
         "brain-qwen35-2b-q8-unsloth" => Some(("brain-qwen35-2b", "Qwen3.5 2B", "Unsloth · Q8_0")),
-        "haru-q4" => Some(("haru-4b", "Haru 4B", "Q4_K")),
-        "haru-q5" => Some(("haru-4b", "Haru 4B", "Q5_K")),
         "haru-q6" => Some(("haru-4b", "Haru 4B", "Q6_K")),
-        "haru-q8" => Some(("haru-4b", "Haru 4B", "Q8_0")),
         _ => None,
     }
 }

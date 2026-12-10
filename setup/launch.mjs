@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { mkdirSync, openSync, closeSync, unlinkSync, existsSync, readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
 import { loadConfig, loadTools, safeEnv } from './config.mjs';
 import { ModelManager, fmtMb } from '../src/models/manager.js';
-import { modelById, isUsable } from '../src/models/catalog.js';
+import { DEFAULT_S2S_MODEL_ID, migrateS2sModelId, modelById, isUsable } from '../src/models/catalog.js';
 import { brainSchemaReady } from './brain-runtime.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const dataDir=resolve(root,'data/companion-studio');
@@ -49,7 +49,7 @@ function readState(){
 }
 async function ensureModel(t,env,hfToken){
   const state=readState();
-  const id=state.active||'haru-q8';
+  const id=migrateS2sModelId(state.active ?? state.preferred ?? DEFAULT_S2S_MODEL_ID);
   const m=modelById(id);
   if(!m){console.log(`[Models] Saved selection "${String(id).slice(0,64)}" is not in this catalog. The bot will start; use /model to choose a supported model.`);return;}
   if(!isUsable(m)){console.log(`[Models] ${m.label} is not usable here: ${m.support.reason} The bot will start; use /model to choose another model.`);return;}

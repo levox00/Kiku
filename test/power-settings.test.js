@@ -89,19 +89,20 @@ test('enforceHeadroom reads the applied thresholds instead of hardcoded values',
   mgr.installed=()=>true;
   mgr.unload=async()=>{mgr.client=null;};
   mgr.load=async(id)=>{mgr.client={id};return {loadMs:1,info:null};};
-  mgr.activeId='haru-q8';mgr.client={id:'haru-q8'};mgr.preferredId='haru-q8';mgr.loadedUsageMb=9200;
+  mgr.activeId='haru-q6';mgr.client={id:'haru-q6'};mgr.preferredId='haru-q6';mgr.loadedUsageMb=8200;
   // With the historic thresholds this GPU is calm; an 8 GB floor makes it pressured.
   mgr.applyPowerSettings({minFreeVramMb:8192,pressureHits:1});
   const r=await mgr.enforceHeadroom({});
-  assert.equal(r.changed,true);
-  assert.notEqual(mgr.activeId,'haru-q8');
+  assert.equal(r.pressure,true);
+  assert.equal(r.changed,false);
+  assert.equal(mgr.activeId,'haru-q6');
 });
 
 test('autoDowngrade=false disables enforceHeadroom after settings are applied', async t => {
   const root=await mkdtemp(join(tmpdir(),'haru-power-off-'));
   t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
   const mgr=new ModelManager({root,dataDir:join(root,'data'),exe:'speech.exe',gpuProbe:async()=>({total:12227,used:11727,free:500,util:95})});
-  mgr.client={id:'haru-q8'};mgr.activeId='haru-q8';
+  mgr.client={id:'haru-q6'};mgr.activeId='haru-q6';
   mgr.applyPowerSettings({autoDowngrade:false});
   assert.equal((await mgr.enforceHeadroom({immediate:true})).skipped,'disabled');
 });

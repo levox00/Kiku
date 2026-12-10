@@ -4,7 +4,7 @@ import { mkdtemp, rm, mkdir, writeFile, stat, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CATALOG, modelById, isUsable } from '../src/models/catalog.js';
+import { CATALOG, migrateS2sModelId, modelById, isUsable } from '../src/models/catalog.js';
 import { ModelManager } from '../src/models/manager.js';
 import { MoshiWorker } from '../src/models/moshi.js';
 
@@ -14,10 +14,14 @@ async function fixture(t) {
   return root;
 }
 
-test('catalog exposes verified Haru quantizations and explicit blockers', () => {
-  assert.equal(modelById('haru-q8').quantization, 'Q8_0');
-  assert.equal(modelById('haru-q4').support.status, 'supported');
-  assert.ok(isUsable(modelById('haru-torch')));
+test('catalog offers Haru Q6 only and exposes explicit blockers', () => {
+  assert.deepEqual(CATALOG.filter(m => m.family === 'Haru-4B').map(m => m.id), ['haru-q6']);
+  assert.ok(isUsable(modelById('haru-q6')));
+  for (const id of ['haru-q4', 'haru-q5', 'haru-q8', 'haru-torch']) {
+    assert.equal(modelById(id), null);
+    assert.equal(migrateS2sModelId(id), 'haru-q6');
+  }
+  assert.equal(migrateS2sModelId('personaplex'), 'personaplex');
   for (const id of ['saturn', 'minicpm-o']) {
     const m = modelById(id);
     assert.equal(m.support.status, 'blocked');
@@ -123,7 +127,7 @@ test('init never silently replaces a saved selection whose files are missing', a
   const root = await fixture(t);
   const dataDir = join(root, 'data');
   await mkdir(dataDir, { recursive: true });
-  await writeFile(join(dataDir, 'model-state.json'), JSON.stringify({ active: 'haru-q4' }));
+  await writeFile(join(dataDir, 'model-state.json'), JSON.stringify({ active: 'haru-q6' }));
   const mgr = new ModelManager({ root, dataDir, exe: 'speech.exe' });
   mgr.catalog = [{ id: 'tiny', label: 'Tiny', dir: 'tiny', files: [{ name: 'a.bin', size: 1 }], support: { status: 'supported' } }];
   await mkdir(join(root, 'models', 'tiny'), { recursive: true });
@@ -147,19 +151,19 @@ test('activation unloads first, persists the new selection and reports rollback'
     mgr.client = { id };
     return { loadMs: 1, info: null };
   };
-  mgr.activeId = 'haru-q8';
-  mgr.client = { id: 'haru-q8' };
-  const ok = await mgr.activate('haru-q4');
+  mgr.activeId = 'personaplex';
+  mgr.client = { id: 'personaplex' };
+  const ok = await mgr.activate('haru-q6');
   assert.equal(ok.changed, true);
-  assert.equal(mgr.activeId, 'haru-q4');
-  assert.deepEqual(events, ['unload', 'load:haru-q4']);
-  assert.deepEqual(JSON.parse(await readFile(join(root, 'data', 'model-state.json'), 'utf8')).active, 'haru-q4');
+  assert.equal(mgr.activeId, 'haru-q6');
+  assert.deepEqual(events, ['unload', 'load:haru-q6']);
+  assert.deepEqual(JSON.parse(await readFile(join(root, 'data', 'model-state.json'), 'utf8')).active, 'haru-q6');
 
   events.length = 0;
-  failTarget = 'haru-q8';
-  await assert.rejects(mgr.activate('haru-q8'), /previous model was restored/i);
-  assert.equal(mgr.activeId, 'haru-q4', 'rollback keeps the previously working model selected');
-  assert.deepEqual(events, ['unload', 'load:haru-q8', 'unload', 'load:haru-q4']);
+  failTarget = 'personaplex';
+  await assert.rejects(mgr.activate('personaplex'), /previous model was restored/i);
+  assert.equal(mgr.activeId, 'haru-q6', 'rollback keeps the previously working model selected');
+  assert.deepEqual(events, ['unload', 'load:personaplex', 'unload', 'load:haru-q6']);
 });
 
 test('activation is rejected while another switch is in progress', async (t) => {
@@ -167,38 +171,39 @@ test('activation is rejected while another switch is in progress', async (t) => 
   const mgr = new ModelManager({ root, exe: 'speech.exe', gpuProbe: async () => ({ total: 12227, used: 1400, free: 10827, util: 5 }) });
   mgr.installed = () => true;
   mgr.switching = true;
-  await assert.rejects(mgr.activate('haru-q4'), /already in progress/i);
+  await assert.rejects(mgr.activate('haru-q6'), /already in progress/i);
 });
 test('a failed load does not resurrect a previously unloaded model', async (t) => {
   const root = await fixture(t);
   const mgr = new ModelManager({root,exe:'speech.exe',gpuProbe:async()=>({total:12227,used:1000,free:11227,util:0})});
   mgr.installed = () => true;
-  mgr.activeId = 'haru-q4'; mgr.client = null;
+  mgr.activeId = 'haru-q6'; mgr.client = null;
   const loads=[];mgr.unload=async()=>{};
   mgr.load=async id=>{loads.push(id);throw new Error('test failure');};
-  await assert.rejects(mgr.activate('haru-q8'), /could not be loaded/i);
-  assert.deepEqual(loads,['haru-q8']);
+  await assert.rejects(mgr.activate('personaplex'), /could not be loaded/i);
+  assert.deepEqual(loads,['personaplex']);
   assert.equal(mgr.client,null);
 });
 test('automatic fallback loads a smaller model but keeps the saved selection', async (t) => {
   const root = await fixture(t);
-  const gpu = { total: 12227, used: 4227, free: 8000, util: 5 };
+  const gpu = { total: 12227, used: 6927, free: 5300, util: 5 };
   const mgr = new ModelManager({ root, dataDir: join(root, 'data'), exe: 'speech.exe', gpuProbe: async () => gpu });
   mgr.installed = () => true;
+  mgr.catalog = [modelById('personaplex'), {...modelById('moshika'), vramEstimateMb:4600}];
   mgr.unload = async () => { mgr.client = null; };
   mgr.load = async (id) => { mgr.client = { id }; return { loadMs: 1, info: null }; };
-  mgr.activeId = 'haru-q8';
-  mgr.client = { id: 'haru-q8' };
-  mgr.preferredId = 'haru-q8';
-  const result = await mgr.activate('haru-q8', { force: true });
+  mgr.activeId = 'personaplex';
+  mgr.client = { id: 'personaplex' };
+  mgr.preferredId = 'personaplex';
+  const result = await mgr.activate('personaplex', { force: true });
   assert.equal(result.changed, true);
   assert.equal(result.degraded, true);
-  assert.equal(mgr.activeId, 'haru-q4');
-  assert.equal(mgr.preferredId, 'haru-q8');
+  assert.equal(mgr.activeId, 'moshika');
+  assert.equal(mgr.preferredId, 'personaplex');
   const state = JSON.parse(await readFile(join(root, 'data', 'model-state.json'), 'utf8'));
-  assert.deepEqual([state.active, state.preferred], ['haru-q4', 'haru-q8']);
-  assert.equal(result.model.preferredLabel, 'Haru-4B Q8_0');
-  assert.equal(result.model.degraded.from, 'haru-q8');
+  assert.deepEqual([state.active, state.preferred], ['moshika', 'personaplex']);
+  assert.equal(result.model.preferredLabel, 'NVIDIA PersonaPlex 7B');
+  assert.equal(result.model.degraded.from, 'personaplex');
 });
 
 test('automatic switching never selects a quantization above the saved model', async (t) => {
@@ -208,13 +213,13 @@ test('automatic switching never selects a quantization above the saved model', a
   mgr.installed = () => true;
   mgr.unload = async () => { mgr.client = null; };
   mgr.load = async (id) => { mgr.client = { id }; return { loadMs: 1, info: null }; };
-  mgr.activeId = 'haru-q8';
-  mgr.client = { id: 'haru-q8' };
-  mgr.preferredId = 'haru-q4';
+  mgr.activeId = 'personaplex';
+  mgr.client = { id: 'personaplex' };
+  mgr.preferredId = 'personaplex';
   const result = await mgr.activate('haru-q6', { auto: true, force: true });
   assert.equal(result.changed, true);
-  assert.equal(mgr.activeId, 'haru-q4', 'the saved Q4 stays the ceiling');
-  assert.equal(mgr.preferredId, 'haru-q4');
+  assert.equal(mgr.activeId, 'personaplex', 'the saved model stays the ceiling');
+  assert.equal(mgr.preferredId, 'personaplex');
 });
 
 test('health() keeps the GPU probe callable for automatic fallback', async (t) => {
@@ -224,9 +229,9 @@ test('health() keeps the GPU probe callable for automatic fallback', async (t) =
   mgr.installed = () => true;
   mgr.unload = async () => { mgr.client = null; };
   mgr.load = async (id) => { mgr.client = { id }; return { loadMs: 1, info: null }; };
-  mgr.activeId = 'haru-q8';
-  mgr.client = { id: 'haru-q8' };
-  mgr.preferredId = 'haru-q8';
+  mgr.activeId = 'personaplex';
+  mgr.client = { id: 'personaplex' };
+  mgr.preferredId = 'personaplex';
   mgr.loadedUsageMb = 9200;
   await mgr.health();
   assert.equal(typeof mgr.gpuProbe, 'function');
@@ -234,7 +239,7 @@ test('health() keeps the GPU probe callable for automatic fallback', async (t) =
   await assert.doesNotReject(mgr.enforceHeadroom({ busy: false, reason: 'test', restore: false }));
 });
 
-test('enforceHeadroom degrades under pressure and is disabled by setAutoDegrade(false)', async (t) => {
+test('enforceHeadroom reports pressure when Haru has no smaller variant and is disabled by setAutoDegrade(false)', async (t) => {
   const root = await fixture(t);
   const probes = [{ total: 12227, used: 11727, free: 500, util: 95 }, { total: 12227, used: 3227, free: 9000, util: 10 }];
   let n = 0;
@@ -242,14 +247,16 @@ test('enforceHeadroom degrades under pressure and is disabled by setAutoDegrade(
   mgr.installed = () => true;
   mgr.unload = async () => { mgr.client = null; };
   mgr.load = async (id) => { mgr.client = { id }; return { loadMs: 1, info: null }; };
-  mgr.activeId = 'haru-q8';
-  mgr.client = { id: 'haru-q8' };
-  mgr.preferredId = 'haru-q8';
-  mgr.loadedUsageMb = 9200;
+  mgr.activeId = 'haru-q6';
+  mgr.client = { id: 'haru-q6' };
+  mgr.preferredId = 'haru-q6';
+  mgr.loadedUsageMb = 8200;
   const result = await mgr.enforceHeadroom({ immediate: true });
-  assert.equal(result.changed, true);
-  assert.notEqual(mgr.activeId, 'haru-q8');
-  assert.equal(mgr.preferredId, 'haru-q8');
+  assert.equal(result.changed, false);
+  assert.equal(result.pressure, true);
+  assert.match(result.reason, /No smaller installed model/);
+  assert.equal(mgr.activeId, 'haru-q6');
+  assert.equal(mgr.preferredId, 'haru-q6');
   await mgr.setAutoDegrade(false);
   const off = await mgr.enforceHeadroom({ immediate: true });
   assert.equal(off.skipped, 'disabled');
@@ -257,19 +264,19 @@ test('enforceHeadroom degrades under pressure and is disabled by setAutoDegrade(
   assert.equal(state.autoDegrade, false);
 });
 
-test('init loads the preferred model and persists preferred/autoDegrade', async (t) => {
+test('init migrates retired Haru selections and persists Q6', async (t) => {
   const root = await fixture(t);
   const dataDir = join(root, 'data');
   await mkdir(dataDir, { recursive: true });
-  await writeFile(join(dataDir, 'model-state.json'), JSON.stringify({ active: 'haru-q4', preferred: 'haru-q8', autoDegrade: false }));
+  await writeFile(join(dataDir, 'model-state.json'), JSON.stringify({ active: 'haru-q4', preferred: 'haru-q5', autoDegrade: false }));
   const mgr = new ModelManager({ root, dataDir, exe: 'speech.exe', gpuProbe: async () => ({ total: 12227, used: 1400, free: 10827, util: 5 }) });
   mgr.installed = () => true;
   mgr.load = async (id) => { mgr.client = { id }; return { loadMs: 1, info: null }; };
   const cur = await mgr.init();
-  assert.equal(cur.id, 'haru-q8');
-  assert.equal(cur.preferredId, 'haru-q8');
+  assert.equal(cur.id, 'haru-q6');
+  assert.equal(cur.preferredId, 'haru-q6');
   const state = JSON.parse(await readFile(join(dataDir, 'model-state.json'), 'utf8'));
-  assert.deepEqual([state.active, state.preferred, state.autoDegrade], ['haru-q8', 'haru-q8', false]);
+  assert.deepEqual([state.active, state.preferred, state.autoDegrade], ['haru-q6', 'haru-q6', false]);
 });
 
 test('PersonaPlex prompt includes the scoped brain context and preserves the character',()=>{

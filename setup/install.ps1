@@ -87,8 +87,8 @@ try {
         if (-not $git) { $git = "$env:ProgramFiles\Git\cmd\git.exe" }
         if (-not (Test-Path -LiteralPath $git)) { throw 'Git not found; reopen terminal and rerun.' }
     } else {
-        Write-Host 'Optional PyTorch fallback not installed; the default Q8 model uses speech.cpp only.'
-        Write-Host 'Set HARU_INSTALL_TORCH=1 and rerun INSTALL.cmd to add it.'
+        Write-Host 'Optional upstream PyTorch tools skipped. Haru Q6 uses speech.cpp.'
+        Write-Host 'Set HARU_INSTALL_TORCH=1 to install the upstream PyTorch tools separately.'
     }
     $ffmpeg = Find-App 'ffmpeg.exe'; $ffprobe = Find-App 'ffprobe.exe'
     if (-not $ffmpeg -or -not $ffprobe) { Install-App 'Gyan.FFmpeg'; $ffmpeg = Find-App 'ffmpeg.exe'; $ffprobe = Find-App 'ffprobe.exe' }

@@ -17,22 +17,14 @@ const haru = (id, quant, file, size, sha256, vramEstimateMb) => ({
   quantization: quant, languages: LANGUAGES, vramEstimateMb, license: 'Apache-2.0', capabilities, pipelines: S2S,
   support: { status: 'supported', reason: 'speech.cpp 0.12.0 worker protocol 4 on Vulkan.' },
 });
+export const DEFAULT_S2S_MODEL_ID = 'haru-q6';
+
+export function migrateS2sModelId(id) {
+  return ['haru-q4', 'haru-q5', 'haru-q8', 'haru-torch'].includes(id) ? DEFAULT_S2S_MODEL_ID : id;
+}
+
 export const CATALOG = [
-  haru('haru-q8', 'Q8_0', 'Haru-4B-Q8_0.gguf', 6623102720, 'c372a527e63ca4251429a48863535b8bca03ebd6f414bbf31f28a9d175349934', 9200),
-  haru('haru-q6', 'Q6_K', 'Haru-4B-Q6_K.gguf', 5605707520, '8db05e86acca046bc183d4e30fbda22ac775ba4767ae5a10bcd0d48f8d7db793', 8200),
-  haru('haru-q5', 'Q5_K', 'Haru-4B-Q5_K.gguf', 5047781120, '9b0f703a03c764d14a8e66ff8af1fa20a444d3cf2510c145288a5accf7d935ce', 7600),
-  haru('haru-q4', 'Q4_K', 'Haru-4B-Q4_K.gguf', 4522673920, 'e0e5fdd049b41c0510cac04f30468795565ec7f532aeb4552730d75406be19df', 7000),
-  {
-    id: 'haru-torch', label: 'Haru-4B (PyTorch bf16)', short: 'Haru bf16', family: 'Haru-4B', backend: 'torch',
-    repo: 'higurashi-ai/Haru-4B', dir: 'Haru-4B', quantization: 'bf16', languages: LANGUAGES, vramEstimateMb: 11800, license: 'Apache-2.0', capabilities, pipelines: S2S,
-    files: [
-      { name: 'config.json', size: 2735 },
-      { name: 'model.safetensors', size: 10540113510 },
-      { name: 'tokenizer.json', size: 19989325 },
-      { name: 'tokenizer_config.json', size: 496 },
-    ],
-    support: { status: 'experimental', reason: 'Official PyTorch server. High VRAM use and slower startup; loading is refused when free VRAM is insufficient.' },
-  },
+  haru(DEFAULT_S2S_MODEL_ID, 'Q6_K', 'Haru-4B-Q6_K.gguf', 5605707520, '8db05e86acca046bc183d4e30fbda22ac775ba4767ae5a10bcd0d48f8d7db793', 8200),
   {
     id: 'saturn', label: 'Saturn-Duplex-5B-DE', short: 'Saturn DE', family: 'Saturn', backend: 'external',
     repo: 'keyvan-ai/Saturn-Duplex-5B-DE', quantization: 'bf16', languages: ['de', 'en'], vramEstimateMb: 12000,

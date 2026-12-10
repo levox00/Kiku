@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile, rename, rm, stat, open, statfs } from 'node
 import { existsSync, statSync, createReadStream } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gpuMemory } from './gpu.js';
-import { CATALOG, modelById, isUsable } from './catalog.js';
+import { CATALOG, DEFAULT_S2S_MODEL_ID, migrateS2sModelId, modelById, isUsable } from './catalog.js';
 import { SpeechWorker } from '../speech-worker.js';
 import { TorchBackend } from './torch.js';
 import { MoshiWorker } from './moshi.js';
@@ -65,17 +65,19 @@ export class ModelManager {
   async init({ autoLoad = true } = {}) {
     const state = await this.readState();
     if (typeof state.autoDegrade === 'boolean') this.autoDegrade = state.autoDegrade;
+    const savedId = state.preferred ?? state.active ?? null;
+    const wantedId = migrateS2sModelId(savedId);
+    this.preferredId = wantedId;
     const installed = this.catalog.filter((m) => this.installed(m));
-    if (!installed.length && !autoLoad) { this.activeId = null; this.preferredId = state.preferred ?? state.active ?? null; return this.current(); }
+    if (!installed.length && !autoLoad) { this.activeId = null; return this.current(); }
     ensure(installed.length > 0, 'No AI model is installed. Run START.cmd once to download the default model.');
-    const wantedId = state.preferred ?? state.active ?? null;
     const wanted = wantedId ? modelById(wantedId) : null;
     if (wanted && (!isUsable(wanted) || !this.installed(wanted))) {
       this.activeId = null;
       this.lastError = `${wanted.label} is selected but ${isUsable(wanted) ? 'its files are incomplete' : 'it is not usable on this PC'}. Open /model to download or choose another model.`;
       return this.current();
     }
-    const target = wanted ?? (installed.find((m) => m.id === 'haru-q8') ?? installed[0]);
+    const target = wanted ?? (installed.find((m) => m.id === DEFAULT_S2S_MODEL_ID) ?? installed[0]);
     this.preferredId = target.id;
     this.activeId = target.id;
     if (autoLoad) {

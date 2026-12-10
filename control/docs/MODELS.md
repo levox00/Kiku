@@ -2,7 +2,7 @@
 
 **Goal:** One roster of every local model the interface can load, grouped by role, swappable at runtime without restarting the bot.
 
-**Index:** [PLAN.md](../PLAN.md) · related: [PIPELINES.md](PIPELINES.md) (`which roles a pipeline needs`), [BRIDGE.md](BRIDGE.md) (`activate endpoint`), [UI.md](UI.md) (`model cards`), [ROADMAP.md](ROADMAP.md).
+**Related documentation:** [PIPELINES.md](PIPELINES.md) (`which roles a pipeline needs`), [BRIDGE.md](BRIDGE.md) (`activate endpoint`), [UI.md](UI.md) (`model cards`), [ROADMAP.md](ROADMAP.md).
 
 ## Roles
 
@@ -17,7 +17,7 @@
 
 ### Already local (bot)
 
-- [x] Haru-4B Q4_K / Q5_K / Q6_K – `s2s`, speech.cpp, German, voice cloning (the Q8 entry is still in the catalogue, but the weights were deleted: too large).
+- [x] Haru-4B Q6_K – `s2s`, speech.cpp on Vulkan, German, voice cloning. Saved selections for retired Haru variants open with Q6_K.
 - [x] PersonaPlex 7B Q4_K – `s2s`, moshi, English only.
 - [x] Moshika 7B Q4_K – `s2s`, moshi, English only.
 
