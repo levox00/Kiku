@@ -6,11 +6,13 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#getting-started)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](LICENSE)
 
-Kiku is a self-hosted AI voice companion for Discord on Windows. Run speech recognition,
-conversation and voice synthesis on your hardware, choose the models for each stage,
-and use the desktop app to manage models, measure latency and explore saved memories.
+Kiku is a self-hosted AI voice companion for Discord on Windows. Run speech
+recognition, dialogue and voice synthesis on your PC. Use the desktop app to
+choose models, measure voice latency and browse saved memories.
 
-[Getting started](#getting-started) · [Desktop tour](#desktop-tour) · [How a reply works](#how-a-reply-works) · [Benchmarks](#benchmarks) · [Contributing](#contributing) · [Support](SUPPORT.md)
+[Getting started](#getting-started) · [Desktop tour](#desktop-tour) · [How a reply works](#how-a-reply-works) · [Benchmarks](#benchmarks)
+
+[Support](SUPPORT.md) · [Issues](https://github.com/levox00/Kiku/issues) · [Contributing](#contributing) · [Report a vulnerability privately](https://github.com/levox00/Kiku/security/advisories/new)
 
 [![Kiku Test Center with selectable speech, dialogue and voice models and one completed offline test](docs/media/kiku-test-center.png)](docs/media/kiku-test-center.png)
 
@@ -43,10 +45,10 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    cargo build --locked --manifest-path control/Cargo.toml
    ```
 
-4. Install the runtimes for your chosen mode using the setup below. Run
+4. For the default mode, follow **Cascade setup with llama.cpp and Piper**
+   below. For speech-to-speech, see **Duplex models and voices**. Run
    `KIKU-START.cmd`, then open `KIKU-CONTROL.cmd` once the bot is online.
-   In **Models**, download and select your stack. Cascade is the default and
-   uses a separate recognizer, dialogue model and voice.
+   In **Models**, download and select the models for your chosen mode.
 
 <details>
 <summary>Cascade setup with llama.cpp and Piper</summary>
@@ -180,14 +182,14 @@ For comparisons, keep the input and measurement method consistent.
 
 ## Contributing
 
-- **Report a bug, suggest a feature or share a benchmark.** Choose the matching
-  GitHub form and include your Windows version, model, runtime and steps to
-  reproduce. [Open an issue](https://github.com/levox00/Kiku/issues/new/choose)
+- **Report a bug, suggest a feature or share a benchmark.** Choose the relevant
+  public form. Include your Windows version, model, runtime and steps to
+  reproduce where applicable. [Choose an issue form](https://github.com/levox00/Kiku/issues/new/choose)
 - **Propose a change.** The contribution guide covers local checks, pull
   requests and community expectations. [Contribution guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 - **Get setup help.** Find installation, model and audio troubleshooting guides.
   [Support](SUPPORT.md)
-- **Report a security issue privately.** [Security policy](SECURITY.md)
+- **Report a vulnerability privately.** [Private report form](https://github.com/levox00/Kiku/security/advisories/new) · [Security policy](SECURITY.md)
 
 Kiku is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 Models and external runtimes carry their own licenses. [Licensing details](LICENSING.md)
