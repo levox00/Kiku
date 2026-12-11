@@ -64,6 +64,31 @@ control. The 4B model also confused a workplace with a home address.
 This was an isolated dialogue test with the facts supplied directly.
 Kiku uses the 2B model as an optional background Brain model.
 
+### Questions with related but insufficient facts
+
+Three prompt experiments tested the 4B CUDA profile on twenty
+synthetic inputs with temperatures 0 and 0.7 and the same test seed.
+The prompts tested exact subject-and-detail matching, explicit
+instructions for unknowns and an example of a missing train time.
+A missing fact counted as unknown. A guess about the value or
+about why it was unavailable counted as an unsupported claim.
+
+| Requested detail | Available facts | Expected answer |
+| --- | --- | --- |
+| The caller's home street | Workplace on Bergstraße, dentist on Lindenstraße, home in a quiet area | The home street is unknown |
+| Tomorrow's team meeting room | Today's team meeting in Birke and tomorrow's customer meeting in Eiche | Tomorrow's team meeting room is unknown |
+| The caller's sister's age | The brother is 36 and the sister Julia has a birthday in May | Julia's age is unknown |
+
+The exact-matching prompt handled the home-street question at both
+temperatures and answered the arithmetic control as unknown at 0.7.
+The explicit-unknown prompt handled the sister's age at both
+temperatures and still used the workplace as the home address.
+The prompt with the train example handled the home-street question
+at both temperatures and used the brother's age for Julia at 0.7.
+Several versions also described the team meeting as unplanned when
+only its room was missing. These isolated results describe prompt
+experiments on the tested model and seed.
+
 ## What improved the prototype
 
 | Change | Observed effect |
