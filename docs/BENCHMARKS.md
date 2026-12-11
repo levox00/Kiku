@@ -242,6 +242,44 @@ an Opus round trip and Cohere. The guarded variants selected the same
 notes from the written and recognized questions, using a fixed E5
 ordering to isolate transcription. The date filters were prototypes.
 
+#### Reading an explicitly saved time aloud
+
+A prototype answered a German clock-time question directly when
+an authorized note matched the caller, action, topic and calendar
+date, stated a single explicit time and ranked among the existing
+E5 results. It checked the rest of the authorized notes for a
+conflicting time before accepting the answer. The normal dialogue
+stream handled questions outside these conditions.
+
+The local replay used the application Cohere worker, Brain, E5,
+Piper and an Opus/UDP receiver. The dialogue reference was LFM3
+1.7B Q6_K on two CPU threads with the shorter German prompt. The
+prototype checked eligible drafts before opening a streaming dialogue
+request and checked the evidence again after transcript confirmation.
+The existing playback windows applied in both settings. The warmed
+dialogue server stayed available for fallback during the replay.
+
+| Question with a matching saved time | First audible reply, dialogue reference | First audible reply, direct time |
+| --- | ---: | ---: |
+| Flight arrival | 1,125 ms | 913 ms |
+| Sailing course start | 1,134 ms | 932 ms |
+| Workshop opening time | 1,142 ms | 578 ms |
+| Ferry departure | 2,271 ms | 590 ms |
+
+Across the four questions, the receiver median fell from 1,138 ms
+to 752 ms. The median of the paired differences was 388 ms faster.
+For each direct reply, the first Piper request started 11–16 ms
+after the confirmed transcript. The reference made one streaming
+dialogue request per question. The direct path made zero.
+
+Five other inputs covered conflicting notes, a different owner,
+a negation, a relative date and a time in a separate clause. All
+five went through the dialogue server. The fallback still used
+the other person's time in the owner test. All eighteen replies
+reached the receiver in full after the annotated ends. These figures
+describe an isolated German clock-question prototype. The voice
+pipeline uses the existing dialogue route.
+
 ## What improved the prototype
 
 | Change | Observed effect |
