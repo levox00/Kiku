@@ -1,21 +1,21 @@
+import {readSavedClock} from './saved-clock.js';
+
 // Search only data the Brain service returned for the complete current audience.
 // Semantic ranking is optional and never replaces the scoped FTS fallback.
-async function candidates(client,scope,users){
-  const snapshot=await client.snapshot({scope,users});
+function candidates(snapshot){
   return (snapshot?.nodes??[])
-    .filter(node=>node.kind==='memory'&&node.status==='active'&&typeof node.label==='string'&&node.label.trim())
-    .slice(0,50);
+    .filter(node=>node.kind==='memory'&&node.status==='active'&&typeof node.label==='string'&&node.label.trim());
 }
 
 export async function prepareBrainRetrieval(client,embedding,{scope,users,isCurrent=()=>true}){
   if(!embedding.enabled || !scope || users?.length!==1 || !isCurrent())return 0;
-  const nodes=await candidates(client,scope,users);
+  const nodes=candidates(await client.snapshot({scope,users})).slice(0,50);
   if(!nodes.length || !isCurrent())return 0;
   return embedding.prime(nodes.map(node=>node.label),isCurrent);
 }
 
 export function createBrainRetrieval(client,embedding){
-  return async args=>{
+  return async (args,{savedClock=false}={})=>{
     if(embedding.enabled&&args.users?.length){
       if(!embedding.readyForSearch){
         // Serve the scoped keyword lookup while the embedding worker starts.
@@ -23,14 +23,19 @@ export function createBrainRetrieval(client,embedding){
         return client.retrieve(args);
       }
       try{
-        const nodes=await candidates(client,args.scope,args.users);
+        const snapshot=await client.snapshot({scope:args.scope,users:args.users});
+        const eligible=candidates(snapshot);
+        const nodes=eligible.slice(0,50);
         if(nodes.length){
           const count = Math.min(args.limit ?? nodes.length,nodes.length);
           const selected = await embedding.select(args.query,nodes.map(node=>node.label),count);
           if (Array.isArray(selected) && selected.length===count &&
               selected.every(row=>Number.isInteger(row?.index) && nodes[row.index] && Number.isFinite(row.score)) &&
               new Set(selected.map(row=>row.index)).size===count) {
-            return {memories:selected.map(({index,score})=>({value:nodes[index].label,score}))};
+            const memories=selected.map(({index,score})=>({value:nodes[index].label,score}));
+            const directReply=savedClock && args.users.length===1 && snapshot.has_more===false && eligible.length<=50
+              ? readSavedClock(args.query,nodes.map(node=>node.label),memories.map(memory=>memory.value)) : null;
+            return directReply ? {memories,directReply} : {memories};
           }
         }
       }catch{/* Scoped keyword fallback below. */}

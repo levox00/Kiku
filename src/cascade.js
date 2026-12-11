@@ -264,6 +264,7 @@ export class Cascade {
     enabled = () => true,
     reuseDialogContext = () => false,
     draftDialog = () => false,
+    savedClock = () => false,
     mergeContinuations = false,
     historyLimit = 16,
     queueLimit = 3,
@@ -278,7 +279,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, savedClock, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -637,7 +638,7 @@ export class Cascade {
 
   async generateDialogDraft(draft, name) {
     const context = await this.dialogInput(draft, {userId:draft.userId, name, text:draft.text});
-    if (!context || !this.draftIsCurrent(draft)) return;
+    if (!context || context.directReply || !this.draftIsCurrent(draft)) return;
     draft.prompt = JSON.stringify(context.messages);
     await this.streamDialog(context.messages, draft, delta => {
       if (draft.controller.signal.aborted) return;
@@ -691,14 +692,18 @@ export class Cascade {
 
     // 1. Audience-scoped retrieval. Failure means answering without memories.
     let memories = [];
+    let directReply;
+    const savedClock = language === 'de' && !this.group && listeners.length === 1 &&
+      listeners[0].id === userId && this.ownerId === userId && this.savedClock();
     if (this.brain?.retrieve && scope && listeners.length) {
       const lookupStartedAt = this.now();
       try {
         const result = await raceTimeout(
-          Promise.resolve(this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit })),
+          Promise.resolve(this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock})),
           this.retrievalTimeoutMs, signal,
         );
         memories = memoryLines(result, this.retrievalLimit);
+        if (savedClock && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
         if (signal.aborted) return;
         if (turn.timing) this.noteFailure('brain', e);
@@ -707,6 +712,10 @@ export class Cascade {
       }
     }
     if (signal.aborted) return;
+    const userText = `${name}: ${segment.text}`;
+    if (directReply && this.savedClock() && this.sameAudience(turn) && scope === String(this.scopeFor(userId) ?? '')) {
+      return {directReply, userText};
+    }
 
     // 2. Personality brief (character + learned traits + bond).
     const brief = await this.personalityText({ scope, userId, name, language });
@@ -719,7 +728,6 @@ export class Cascade {
     }
 
     // 3. Dialogue request.
-    const userText = `${name}: ${segment.text}`;
     const reuseContext = !this.group && listeners.length === 1 && listeners[0].id === userId && this.reuseDialogContext();
     // Keep saved facts at the end of this request so the server can reuse the
     // unchanged prefix. Only the spoken message belongs in conversation history.
@@ -738,7 +746,7 @@ export class Cascade {
     const { signal } = turn.controller;
     const input = await this.dialogInput(turn, segment);
     if (!input || signal.aborted) return;
-    const {messages, userText} = input;
+    const {directReply, messages, userText} = input;
     const splitOpeningClause = turn.language === 'de' && this.splitOpeningClause();
     // Splitting one opening sentence can add one item to the existing queue.
     turn.sentences = new AsyncBoundedQueue(this.sentenceLimit + (splitOpeningClause ? 1 : 0));
@@ -754,13 +762,19 @@ export class Cascade {
       }
     };
     try {
-      await this.streamConfirmedDialog(messages, turn, (delta) => {
-        if (this.dead) return;
-        if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
-        turn.reply += delta;
-        queueChunks(chunker.push(delta));
-      });
-      if (!signal.aborted) this.failureCounts.delete('dialog');
+      if (directReply) {
+        this.cancelDialogDraft();
+        turn.reply = directReply;
+        queueChunks(chunker.push(directReply));
+      } else {
+        await this.streamConfirmedDialog(messages, turn, (delta) => {
+          if (this.dead) return;
+          if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
+          turn.reply += delta;
+          queueChunks(chunker.push(delta));
+        });
+        if (!signal.aborted) this.failureCounts.delete('dialog');
+      }
     } catch (e) {
       if (!signal.aborted) this.noteFailure('dialog', e);
     } finally {

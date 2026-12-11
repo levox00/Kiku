@@ -66,3 +66,37 @@ test('invalid semantic selection falls back to the same scoped request', async (
   };
   assert.deepEqual(await createBrainRetrieval(client,embedding)(args),fallback);
 });
+
+test('a saved time requires a single audience, complete active notes and ranked support', async () => {
+  const support = 'Meine Werkstatt am 12. April öffnet um 8:30 Uhr.';
+  const alternate = 'Meine Werkstatt am 13. April öffnet um neun Uhr.';
+  const conflict = 'Meine Werkstatt am 12. April öffnet später als geplant.';
+  const node = (label,status='active') => ({kind:'memory',status,label});
+  const args = {scope:'10:20',users:['20'],query:'Wann öffnet meine Werkstatt am 12. April?',limit:1};
+  let page = {has_more:false,nodes:[node(support),node(alternate),node(conflict,'review')]};
+  let index = 0;
+  const client = {snapshot:async ({scope,users})=>{
+    assert.equal(scope,args.scope);
+    assert.ok(users.includes(args.users[0]));
+    return page;
+  }};
+  const embedding = {enabled:true,readyForSearch:true,select:async()=>[{index,score:.9}]};
+  const retrieve = createBrainRetrieval(client,embedding);
+  const enabled = {savedClock:true};
+  assert.equal((await retrieve(args,enabled)).directReply,'Um 8 Uhr 30.');
+  assert.equal((await retrieve(args)).directReply,undefined);
+  assert.equal((await retrieve({...args,users:['20','30']},enabled)).directReply,undefined);
+  index = 1;
+  assert.equal((await retrieve(args,enabled)).directReply,undefined);
+  index = 0;
+  assert.equal((await retrieve({...args,query:'Wann öffnet meine Werkstatt am 12. April? Und was kostet die Reparatur?'},enabled)).directReply,undefined);
+  page = {...page,has_more:true};
+  assert.equal((await retrieve(args,enabled)).directReply,undefined);
+  page = {has_more:false,nodes:[node(support),node(conflict)]};
+  assert.equal((await retrieve(args,enabled)).directReply,undefined);
+  page = {has_more:false,nodes:[node(support),...Array.from({length:50},(_,i)=>node(`Notiz ${i}`))]};
+  assert.equal((await retrieve(args,enabled)).directReply,undefined);
+  page = {has_more:false,nodes:[node(support),node('Meine Werkstatt am 12. April 2027 öffnet um 10 Uhr.')]};
+  assert.equal((await retrieve(args,enabled)).directReply,undefined);
+  assert.equal((await retrieve({...args,query:'Meine Bestätigungsnummer lautet 7453. Ist das richtig?'},enabled)).directReply,undefined);
+});

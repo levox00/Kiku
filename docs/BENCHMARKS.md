@@ -340,6 +340,24 @@ All 20 measured replays delivered complete audio after the
 annotated speech end. Precomputing the samples was isolated to the
 benchmark prototype.
 
+##### Direct replies through Cascade
+
+The opt-in Cascade route uses the same scoped Brain snapshot for E5
+ranking and the deterministic clock reply. The confirmed turn takes
+a fresh snapshot. A matching time can go straight to synthesis without
+opening a dialogue stream. [Enable the experimental route](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
+
+A paired local CPU replay used the application route with Cohere, Brain,
+ONNX E5, LFM3 fallback and Piper over Opus/UDP. The four eligible questions
+reached the receiver at a median of 753 ms with the direct route and
+966 ms with dialogue generation. The median paired reduction was 277 ms,
+and the two short questions took 571–572 ms on the direct route. Each
+direct reply used zero streaming dialogue requests. Six controls,
+including a caller resuming after a 340 ms pause, went through the dialogue
+model. All 20 replies arrived in full after the annotated ends. Tests
+also covered changed notes between draft and confirmation and a listener
+joining the conversation.
+
 ## What improved the prototype
 
 | Change | Observed effect |

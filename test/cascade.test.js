@@ -89,6 +89,55 @@ test('live timing preserves a measured audio arrival estimate without exposing t
   assert.ok(!JSON.stringify(cascade.liveTiming()).includes('private words'));
 });
 
+test('a direct memory reply waits for confirmation and uses a fresh Brain lookup', async () => {
+  const fetch = dialogFetch(()=>reply('Ich prüfe das.'));
+  const tts = fakeTts();
+  const text = 'Wann öffnet meine Werkstatt am 12. April?';
+  let reads = 0;
+  const {cascade,played} = setup({
+    language:()=> 'de',draftDialog:()=>true,savedClock:()=>true,tts,dialog:{fetchImpl:fetch},
+    brain:{async retrieve(args,options){
+      assert.equal(options.savedClock,true);
+      assert.equal(args.scope,'10:20');
+      return {memories:[],directReply:++reads===1?'Um 8 Uhr.':'Um 9 Uhr.'};
+    }},
+  });
+  cascade.beginSession({sessionId:'s',ownerId:'20'});
+  cascade.onCandidate({userId:'20',streamId:'stream',key:'end',text});
+  await cascade.dialogDraft.run;
+  assert.deepEqual(tts.texts,[]);
+  assert.deepEqual(cascade.history,[]);
+  cascade.onTranscript({userId:'20',streamId:'stream',asrDraftKey:'end',text});
+  await cascade.drain();
+  assert.equal(reads,2);
+  assert.deepEqual(fetch.requests,[]);
+  assert.deepEqual(tts.texts,['Um 9 Uhr.']);
+  assert.equal(played.length,1);
+  assert.equal(cascade.history.at(-1)?.content,'Um 9 Uhr.');
+});
+
+test('a listener joining before confirmation discards the direct memory reply', async () => {
+  const fetch = dialogFetch(()=>reply('Ich prüfe das.'));
+  const tts = fakeTts();
+  let audience = [{id:'20',name:'Alex'}];
+  const text = 'Wann öffnet meine Werkstatt am 12. April?';
+  const {cascade} = setup({
+    language:()=> 'de',draftDialog:()=>true,savedClock:()=>true,audience:()=>audience,tts,dialog:{fetchImpl:fetch},
+    brain:{async retrieve(_args,{savedClock}){
+      return {memories:[],...(savedClock?{directReply:'Um 8 Uhr.'}:{})};
+    }},
+  });
+  cascade.beginSession({sessionId:'s',ownerId:'20'});
+  cascade.onCandidate({userId:'20',streamId:'stream',key:'end',text});
+  await cascade.dialogDraft.run;
+  audience = [...audience,{id:'30',name:'Sam'}];
+  cascade.audienceChanged();
+  cascade.onTranscript({userId:'20',streamId:'stream',asrDraftKey:'end',text});
+  await cascade.drain();
+  assert.equal(fetch.requests.length,1);
+  assert.deepEqual(tts.texts,['Ich prüfe das.']);
+});
+
 test('interrupted or older turns cannot receive a later playout timestamp', async () => {
   let now=100;const gate=deferred(),callbacks=[];
   const {cascade}=setup({now:()=>now,play:async(_,meta)=>{callbacks.push(meta.onFirstPlayout);await gate.promise;}});

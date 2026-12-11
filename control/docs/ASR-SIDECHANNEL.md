@@ -113,6 +113,21 @@ dedicated dialogue VRAM. **26 layers** used about 3.0 GiB and saved
 level under **Settings → Dialog Runtime → Dialog GPU offload**.
 [CUDA profile comparison](../../docs/BENCHMARKS.md#cuda-offload-with-the-integrated-dialogue-draft) · [Earlier recognition and playback checks](../../docs/BENCHMARKS.md#earlier-decoding-with-sample-timed-playback)
 
+#### Experimental direct replies from an approved memory
+
+With the German solo Cascade draft profile above and local E5 embeddings,
+set `KIKU_VOICE_SAVED_CLOCK=1` in `.env` and restart Kiku. A question such
+as “Wann öffnet meine Werkstatt am 12. April?” can go straight to the
+selected voice if an active, ranked Brain memory explicitly supplies its
+time. The rule checks the event, calendar date and time against the
+complete scoped snapshot of up to 50 active memories. Ambiguous notes,
+additional questions and incomplete snapshots use the dialogue route.
+
+A tentative transcript can identify this route before starting a dialogue
+draft. Only the confirmed transcript can request synthesis, using a fresh
+Brain lookup and the current audience. Playback follows the same listening
+window and interruption rules as generated replies.
+
 ## 1. Where the audio is today
 
 ```
