@@ -265,6 +265,73 @@ test('a late final holds a long Cohere fragment only for the already detected co
   assert.deepEqual(brain.calls.map(call=>call.query),['What color is my bicycle?']);
 });
 
+test('a continuation draft is reused only when the joined transcript still matches', async () => {
+  for (const corrected of [false,true]) {
+    const first = deferred();
+    const brain = fakeBrain();
+    const fetch = dialogFetch(async (body,index) => {
+      if (index === 0) await first.promise;
+      const prompt = body.messages.at(-1).content;
+      return reply(prompt.includes('my bicycle?') ? 'Your bicycle is purple.'
+        : prompt.includes('my helmet?') ? 'Your helmet is orange.' : 'Discard this.');
+    });
+    const {cascade,played} = setup({brain,mergeContinuations:true,draftDialog:()=>true,dialog:{fetchImpl:fetch}});
+    cascade.beginSession({sessionId:'solo',ownerId:'20'});
+    const timing = {userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate'};
+    cascade.onTranscript({...timing,seq:1,asrItemId:'a',asrDraftKey:'0:2600',
+      startedAt:0,endedAt:2600,asrAudioDurationMs:2600,text:'What color is'});
+    await waitFor(()=>fetch.requests.length===1);
+    cascade.onSpeechStart('20');
+    assert.equal(fetch.requests[0].signal.aborted,true);
+    first.resolve();
+    await cascade.drain();
+
+    cascade.onCandidate({...timing,key:'4000:4550',text:'my bicycle?'});
+    assert.ok(cascade.dialogDraft);
+    await cascade.dialogDraft.run;
+    assert.equal(fetch.requests.length,2);
+    assert.equal(played.length,0);
+
+    const next = cascade.onTranscript({...timing,seq:2,asrItemId:'b',asrDraftKey:'4000:4550',
+      startedAt:4000,endedAt:4550,audioEndToTranscriptMs:1000,text:corrected?'my helmet?':'my bicycle?'});
+    assert.equal(next.joined,true);
+    await cascade.drain();
+    assert.equal(fetch.requests.length,corrected?3:2);
+    assert.equal(cascade.history.at(-1).content,corrected?'Your helmet is orange.':'Your bicycle is purple.');
+    assert.equal(played.length,1);
+    assert.equal(brain.ingests.length,2);
+  }
+});
+
+test('a draft for an unheard fragment is discarded if its candidate confirms outside the allowed gap', async () => {
+  const first = deferred();
+  const fetch = dialogFetch(async (_body,index) => {
+    if(index===0)await first.promise;
+    return reply(index===1?'Draft answer.':'Final answer.');
+  });
+  const {cascade,played}=setup({mergeContinuations:true,draftDialog:()=>true,dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  const timing = {userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate'};
+  cascade.onTranscript({...timing,seq:1,asrItemId:'a',asrDraftKey:'0:2600',
+    startedAt:0,endedAt:2600,asrAudioDurationMs:2600,text:'Unfinished opening.'});
+  await waitFor(()=>fetch.requests.length===1);
+  cascade.onSpeechStart('20');
+  first.resolve();
+  await cascade.drain();
+  cascade.onCandidate({...timing,key:'4201:4800',text:'Later question.'});
+  assert.equal(cascade.dialogDraft,null);
+  cascade.onCandidate({...timing,key:'4000:4800',text:'Later question.'});
+  assert.ok(cascade.dialogDraft);
+  await cascade.dialogDraft.run;
+  const final=cascade.onTranscript({...timing,seq:2,asrItemId:'b',asrDraftKey:'4000:4800',
+    startedAt:4400,endedAt:5200,text:'Later question.'});
+  assert.equal(final.joined,undefined);
+  await cascade.drain();
+  assert.equal(fetch.requests.length,3);
+  assert.equal(cascade.history.at(-1).content,'Final answer.');
+  assert.equal(played.length,1);
+});
+
 test('a late final waits for the already started fragment and keeps both pieces', async () => {
   const brain=fakeBrain();
   const fetch=dialogFetch(()=>reply('Your bicycle is purple.'));

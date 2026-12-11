@@ -523,8 +523,10 @@ export class Cascade {
     const userId = String(segment.userId ?? segment.user_id ?? '');
     const text = clean(segment.text ?? segment.transcript);
     const held = this.unheardFragment;
-    if (this.dialogDraft && (held || this.active || segment.followingSpeech ||
-        !this.matchesDialogCandidate(this.dialogDraft, {...segment, userId, text}))) this.cancelDialogDraft();
+    const draft = this.dialogDraft;
+    const finalDraftText = draft?.continuation && draft.continuation === held && text ? `${held.segment.text} ${text}` : text;
+    if (draft && (draft.continuation !== held || this.active || segment.followingSpeech ||
+        !this.matchesDialogCandidate(draft, {...segment, userId, text:finalDraftText}))) this.cancelDialogDraft();
     if (!userId || (!text && (!held?.deferredFor || held.deferredFor !== segment.asrItemId ||
         held.segment.userId !== userId || held.segment.streamId !== segment.streamId))) {
       return { queued: false, reason: 'empty' };
@@ -656,12 +658,23 @@ export class Cascade {
     const [caller, other] = this.audienceList();
     const scope = String(this.scopeFor(userId) ?? '');
     if (!key || !streamId || !scope || !this.sessionId || other || caller?.id !== userId ||
-        this.ownerId !== userId || this.group || this.active || this.unheardFragment ||
+        this.ownerId !== userId || this.group || this.active ||
         !this.enabled || !this.draftDialog()) return;
+    const continuation = this.unheardFragment;
+    if (continuation) {
+      const previous = continuation.segment;
+      if (continuation.scope !== scope || previous.userId !== userId || previous.streamId !== streamId ||
+          !/^\d+:\d+$/.test(key) || !/^\d+:\d+$/.test(previous.asrDraftKey ?? '') ||
+          (typeof this.mergeContinuations === 'function' && !this.mergeContinuations(previous))) return;
+      const gap = Number(key.split(':')[0]) - Number(previous.asrDraftKey.split(':')[1]);
+      if (gap < -MAX_CAPTURE_OVERLAP_MS || gap > unheardContinuationGapMs(previous)) return;
+      text = `${previous.text} ${text}`;
+      if (text.length > MAX_CONTINUATION_CHARS) return;
+    }
 
     this.cancelDialogDraft();
     this.cancelDialogPrefill();
-    const draft = {userId, streamId, key, text, scope, sessionId:this.sessionId,
+    const draft = {userId, streamId, key, text, scope, continuation, sessionId:this.sessionId,
       controller:new AbortController(), chunks:[], length:0};
     this.dialogDraft = draft;
     draft.timer = setTimeout(() => this.cancelDialogDraft(draft), 2500);

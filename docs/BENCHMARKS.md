@@ -2024,6 +2024,65 @@ question. The final dialogue input and received audio were complete in
 all pairs, and both prompts gave the expected colour on the synthetic
 question. The two prototypes stay out of the shipped voice path.
 
+#### First task-related speech at the receiver
+
+The user-message hint was replayed on two recorded turns and three
+synthetic memory questions with a long internal pause. Piper chunks
+were mapped to decoded UDP packets by PCM sample range. The scorer
+used the first audible packet wholly inside a chunk containing a
+task-relevant phrase. For the memory questions it required the saved
+colour or location, such as the red flowerpot or the green lamp in the
+basement. For the public LiveKit clips it required a reference to the
+request, such as the window table. The recordings supplied no ground
+truth for the assistant's factual claims. The timing is the onset of a
+qualifying chunk, before its identified words may actually be spoken.
+
+| German replay | First audio with the hint, paired change | First task-related chunk, paired change |
+| --- | ---: | ---: |
+| LiveKit DE 63, side dishes | −357 ms | −357 ms |
+| LiveKit DE 35, window table | −1,254 ms | +422 ms |
+| Synthetic, backpack colour | +64 ms | +64 ms |
+| Synthetic, spare-key location | −46 ms | −46 ms |
+| Synthetic, lamp colour and location | +145 ms | +145 ms |
+| Median | −46 ms | +64 ms |
+
+For the window table, the hint started a generic acknowledgement at
+2,350 ms. The chunk mentioning the table began at 4,026 ms, versus
+3,604 ms with the original prompt. All ten replies played in full
+after speech end. Both prompts gave the saved values on the three
+memory cases. The original prompt attributed the backpack to the
+assistant in one run. These pairs do not support changing the
+released prompt for latency.
+
+#### Preparing the exact joined reply before confirmation
+
+A follow-up paired replay used the original response prompt and kept the
+1.6 s recovery rule. The new path began the dialogue draft with the
+unheard opening fragment and the next tentative transcript. A draft was
+adopted only after the actual continuation, transcript and full prompt
+matched. The benchmark kept CPU Cohere Nano, Brain, ONNX E5, Qwen3.5
+4B Q6_K with MTP depth 2, Piper Thorsten, and local Opus/UDP.
+
+| Recovered turn | First task-related chunk, paired change | Approximate start of the identifying words, paired change |
+| --- | ---: | ---: |
+| LiveKit DE 35, window table | −304 ms | −142 ms |
+| Synthetic, backpack colour | −266 ms | −245 ms |
+| Synthetic, spare-key location | −190 ms | −291 ms |
+| Median | −266 ms | −245 ms |
+
+All three final joined drafts were adopted. They started 110, 246 and
+212 ms earlier than the original dialogue request in their respective
+pairs. The confirmed prompts, reply text and spoken chunk text matched
+within each pair, and all six replies reached the receiver in full.
+To estimate the start of the identifying words, an independent offline
+Parakeet pass located the first window-table, turquoise or red-flowerpot
+phrase in the decoded PCM. Its timed tokens were mapped back to the
+recorded arrival time of each audio packet. Word boundaries are
+approximate, and Piper can vary the audio timing of the same words.
+The identifying words still began 3.30 to 4.95 s after speech end
+with the draft in this replay. This was a warm CPU test, outside a
+live Discord call.
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two

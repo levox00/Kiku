@@ -112,6 +112,13 @@ transcripts go through the existing Brain consent and history flow.
 Set `KIKU_VOICE_DIALOG_DRAFT=0` to use the standard Cohere profile.
 [Integrated replay results](../../docs/BENCHMARKS.md#integrated-local-dialogue-draft) · [Longer-region CPU replay](../../docs/BENCHMARKS.md#preparing-dialogue-for-longer-speech-regions)
 
+When the previous reply has yet to play, Kiku can prepare a joined
+reply using the unheard opening and the next tentative region. The
+draft uses the same speaker, capture stream and pause limits as
+continuation recovery. The confirmed joined transcript and complete
+prompt must still match before the prepared dialogue is used.
+[Paired receiver measurements](../../docs/BENCHMARKS.md#preparing-the-exact-joined-reply-before-confirmation)
+
 After speech resumes, Cohere retries the current tentative boundary on the
 next audio frame when the decoder was busy. The profile keeps one native
 decoder per speaker and the same silence requirement for confirmation.
