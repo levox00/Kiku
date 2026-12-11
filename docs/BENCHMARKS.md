@@ -212,6 +212,36 @@ matching car note, the model still described the caller's car as its
 own. These tests measured text ready for synthesis. Kiku keeps the
 existing E5 selection and Qwen dialogue profile.
 
+#### Checking dates before sending notes to the dialogue model
+
+A prototype checked the dates in the E5 results for 20 synthetic
+German questions, including twelve new cases. One variant removed
+notes with conflicting explicit dates or weekdays when a topical
+note matched the requested date. A stricter variant also prioritized
+notes on the same topic and date and kept relevant undated notes.
+Relative dates stayed on the regular path because the time meant by
+an older note saying “tomorrow” depends on its original context.
+
+| CPU dialogue profile | Existing E5 selection | Guarded date filter | Guarded date and topic selection |
+| --- | ---: | ---: | ---: |
+| LFM3 1.7B Q6_K with the German prompt | 12/20 | 15/20 | 15/20 |
+| Qwen3.5 4B Q6_K with the standard prompt | 11/20 | 11/20 | — |
+
+An answer passed this check when it gave the requested detail or
+stated that it was missing, without supplying a competing value.
+The date filter helped LFM3 avoid reusing one past course venue.
+Qwen still supplied a location absent from the notes after the same
+filter. An earlier, stricter version also dropped the correct venue
+when the note described a recurring course without listing a date.
+The guarded version kept that note. On another question even the
+filtered LFM3 answer gave two contradictory forms of the same time.
+
+Checking the dates and topic terms took a median of 0.19 ms after
+E5. Eight German questions also went through Piper-generated speech,
+an Opus round trip and Cohere. The guarded variants selected the same
+notes from the written and recognized questions, using a fixed E5
+ordering to isolate transcription. The date filters were prototypes.
+
 ## What improved the prototype
 
 | Change | Observed effect |
