@@ -467,6 +467,61 @@ separate replay of the VAD boundaries. The time column measures the
 first new output after the annotated end. The adjacent column counts
 playback that started earlier.
 
+### CPU classifiers for longer pauses
+
+This offline screen used the same Opus round trip and Silero boundaries as
+the Cohere replay. Each model scored the audio available within 350 ms of a
+detected speech end. The streaming model used its last completed 160 ms
+step. A pause followed by more detected speech counted as a continuation.
+A final boundary counted as an end if it was within 250 ms of the
+annotation. The comparison below covers speech spanning at least 2.4 s.
+
+The initial set contained the two pauses of 780 ms or longer where the
+current playback window had missed the continuation. Both acoustic models
+flagged both pauses using the cutoffs below. The cutoffs were then fixed for
+a separate 24-recording test, made up of 12 German clips selected for an
+annotated hold and 12 controls. A flagged end would get extra waiting time.
+
+The held-out rows in the LiveKit German validation split were 30, 35, 55,
+58, 63, 65, 67, 70, 72, 73, 103 and 104 for the annotated holds, with
+31–34, 36 and 38–44 as controls. Twenty-two of 24 had a detected last
+boundary within the 250 ms alignment window. Twenty were also long enough
+for the table.
+
+| Signal for waiting longer | Detected holds of 550 ms or more | Detected holds of 780 ms or more | Detected holds over 1 s | Ends flagged for extra waiting |
+| --- | ---: | ---: | ---: | ---: |
+| Missing or unfinished sentence punctuation in Cohere text | 2/11 | 2/7 | 1/3 | 0/20 |
+| Smart Turn v3.2 CPU score below 0.80 | 9/11 | 6/7 | 2/3 | 4/20 |
+| p99lab turn-1-mini v1 INT8 score below 0.15 | 7/11 | 4/7 | 2/3 | 12/20 |
+| Both acoustic scores below their cutoffs | 7/11 | 4/7 | 2/3 | 2/20 |
+
+On one CPU thread in the separate test, Smart Turn feature extraction and
+inference took 38 ms per pause at the median and 44 ms at p95. The p99lab
+graph took 1.7 ms per 160 ms step at the median and 2.9 ms at p95, excluding
+audio resampling. Smart Turn alone identified more long holds than the
+two-model rule, with two more final boundaries flagged. This screen
+measured boundary decisions on replayed audio. End-to-end latency and
+playback quality require a separate replay.
+
+In a separate VAD replay, the next speech onset was reported 884 ms and
+1,288 ms after the preceding detected end in the two calibration cases.
+The 1,216 ms captured gap also exceeded the 1 s continuation merge limit.
+The longest flagged hold in the new set had a 1,440 ms captured gap and
+an onset reported 1,520 ms after the preceding detected end. An adaptive
+playback window would need to account for both onset detection and the
+continuation merge limit.
+
+A paired CPU replay then sent the two calibration cases and the longest
+flagged hold in real time. An independent thread started Smart Turn when
+Silero confirmed the boundary. All eight final transcripts matched the
+plain Cohere worker. The three target pauses remained below 0.80. Five
+scores arrived after the corresponding transcript, by up to 43 ms. All
+scores were ready within 48 ms of confirmation. This timing supports
+sending the score separately so downstream processing can start with the
+transcript and playback can still take the later score into account.
+
+[LiveKit audio and annotations](https://huggingface.co/datasets/livekit/eot-bench-data) · [Pipecat Smart Turn v3.2 CPU](https://huggingface.co/pipecat-ai/smart-turn-v3/blob/main/smart-turn-v3.2-cpu.onnx) · [p99lab turn-1-mini ONNX](https://huggingface.co/p99lab/turn-1-mini/blob/82b7d7cfef85647e9abe40d3a0b41a12beab870f/onnx/README.md)
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two
