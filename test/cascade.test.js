@@ -160,7 +160,7 @@ test('a late final is joined only to the actual next Cohere item', async () => {
   assert.deepEqual(brain.calls.map(call=>call.query),['Independent question']);
 });
 
-test('long Cohere turns synthesize during the pause and abort before audible output when speech resumes', async () => {
+test('a prepared long Cohere reply waits for playback and aborts when speech resumes', async () => {
   const synthReady=deferred();
   const brain=fakeBrain();
   const fetch=dialogFetch((_body,index)=>reply(index===0?'Early reply.':'Your bicycle is purple.'));
@@ -169,10 +169,16 @@ test('long Cohere turns synthesize during the pause and abort before audible out
     yield audio;
     if(text==='Early reply.')synthReady.resolve();
   }};
-  const {cascade,played}=setup({brain,tts,mergeContinuations:segment=>segment.continuationProfile,dialog:{fetchImpl:fetch}});
+  const {cascade,played}=setup({brain,tts,draftDialog:()=>true,
+    mergeContinuations:segment=>segment.continuationProfile,dialog:{fetchImpl:fetch}});
   cascade.beginSession({sessionId:'solo',ownerId:'20'});
   const timing={userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate',continuationProfile:true};
-  cascade.onTranscript({...timing,asrItemId:'a',seq:1,startedAt:100,endedAt:3000,audioEndToTranscriptMs:0,text:'What color is'});
+  const first={...timing,asrItemId:'a',seq:1,startedAt:100,endedAt:3000,audioEndToTranscriptMs:0,text:'What color is'};
+  cascade.onCandidate({...first,key:'100:3000'});
+  await cascade.dialogDraft.run;
+  assert.equal(played.length,0);
+  assert.equal(brain.ingests.length,0);
+  cascade.onTranscript({...first,asrDraftKey:'100:3000'});
   await synthReady.promise;
   await new Promise(resolve=>setTimeout(resolve,15));
   assert.equal(fetch.requests.length,1);
@@ -186,7 +192,7 @@ test('long Cohere turns synthesize during the pause and abort before audible out
   await cascade.drain();
   assert.ok(performance.now()-resumedAt>=85);
   assert.equal(played.length,1);
-  assert.deepEqual(brain.calls.map(call=>call.query),['What color is','What color is my bicycle?']);
+  assert.deepEqual(brain.calls.map(call=>call.query),['What color is','What color is','What color is my bicycle?']);
 });
 
 test('short Cohere turns do not wait for the long-turn playback window', async () => {

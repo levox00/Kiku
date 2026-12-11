@@ -315,7 +315,29 @@ the inputs at real speed. At 180 ms, the last tentative decodes for the
 finished early enough to publish a draft. They led the confirmed
 transcripts by 52 ms and 12 ms respectively. Both settings made 12
 recognition requests. Those head starts measure transcript readiness.
-The existing short-region draft rule remains in the application.
+
+A second full replay rotated three settings over six German inputs.
+It included two longer generated questions outside the earlier screen,
+a short prompt, a question with a 340 ms pause, and a recording with
+several speech regions. All settings kept the same 350 ms confirmation,
+playback windows and short-region draft rules. The dialogue model was
+Qwen3.5 4B Q6_K on two CPU threads with zero GPU offload.
+
+| Recognition and draft strategy for regions over 2.4 s and up to 8 s | Median first audible reply | Paired difference | Adopted drafts |
+| --- | ---: | ---: | ---: |
+| 180 ms recognition, drafts for short regions | 2,880 ms | 0 ms | 1/6 |
+| 120 ms recognition, drafts for short regions | 2,789 ms | −32 ms | 1/6 |
+| 120 ms recognition, drafts through 8 s | 2,789 ms | −101 ms | 5/6 |
+
+With the extended draft, the matching dialogue request started 73 ms
+earlier at the paired median. All eighteen replies arrived in full after
+the annotated ends. Confirmed prompts and reply text matched within
+each set of three. Each setting made 13 recognition requests.
+The experimental German solo Cascade draft now includes these longer
+regions. A repeat with the application worker and event handler reused
+five drafts and delivered all six replies in full after speech end.
+The measured improvement is from local CPU replay.
+[Setup and listening windows](../control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
 
 ## CUDA offload at 26 layers
 
@@ -975,6 +997,26 @@ The native stream finished quickly once given a boundary. Word
 edits increased at every tested right-context setting. The existing
 Cohere path preserves more of the spoken input on this set.
 [transcribe.cpp v0.6.0 Nemotron 3.5 streaming options](https://github.com/handy-computer/transcribe.cpp/blob/v0.6.0/docs/models/nemotron-3.5-asr-streaming-0.6b.md)
+
+### Granite TurboCTC versus Cohere Nano on the CPU
+
+The same native transcribe.cpp 0.6.0 runtime compared Cohere Nano Q4_K_M
+with the multilingual Granite Speech 5.0 TurboCTC 470M Q6_K build on two
+CPU threads. Ten annotated German clips passed through an Opus round
+trip. Each completed-clip decode included 80 ms after the annotation.
+The measured time includes conversion to 16 kHz and native inference.
+
+| Recognizer | Median completed-clip decode | Word edits | Whole transcript already present in the decode cut 80 ms before speech end |
+| --- | ---: | ---: | ---: |
+| Cohere Nano | 173 ms | 3 / 128 | 9/10 |
+| Granite TurboCTC | 190 ms | 3 / 128 | 10/10 |
+
+The early comparison checks each model against its own full-clip
+transcript. It uses the annotated end supplied by the replay, which a
+live recognizer has to estimate. The full-clip comparison measures
+recognition without dialogue, synthesis or playback. Cohere remains
+the recognizer in the current draft profile.
+[IBM model card](https://huggingface.co/ibm-granite/granite-speech-5.0-470m-turboctc) · [Multilingual GGUF revision](https://huggingface.co/vladers/granite-speech-5.0-470m-turboctc-GGUF/tree/88845afaa7beadca4b9ec545df0dd7332349ab88)
 
 ### Shortening the final silence requirement
 

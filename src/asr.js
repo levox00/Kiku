@@ -20,10 +20,11 @@ export const ASR_MAX_TRANSCRIPT = 500;
 const BYTES_PER_MS = ASR_RATE * 2 / 1000;
 const COHERE_FRAME_MS = 20;
 const COHERE_GAP_LIMIT_MS = 520;
+const COHERE_DRAFT_MAX_REGION_MS = 8000;
 
 function candidateKey(start, end) {
   return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 &&
-    end > start && end - start <= 2400 ? `${start}:${end}` : null;
+    end > start && end - start <= COHERE_DRAFT_MAX_REGION_MS ? `${start}:${end}` : null;
 }
 
 export class AsrHub {

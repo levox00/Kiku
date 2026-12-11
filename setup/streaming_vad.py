@@ -99,10 +99,11 @@ def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None, shor
                     draft_key = None
                 if candidate is not None:
                     duration_ms = candidate[1] - candidate[0]
-                    short = short_candidate_ms is not None and 0 < duration_ms <= 2400
-                    publish = short and duration_ms >= 350
-                    candidate_wait_ms = 120 if short else 180
-                    if publish:
+                    draft_enabled = short_candidate_ms is not None
+                    short = draft_enabled and 0 < duration_ms <= 2400
+                    publish = draft_enabled and 350 <= duration_ms <= 8000
+                    candidate_wait_ms = 120 if short or publish else 180
+                    if short and publish:
                         candidate_wait_ms = short_candidate_ms
                     if candidate != last_candidate and total_bytes // 48 - candidate[1] >= candidate_wait_ms:
                         last_candidate = candidate

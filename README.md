@@ -83,9 +83,9 @@ solo calls. The Test Center WAV test uses the recognizer selected in **Models**.
 [Parakeet continuation setup](control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile) · [Cohere Nano setup](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
 With Cohere Nano and local **Qwen3.5 4B Q6_K**, the optional dialogue draft
-can prepare a reply while a short German utterance is being confirmed.
-Playback waits for confirmation.
-[Dialogue draft setup](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft) · [Local replay results](docs/BENCHMARKS.md#integrated-local-dialogue-draft)
+can use a tentative transcript to prepare a reply for German speech regions
+from 350 ms to 8 seconds. Playback waits for confirmation.
+[Dialogue draft setup](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft) · [Local replay results](docs/BENCHMARKS.md#integrated-local-dialogue-draft) · [Longer speech regions](docs/BENCHMARKS.md#preparing-dialogue-for-longer-speech-regions)
 
 </details>
 

@@ -97,13 +97,15 @@ KIKU_VOICE_DIALOG_DRAFT=1
 ```
 
 The draft uses the built-in local dialogue server and a loopback Brain
-address. Speech regions between 350 ms and 2.4 s can start recognition
-after 80 ms of tentative silence. Playback requires the 350 ms
+address. Speech regions from 350 ms through 2.4 s can start recognition
+after 80 ms of tentative silence. Regions over 2.4 s and up to 8 s can
+start after 120 ms with the same checks. Playback requires the 350 ms
 confirmation and uses the prepared dialogue only when the region,
-transcript, audience and complete prompt match. Only confirmed
+transcript, audience and complete prompt match. Longer and joined turns
+retain their usual listening window before first playback. Only confirmed
 transcripts go through the existing Brain consent and history flow.
 Set `KIKU_VOICE_DIALOG_DRAFT=0` to use the standard Cohere profile.
-[Integrated replay results](../../docs/BENCHMARKS.md#integrated-local-dialogue-draft)
+[Integrated replay results](../../docs/BENCHMARKS.md#integrated-local-dialogue-draft) · [Longer-region CPU replay](../../docs/BENCHMARKS.md#preparing-dialogue-for-longer-speech-regions)
 
 For CUDA on the benchmark system, **22 layers** used about 2.6 GiB of
 dedicated dialogue VRAM. **26 layers** used about 3.0 GiB and saved
