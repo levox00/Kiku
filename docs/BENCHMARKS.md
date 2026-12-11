@@ -1847,6 +1847,32 @@ preserved the dialogue text and delivered the full reply with no
 premature output or gaps from the playback queue running empty.
 The rule is part of the opt-in German Piper opening-clause setting.
 
+#### Keeping calendar dates and numbers together
+
+A paired CPU replay kept Cohere, Brain, E5, Qwen3.5 4B Q6_K and Piper
+Thorsten constant. It compared sentence splitting before and after the
+number check. The earlier splitter sent the first part of the workshop
+reply to Piper at the period after the calendar day. The next part
+started with the month. After playback finished the short first piece, the
+playback queue was empty for 420 ms. With the new splitter, the first
+piece included the complete date and time and ended at the actual
+clause boundary.
+
+| Input | First audible audio before | First audible audio after | Internal queue gap before → after |
+| --- | ---: | ---: | ---: |
+| Workshop time and repair cost after a 340 ms pause | 2,036 ms | 3,659 ms | 420 → 0 ms |
+| Paraphrase of a dated sailing-course note | 3,359 ms | 4,803 ms | 0 → 0 ms |
+| Direct saved workshop time | 604 ms | 576 ms | 0 → 0 ms |
+| Bicycle color and favorite fruit | 2,627 ms | 2,656 ms | 0 → 0 ms |
+
+The times measure the first audible frame at the local Opus/UDP receiver
+after annotated speech end. The dated replies start later because Kiku
+waits for a real boundary. They keep the day and month in the same piece
+of synthesized speech. The four pairs kept identical transcripts and
+dialogue text. All eight replies arrived in full after speech end. Unit
+tests also cover a decimal with the period and fraction in different
+streamed chunks.
+
 ## GPU offload with the integrated Cascade profile
 
 A local replay compared Qwen3.5 4B Q6_K on the RTX 5070 using an

@@ -814,6 +814,29 @@ test('sentence chunker streams complete sentences, flushes the rest and caps len
   assert.ok(pieces.every((piece) => piece.length <= 41));
 });
 
+test('a streamed German date and time stay intact until the first real clause boundary', () => {
+  const chunker = new SentenceChunker({language:'de',splitOpeningClause:true});
+  assert.deepEqual(chunker.push('Deine Werkstatt am 12.'),[]);
+  assert.deepEqual(chunker.push(' Ap'),[]);
+  assert.deepEqual(chunker.push('ril öffnet um 8:'),[]);
+  assert.deepEqual(chunker.push('30 Uhr, und '),['Deine Werkstatt am 12. April öffnet um 8:30 Uhr,']);
+  assert.deepEqual(chunker.push('die Reparatur kostet 70 Euro.'),['und die Reparatur kostet 70 Euro.']);
+  assert.deepEqual(chunker.flush(),[]);
+});
+
+test('a numeric period waits for a following token or the end of the stream', () => {
+  const chunker = new SentenceChunker();
+  assert.deepEqual(chunker.push('Pi is about 3.'),[]);
+  assert.deepEqual(chunker.push('14. '),[]);
+  assert.deepEqual(chunker.push('Use it here.'),['Pi is about 3.14.','Use it here.']);
+  assert.deepEqual(chunker.push('It is 5.'),[]);
+  assert.deepEqual(chunker.flush(),['It is 5.']);
+
+  const german = new SentenceChunker({language:'de'});
+  assert.deepEqual(german.push('Dein Besuch ist am 8. Mai. Dann geht es weiter.'),
+    ['Dein Besuch ist am 8. Mai.','Dann geht es weiter.']);
+});
+
 test('resampling is a no-op at the same rate and keeps duration at 24 kHz', () => {
   const pcm = Buffer.alloc(22050 * 2);
   assert.equal(resamplePcm16(pcm, 22050, 22050), pcm);

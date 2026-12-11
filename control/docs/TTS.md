@@ -13,8 +13,10 @@ For local Cascade with German selected and the Piper Thorsten worker, set
 can start playing at the first qualifying clause boundary while the dialogue
 model finishes the sentence. Kiku can also split before an unpunctuated
 **und** or **aber** when each part has a recognizable subject and finite verb.
-Kiku shortens Piper’s padding at the join. Piper generates each part
-separately, which can change the intonation.
+Kiku keeps German calendar dates, clock times and decimal numbers intact
+when looking for a sentence or clause boundary. Kiku shortens Piper’s
+padding at the join. Piper generates each part separately, which can
+change the intonation.
 Use `KIKU_VOICE_SENTENCE=sentence` for standard sentence playback.
 
 [Replay measurements](../../docs/BENCHMARKS.md#starting-piper-at-an-opening-clause)

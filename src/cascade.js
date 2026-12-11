@@ -88,11 +88,25 @@ const COORDINATED_OPENING = new RegExp(
   'iu',
 );
 
+const GERMAN_MONTHS = 'januar februar märz april mai juni juli august september oktober november dezember'.split(' ');
+const GERMAN_DATE_PERIOD = new RegExp(
+  String.raw`(?<=\b(?:0?[1-9]|[12]\d|3[01]))\.(?=\s+(?:${GERMAN_MONTHS.join('|')})(?!\p{L}))`,
+  'giu',
+);
+
+function pendingNumericPeriod(text, end, german) {
+  if (text[end - 1] !== '.' || !/\d/.test(text[end - 2] ?? '')) return false;
+  const following = text.slice(end).trimStart().toLowerCase();
+  // A decimal or a month name can arrive in the next token.
+  return !following || (german && GERMAN_MONTHS.some(month => month.startsWith(following)));
+}
+
 // Turns token deltas into speakable sentences so TTS can start before the
 // LLM has finished. Long unpunctuated runs are cut at a word boundary.
 export class SentenceChunker {
-  constructor({ maxChars = 300, splitOpeningClause = false } = {}) {
+  constructor({ maxChars = 300, splitOpeningClause = false, language = 'auto' } = {}) {
     this.maxChars = clampInt(maxChars, 40, 2000, 300);
+    this.german = language === 'de';
     this.buffer = '';
     this.splitOpeningClause = splitOpeningClause;
     this.didSplitOpeningClause = false;
@@ -101,27 +115,31 @@ export class SentenceChunker {
     this.buffer += String(delta ?? '');
     const out = [];
     for (;;) {
-      const match = this.buffer.match(/^([\s\S]*?[.!?…]+["')\]]?)(\s+|$)/);
-      if (match && clean(match[1])) {
+      // Mask numeric punctuation only when looking for breaks. Keep the
+      // original characters and offsets for synthesis.
+      let boundaryText = this.buffer.replace(/(?<=\d)[.:](?=\d)/g, ' ');
+      if (this.german) boundaryText = boundaryText.replace(GERMAN_DATE_PERIOD, ' ');
+      const match = boundaryText.match(/^([\s\S]*?[.!?…]+["')\]]?)(\s+|$)/);
+      if (match && clean(match[1]) && !pendingNumericPeriod(this.buffer, match[1].length, this.german)) {
         this.splitOpeningClause = false;
-        out.push(clean(match[1]));
+        out.push(clean(this.buffer.slice(0, match[1].length)));
         this.buffer = this.buffer.slice(match[0].length);
         continue;
       }
       if (this.splitOpeningClause) {
         // Wait for the next word to distinguish a German clause break from
         // a decimal, a list separator or punctuation still being streamed.
-        const clause = this.buffer.match(/^[^.!?…,;:–—]+(?:(?:;|:| –| —)(?=\s+\p{L})|,(?=\s+(?:aber|damit|denn|doch|und|weil|obwohl|sodass|sondern)\b\s))/iu)?.[0];
+        const clause = boundaryText.match(/^[^.!?…,;:–—]+(?:(?:;|:| –| —)(?=\s+\p{L})|,(?=\s+(?:aber|damit|denn|doch|und|weil|obwohl|sodass|sondern)\b\s))/iu)?.[0];
         // With no punctuation, require explicit subjects and common finite
         // verbs on both sides. A bare "und" could still introduce a list item.
-        const coordinated = this.buffer.match(COORDINATED_OPENING)?.[0];
+        const coordinated = boundaryText.match(COORDINATED_OPENING)?.[0];
         const opening = (coordinated?.match(/\p{L}+/gu)?.length ?? 0) >= 4 ? coordinated : null;
         if (opening || (clause && !/^\s*(?:wenn|weil|obwohl|falls|sobald|während|bevor|nachdem|da|als|indem|damit|ob)\b/iu.test(clause) &&
             (clause.match(/\p{L}+/gu)?.length ?? 0) >= 5)) {
           this.splitOpeningClause = false;
           this.didSplitOpeningClause = true;
           const piece = opening ?? clause;
-          out.push(clean(piece));
+          out.push(clean(this.buffer.slice(0, piece.length)));
           this.buffer = this.buffer.slice(piece.length).trimStart();
           continue;
         }
@@ -774,7 +792,7 @@ export class Cascade {
     // Splitting one opening sentence can add one item to the existing queue.
     turn.sentences = new AsyncBoundedQueue(this.sentenceLimit + (splitOpeningClause ? 1 : 0));
     const ttsRun = this.runTts(turn, segment);
-    const chunker = new SentenceChunker({ maxChars: this.maxSentenceChars, splitOpeningClause });
+    const chunker = new SentenceChunker({ maxChars: this.maxSentenceChars, splitOpeningClause, language: turn.language });
     const clauseParts = ['opening', 'continuation'];
     let chunksQueued = 0;
     const queueChunks = chunks => {
