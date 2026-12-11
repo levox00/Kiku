@@ -84,6 +84,52 @@ it took a median of 452 ms from the first dialog token to the first TTS
 PCM chunk. That interval includes generating the first speakable sentence
 and synthesizing it.
 
+### Prompt threads and speech-start history preparation
+
+A local text-only probe used the bundled llama.cpp b13075 runtime,
+Qwen3.5 4B Q6_K and six German requests with changing memories. With
+four generation threads, eight prompt threads evaluated the same
+tokens and lowered time to the first token from 701 ms to 474 ms
+at the median. Replies matched exactly. A separate cache-shift
+probe at 32 tokens reused the same number of prompt tokens.
+
+The complete replay ran eight generated German memory questions
+in a conversation through CPU Cohere Nano, Brain, ONNX E5, Qwen,
+Piper Thorsten and local Opus/UDP. It kept the context at 4,096 tokens
+and the generation thread count fixed within each backend. The
+warm-up turn was excluded.
+
+| Dialogue placement | Generation / prompt threads | Prompt processing, median | First audible reply, median | Correct and complete replies |
+| --- | ---: | ---: | ---: | ---: |
+| CPU | 4 / 4 | 1,196 ms | 2,806 ms | 8/8 |
+| CPU | 4 / 8 | 724 ms | 2,094 ms | 8/8 |
+| CUDA, 12 layers | 6 / 6 | 632 ms | 1,879 ms | 8/8 |
+| CUDA, 12 layers | 6 / 8 | 673 ms | 2,142 ms | 8/8 |
+
+The paired median difference was 568 ms in favor of eight prompt
+threads on CPU and 245 ms in favor of six on the 12-layer CUDA
+profile. All paired reply texts matched. The test ran with background
+activity and measured voice latency. Both CUDA settings used about
+1,683 MiB of dedicated memory for the dialogue process.
+
+A repeat of the six-thread CUDA profile prepared the clean
+conversation history in the same server when the caller began
+speaking. Each preparation finished before the final transcript
+arrived. The median cached prompt grew from 254 to 290 tokens,
+and the median number of newly evaluated tokens fell from 138 to
+104. The first token arrived 203 ms sooner at the paired median,
+and the first audible frame arrived 153 ms sooner. The medians
+calculated separately for each run were 1,879 ms and 1,876 ms.
+All eight replies matched and were delivered in full. This path
+makes one short background request for each new spoken history.
+A final transcript, audience change or call end cancels pending
+preparation.
+
+Hex is an example of a local transcription API with a caller-provided
+endpoint. Its dictation uses key release to finish, while its live
+streams separately expose partial and final ASR text.
+[Hex README](https://github.com/anomalyco/hex/blob/5f009c91640a81c1442cc560d1c3a8433e5c8c58/README.md) · [Hex TypeScript SDK](https://github.com/anomalyco/hex/blob/5f009c91640a81c1442cc560d1c3a8433e5c8c58/sdk/typescript/README.md)
+
 ## Q6 speculative decoding and time to first audio
 
 A follow-up on CUDA used the same Q6 model file, cached dialog prefix,

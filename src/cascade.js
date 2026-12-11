@@ -298,6 +298,8 @@ export class Cascade {
     this.unheardFragment = null;
     this.now = now;
     this.latestTiming = null;
+    this.dialogPrefill = null;
+    this.prefilledHistory = null;
   }
 
   get enabled() {
@@ -313,6 +315,8 @@ export class Cascade {
 
   beginSession({ sessionId = '', guildId = '', ownerId = '', group = false, participants = [] } = {}) {
     this.cancel('new session');
+    this.cancelDialogPrefill();
+    this.prefilledHistory = null;
     this.unheardFragment = null;
     for (const speaker of this.speakers.values()) speaker.queue.clear();
     this.speakers.clear();
@@ -337,6 +341,8 @@ export class Cascade {
   endSession() {
     this.sessionId = '';
     this.cancel('call ended');
+    this.cancelDialogPrefill();
+    this.prefilledHistory = null;
     this.unheardFragment = null;
     for (const speaker of this.speakers.values()) speaker.queue.clear();
     this.speakers.clear();
@@ -352,8 +358,32 @@ export class Cascade {
 
   // Called by the ASR hub on VAD speech start: stop talking immediately.
   onSpeechStart(userId = '') {
-    this.rememberUnheardFragment(String(userId));
-    if (this.active || this.enabled) this.cancel(`speech from ${String(userId).slice(0, 20)}`);
+    const id = String(userId);
+    this.rememberUnheardFragment(id);
+    if (this.active || this.enabled) this.cancel(`speech from ${id.slice(0, 20)}`);
+    this.prepareHistoryDuringSpeech(id);
+  }
+
+  prepareHistoryDuringSpeech(userId) {
+    const last = this.history.at(-1);
+    if (!last || last === this.prefilledHistory || this.active || !this.enabled ||
+        !this.sessionId || this.group || this.ownerId !== userId || !this.reuseDialogContext()) return;
+    const [caller, other] = this.audienceList();
+    const scope = String(this.scopeFor(userId) ?? '');
+    if (other || caller?.id !== userId || !scope) return;
+
+    this.cancelDialogPrefill();
+    this.prefilledHistory = last;
+    const controller = new AbortController();
+    this.dialogPrefill = controller;
+    void this.prepareDialogContext({scope, userId, name:caller.name, signal:controller.signal, includeHistory:true})
+      .catch(() => {})
+      .finally(() => { if (this.dialogPrefill === controller) this.dialogPrefill = null; });
+  }
+
+  cancelDialogPrefill() {
+    this.dialogPrefill?.abort();
+    this.dialogPrefill = null;
   }
 
   rememberUnheardFragment(userId) {
@@ -419,6 +449,8 @@ export class Cascade {
   }
 
   cancelAll() {
+    this.cancelDialogPrefill();
+    this.prefilledHistory = null;
     this.unheardFragment = null;
     this.cancel('cancelled');
     for (const speaker of this.speakers.values()) speaker.queue.clear();
@@ -434,6 +466,7 @@ export class Cascade {
         held.segment.userId !== userId || held.segment.streamId !== segment.streamId))) {
       return { queued: false, reason: 'empty' };
     }
+    this.cancelDialogPrefill();
     // The consented transcript store is independent of cascade health: a dead
     // TTS must not silently stop transcripts from reaching the brain.
     if (text) this.ingest(segment, text);
@@ -643,17 +676,22 @@ export class Cascade {
     catch { return ''; }
   }
 
-  async prepareDialogContext({ scope, userId, name, signal }) {
-    const callerIsAlone = () => {
+  async prepareDialogContext({ scope, userId, name, signal, includeHistory = false }) {
+    const history = includeHistory ? [...this.history] : [];
+    const sessionId = this.sessionId;
+    const isCurrent = () => {
       const listeners = this.audienceList();
-      return listeners.length === 1 && listeners[0].id === String(userId);
+      return !signal?.aborted && listeners.length === 1 && listeners[0].id === String(userId) &&
+        (!includeHistory || (this.sessionId === sessionId && history.at(-1) === this.history.at(-1) &&
+          scope === String(this.scopeFor(userId) ?? '')));
     };
-    if (!this.reuseDialogContext() || signal?.aborted || !callerIsAlone()) return false;
+    if (!this.reuseDialogContext() || !isCurrent()) return false;
     const language = String(this.language() ?? 'auto');
     const brief = await this.personalityText({ scope, userId, name, language });
-    if (signal?.aborted || !callerIsAlone()) return false;
+    if (!isCurrent()) return false;
     const messages = [
       { role: 'system', content: this.systemPrompt({ brief, language, reuseContext: true }) },
+      ...history,
       { role: 'user', content: 'Hello.' },
     ];
     const timeout = AbortSignal.timeout(Math.min(this.requestTimeoutMs, 15000));

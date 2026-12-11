@@ -316,6 +316,70 @@ test('a reusable dialog prefix keeps prior saved facts out of the conversation h
   assert.equal(third[1].content, 'Sam: New audience');
 });
 
+test('speech-start prefill caches the spoken history once without copying saved facts', async () => {
+  const brain = fakeBrain(() => [{value:'SAVED-ONLY'}]);
+  const fetch = dialogFetch(body => body.stream ? reply('Your bicycle is purple.') : new Response('{"choices":[]}'));
+  const {cascade,played} = setup({brain, reuseDialogContext:()=>true, dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  cascade.onTranscript({userId:'20',name:'Alex',text:'My bike'});
+  await cascade.drain();
+
+  cascade.onSpeechStart('20');
+  cascade.onSpeechStart('20');
+  await waitFor(()=>fetch.requests.length===2);
+  const prefill=fetch.requests[1].body;
+  assert.equal(prefill.stream,false);
+  assert.equal(prefill.max_tokens,1);
+  assert.deepEqual(prefill.messages.slice(1),[
+    {role:'user',content:'Alex: My bike'},
+    {role:'assistant',content:'Your bicycle is purple.'},
+    {role:'user',content:'Hello.'},
+  ]);
+  assert.equal(JSON.stringify(prefill).includes('SAVED-ONLY'),false);
+  assert.equal(played.length,1);
+  assert.equal(brain.calls.length,1);
+  assert.equal(brain.ingests.length,1);
+  assert.equal(cascade.history.length,2);
+});
+
+test('a finalized transcript or changed audience cancels any in-flight history prefill', async () => {
+  for (const changeAudience of [false,true]) {
+    const prefill=deferred();
+    const fetch=dialogFetch(body=>body.stream ? reply('I see.') : prefill.promise);
+    let audience=[{id:'20',name:'Alex'}];
+    const {cascade}=setup({reuseDialogContext:()=>true,audience:()=>audience,dialog:{fetchImpl:fetch}});
+    cascade.beginSession({sessionId:'solo',ownerId:'20'});
+    cascade.onTranscript({userId:'20',text:'First message.'});
+    await cascade.drain();
+    cascade.onSpeechStart('20');
+    await waitFor(()=>fetch.requests.length===2);
+    assert.equal(fetch.requests[1].signal.aborted,false);
+    if(changeAudience) {
+      audience=[{id:'21',name:'Sam'}];
+      cascade.audienceChanged();
+      cascade.onSpeechStart('20');
+    } else {
+      cascade.onTranscript({userId:'20',text:'Second message.'});
+    }
+    assert.equal(fetch.requests[1].signal.aborted,true);
+    prefill.resolve(new Response('{"choices":[]}'));
+    await cascade.drain();
+    assert.equal(fetch.requests.length,changeAudience ? 2 : 3);
+    if(!changeAudience)assert.equal(fetch.requests[2].body.stream,true);
+  }
+});
+
+test('group speech does not start a conversation-history prefill', async () => {
+  const fetch=dialogFetch(()=>reply('I see.'));
+  const {cascade}=setup({reuseDialogContext:()=>true,dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'group',ownerId:'20',group:true});
+  cascade.onTranscript({userId:'20',text:'A group message.'});
+  await cascade.drain();
+  cascade.onSpeechStart('20');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(fetch.requests.length,1);
+});
+
 test('dialog prewarm uses the real system prefix without retrieving or recording saved facts', async () => {
   let audience = [{id:'20', name:'Alex'}];
   const fetch = dialogFetch(body => body.stream ? reply('Your bike is purple.') : new Response('{"choices":[]}'));

@@ -63,3 +63,9 @@ build and its libraries under `vendor/llama.cpp`. Explicit runtime selection
 checks that the corresponding device is available in that build.
 These settings apply to Kiku's local model, while externally managed servers
 use their own startup arguments. [llama.cpp build 13075](https://github.com/ggml-org/llama.cpp/releases/tag/b13075)
+
+In an eligible solo call with local Qwen3.5 4B, Kiku prepares the
+spoken conversation history when the caller starts speaking again.
+This primes the prompt cache while the caller speaks. A finalized
+transcript takes priority over an unfinished preparation.
+[Prompt preparation benchmarks](../../docs/BENCHMARKS.md#prompt-threads-and-speech-start-history-preparation)
