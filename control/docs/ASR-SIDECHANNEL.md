@@ -58,8 +58,10 @@ Selecting another language uses Parakeet. Use `standard` to return to the
 default endpoint.
 
 Kiku starts the Cohere worker while joining an eligible solo call.
-It begins receiving audio when the first permitted microphone packet
-arrives. Canceling the join stops the worker.
+The prepared worker primes the CPU decoder with generated silence
+while the voice activity detector starts. The first permitted
+microphone packet starts the live input. Canceling the join stops
+the worker.
 
 The worker confirms speech boundaries after 350 ms of silence. It may
 decode a candidate after 180 ms, but passes the transcript to Cascade

@@ -172,7 +172,9 @@ export class AsrHub {
         args.push('--min-silence-duration-ms', '350', '--speech-pad-ms', continuationVad ? '300' : '90');
       }
       if (continuationVad) args.push('--threads', '2');
-      const child = this.spawnImpl(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env:safeChildEnv() });
+      const env = safeChildEnv();
+      if (cohere) env.KIKU_COHERE_PRIME_DECODER = sp.releasePreparation ? '1' : '0';
+      const child = this.spawnImpl(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env });
       sp.child = child;
       const failed = reason => { if (sp.child === child) this.workerFailed(sp, reason); };
       child.stdin.on('error', () => { if (cohere) failed('audio pipe closed'); });

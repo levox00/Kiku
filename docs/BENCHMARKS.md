@@ -361,6 +361,84 @@ transcript to first model token took 191 ms, first token to first
 synthesis request took 280 ms and Piper took 54 ms to produce PCM.
 These are separate per-stage medians.
 
+### Preparing the first audio for short questions
+
+A CPU-only prototype could synthesize and hold the opening Piper chunk
+while Cohere's transcript was provisional. Cascade reused the audio
+only after the region, transcript, dialogue prompt and audience matched.
+A changed or revoked candidate could produce no playback or history
+entry. Four automated checks covered matching, revocation, mismatched
+text and group calls.
+
+The paced replay used CPU Cohere Nano, Brain, ONNX E5, a two-thread
+Qwen3.5 0.8B Q4_K_M dialogue fixture and Piper Thorsten. It rotated a
+plain run, a text draft and a text-plus-Piper draft across four generated
+German questions and two recorded contributions. The receiver decoded the
+Opus output over local UDP. The existing silence confirmation was retained.
+
+With decoding after 180 ms of tentative silence, none of the six
+text-plus-Piper trials started synthesis from the draft. One adopted
+dialogue draft gained a 30 ms head start at the request. The measured
+start times varied across repeats even when they used the same path.
+
+A follow-up used the four generated questions. Draft routes could start
+decoding at 120 ms for regions up to 2.4 s, and the plain route kept
+180 ms. The text-draft route reused three of four drafts and reached
+the receiver 85 ms sooner at the paired median. The Piper route reused
+one prepared chunk, which was ready 54 ms after transcript confirmation.
+Its paired median was 26 ms later than the plain route. All three
+routes made four decode requests and delivered four complete responses
+with matching reply text. This set measures short generated questions
+and leaves natural conversational coverage open.
+
+### Priming the prepared Cohere decoder
+
+An isolated CPU test decoded six clips once per fresh native session.
+A 1.2 s buffer of generated silence primed one session in each pair.
+Priming took 278 ms at the median and shortened the first real decode
+by 107 ms at the paired median. All six transcripts were identical.
+
+A second paired test replayed the four generated questions through
+the full voice loop, with the same two-thread dialogue model and
+Piper voice as above. The prototype waited for the prepared worker
+before sending the first packet. It reported readiness after the
+warm-up, which added 510 ms to worker readiness at the paired median
+in this run. The shipped worker queues the warm-up only during
+solo-call preparation and starts Silero in parallel.
+
+| Worker preparation | Last transcript after speech end, median | First audible reply, median | Complete replies |
+| --- | ---: | ---: | ---: |
+| Model loaded | 636 ms | 1,868 ms | 4/4 |
+| Decoder primed | 466 ms | 1,365 ms | 4/4 |
+
+The paired median improvement in the last transcript was 146 ms.
+All reply texts matched. Dialogue and synthesis times varied under
+background load, so the first-audio measurement describes the entire
+replay. A native worker check exercised both preparation paths with
+the same microphone fixture and received one matching transcript
+from each.
+
+### CPU streaming screen for Nemotron Labs Unified ASR
+
+A separate recognizer-only test used Nemotron Labs Unified ASR 0.6B
+Q6_K, German language conditioning and the same transcribe.cpp 0.6.0
+CPU runtime, with two threads. It used four generated utterances and
+one recorded utterance. The benchmark fed 20 ms frames, timed native
+calls and estimated queued work on a real-time clock. Finalization
+was at the annotated speech end. The numbers exclude pause detection,
+Brain, dialogue, synthesis and playback.
+
+| Streaming chunk and right context | Processing backlog at speech end, median | Estimated final transcript after speech end, median | Word edits |
+| --- | ---: | ---: | ---: |
+| 80 / 80 ms | 2,568 ms | 2,920 ms | 1 |
+| 160 / 400 ms | 1,893 ms | 2,379 ms | 0 |
+| 560 / 560 ms | 377 ms | 949 ms | 0 |
+
+The shortest nominal lookahead produced the most backlog because
+the buffered encoder ran more often. This was a local CPU check
+with background activity. The runtime warned that the 160 / 400 ms
+combination fell outside its model's training menu. [transcribe.cpp v0.6.0 model and streaming options](https://github.com/handy-computer/transcribe.cpp/blob/v0.6.0/docs/models/nemotron-labs-unified-asr-0.6b.md)
+
 ### Shortening the final silence requirement
 
 A detector-only sweep used nine recorded and two generated German inputs

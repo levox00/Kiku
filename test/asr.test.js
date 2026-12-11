@@ -135,6 +135,7 @@ test('a prepared Cohere worker consumes no audio until claimed and stops on setu
   const cancelled = new AbortController();
   assert.equal(h.prewarmCohere('20',cancelled.signal),true);
   const first = spawnImpl.children[0];
+  assert.equal(first.spawnOptions.env.KIKU_COHERE_PRIME_DECODER,'1');
   assert.deepEqual(first.stdin.received,[]);
   assert.equal(h.speakers.get('20').clockAnchor,null);
   cancelled.abort();
@@ -153,6 +154,8 @@ test('a prepared Cohere worker consumes no audio until claimed and stops on setu
   assert.deepEqual(second.stdin.received,[pcm(20)]);
   h.detach('20');
   assert.equal(second.killed,true);
+  h.tap('20',pcm(20),'Alex');
+  assert.equal(spawnImpl.children[2].spawnOptions.env.KIKU_COHERE_PRIME_DECODER,'0');
   h.close();
 });
 

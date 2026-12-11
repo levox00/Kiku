@@ -161,6 +161,10 @@ def main():
     with ExitStack() as resources:
         decoder = Decoder(resources, Path(directory), model_path, language)
         executor = resources.enter_context(ThreadPoolExecutor(max_workers=1))
+        if os.environ.get('KIKU_COHERE_PRIME_DECODER') == '1':
+            # Prime native inference with generated silence while Silero starts
+            # listening. A live decode shares the same serialized session.
+            executor.submit(decoder.decode, bytes(57_600))  # 1.2 s, 24 kHz mono PCM16.
         stream(vad_library, vad_model, 0.4, 32, Endpoint(decoder, executor))
 
 
