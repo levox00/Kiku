@@ -44,6 +44,26 @@ at startup and reached first decoded audio in a 1,324 ms warm median.
 These Qwen dialogue models belong to Cascade. Haru-4B Q6_K is the separate
 speech-to-speech option.
 
+### Isolated German fact checks on CUDA
+
+A local test reused the same twelve synthetic questions and supplied
+facts at temperatures 0 and 0.7 with a fixed seed. The 4B Q6_K profile
+used 26 CUDA layers and multi-token prediction. The 2B Q6_K model used
+full CUDA. Each test warmed its system prefix and measured the first
+text chunk ready for synthesis.
+
+| Dialogue profile | Median first speakable text | Dedicated dialogue VRAM after the requests |
+| --- | ---: | ---: |
+| Qwen3.5 4B Q6_K, standard prompt | 295 ms | 3,333 MiB |
+| Qwen3.5 2B Q6_K, standard prompt | 111 ms | 1,827 MiB |
+| Qwen3.5 2B Q6_K, concise German prompt | 72 ms | 1,827 MiB |
+
+The 2B model made errors with both prompts. It confused allergies,
+invented personal details and gave incorrect answers to an arithmetic
+control. The 4B model also confused a workplace with a home address.
+This was an isolated dialogue test with the facts supplied directly.
+Kiku uses the 2B model as an optional background Brain model.
+
 ## What improved the prototype
 
 | Change | Observed effect |
@@ -607,6 +627,25 @@ The dialogue server used 59.6 CPU-seconds across the six-thread
 run and 79.9 across the eight-thread run. Both used about 3,087 MiB
 of dedicated VRAM at startup and delivered all replies after the
 annotated ends. Kiku uses six dialog CPU threads.
+
+### CPU polling in the CUDA dialogue server
+
+A local voice-loop comparison replayed twelve inputs with the
+26-layer Qwen3.5 4B Q6_K CUDA profile and two-token prediction.
+Cohere, Brain, E5, Piper and local Opus/UDP were held constant.
+After warming the prefix, both runs measured a five-second period
+without inference requests. The dialogue process used under 0.02
+CPU-seconds in each idle check.
+
+| Waiting policy | Dialogue CPU time across the replay | Median first audible reply | Paired difference |
+| --- | ---: | ---: | ---: |
+| llama.cpp polling defaults | 97.5 CPU-s | 926 ms | 0 ms |
+| Waiting without polling in the main and draft thread pools | 94.5 CPU-s | 913 ms | −1 ms |
+
+All twelve reply texts matched and all output arrived after the
+annotated speech end. Both profiles used 3,315 MiB at startup.
+This run measured process CPU time and local audio delivery.
+[llama.cpp server options](https://github.com/ggml-org/llama.cpp/blob/c0bdc415ba4e845d6d26dc952148a2be50bd4201/tools/server/README.md#common-params)
 
 ### Earlier decoding with sample-timed playback
 
