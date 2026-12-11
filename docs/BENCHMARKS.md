@@ -268,6 +268,55 @@ recalled the expected facts or acknowledged missing information.
 
 [Enable Q6 multi-token prediction](../control/docs/MODELS.md#experimental-q6-multi-token-prediction)
 
+### Stage timings with the two-token CUDA profile
+
+The twelve local Opus replays above included six turns that reused a
+dialogue draft. Each had a final speech region of 2.4 s or less. The
+six other turns included longer contributions and joined speech. The
+columns report the median of each measured interval for those groups.
+
+| Interval | Draft reused (6 inputs) | No draft reused (6 inputs) |
+| --- | ---: | ---: |
+| Annotated speech end to final transcript | 464 ms | 469 ms |
+| Brain retrieval during the confirmed turn | 7 ms | 10 ms |
+| Final transcript to first model token seen by the confirmed turn | 8 ms | 212 ms |
+| Final transcript to the first synthesis request | 78 ms | 407 ms |
+| First synthesis request to first PCM | 50 ms | 71 ms |
+| Annotated speech end to first audible output at the local receiver | 648 ms | 966 ms |
+
+Differences in the inputs, replies and playback windows contribute
+to the gap between the receiver medians. The times for Brain retrieval
+and the first model token already contribute to the interval to
+synthesis. In the turns that reached synthesis later, the median wait
+for speakable text was longer than the median wait for Piper PCM.
+
+### Preparing dialogue for longer speech regions
+
+A prototype offered dialogue drafts for Cohere speech regions longer
+than 2.4 s and up to 8 s when the existing tentative decode finished
+before confirmation. Both settings kept 180 ms of tentative silence for these
+regions and 350 ms of silence for confirmation. The short-region draft
+rules, longer playback windows and checks for matching transcripts
+and dialogue prompts also stayed in place for this comparison.
+
+Six paired German inputs passed through CPU Cohere, Brain, ONNX E5,
+Qwen3.5 4B Q6_K with two CPU threads and zero GPU offload, and Piper
+over local Opus/UDP. The extended setting adopted the same single
+short draft as the current setting. Both made 16 measured recognition
+requests. All twelve replies arrived in full after the annotated ends,
+and each pair produced identical reply text. The receiver medians were
+3,281 ms for the current setting and 3,205 ms for the prototype. The
+median of the paired differences was 60 ms slower with the prototype.
+The benchmark used CPU dialogue while the GPU was in use.
+
+A follow-up instrumented recognition separately and replayed four of
+the inputs at real speed. At 180 ms, the last tentative decodes for the
+2.6 s and 4.4 s regions finished just after confirmation. At 120 ms, both
+finished early enough to publish a draft. They led the confirmed
+transcripts by 52 ms and 12 ms respectively. Both settings made 12
+recognition requests. Those head starts measure transcript readiness.
+The existing short-region draft rule remains in the application.
+
 ## CUDA offload at 26 layers
 
 A follow-up with 26 CUDA layers used the same eight German questions. A replay
