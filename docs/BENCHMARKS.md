@@ -1495,6 +1495,32 @@ stopped at speech end, it published drafts 42 ms earlier at the paired
 median. The trade-off is an extra CPU decode when the samples differ,
 with any gain at the receiver still to be measured.
 
+#### Measuring verified tail padding at the audio receiver
+
+Six paired German inputs ran through the local voice loop with Cohere
+Nano, scoped Brain retrieval over 50 synthetic notes, ONNX E5,
+Qwen3.5 4B Q6_K on two CPU threads, and Piper Thorsten. The receiver
+decoded the Opus replies over UDP. The benchmark used no GPU offload.
+Each arm used the same conversation settings, dialogue drafts and
+350 ms confirmation window. Four inputs stopped sending packets
+at speech end. The controls included a question that resumed after
+a 340 ms pause and a longer recorded turn.
+
+| Interval | Recorded tail | Early zero padding with sample verification | Median paired change |
+| --- | ---: | ---: | ---: |
+| Speech end to confirmed transcript | 467 ms | 469 ms | +2 ms |
+| Speech end to first audible reply | 2,624 ms | 2,418 ms | −50 ms |
+
+The prototype used padding on all four packet-stop inputs. It did
+not use padding on the controls or need a second decode in these
+replays. Every pair had the same transcript and reply text, and all
+12 replies arrived in full after speech end. The paired receiver
+changes ranged from 538 ms faster to 180 ms slower. Time from transcript
+to the first dialogue token was around 1.2–1.3 s at the median, and
+Brain retrieval took around 9–11 ms. A single run per arm and input
+cannot separate a small draft head start from the timing variation
+in CPU dialogue. Kiku continues to use the recorded tail.
+
 ### When the next phrase starts before the last transcript arrives
 
 A previous replay observed Silero reporting a new speech onset while
