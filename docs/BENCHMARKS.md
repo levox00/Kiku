@@ -1999,6 +1999,31 @@ audio and answered with the colour from the test note. The wider limit
 added 123 and 113 ms in the two rejoined cases. The above-limit pair
 differed by 40 ms.
 
+### First-sentence prompts after a recovered pause
+
+Two follow-up prototypes kept the 1.6 s recovery rule and gave Qwen a
+short-answer instruction only after it recovered a pause over 1 s. The
+first put a longer instruction in the system prompt. The second appended
+a shorter instruction to the latest user message. Each prototype was
+paired against the original prompt on the same recordings, with a warm
+slot and the same CPU dialogue backend and UDP receiver as above.
+
+| Paired change in first audible reply | System prompt | Latest user message |
+| --- | ---: | ---: |
+| LiveKit DE 63 | +622 ms | −313 ms |
+| LiveKit DE 35 | −488 ms | −1,728 ms |
+| Synthetic backpack question | +1,016 ms | +95 ms |
+| Median | +622 ms | −313 ms |
+
+Qwen reused 152 prompt tokens in every original-prompt and user-message
+run. It reused zero with the modified system prompt. The hint in the
+user message required 20 more evaluated tokens in each pair. The largest
+apparent improvement began with a generic acknowledgement. This replay
+measured first audio and did not time the first words that addressed the
+question. The final dialogue input and received audio were complete in
+all pairs, and both prompts gave the expected colour on the synthetic
+question. The two prototypes stay out of the shipped voice path.
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two
