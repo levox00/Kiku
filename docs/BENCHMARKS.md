@@ -431,6 +431,42 @@ In a separate replay of recordings without the simulated delay,
 Full CUDA still began early in two recordings where the earlier
 transcript had already arrived before any continuation was known.
 
+### Waiting through pauses in longer contributions
+
+In the solo Cohere profile, longer contributions with reliable capture
+timing now get a longer listening window before first playback. Once
+the contribution spans 2.4 seconds, Kiku waits for 780 ms of elapsed
+silence, or 900 ms when it has already joined a resumed phrase. Brain
+retrieval, dialogue and synthesis can run during that time. A new onset
+cancels the queued response and retains eligible fragments.
+
+A calibration run used Full CUDA for Qwen3.5 4B Q6_K, with CPU Cohere
+Nano, Brain, ONNX E5 and Piper Thorsten. It paired two recordings known
+to trigger early playback with a longer recorded control and a short
+generated question. The replays delivered Opus over local UDP.
+
+| Calibration setting | First audible output after speech end, median | Replies that started before the annotated end | Fully delivered replies | Word edits in dialogue input |
+| --- | ---: | ---: | ---: | ---: |
+| Regular playback | 680 ms | 2/4 | 2/4 | 38 |
+| Longer listening window | 948 ms | 0/4 | 4/4 | 8 |
+
+The paired median difference was 182 ms. Both runs had eight word
+edits in the recognizer output. The playback change gave Cascade time
+to rejoin segments before producing an audible reply.
+
+A separate five-clip replay used three recorded German contributions
+and two generated questions. None had been used to choose the window.
+
+| Independent replay setting | First audible output after speech end, median | Replies that started before the annotated end | Fully delivered replies | Word edits in dialogue input |
+| --- | ---: | ---: | ---: | ---: |
+| Regular playback | 715 ms | 2/5 | 3/5 | 16 |
+| Longer listening window | 900 ms | 2/5 | 3/5 | 16 |
+
+The two early starts followed pauses of 800 ms and 1,216 ms in a
+separate replay of the VAD boundaries. The time column measures the
+first new output after the annotated end. The adjacent column counts
+playback that started earlier.
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two

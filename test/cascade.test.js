@@ -160,6 +160,44 @@ test('a late final is joined only to the actual next Cohere item', async () => {
   assert.deepEqual(brain.calls.map(call=>call.query),['Independent question']);
 });
 
+test('long Cohere turns synthesize during the pause and abort before audible output when speech resumes', async () => {
+  const synthReady=deferred();
+  const brain=fakeBrain();
+  const fetch=dialogFetch((_body,index)=>reply(index===0?'Early reply.':'Your bicycle is purple.'));
+  const audio=Buffer.alloc(960);
+  const tts={sampleRate:24000,async *synthesize(text){
+    yield audio;
+    if(text==='Early reply.')synthReady.resolve();
+  }};
+  const {cascade,played}=setup({brain,tts,mergeContinuations:segment=>segment.continuationProfile,dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  const timing={userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate',continuationProfile:true};
+  cascade.onTranscript({...timing,asrItemId:'a',seq:1,startedAt:100,endedAt:3000,audioEndToTranscriptMs:0,text:'What color is'});
+  await synthReady.promise;
+  await new Promise(resolve=>setTimeout(resolve,15));
+  assert.equal(fetch.requests.length,1);
+  assert.equal(played.length,0);
+
+  cascade.onSpeechStart('20');
+  const resumedAt=performance.now();
+  const next=cascade.onTranscript({...timing,asrItemId:'b',seq:2,startedAt:3650,endedAt:4000,
+    audioEndToTranscriptMs:800,text:'my bicycle?'});
+  assert.equal(next.joined,true);
+  await cascade.drain();
+  assert.ok(performance.now()-resumedAt>=85);
+  assert.equal(played.length,1);
+  assert.deepEqual(brain.calls.map(call=>call.query),['What color is','What color is my bicycle?']);
+});
+
+test('short Cohere turns do not wait for the long-turn playback window', async () => {
+  const {cascade,played}=setup();
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  cascade.onTranscript({userId:'20',streamId:'mic-a',asrItemId:'a',timeQuality:'arrival_estimate',
+    startedAt:100,endedAt:1100,audioEndToTranscriptMs:0,text:'Hallo.'});
+  await waitFor(()=>played.length===1,400);
+  await cascade.drain();
+});
+
 test('an empty expected fragment releases the held text only in the same scope', async () => {
   for(const scopeChanged of [false,true]){
     const brain=fakeBrain();

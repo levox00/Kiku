@@ -11,6 +11,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import { safeChildEnv } from './safe-child-env.js';
 
 export const CASCADE_OUTPUT_RATE = 24000;
@@ -18,6 +19,9 @@ export const CASCADE_OUTPUT_RATE = 24000;
 const MAX_CONTINUATION_GAP_MS = 1000;
 const MAX_CAPTURE_OVERLAP_MS = 320;
 const MAX_CONTINUATION_CHARS = 1000;
+const LONG_COHERE_TURN_MS = 2400;
+const LONG_COHERE_QUIET_MS = 780;
+const RESUMED_COHERE_QUIET_MS = 900;
 
 const clean = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const clampInt = (v, min, max, fallback) => {
@@ -376,7 +380,8 @@ export class Cascade {
     const pause = segment.startedAt - previous.segment.endedAt;
     if (!Number.isFinite(segment.startedAt) || pause < -MAX_CAPTURE_OVERLAP_MS || pause > MAX_CONTINUATION_GAP_MS) return null;
     const joined = text ? `${previous.segment.text} ${text}` : previous.segment.text;
-    return joined.length <= MAX_CONTINUATION_CHARS ? {text:joined, scope:previous.scope} : null;
+    const utteranceStartedAt = previous.segment.utteranceStartedAt ?? previous.segment.startedAt;
+    return joined.length <= MAX_CONTINUATION_CHARS ? {text:joined, scope:previous.scope, utteranceStartedAt} : null;
   }
 
   deferContinuation(segment, userId) {
@@ -441,7 +446,8 @@ export class Cascade {
     if (!text && !continuation) return { queued: false, reason: 'empty' };
     this.cancel('barge-in');
     const value = {...segment, userId, text, transcriptAt, continuation};
-    if (this.deferContinuation({...value, text:continuation?.text ?? text}, userId)) {
+    if (this.deferContinuation({...value, text:continuation?.text ?? text,
+      utteranceStartedAt:continuation?.utteranceStartedAt}, userId)) {
       return { queued: false, deferred:true, ...(continuation ? {joined:true} : {}) };
     }
     const dropped = this.speaker(userId).queue.push(value);
@@ -479,6 +485,7 @@ export class Cascade {
     // The audience may have changed while cancellation of the old turn drained.
     if (continuation && this.audienceKey() === value.userId && this.scopeFor(value.userId) === continuation.scope) {
       value.text = continuation.text;
+      value.utteranceStartedAt = continuation.utteranceStartedAt;
     }
     if (!value.text) { this.pump(); return; }
     const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsStartedAt: null, firstTtsAt: null, firstPlayoutAt: null, audioEndToTranscriptMs:Number.isFinite(value.audioEndToTranscriptMs) && value.audioEndToTranscriptMs>=0 ? value.audioEndToTranscriptMs : null, phase: 'processing' };
@@ -725,6 +732,15 @@ export class Cascade {
 
   async runTts(turn, segment) {
     const { signal } = turn.controller;
+    const beganAt = segment.utteranceStartedAt ?? segment.startedAt;
+    const { transcriptAt, audioEndToTranscriptMs } = turn.timing;
+    const guarded = segment.asrItemId && segment.timeQuality === 'arrival_estimate' &&
+      Number.isFinite(beganAt) && Number.isFinite(segment.endedAt) &&
+      segment.endedAt - beganAt >= LONG_COHERE_TURN_MS && audioEndToTranscriptMs !== null;
+    // Synthesize during the natural pause. Only release the first audio
+    // packet after the listening window for a longer turn has elapsed.
+    const quietMs = segment.utteranceStartedAt == null ? LONG_COHERE_QUIET_MS : RESUMED_COHERE_QUIET_MS;
+    const playNotBefore = guarded ? transcriptAt + quietMs - audioEndToTranscriptMs : 0;
     const audio = new AudioPipe(2);
     const onAbort = () => audio.close(true);
     signal.addEventListener('abort', onAbort, {once:true});
@@ -736,6 +752,12 @@ export class Cascade {
           if (pcm === null || signal.aborted || this.dead) break;
           if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
           if (!this.play) continue;
+          if (!turn.playoutMarkerRegistered && playNotBefore) {
+            const remaining = playNotBefore - this.now();
+            if (remaining > 0) await delay(remaining, undefined, {signal});
+            if (signal.aborted || this.dead) break;
+            if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
+          }
           let onFirstPlayout;
           if (!turn.playoutMarkerRegistered) {
             turn.playoutMarkerRegistered = true;

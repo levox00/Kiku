@@ -74,6 +74,9 @@ If Silero reports the next onset before the preceding transcript
 arrives, Cascade holds the earlier fragment for that specific ASR item
 in the same solo call. A completed continuation with no recognized
 words releases the preceding phrase.
+With reliable capture timing, contributions of 2.4 seconds or longer
+get a longer window before first playback. Kiku can prepare the reply
+during that pause and cancel it if the caller continues.
 Group and Duplex calls use their existing recognizers. This profile
 applies to the live audio path. Test Center's offline WAV control uses
 the model selected in Models.
