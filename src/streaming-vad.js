@@ -16,6 +16,18 @@ export function localVadConfig({root,python,exe,cacheRoot=process.env.LOCALAPPDA
   return [python,script,library,model].every(existsSync) ? {python,script,library,model} : null;
 }
 
+export function localCohereConfig({root,exe,language}) {
+  if (process.platform !== 'win32' || language !== 'de') return null;
+  const python = join(root,'.venv-cohere','Scripts','python.exe');
+  const vad = localVadConfig({root,python,exe});
+  const bundle = join(root,'vendor','cohere-nano-0.6.0');
+  const runtime = join(bundle,'transcribe-native-windows-x86_64-cpu-vulkan');
+  const model = join(bundle,'cohere-transcribe-2.0-nano-Q4_K_M.gguf');
+  const script = join(root,'setup','cohere_nano.py');
+  if (!vad || ![join(runtime,'transcribe.dll'),model,script].every(existsSync)) return null;
+  return {python,args:['-u',script,runtime,model,vad.library,vad.model,language]};
+}
+
 export class StreamingVad {
   constructor({python,script,library,model}, spawnImpl, onStart, onFailed) {
     this.bytes = 0;

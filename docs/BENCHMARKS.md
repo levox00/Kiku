@@ -291,6 +291,25 @@ These results describe a prototype in local replay. They exclude live
 Discord transport, microphone variation, and other work sharing CPU
 cores. [Cohere model reference](https://docs.cohere.com/v2/changelog/transcribe-2) · [Native runtime release](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)
 
+### Replay of the integrated Cohere profile
+
+The profile built into the app uses a 180 ms tentative window and retains
+uncommitted audio for the Parakeet fallback. The table covers the app's
+recognizer, Brain, embedding, dialogue, Piper and local UDP playout path.
+Each run used Qwen3.5 4B Q6_K with 12 dialog GPU layers and excluded its
+warm-up. The two rows use different sets of recordings.
+
+| Backend and recording set | Last transcript, median | First audible reply, median | Early replies | Final dialogue word edits |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan, six short recordings | 406 ms | 1,392 ms | 0/6 | 27 / 96 |
+| CUDA, three longer recordings | 486 ms | 1,480 ms | 0/3 | 3 / 84 |
+
+Neither run switched recognizers. In a separate replay, stopping the
+running Cohere process caused Parakeet to recover a transcript from the
+retained audio. Automated tests also verified that a session change
+discards buffered audio.
+[Install and enable the experimental profile](../control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
+
 ### Shorter opening instructions
 
 A prompt variant asked the dialog model to start with a complete answer

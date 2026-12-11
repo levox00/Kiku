@@ -5,7 +5,7 @@ import os
 import sys
 
 
-def stream(dll_path, model_path, threshold, minimum_ms):
+def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None):
     dll = c.CDLL(dll_path)
     ptr = c.c_void_p
     out_ptr = c.POINTER(ptr)
@@ -34,6 +34,10 @@ def stream(dll_path, model_path, threshold, minimum_ms):
     push = bind('detection_push', c.c_int, ptr, c.POINTER(c.c_float), c.c_size_t)
     speaking = bind('detection_speaking', c.c_int, ptr, c.POINTER(c.c_double), c.POINTER(c.c_int))
     free_detection = bind('detection_free', None, ptr)
+    if boundary_sink:
+        ending = bind('detection_ending', c.c_int, ptr, c.POINTER(c.c_double))
+        region_count = bind('detection_region_count', c.c_size_t, ptr)
+        region = bind('detection_region', c.c_int, ptr, c.c_size_t, c.POINTER(c.c_double), c.POINTER(c.c_double))
     params, model, request, detection = ptr(), ptr(), ptr(), ptr()
 
     try:
@@ -44,10 +48,17 @@ def stream(dll_path, model_path, threshold, minimum_ms):
         call(request_new, model, c.byref(request))
         # speech.h enumerates threshold, minimum speech, minimum silence and speech pad.
         call(set_float, request, 39, threshold)
-        for option, milliseconds in [(40, minimum_ms), (41, 96), (42, 0)]:
+        silence_ms = 350 if boundary_sink else 96
+        for option, milliseconds in [(40, minimum_ms), (41, silence_ms), (42, 0)]:
             call(set_int, request, option, milliseconds)
+        if boundary_sink:
+            call(set_float, request, 43, 24)
         call(start, request, 24000, c.byref(detection))
+        if boundary_sink:
+            boundary_sink.ready()
         last_start = -1
+        last_candidate = None
+        confirmed = 0
         total_bytes = 0
         pcm_frame = c.c_float * 480
         while raw := sys.stdin.buffer.read(960):
@@ -59,9 +70,27 @@ def stream(dll_path, model_path, threshold, minimum_ms):
             call(push, detection, pcm_frame(*(sample / 32768 for sample in pcm)), len(pcm))
             total_bytes += len(raw)
             position, kept = c.c_double(), c.c_int()
-            if speaking(detection, c.byref(position), c.byref(kept)) and kept.value and position.value > last_start:
+            active = speaking(detection, c.byref(position), c.byref(kept)) and kept.value
+            if boundary_sink:
+                boundary_sink.frame(raw)
+            if active and position.value > last_start:
                 last_start = position.value
-                print(total_bytes, flush=True)
+                if boundary_sink:
+                    boundary_sink.started(round(position.value * 1000))
+                else:
+                    print(total_bytes, flush=True)
+            if boundary_sink:
+                for index in range(confirmed, region_count(detection)):
+                    left, right = c.c_double(), c.c_double()
+                    call(region, detection, index, c.byref(left), c.byref(right))
+                    boundary_sink.confirmed(round(left.value * 1000), round(right.value * 1000))
+                    confirmed += 1
+                right = c.c_double()
+                if active and ending(detection, c.byref(right)):
+                    candidate = (round(position.value * 1000), round(right.value * 1000))
+                    if candidate != last_candidate and total_bytes // 48 - candidate[1] >= 180:
+                        last_candidate = candidate
+                        boundary_sink.candidate(*candidate)
     finally:
         free_detection(detection)
         free_request(request)

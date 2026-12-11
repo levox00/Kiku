@@ -36,6 +36,38 @@ ASR models use their standard endpoint. Verification used a local Opus-to-UDP
 replay and automated checks of the session guards.
 [German conversation-pause benchmark](../../docs/BENCHMARKS.md#german-conversation-pauses)
 
+## Experimental Cohere Nano profile
+
+This Windows profile runs **Cohere Transcribe 2 Nano Q4_K_M** on CPU for
+German speech in solo Cascade calls. It uses Parakeet v3 as its fallback.
+Select **Parakeet TDT 0.6B v3 Q8_0** in Models and run a regular call first
+to populate the speech.cpp Silero cache. The dialogue runtime can use
+either CUDA or Vulkan.
+
+Install the verified native runtime, 335 MB model and separate CPU Python
+environment from the repository root. The installer uses Python 3.12 from
+`INSTALL.cmd`, or accepts its executable path with `-Python`.
+
+```powershell
+.\setup\install-cohere.ps1
+```
+
+Set `KIKU_VOICE_ENDPOINT=cohere` in the local `.env` and restart Kiku.
+When the app's language is set to Auto, this profile uses German recognition.
+Selecting another language uses Parakeet. Use `standard` to return to the
+default endpoint.
+
+The worker confirms speech boundaries after 350 ms of silence. It may
+decode a candidate after 180 ms, but passes the transcript to Cascade
+only when the detector confirms that region. A failed worker replays
+the retained, uncommitted audio through Parakeet while the call and
+audience still match. Kiku keeps this audio in a bounded in-memory ring.
+Group and Duplex calls use their existing recognizers. This profile
+applies to the live audio path. Test Center's offline WAV control uses
+the model selected in Models.
+
+[Local replay measurements](../../docs/BENCHMARKS.md#cohere-nano-with-automatic-speech-boundaries)
+
 ## 1. Where the audio is today
 
 ```

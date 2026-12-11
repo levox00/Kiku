@@ -13,6 +13,7 @@ test('installer config: missing env and missing bot entry fail early',t=>{const 
 test('installer config: the continuation voice profile is optional and validated',t=>{
   assert.equal(loadConfig(fixture(t)).voiceEndpoint,'standard');
   assert.equal(loadConfig(fixture(t,config+'KIKU_VOICE_ENDPOINT=continuation\n')).voiceEndpoint,'continuation');
+  assert.equal(loadConfig(fixture(t,config+'KIKU_VOICE_ENDPOINT=cohere\n')).voiceEndpoint,'cohere');
   const invalid=fixture(t,config+'KIKU_VOICE_ENDPOINT=unknown\n');
   assert.throws(()=>loadConfig(invalid),/KIKU_VOICE_ENDPOINT/);
 });

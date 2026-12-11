@@ -129,6 +129,49 @@ test('continuation starts one local onset detector and stops it with the recogni
   h.close();
 });
 
+test('a failed Cohere worker replays only uncommitted audio through Parakeet', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn(), transcripts = [];
+  const h = hub(s, spawnImpl, {
+    cohereFor:()=>({python:'python.exe',args:['-u','cohere_nano.py']}),
+    onFinal:segment=>transcripts.push(segment),
+  });
+  h.tap('20', Buffer.alloc(80*48,1), 'Alex');
+  const nano = spawnImpl.children[0];
+  assert.equal(nano.exe,'python.exe');
+  nano.stdout.write(line({type:'ready'}));
+  nano.stdout.write(line({type:'transcription.final',item_id:'first',audio_start_ms:0,audio_end_ms:80,text:'First turn'}));
+  h.tap('20', Buffer.alloc(160*48,2), 'Alex');
+  nano.stdout.write(line({type:'error',error:'decoder stopped'}));
+  const parakeet = spawnImpl.children[1];
+  assert.equal(parakeet.exe,'speech.exe');
+  assert.deepEqual(parakeet.stdin.received,[Buffer.alloc(160*48,2)]);
+  assert.equal(nano.killed,true);
+  nano.stdout.write(line({type:'transcription.final',text:'Stale result'}));
+  parakeet.stdout.write(line({type:'transcription.final',text:'Second turn'}));
+  assert.deepEqual(transcripts.map(segment=>segment.text), ['First turn','Second turn']);
+  assert.notEqual(transcripts[0].streamId,transcripts[1].streamId);
+  assert.equal(transcripts[1].continuationProfile,false);
+  h.close();
+});
+
+test('a session change discards an in-flight Cohere result and its buffered audio', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn(), transcripts = [];
+  let sameSession = true;
+  const h = hub(s, spawnImpl, {
+    cohereFor:()=>({python:'python.exe',args:['-u','cohere_nano.py'],isCurrent:()=>sameSession}),
+    onFinal:segment=>transcripts.push(segment),
+  });
+  h.tap('20', pcm(160),'Alex');
+  const nano = spawnImpl.children[0];
+  sameSession = false;
+  nano.stdout.write(line({type:'transcription.final',text:'Previous audience words'}));
+  assert.equal(spawnImpl.children[1].exe,'speech.exe');
+  assert.deepEqual(spawnImpl.children[1].stdin.received,[]);
+  assert.deepEqual(transcripts,[]);
+  await h.pause();
+  h.close();
+});
+
 test('default streaming flushes a short utterance and one silence tail without ending stdin', async t => {
   const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl);
   const input=pcm(1200);h.tap('20',input,'Alex');

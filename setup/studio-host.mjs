@@ -5,14 +5,14 @@ import { Opus } from '../src/opus.js';
 const {AudioPlayerStatus, VoiceConnectionStatus, joinVoiceChannel, getVoiceConnection, createAudioPlayer, createAudioResource, StreamType, entersState}=voice;
 import { Readable } from 'node:stream';
 import { Studio, commands, UserError } from '../src/index.js';
-import { LiveCalls, liveCommands, isLiveCommand } from '../src/live.js';
+import { LiveCalls, liveCommands, isLiveCommand, soloChannel } from '../src/live.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { startControlBridge } from './control-bridge.mjs';
 import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
 import { AsrHub } from '../src/asr.js';
-import { localVadConfig } from '../src/streaming-vad.js';
+import { localCohereConfig, localVadConfig } from '../src/streaming-vad.js';
 import { ensurePipeline } from '../src/models/catalog.js';
 import { recommend } from '../src/recommend.js';
 import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/power-settings.js';
@@ -193,16 +193,35 @@ studio.haru=backend;
 // Cascade never waits on the brain in the audio path.
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':!power.duplex;};
 const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
+const cohereEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'cohere';
+const soloCascade = userId => {
+  const session = live?.lease?.current;
+  if (session?.pipeline !== 'cascade' || session.group || session.owner !== userId) return false;
+  const channel=client.guilds.cache.get(session.guildId)?.channels.cache.get(session.channelId);
+  return soloChannel(channel, userId, client.user?.id);
+};
 let missingContinuationVadLogged = false;
 const continuationVadFor = continuationEndpoint ? userId => {
-  const session = live?.lease?.current;
-  if (session?.pipeline !== 'cascade' || session.group || session.owner !== userId) return null;
+  if (!soloCascade(userId)) return null;
   const vad = localVadConfig({root:process.cwd(),python,exe:speechExe});
   if (!vad && !missingContinuationVadLogged) {
     missingContinuationVadLogged = true;
     console.warn('[ASR] Continuation requires Python and the cached Silero model; using the standard endpoint.');
   }
   return vad;
+} : null;
+let lastCohereAvailability;
+const cohereLanguage = () => power.languageMode==='auto' ? 'de' : power.languageMode;
+const cohereFor = cohereEndpoint ? userId => {
+  if (!soloCascade(userId)) return null;
+  const session = live.lease.current;
+  const config = localCohereConfig({root:process.cwd(),exe:speechExe,language:cohereLanguage()});
+  if (lastCohereAvailability !== !!config) {
+    lastCohereAvailability = !!config;
+    console.log(config ? '[ASR] Using the local Cohere Nano profile.' :
+      '[ASR] Cohere Nano needs German mode, its installed runtime and cached Silero. Using Parakeet.');
+  }
+  return config && {...config,isCurrent:()=>live.lease.current===session && cohereLanguage()==='de' && soloCascade(userId)};
 } : null;
 const brainClient=new BrainClient({baseUrl:process.env.HARU_BRAIN_URL||'http://127.0.0.1:8766',token:process.env.HARU_BRAIN_TOKEN||'',timeoutMs:Number(process.env.HARU_BRAIN_TIMEOUT_MS)||2000,log:console.log});
 // Serialize lifecycle updates so a slow start request cannot arrive after the
@@ -251,7 +270,7 @@ const cascade=new Cascade({
   onBargeIn:()=>live?.clearCascadeOutput?.(),
   log:console.log,
 });
-const asrHub=new AsrHub({exe:speechExe,continuationVadFor,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
+const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';
@@ -374,7 +393,7 @@ live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'
     const models=(await manager.list()).map(m=>({id:m.id,label:m.label,short:m.short,backend:m.backend,quantization:m.quantization,languages:m.languages,installed:m.installed,active:m.active,loaded:m.loaded,vramEstimateMb:m.vramEstimateMb??null,pipelines:m.pipelines??[],capabilities:m.capabilities??null,support:m.support,benchmark:m.benchmark??null,language:lang(m.id)}));
     const selected=ttsVoices.view();
     const activeTts=selected.models.find(m=>m.id===selected.model);
-    const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:activeTts.languages??['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:power.languageMode,support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead)}:{}),language:lang(c.id)}));
+    const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:activeTts.languages??['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:power.languageMode,support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead&&!sp.cohere)}:{}),language:lang(c.id)}));
     const bench=await manager.benchmarks();
     const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:power.languageMode,benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
     const otherVoices=existingTts.map(m=>({...m,installed:ttsVoices.available(m.id.slice(4)),active:ttsVoices.state.model===m.id.slice(4),loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.id.slice(4),benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.id.slice(4))}));

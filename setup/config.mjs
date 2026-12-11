@@ -12,7 +12,7 @@ export function loadConfig(root) {
   const entry=resolve(root,c.BOT_ENTRY?.trim()||'setup/studio-host.mjs');
   if(!existsSync(entry)||! /\.(?:mjs|cjs|js)$/i.test(entry)) throw new Error('BOT_ENTRY is not an existing JavaScript file.');
   const voiceEndpoint = c.KIKU_VOICE_ENDPOINT?.trim().toLowerCase() || 'standard';
-  if (!['standard','continuation'].includes(voiceEndpoint)) throw new Error('KIKU_VOICE_ENDPOINT must be standard or continuation.');
+  if (!['standard','continuation','cohere'].includes(voiceEndpoint)) throw new Error('KIKU_VOICE_ENDPOINT must be standard, continuation or cohere.');
   return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint};
 }
 export function loadTools(root){
