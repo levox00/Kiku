@@ -478,6 +478,31 @@ after speech end. The conflicts in the initial screen still challenged
 the dialogue fallback, which proposed both candidate names in its reply.
 [Configuration](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
 
+##### Reading back an exact saved price
+
+The same CPU profile compared the previous direct rules with the new
+price rule over eight pairs of German audio replays, with 50 active
+synthetic notes per turn. Each of four fixtures ran in both A/B orders.
+The table reports median time from the end of recorded speech to the
+first audible frame decoded from local Opus/UDP.
+
+| Confirmed request | Earlier rules | With the price rule |
+| --- | ---: | ---: |
+| Opening time and an exact repair price after a 340 ms pause | 3,587 ms | 972 ms |
+| Exact repair price with cents | 2,410 ms | 725 ms |
+| Opening time and two conflicting repair prices | 3,217 ms | 3,259 ms |
+| Opening time and dog's name | 1,046 ms | 1,055 ms |
+
+The exact price path used the same Brain snapshot and E5 selection as the
+existing direct rules. The two exact amounts were spoken as “70 Euro” and
+“72 Euro und 50 Cent”. Both price fixtures used zero dialogue streams on
+the new path. All 16 replies played in full after speech end. The conflicting
+notes sent the entire turn to Qwen, which reported one of the competing
+prices. The opening-time-and-name control kept its direct path in both
+configurations. When the speaker continued, Kiku discarded the prepared
+clock audio before the listener decoded a frame.
+[Configuration](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
+
 #### Discarding cancelled E5 requests
 
 An isolated native ONNX replay started embedding 50 synthetic memories,

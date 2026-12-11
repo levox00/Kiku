@@ -131,7 +131,11 @@ requested detail. The rule checks the complete scoped snapshot of up to
 time. The same first-person ownership check accepts “mein” and “meine”
 when recognition drops the ending. For a known color or name, an explicit
 update such as “Mein Fahrrad ist jetzt gelb” in the same conversation
-history takes priority for the reply as session context.
+history takes priority for the reply as session context. For a question
+like “Was kostet die Reparatur?”, Kiku can read back a single exact euro
+amount from a matching note such as “Die Reparatur kostet 72,50 Euro.”
+Price ranges, estimates, competing amounts, and recent price remarks
+send the question to the dialogue model.
 
 Two separate supported questions can be answered in order when both
 answers come from the same complete, ranked snapshot. Kiku synthesizes

@@ -16,13 +16,50 @@ function valueAfter(note, prefix, color) {
   return nameValue.test(value) && !unverifiedNames.has(value) ? value : null;
 }
 
+const priceQuestion = /^was kostet (mein(?:e)?|der|die|das) (\p{L}+(?:[ -]\p{L}+){0,4})\?$/u;
+const priceMarker = /€|(?<!\p{L})(?:preis|preise|festpreis|kosten|kostet|kostete|kosteten|kostenvoranschlag|euro|cent|eur|betrag|zahlung|bezahlt|rechnung|fällig|kostenlos|gratis|umsonst|teurer|günstiger)(?!\p{L})/u;
+const priceValue = /^(0|[1-9]\d{0,5})(?:,(\d{1,2}))? euro$/u;
+
+function readSavedPrice(question, notes, selected, recentSpeech) {
+  const match = question.match(priceQuestion);
+  if (!match) return null;
+  const [, owner, subject] = match;
+  const topic = new RegExp(String.raw`(?<!\p{L})${subject}(?:es|s|n)?(?!\p{L})`, 'u');
+  const prefix = `${owner} ${subject} kostet `;
+
+  // A recent amount may amend the note even when the speaker uses a pronoun.
+  for (const utterance of recentSpeech) {
+    const text = lower(normalize(utterance).replace(/^[^:]+:\s*/u,''));
+    if (text !== question && priceMarker.test(text)) return null;
+  }
+
+  let amount = null;
+  let ranked = false;
+  for (const raw of notes) {
+    const note = lower(normalize(raw)).replace(/\.$/u,'');
+    if (!topic.test(note) || !priceMarker.test(note)) continue;
+    const value = note.startsWith(prefix) ? note.slice(prefix.length).match(priceValue) : null;
+    if (!value) return null;
+    const cents = Number(value[1])*100 + Number((value[2] ?? '').padEnd(2,'0'));
+    if (amount !== null && amount !== cents) return null;
+    amount = cents;
+    ranked ||= selected.includes(raw);
+  }
+
+  if (!ranked || amount === null) return null;
+  const euros = Math.floor(amount/100);
+  const cents = amount%100;
+  if (!cents) return `${euros} Euro.`;
+  return euros ? `${euros} Euro und ${cents} Cent.` : `${cents} Cent.`;
+}
+
 export function readSavedFact(question, notes, selected, recentSpeech=[]) {
   if (!notes.length || notes.length > 50) return null;
   const text = lower(normalize(question));
   const color = text.match(/^welche farbe hat (mein(?:e)?) (\p{L}+)\?$/u);
   const name = text.match(/^wie heißt (mein(?:e)?) (\p{L}+)\?$/u);
   const match = color ?? name;
-  if (!match) return null;
+  if (!match) return readSavedPrice(text, notes, selected, recentSpeech);
   const [, owner, subject] = match;
   if (!(color ? colorSubjects : nameSubjects).has(subject)) return null;
   const topic = new RegExp(String.raw`(?<!\p{L})${subject}(?:es|s|n)?(?!\p{L})`, 'u');

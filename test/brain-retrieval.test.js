@@ -206,3 +206,50 @@ test('direct color and name replies require a ranked exact note and current conv
   notes=['Meine Katze heißt vielleicht Nala.'];
   assert.equal((await retrieve({...args,query:cat},options)).directReply,undefined);
 });
+
+test('direct price replies require an exact agreed amount in the scoped and ranked notes', async () => {
+  const question = 'Was kostet die Reparatur?';
+  const date = 'Wann öffnet meine Werkstatt am 12. April?';
+  const clock = 'Meine Werkstatt am 12. April öffnet um 8:30 Uhr.';
+  const amount = 'Die Reparatur kostet 72,50 Euro.';
+  let notes = [clock, amount, 'Die Reparatur kostet 72,5 Euro.'];
+  let chosen = [0, 1];
+  const retrieve = createBrainRetrieval({snapshot:async () => ({has_more:false,
+    nodes:notes.map(label => ({kind:'memory',status:'active',label}))})},
+  {enabled:true,readyForSearch:true,select:async () => chosen.map(index => ({index,score:.9}))});
+  const args = {scope:'10:20',users:['20'],limit:2};
+  const verified = {savedFacts:true,savedClock:true};
+
+  assert.equal((await retrieve({...args,query:question},verified)).directReply,'72 Euro und 50 Cent.');
+  assert.equal((await retrieve({...args,query:date+' Und '+question},verified)).directReply,
+    'Um 8 Uhr 30.\n72 Euro und 50 Cent.');
+  assert.equal((await retrieve({...args,query:question},{savedClock:true})).directReply,undefined);
+  assert.equal((await retrieve({...args,query:question},{...verified,recentSpeech:['Alex: '+question]})).directReply,
+    '72 Euro und 50 Cent.');
+  assert.equal((await retrieve({...args,query:question},{...verified,recentSpeech:['Alex: Das kostet jetzt 80 Euro.']})).directReply,
+    undefined);
+  assert.equal((await retrieve({...args,query:question,users:['20','30']},verified)).directReply,undefined);
+
+  notes = [clock, amount, 'Die Reparatur ist am Montag.'];
+  chosen = [0, 2];
+  assert.equal((await retrieve({...args,query:date+' Und '+question},verified)).directReply,undefined);
+  chosen = [0, 1];
+  for (const other of [
+    'Die Reparatur kostet 85 Euro.',
+    'Die Reparatur soll künftig 85 Euro kosten.',
+    'Die Reparatur meiner Schwester kostet 85 Euro.',
+    'Die Reparatur kostete 85 Euro.',
+    'Die Reparatur ist jetzt kostenlos.',
+  ]) {
+    notes = [clock, amount, other];
+    assert.equal((await retrieve({...args,query:date+' Und '+question},verified)).directReply,undefined,other);
+  }
+  for (const unverified of ['etwa 72 Euro', '70 bis 80 Euro', '70 Dollar', '70 Euro pro Stunde', '-70 Euro']) {
+    notes = [clock, 'Die Reparatur kostet '+unverified+'.'];
+    assert.equal((await retrieve({...args,query:question},verified)).directReply,undefined,unverified);
+  }
+  notes = [clock,'Die Reparatur kostet 70,00 Euro.'];
+  assert.equal((await retrieve({...args,query:question},verified)).directReply,'70 Euro.');
+  notes = [clock,'Die Reparatur kostet 0,85 Euro.'];
+  assert.equal((await retrieve({...args,query:question},verified)).directReply,'85 Cent.');
+});
