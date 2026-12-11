@@ -95,8 +95,10 @@ from 350 ms to 8 seconds. Playback waits for confirmation.
 <summary>Duplex models and voices</summary>
 
 For Duplex, choose **Haru-4B Q6_K** in **Models**. Its weights are 5.61 GB and a
-launch with Duplex enabled can download them if needed. PersonaPlex and Moshika
-are separate English-language backends. Reference-based voices have their own
+launch with Duplex enabled can download them if needed. PersonaPlex, Moshika
+and Moshiko are English-language alternatives. Moshiko is experimental and uses
+an optional 15.8 GB download of Kyutai's original weights, followed by local
+Q4_K conversion on first load. Reference-based voices have their own
 requirements. [Model and voice guide](VOICE-MODELS.md)
 
 </details>

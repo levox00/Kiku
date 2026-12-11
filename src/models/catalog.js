@@ -67,6 +67,20 @@ export const CATALOG = [
     },
   },
   {
+    id: 'moshiko', label: 'Kyutai Moshiko 7B (BF16 download)', short: 'Moshiko', family: 'Moshiko', backend: 'moshi',
+    tool: 'moshi-sts', root: 'moshi', context: 1000, dir: 'moshi/kyutai/moshiko-pytorch-bf16',
+    repo: 'kyutai/moshiko-pytorch-bf16', revision: '2bfc9ae6e89079a5cc7ed2a68436010d91a3d289',
+    quantization: 'Q4_K', moshiQuantize: 'q4_k', languages: ['en'], vramEstimateMb: 8192,
+    license: 'CC-BY-4.0', pipelines: S2S,
+    capabilities: { fullDuplex: true, voiceCloning: false, characterCards: false, german: false, streaming: true, bargeIn: true, interruption: true },
+    files: [
+      { name: 'model.safetensors', size: 15375500136, sha256: '5b835c664f3830bf453808cbca9bfbcc9de332c328cc01cbffdfbaba2a8838a7' },
+      { name: 'tokenizer-e351c8d8-checkpoint125.safetensors', size: 384644900, sha256: '09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50' },
+      { name: 'tokenizer_spm_32k_3.model', size: 552778, sha256: '78d4336533ddc26f9acf7250d7fb83492152196c6ea4212c841df76933f18d2d' },
+    ],
+    support: { status: 'experimental', reason: 'English only. The 15.8 GB official BF16 download is converted to a local Q4_K cache by moshi.cpp on first load. VRAM and realtime performance are unmeasured in Kiku.' },
+  },
+  {
     id: 'minicpm-o', label: 'MiniCPM-o 4.5', short: 'MiniCPM-o', family: 'MiniCPM-o', backend: 'external',
     repo: 'openbmb/MiniCPM-o-4_5', quantization: 'bf16/int4', languages: LANGUAGES, vramEstimateMb: 16000,
     license: 'Apache-2.0', capabilities, pipelines: S2S,

@@ -129,6 +129,7 @@ export class ModelManager {
       client = new MoshiWorker({
         exe: moshiExe, modelDir: this.dirFor(m), modelRoot: join(this.root, 'models', m.root ?? 'moshi'),
         tool: m.tool ?? 'personaplex', device: this.moshiDevice, context: m.context ?? 1000, label: m.short,
+        quantize: m.moshiQuantize,
         log: this.log, env: this.env, spawnImpl: this.spawnImpl, languages: m.languages, voiceCloning: m.capabilities?.voiceCloning === true,
       });
       await client.warm();

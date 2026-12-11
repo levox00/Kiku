@@ -32,9 +32,27 @@ Cohere-Profil. [Dialogentwurf aktivieren](control/docs/ASR-SIDECHANNEL.md#experi
 - Die persistenten Python-TTS-Worker behalten bei einer Unterbrechung ihren Prozess: Die abgebrochene Anfrage wird verworfen und vor der nächsten Anfrage zu Ende gelesen. Das Verhalten ist mit simulierten Antworten und isoliert mit dem echten ZipVoice-CPU-Worker sowie einer synthetischen Referenz geprüft. Auch Piper verwendet standardmäßig einen persistenten Worker; die CLI bleibt als Ersatz verfügbar. Zwei synthetische deutsche Sätze wurden mit demselben echten Piper-Prozess erzeugt. Die Latenz im Discord-Call wurde noch nicht gemessen.
 - Referenzbasierte Stimmen können zuerst ausgewählt werden. Bis eine passende Referenz (bei ZipVoice und Qwen Base zusätzlich deren exaktes Transkript) hinterlegt ist, ist keine Sprachausgabe möglich. Qwen VoiceDesign benötigt stattdessen eine Stimmbeschreibung.
 - Embedding: Multilingual E5 Small auf der CPU. Mit einem geprüften lokalen Export nutzt Kiku ONNX Runtime und hält Passage-Vektoren im Arbeitsspeicher. Beim Nachschlagen prüft Brain erneut, welche Einträge für die Zuhörer freigegeben sind. E5 bewertet bis zu 50 aktive Einträge und bevorzugt unterschiedliche Inhalte bei der Trefferauswahl. Startet der Worker noch oder fällt er aus, übernimmt die freigegebene Textsuche. [Einrichtung und Messwerte](control/docs/TEST_STUDIO.md)
-- Duplex: Haru-4B Q6_K über speech.cpp und Vulkan sowie die PersonaPlex- und Moshika-Backends. PersonaPlex kann beim Start einen kurzen Charakter- und autorisierten Erinnerungskontext übernehmen; Moshika unterstützt diesen Prompt in der vorhandenen Runtime nicht. Modell- und Sprachunterstützung beachten.
+- Duplex: Haru-4B Q6_K über speech.cpp und Vulkan sowie PersonaPlex, Moshika und Moshiko über moshi.cpp. PersonaPlex kann beim Start einen kurzen Charakter- und autorisierten Erinnerungskontext übernehmen. Moshika und Moshiko unterstützen in Kiku keine Charakterprompts.
 
 Nicht alle weiteren in der Wunschliste genannten Modelle besitzen bereits Adapter. Modelle ohne integrierte Runtime werden nicht als lauffähig ausgegeben. Vorhandene Gewichte bleiben erhalten. Downloads verwenden feste Revisionen und prüfen für große Dateien die veröffentlichte SHA-256-Prüfsumme.
+
+### Moshiko 7B
+
+Unter **Models → Semi-full-duplex** und mit Sprache **Auto** oder **English**
+kannst du bei **Kyutai Moshiko 7B** die offiziellen BF16-Dateien (15,8 GB)
+herunterladen. Beim ersten **Use** erzeugt moshi.cpp einen Q4_K-Cache auf
+derselben Festplatte. Plane insgesamt mindestens 21 GB freien Speicher
+für die Modelldateien und den Cache ein. Der erste Start kann mehrere
+Minuten dauern. Weitere Starts verwenden den Cache. Die Originaldateien
+müssen für die Runtime vorhanden bleiben. Kiku schätzt den VRAM-Bedarf auf
+rund 8 GiB. Download, Inferenz und Echtzeitbetrieb wurden für diese Integration
+nicht ausgeführt. Moshiko spricht Englisch mit fester Stimme.
+[Kyutai-Modellkarte](https://huggingface.co/kyutai/moshiko-pytorch-bf16) · [moshi.cpp](https://github.com/Codes4Fun/moshi.cpp) · [Lizenzhinweise](LICENSING.md)
+
+Salesforce SOV-Omni-1-Mini verarbeitet Sprache und kann Tool Calls ausgeben.
+Der Apache-2.0-Checkpoint antwortet mit Text pro Turn. Salesforce dokumentiert
+rund 62,8 GB BF16-Gewichte und eine 80-GB-GPU für die Referenzausführung.
+[Salesforce-Modellkarte](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini)
 
 ## Weitere englische TTS-Optionen
 

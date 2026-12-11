@@ -12,4 +12,9 @@ The optional Cohere Nano installer fetches the MIT-licensed transcribe.cpp
 runtime and the Apache-2.0 Cohere Labs model in Handy's GGUF format.
 [Runtime release and notices](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) · [GGUF repository](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)
 
+Moshiko by Kyutai is offered as an on-demand download under CC BY 4.0.
+Kiku's moshi.cpp integration quantizes the downloaded weights to Q4_K
+and saves them in GGUF format on the user's machine.
+[Kyutai's original weights and credits](https://huggingface.co/kyutai/moshiko-pytorch-bf16) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Runtime license and notices](https://github.com/Codes4Fun/moshi.cpp)
+
 The source is publicly available, but a noncommercial restriction means this is not an OSI-defined open-source license. The PolyForm license requires its terms and required notices to accompany distributed copies of the covered software; it does not by itself require every independently authored change in a fork to be published under identical terms.

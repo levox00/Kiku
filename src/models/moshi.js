@@ -7,7 +7,8 @@ import { createServer } from 'node:net';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, writeFile, rm, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -56,8 +57,8 @@ function listen(name) {
 }
 
 export class MoshiWorker {
-  constructor({ exe, modelDir, modelRoot, tool = 'personaplex', device = 'Vulkan0', context = 1000, env = process.env, log = console.log, spawnImpl = spawn, label = 'Model', languages = ['en'], voiceCloning = false }) {
-    Object.assign(this, { exe, modelDir, modelRoot, tool, device, context, env, log, spawnImpl, label, languages, voiceCloning });
+  constructor({ exe, modelDir, modelRoot, tool = 'personaplex', device = 'Vulkan0', context = 1000, env = process.env, log = console.log, spawnImpl = spawn, label = 'Model', languages = ['en'], voiceCloning = false, quantize = null }) {
+    Object.assign(this, { exe, modelDir, modelRoot, tool, device, context, env, log, spawnImpl, label, languages, voiceCloning, quantize });
     this.kind = 'moshi';
     this.info = null;
     this.active = false;
@@ -134,6 +135,12 @@ export class MoshiWorker {
 
   async start({ prompt = '', voicePath = null } = {}) {
     await this.stopProcess();
+    const cache = this.quantize && join(this.modelDir, `model.safetensors.${this.quantize}.gguf`);
+    const converting = cache && !existsSync(cache);
+    if (converting) {
+      const disk = await statfs(this.modelDir).catch(() => null);
+      ensure(!disk || disk.bavail * disk.bsize >= 5_000_000_000, `${this.label} needs about 5 GB of free disk space for its local GGUF cache.`);
+    }
     const tag = randomBytes(4).toString('hex');
     const inName = `\\\\.\\pipe\\haru-moshi-${process.pid}-${tag}-in`;
     const outName = `\\\\.\\pipe\\haru-moshi-${process.pid}-${tag}-out`;
@@ -157,6 +164,7 @@ export class MoshiWorker {
     const childEnv = { ...this.env, SDL_AUDIODRIVER: 'disk', SDL_DISKAUDIOFILEIN: inName, SDL_DISKAUDIOFILE: outName };
     for (const k of Object.keys(childEnv)) if (/(?:token|secret|password|api_key)/i.test(k)) delete childEnv[k];
     const args = ['-r', this.modelRoot, '-m', this.modelDir, '-c', String(this.context), '-d', this.device];
+    if (this.quantize) args.push('-q', this.quantize, '-g');
     if (this.tool === 'personaplex') {
       if (voicePath) args.push('-v', voicePath);
       if (prompt) args.push('-p', prompt);
@@ -175,9 +183,18 @@ export class MoshiWorker {
     this.p.stderr.on('data', (d) => { if (process.env.HARU_DEBUG_MOSHI) this.log('[moshi stderr] ' + String(d).trim().slice(0, 400)); });
     this.p.on('error', () => this.fail(bad(`Could not launch ${this.tool}.exe.`)));
     this.p.on('exit', () => { if (!this.stopping) this.fail(bad(`${this.label} stopped. Start the bot again.`)); });
-    const timer = setTimeout(() => this.fail(bad(`${this.label} did not become ready. Check GPU memory and driver.`)), 180000);
+    const timeoutMessage = converting
+      ? `${this.label} did not finish its first load. Check free disk space and system memory for conversion, and GPU memory for inference.`
+      : `${this.label} did not become ready. Check GPU memory and driver.`;
+    const timer = setTimeout(() => this.fail(bad(timeoutMessage)), converting ? 15 * 60_000 : 180_000);
     timer.unref?.();
-    try { await this.readySignal; } finally { clearTimeout(timer); }
+    try {
+      await this.readySignal;
+    } catch (error) {
+      await this.stopProcess();
+      if (converting) await rm(cache, { force: true }).catch(() => {});
+      throw error;
+    } finally { clearTimeout(timer); }
     this.loadMs = Math.round(performance.now() - t0);
     this.running = true;
     this.startClock();

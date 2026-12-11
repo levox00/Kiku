@@ -20,6 +20,7 @@
 - [x] Haru-4B Q6_K – `s2s`, speech.cpp on Vulkan, German, voice cloning. Saved selections for retired Haru variants open with Q6_K.
 - [x] PersonaPlex 7B Q4_K – `s2s`, moshi, English only.
 - [x] Moshika 7B Q4_K – `s2s`, moshi, English only.
+- [x] Moshiko 7B – experimental `s2s` option for English. The on-demand BF16 download is converted to Q4_K by moshi.cpp on first load. Inference is unverified in Kiku. [Setup and storage](../../VOICE-MODELS.md#moshiko-7b)
 
 ### Chosen for the interface (first two)
 
