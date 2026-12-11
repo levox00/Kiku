@@ -214,6 +214,57 @@ test('an adjacent segment can recover an unheard fragment without changing Brain
   assert.match(fetch.requests[1].body.messages.at(-1).content,/What color is my bicycle\?/);
 });
 
+test('long Cohere speech can rejoin across a wider pause only while the first reply is unheard', async () => {
+  for (const {duration, item, gap, heard, joined} of [
+    {duration:2600,item:'a',gap:1500,heard:false,joined:true},
+    {duration:2300,item:'a',gap:1500,heard:false,joined:false},
+    {duration:2600,item:null,gap:1500,heard:false,joined:false},
+    {duration:2600,item:'a',gap:1601,heard:false,joined:false},
+    {duration:2600,item:'a',gap:1500,heard:true,joined:false},
+  ]) {
+    const gate = deferred();
+    const audible = deferred();
+    const brain = fakeBrain();
+    const fetch = dialogFetch(async (_body,index) => {
+      if (index === 0 && !heard) await gate.promise;
+      return reply(index === 0 ? 'Earlier answer.' : 'Final answer.');
+    });
+    const {cascade} = setup({brain,mergeContinuations:true,dialog:{fetchImpl:fetch},
+      async play(_pcm,{onFirstPlayout}) {
+        if (heard) { onFirstPlayout?.(); audible.resolve(); await gate.promise; }
+      }});
+    cascade.beginSession({sessionId:'solo',ownerId:'20'});
+    const timing = {userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate'};
+    cascade.onTranscript({...timing,seq:1,asrItemId:item,startedAt:0,endedAt:duration,
+      asrAudioDurationMs:duration,audioEndToTranscriptMs:1000,text:'What color is'});
+    if (heard) await audible.promise;
+    else await waitFor(()=>fetch.requests.length===1);
+    cascade.onSpeechStart('20');
+    const next = cascade.onTranscript({...timing,seq:2,asrItemId:item && 'b',
+      startedAt:duration+gap,endedAt:duration+gap+500,audioEndToTranscriptMs:1000,text:'my bicycle?'});
+    gate.resolve();
+    await cascade.drain();
+    assert.equal(next.joined === true, joined, JSON.stringify({duration,item,gap,heard}));
+    assert.equal(brain.calls.at(-1).query, joined ? 'What color is my bicycle?' : 'my bicycle?');
+  }
+});
+
+test('a late final holds a long Cohere fragment only for the already detected continuation', async () => {
+  const brain = fakeBrain();
+  const {cascade} = setup({brain,mergeContinuations:true});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  const timing = {userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate'};
+  const old = cascade.onTranscript({...timing,asrItemId:'a',seq:1,startedAt:0,endedAt:2600,
+    followingSpeech:{id:'b',gapMs:1500},text:'What color is'});
+  assert.equal(old.deferred,true);
+  assert.equal(brain.calls.length,0);
+  const next = cascade.onTranscript({...timing,asrItemId:'b',seq:2,startedAt:4100,endedAt:4900,
+    audioEndToTranscriptMs:1000,text:'my bicycle?'});
+  assert.equal(next.joined,true);
+  await cascade.drain();
+  assert.deepEqual(brain.calls.map(call=>call.query),['What color is my bicycle?']);
+});
+
 test('a late final waits for the already started fragment and keeps both pieces', async () => {
   const brain=fakeBrain();
   const fetch=dialogFetch(()=>reply('Your bicycle is purple.'));

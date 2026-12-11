@@ -18,11 +18,26 @@ import { safeChildEnv } from './safe-child-env.js';
 export const CASCADE_OUTPUT_RATE = 24000;
 
 const MAX_CONTINUATION_GAP_MS = 1000;
+const MAX_UNHEARD_COHERE_GAP_MS = 1600;
 const MAX_CAPTURE_OVERLAP_MS = 320;
 const MAX_CONTINUATION_CHARS = 1000;
 const LONG_COHERE_TURN_MS = 2400;
 const LONG_COHERE_QUIET_MS = 780;
 const RESUMED_COHERE_QUIET_MS = 900;
+
+function speechDurationMs(segment) {
+  // A single ASR region has precise sample offsets. Joined speech spans both captures.
+  if (segment.utteranceStartedAt == null && Number.isFinite(segment.asrAudioDurationMs)) {
+    return segment.asrAudioDurationMs;
+  }
+  const start = segment.utteranceStartedAt ?? segment.startedAt;
+  return Number.isFinite(start) ? segment.endedAt - start : NaN;
+}
+
+function unheardContinuationGapMs(segment) {
+  return segment.asrItemId && speechDurationMs(segment) >= LONG_COHERE_TURN_MS
+    ? MAX_UNHEARD_COHERE_GAP_MS : MAX_CONTINUATION_GAP_MS;
+}
 
 const clean = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const clampInt = (v, min, max, fallback) => {
@@ -452,7 +467,7 @@ export class Cascade {
         this.scopeFor(userId) !== previous.scope) return null;
 
     const pause = segment.startedAt - previous.segment.endedAt;
-    if (!Number.isFinite(segment.startedAt) || pause < -MAX_CAPTURE_OVERLAP_MS || pause > MAX_CONTINUATION_GAP_MS) return null;
+    if (!Number.isFinite(segment.startedAt) || pause < -MAX_CAPTURE_OVERLAP_MS || pause > unheardContinuationGapMs(previous.segment)) return null;
     const joined = text ? `${previous.segment.text} ${text}` : previous.segment.text;
     const utteranceStartedAt = previous.segment.utteranceStartedAt ?? previous.segment.startedAt;
     return joined.length <= MAX_CONTINUATION_CHARS ? {text:joined, scope:previous.scope, utteranceStartedAt} : null;
@@ -461,7 +476,7 @@ export class Cascade {
   deferContinuation(segment, userId) {
     const following = segment.followingSpeech;
     if (!following?.id || !Number.isFinite(following.gapMs) || following.gapMs < 0 ||
-        following.gapMs > MAX_CONTINUATION_GAP_MS || !this.mergeContinuations || this.group ||
+        following.gapMs > unheardContinuationGapMs(segment) || !this.mergeContinuations || this.group ||
         !this.sessionId || this.ownerId !== userId || this.audienceKey() !== userId ||
         segment.timeQuality !== 'arrival_estimate' || !segment.streamId || !Number.isFinite(segment.endedAt)) return false;
     if (typeof this.mergeContinuations === 'function' && !this.mergeContinuations(segment)) return false;
@@ -954,13 +969,10 @@ export class Cascade {
   async runTts(turn, segment) {
     const { signal } = turn.controller;
     const beganAt = segment.utteranceStartedAt ?? segment.startedAt;
-    // Use sample offsets for one ASR region and elapsed capture time for joined speech.
-    const durationMs = segment.utteranceStartedAt == null && Number.isFinite(segment.asrAudioDurationMs)
-      ? segment.asrAudioDurationMs : segment.endedAt - beganAt;
     const { transcriptAt, audioEndToTranscriptMs } = turn.timing;
     const guarded = segment.asrItemId && segment.timeQuality === 'arrival_estimate' &&
       Number.isFinite(beganAt) && Number.isFinite(segment.endedAt) &&
-      durationMs >= LONG_COHERE_TURN_MS && audioEndToTranscriptMs !== null;
+      speechDurationMs(segment) >= LONG_COHERE_TURN_MS && audioEndToTranscriptMs !== null;
     // Synthesize during the natural pause. Only release the first audio
     // packet after the listening window for a longer turn has elapsed.
     const quietMs = segment.utteranceStartedAt == null ? LONG_COHERE_QUIET_MS : RESUMED_COHERE_QUIET_MS;

@@ -79,6 +79,11 @@ words releases the preceding phrase.
 With reliable capture timing, contributions of 2.4 seconds or longer
 get a longer window before first playback. Kiku can prepare the reply
 during that pause and cancel it if the caller continues.
+In the same solo call, Kiku can rejoin consecutive Cohere segments
+across a pause of up to 1.6 seconds after a contribution of at least
+2.4 seconds if the earlier reply has yet to play. This rule leaves
+the playback windows at 780 ms for one region and 900 ms after joined
+speech. [Paired audio replay](../../docs/BENCHMARKS.md#recovering-longer-pauses-before-the-first-reply-plays)
 Group and Duplex calls use their existing recognizers. This profile
 applies to the live audio path. Test Center's offline WAV control uses
 the model selected in Models.

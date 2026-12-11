@@ -1959,6 +1959,46 @@ prototype under controlled
 local playback. The extra wait on genuine ends remains a trade-off
 for a conversational preset.
 
+### Recovering longer pauses before the first reply plays
+
+This comparison kept Cohere's 350 ms boundary detection and the existing
+780 ms and 900 ms playback windows. It extended continuation recovery
+from 1.0 to 1.6 s for a Cohere contribution spanning at least 2.4 s, when
+the earlier reply had yet to play. The replay used CPU Cohere Nano,
+Brain with 50 test notes, ONNX E5, warm two-thread Qwen3.5 4B Q6_K with
+MTP depth 2, Piper Thorsten, and Opus over local UDP. The six pairs
+included three German LiveKit recordings with a long internal pause
+(rows 1, 35, and 63), two recorded controls (rows 40 and 41), and a
+short synthetic question. Each replay opened a fresh Cohere worker and
+reset and prewarmed the dialogue slot. The benchmark used no GPU.
+
+| Result | 1.0 s limit | 1.6 s for unheard long contributions |
+| --- | ---: | ---: |
+| Internal pauses above 1 s rejoined | 0/3 | 3/3 |
+| Word edits against the reference in final dialogue input | 28 | 15 |
+| Early audible replies, more than 50 ms before speech end | 0/6 | 0/6 |
+| Complete audio at the receiver | 6/6 | 6/6 |
+| Median first audio after annotated speech end | 2,163 ms | 2,651 ms |
+
+The recognizer made 15 word edits in both conditions. Two of the three
+long-pause cases lost words on the way from the transcript to the
+dialogue model with the 1.0 s limit. The wider limit preserved all
+recognized fragments in all three cases. Across all six pairs the
+median increase to first audio was 200 ms. The increases for the three
+long pauses were 84, 533 and 1,354 ms. In the slowest pair, the first
+spoken sentence grew from 7 to 17 words, and the wait from the first
+token to Piper starting grew from 848 to 2,050 ms. The longer limit adds
+no playback hold of its own. The three control differences were
+−2, +24 and +316 ms. These are small-sample local replay results.
+
+A second replay used the release code with a synthetic two-part question
+about the colour of a backpack. At detected pauses of 1,154 and 1,381 ms
+it restored the 14 opening words in both runs. At 1,703 ms both settings
+left the fragments separate. Every run reached the receiver with complete
+audio and answered with the colour from the test note. The wider limit
+added 123 and 113 ms in the two rejoined cases. The above-limit pair
+differed by 40 ms.
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two
