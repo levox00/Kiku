@@ -105,6 +105,12 @@ transcripts go through the existing Brain consent and history flow.
 Set `KIKU_VOICE_DIALOG_DRAFT=0` to use the standard Cohere profile.
 [Integrated replay results](../../docs/BENCHMARKS.md#integrated-local-dialogue-draft)
 
+For CUDA on the benchmark system, **22 layers** used about 2.6 GiB of
+dedicated dialogue VRAM. **26 layers** used about 3.0 GiB and saved
+96 ms at the paired median with the draft enabled. Select the offload
+level under **Settings → Dialog Runtime → Dialog GPU offload**.
+[CUDA profile comparison](../../docs/BENCHMARKS.md#cuda-offload-with-the-integrated-dialogue-draft)
+
 ## 1. Where the audio is today
 
 ```

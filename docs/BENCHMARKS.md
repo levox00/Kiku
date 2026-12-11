@@ -510,6 +510,37 @@ The fastest reply began 640 ms after the annotated end. The dialog
 process used 2,699 MiB of dedicated VRAM in the startup snapshot.
 This replay measured local delivery. [Enable the experimental draft](../control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
 
+### CUDA offload with the integrated dialogue draft
+
+The enabled application draft replayed eleven German inputs through
+CPU Cohere Nano, Brain, ONNX E5, Qwen3.5 4B Q6_K and Piper Thorsten
+over local Opus/UDP. The inputs included six from the preceding
+dialogue-draft comparison, two resumed-speech controls and three
+recorded contributions lasting 11.6–15.0 seconds. Both offload
+settings used the same recordings, an 8,192-token context, six dialog
+threads and the same system-prefix reset before each turn.
+
+| CUDA offload | Median first audible reply | Median on the six original inputs | Dedicated dialogue VRAM at startup | Replies before annotated end | Full-fixture PCM checks passed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 22 layers | 960 ms | 819 ms | 2,699 MiB | 0/11 | 11/11 |
+| 26 layers | 918 ms | 704 ms | 3,087 MiB | 0/11 | 10/11 |
+
+The 26-layer setting reached the receiver sooner on all eleven inputs,
+with a 96 ms paired median gain. Its fastest reply began after 557 ms.
+Both settings revoked the draft in the two resumed-speech controls and
+preserved all words in both. The dialogue inputs had eight word edits
+against the references with either setting. Nine final replies matched
+word for word across the two offload settings.
+
+The original PCM check counted audio that had been queued for a reply
+that was cancelled as the caller continued. Four additional replays of
+the flagged recording verified the final reply separately, comparing
+its generated PCM with the frames handed to the encoder and checking
+all encoded packet counts at the UDP receiver. The final reply passed
+in all four replays. In two replays the older reply had already sent one
+frame to the encoder before cancellation. The first audible output
+still followed the annotated end in all four replays.
+
 ### Early dialog drafts with a primed recognizer
 
 The first-audio comparison repeated six German inputs after
