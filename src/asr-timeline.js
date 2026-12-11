@@ -6,9 +6,9 @@ export class CaptureTimeline {
     this.limit = limit;
     this.spans = [];
   }
-  add(startByte, length, captureStart, uncertain = false) {
+  add(startByte, length, captureStart, uncertain = false, elapsedGap = false) {
     if (!(length > 0)) return;
-    this.spans.push({start:startByte,end:startByte+length,captureStart,uncertain});
+    this.spans.push({start:startByte,end:startByte+length,captureStart,uncertain,elapsedGap});
     if (this.spans.length > this.limit) this.spans.splice(0, this.spans.length - this.limit);
   }
   interval(startMs, endMs) {
@@ -22,9 +22,10 @@ export class CaptureTimeline {
     const at = (span, position) => span.captureStart + (Math.max(span.start, Math.min(span.end, position)) - span.start) / this.bytesPerMs;
     const startedAt = at(first, Math.max(start, first.start));
     const endedAt = at(last, Math.min(end, last.end));
-    // Interior padding or dropped input indicates an uncertain timeline. Tail
-    // padding is expected and is not mistaken for captured speech.
-    const interiorGap = spans.some(s => s.captureStart === null && s.start > first.start && s.end < last.end);
+    // Elapsed gaps have a measured duration but contain no captured speech.
+    // Other interior padding or dropped input makes the estimate uncertain.
+    const interiorGap = spans.some(s => s.captureStart === null && (!s.elapsedGap || s.uncertain) &&
+      s.start > first.start && s.end < last.end);
     return {startedAt:Math.round(startedAt), endedAt:Math.round(Math.max(startedAt,endedAt)), quality:interiorGap || actual.some(s=>s.uncertain) ? 'arrival_estimate_uncertain' : 'arrival_estimate'};
   }
 }

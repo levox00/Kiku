@@ -316,6 +316,49 @@ retained audio. Automated tests also verified that a session change
 discards buffered audio.
 [Install and enable the experimental profile](../control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
+### Timing the tentative decode
+
+Six recorded German turns were replayed in pairs with a fresh, warmed
+Cohere worker per run. Both settings confirmed after 350 ms of silence.
+The rest of the path used Qwen3.5 4B Q6_K (12 CUDA layers), ONNX E5,
+Piper Thorsten with clause playback, Opus and local UDP delivery.
+
+| Tentative silence | Median to last transcript | Median to first audible reply | Decode requests | Decode ready at confirmation |
+| --- | ---: | ---: | ---: | ---: |
+| 180 ms | 405 ms | 1,015 ms | 19 | 11/14 |
+| 120 ms | 404 ms | 1,065 ms | 25 | 13/14 |
+
+Each setting recovered the same transcripts and reply text. All replies
+played after the annotated speech end. The paired median difference
+was 1 ms for the last transcript and 12 ms for first audio in favor
+of 120 ms. The shorter setting made six extra decode requests and used
+about 30% more process CPU time during decode intervals.
+The profile keeps the 180 ms window.
+
+### Handling gaps in voice packets
+
+A local replay used two generated German instructions with a 240 ms
+packet gap after 80 ms of transmitted silence. A third question used
+continuous packets until speech ended. All three stopped sending
+packets at the end of speech. The remainder of the pipeline matched
+the tentative decode comparison above.
+
+| When Kiku sends silence to the recognizer | Gap trials confirmed before packets resumed | Correct, complete replies in gap trials | First audible reply for the short control |
+| --- | ---: | ---: | ---: |
+| 420 ms sent at once after a 120 ms packet gap | 2/2 | 1/2 | 724 ms |
+| Frames paced by elapsed time, up to 520 ms | 0/2 | 2/2 | 1,193 ms |
+
+Both paced gap trials preserved the full dialogue input and produced
+correct replies at 1,285 and 1,787 ms after the last input frame.
+The previous path produced one correct reply at 1,565 ms and failed
+to complete the other. The extra wait on the short control reflects
+the time needed to observe the silence before confirming the utterance.
+
+In separate checks with the native worker, paced silence held a short
+gap inside one transcript and split a 520 ms packet gap into two
+transcripts. In both cases the transcripts retained both spoken facts.
+A forced worker exit still let Parakeet transcribe retained audio.
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two

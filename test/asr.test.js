@@ -156,6 +156,30 @@ test('a prepared Cohere worker consumes no audio until claimed and stops on setu
   h.close();
 });
 
+test('Cohere adds only elapsed frames during a packet gap and caps the silence tail', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn();
+  const h = hub(s, spawnImpl, {cohereFor:()=>({python:'python.exe',args:['-u','cohere_nano.py']})});
+  const audio = Buffer.alloc(20 * 48, 1);
+  const silence = Buffer.alloc(audio.length);
+  const firstAt = Math.floor(performance.now());
+  const wall = Date.now();
+  h.tap('20',audio,'Alex',{monotonicMs:firstAt,utcMs:wall});
+  const speaker = h.speakers.get('20');
+  const input = spawnImpl.children[0].stdin.received;
+  h.fillCohereGap(speaker, firstAt+100);
+  assert.deepEqual(input, [audio,...Array(5).fill(silence)]);
+  h.tap('20',audio,'Alex',{monotonicMs:firstAt+240,utcMs:wall+240});
+  assert.deepEqual(input, [audio,...Array(11).fill(silence),audio]);
+  assert.deepEqual(speaker.timeline.interval(0,260),{startedAt:wall-20,endedAt:wall+240,quality:'arrival_estimate'});
+  assert.equal(speaker.timeline.interval(20,240),null);
+  h.fillCohereGap(speaker, firstAt+1200);
+  assert.deepEqual(input.slice(13),Array(26).fill(silence));
+  h.fillCohereGap(speaker, firstAt+1800);
+  assert.equal(input.length,39);
+  h.detach('20');
+  h.close();
+});
+
 test('a failed Cohere worker replays only uncommitted audio through Parakeet', async t => {
   const s = await store(t), spawnImpl = fakeSpawn(), transcripts = [];
   const h = hub(s, spawnImpl, {

@@ -66,6 +66,10 @@ decode a candidate after 180 ms, but passes the transcript to Cascade
 only when the detector confirms that region. A failed worker replays
 the retained, uncommitted audio through Parakeet while the call and
 audience still match. Kiku keeps this audio in a bounded in-memory ring.
+If audio packets pause, Kiku feeds elapsed silence in small frames so a
+short packet gap does not simulate a longer speech pause.
+These frames advance the detector clock while capture timestamps still
+refer to received microphone packets.
 Group and Duplex calls use their existing recognizers. This profile
 applies to the live audio path. Test Center's offline WAV control uses
 the model selected in Models.

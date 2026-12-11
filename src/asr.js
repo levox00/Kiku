@@ -18,6 +18,8 @@ export const ASR_FAST_CHUNK_MS = 80;
 export const ASR_MAX_STDIN_BYTES = 512 * 1024;
 export const ASR_MAX_TRANSCRIPT = 500;
 const BYTES_PER_MS = ASR_RATE * 2 / 1000;
+const COHERE_FRAME_MS = 20;
+const COHERE_GAP_LIMIT_MS = 520;
 
 export class AsrHub {
   constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
@@ -107,7 +109,16 @@ export class AsrHub {
       if (!sp.clockAnchor) sp.clockAnchor = {mono, wall};
       if (Math.abs(wall - (sp.clockAnchor.wall + mono - sp.clockAnchor.mono)) > 1000) sp.clockUncertain = true;
       sp.lastAudioAt = Date.now();
-      const captureStart = sp.clockAnchor.wall + (mono - sp.clockAnchor.mono) - pcm.length / BYTES_PER_MS;
+      const duration = pcm.length / BYTES_PER_MS;
+      const captureStart = sp.clockAnchor.wall + (mono - sp.clockAnchor.mono) - duration;
+      if (sp.cohere) {
+        const cohere = sp.cohere;
+        if (cohere.lastPacketAt !== null && mono - cohere.lastPacketAt >= this.flushAfterMs) {
+          this.fillCohereGap(sp, mono - duration);
+        }
+        cohere.lastPacketAt = mono;
+        cohere.gapSilenceMs = 0;
+      }
       this.buffer(sp, pcm, captureStart);
       this.pump(sp);
       sp.earlyVad?.push(pcm);
@@ -149,11 +160,11 @@ export class AsrHub {
     const exe = cohere?.python ?? (redux ? this.reduxExe : this.exe);
     if (!exe) { sp.dead = true; return; }
     sp.continuationProfile = !!(cohere || continuationVad);
-    sp.chunkBytes = cohere ? 20 * BYTES_PER_MS :
+    sp.chunkBytes = cohere ? COHERE_FRAME_MS * BYTES_PER_MS :
       continuationVad ? (this.chunkMs ?? ASR_FAST_CHUNK_MS) * BYTES_PER_MS : this.chunkBytes;
     const earlyVad = cohere ? null : continuationVad || this.earlyVad;
     if (cohere) sp.cohere = {audio:[], seen:0, bytes:0, committed:0, pending:new Set(),
-      isCurrent:cohere.isCurrent, startedAt:performance.now(), readyAt:null};
+      isCurrent:cohere.isCurrent, startedAt:performance.now(), readyAt:null, lastPacketAt:null, gapSilenceMs:0};
     try {
       const args = cohere ? cohere.args : redux ? [this.model] :
         ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device];
@@ -203,8 +214,8 @@ export class AsrHub {
       }
     }
   }
-  buffer(sp, pcm, captureStart = null) {
-    const chunk = {data:Buffer.from(pcm), captureStart};
+  buffer(sp, pcm, captureStart = null, elapsedGap = false) {
+    const chunk = {data:Buffer.from(pcm), captureStart, elapsedGap};
     sp.ring.push(chunk);
     const cohere = sp.cohere;
     if (cohere) {
@@ -227,7 +238,7 @@ export class AsrHub {
     while (left > 0) {
       const first = sp.ring[0], use = Math.min(first.data.length, left);
       parts.push(first.data.subarray(0, use));
-      sp.timeline.add(sp.sent + (n-left), use, first.captureStart, sp.dropped > 0 || sp.clockUncertain);
+      sp.timeline.add(sp.sent + (n-left), use, first.captureStart, sp.dropped > 0 || sp.clockUncertain, first.elapsedGap);
       left -= use;
       if (use === first.data.length) sp.ring.shift(); else { first.data = first.data.subarray(use); if (first.captureStart !== null) first.captureStart += use / BYTES_PER_MS; }
     }
@@ -247,14 +258,37 @@ export class AsrHub {
     }
     if (!sp.buffered) sp.flushPending = false;
   }
+  fillCohereGap(sp, through) {
+    const {cohere} = sp;
+    const {lastPacketAt, gapSilenceMs} = cohere;
+    const elapsed = Math.floor((through - lastPacketAt) / COHERE_FRAME_MS) * COHERE_FRAME_MS;
+    const quiet = Math.min(COHERE_GAP_LIMIT_MS, elapsed);
+    if (quiet <= gapSilenceMs) return;
+    cohere.gapSilenceMs = quiet;
+    this.buffer(sp, Buffer.alloc((quiet - gapSilenceMs) * BYTES_PER_MS), null, true);
+    this.pump(sp);
+  }
   flushAudio(sp) {
     if (sp.dead || !this.enabled || this.speakers.get(sp.userId) !== sp) return;
+    if (sp.cohere) {
+      const cohere = sp.cohere;
+      if (cohere.lastPacketAt === null) return;
+      // Leave one frame for the next arrival. Feeding the entire tail now
+      // would tell Silero that more silence had elapsed than on the call.
+      this.fillCohereGap(sp, performance.now() - COHERE_FRAME_MS);
+      if (sp.cohere === cohere && cohere.gapSilenceMs < COHERE_GAP_LIMIT_MS) {
+        const nextAt = cohere.lastPacketAt + cohere.gapSilenceMs + 2 * COHERE_FRAME_MS;
+        sp.flushTimer = setTimeout(() => this.flushAudio(sp), Math.max(1, nextAt - performance.now()));
+        sp.flushTimer.unref?.();
+      }
+      return;
+    }
     sp.earlyVad?.endUtterance();
     // speech.cpp's VAD needs a short silence tail after Discord stops sending
     // packets. Redux is an offline fixed-frame adapter, so complete its frame.
     const frame = 5000 * BYTES_PER_MS;
     const pending = sp.sent + sp.buffered;
-    const silence = sp.cohere ? 420 * BYTES_PER_MS : this.backend === 'transcribe.cpp'
+    const silence = this.backend === 'transcribe.cpp'
       ? (frame - pending % frame) % frame
       : 800 * BYTES_PER_MS;
     if (silence) this.buffer(sp, Buffer.alloc(silence));
@@ -362,10 +396,10 @@ export class AsrHub {
     sp.timeline = new CaptureTimeline();
     sp.sent = 0;
     sp.dropped = 0;
-    sp.ring = retained.flatMap(({data, captureStart, offset}) => {
+    sp.ring = retained.flatMap(({data, captureStart, elapsedGap, offset}) => {
       const skip = Math.max(0, committed - offset);
       return skip >= data.length ? [] : [{
-        data:data.subarray(skip), captureStart:captureStart === null ? null : captureStart + skip / BYTES_PER_MS,
+        data:data.subarray(skip), captureStart:captureStart === null ? null : captureStart + skip / BYTES_PER_MS, elapsedGap,
       }];
     });
     sp.buffered = sp.ring.reduce((total, entry)=>total+entry.data.length,0);
