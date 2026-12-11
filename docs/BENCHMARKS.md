@@ -437,6 +437,60 @@ routes made four decode requests and delivered four complete responses
 with matching reply text. This set measures short generated questions
 and leaves natural conversational coverage open.
 
+### Preparing Piper with the cached dialogue prefix
+
+This paired replay used four generated German questions and two recorded
+turns. It reset the llama.cpp slot, warmed the shared system prompt and
+primed CPU Cohere Nano before each turn. The path used Brain, ONNX E5,
+Qwen3.5 4B Q6_K with 12 CUDA layers, and Piper Thorsten over local
+Opus/UDP. Both draft variants used a 120 ms tentative decode for regions
+up to 2.4 s. All variants kept the 350 ms silence confirmation.
+
+| Strategy | Median first audible reply | Paired difference from the confirmed-only turn |
+| --- | ---: | ---: |
+| Dialogue after transcript confirmation | 1,340 ms | 0 ms |
+| Dialogue draft with ordinary synthesis | 1,073 ms | −193 ms |
+| Dialogue draft with prepared synthesis | 1,097 ms | −189 ms |
+
+The draft with prepared synthesis reused five opening PCM chunks. Piper
+began preparing those chunks 320–608 ms after transcript confirmation.
+Its paired median was 13 ms later than the text draft alone. Both draft
+variants made 11 ASR decode requests across six turns, compared with 10 in
+the confirmed-only variant. All 18 turns delivered a complete reply after
+the annotated end, with identical reply text within each set of three.
+The dialogue process used 1,745 MiB of dedicated VRAM in the startup
+snapshot. This was a local prototype.
+
+### Isolating the dialogue head start at 22 CUDA layers
+
+The same local pipeline replayed the six inputs above and two generated
+controls in which the caller resumed after 300 or 340 ms. The two
+120 ms variants shared the same recognizer settings for audio regions
+up to 2.4 s. The dialogue draft could begin retrieval and request tokens
+from that candidate, then reuse the result when its complete prompt
+matched the confirmed turn. Confirmation stayed at 350 ms.
+
+| Strategy | Median first audible reply | Paired difference from the 180 ms decode |
+| --- | ---: | ---: |
+| 180 ms tentative decode, then confirmed dialogue | 994 ms | 0 ms |
+| 120 ms tentative decode, then confirmed dialogue | 993 ms | +1 ms |
+| 120 ms tentative decode and dialogue draft | 874 ms | −183 ms |
+
+The draft was 189 ms faster at the paired median than using the same
+tentative decode alone. Both 120 ms settings made 15 ASR decode requests
+across the eight inputs. The 180 ms setting made 14. Both resumed-speech
+controls revoked the draft and preserved every word. All 24 replies
+started after the annotated end and were delivered in full, with identical
+text across the three variants for each input.
+
+On the six shared inputs, dialogue drafting reached its first audible
+frame after a median of 806 ms at 22 layers and 1,073 ms at 12 layers.
+The profiles produced five identical replies and one phrasing variation
+with the same answer. The separate startup snapshots measured 2,699 MiB
+and 1,745 MiB of dedicated VRAM respectively. The fastest reply at 22
+layers arrived after 621 ms. The draft path was a prototype tested over
+local UDP.
+
 ### Early dialog drafts with a primed recognizer
 
 The first-audio comparison repeated six German inputs after
