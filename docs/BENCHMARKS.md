@@ -280,6 +280,38 @@ reached the receiver in full after the annotated ends. These figures
 describe an isolated German clock-question prototype. The voice
 pipeline uses the existing dialogue route.
 
+##### Preparing Piper before transcript confirmation
+
+A follow-up CPU replay compared preparing the same verified clock
+answer during a tentative transcript with starting Piper after
+confirmation. The prototype held the PCM in memory. It reused the
+buffer only when confirmation matched the tentative transcript,
+the caller and active voice matched, and a fresh check of the
+authorized notes yielded the same answer. The normal playback
+windows applied in both arms.
+
+| Question | Piper after confirmation | Piper prepared during the draft |
+| --- | ---: | ---: |
+| Workshop opening time | 577 ms | 560 ms |
+| Ferry departure | 576 ms | 559 ms |
+| Flight arrival | 909 ms | 917 ms |
+| Sailing course start | 932 ms | 948 ms |
+
+These are paired times from the annotated end of speech to the
+first audible packet at the local receiver. Piper finished 1–121 ms
+before confirmation on all four eligible questions. The two shorter
+questions each gained 17 ms. The 780 ms quiet window governed
+playback on both longer questions. Each question had one measurement
+per arm.
+
+Six controls went through the dialogue model. In the added control,
+the caller continued after a 340 ms pause to ask about repair costs.
+Cohere revoked the opening-time draft, the prepared samples were
+discarded, and the confirmed transcript included both questions.
+All 20 measured replays delivered complete audio after the
+annotated speech end. Precomputing the samples was isolated to the
+benchmark prototype.
+
 ## What improved the prototype
 
 | Change | Observed effect |
