@@ -1094,6 +1094,67 @@ gap inside one transcript and split a 520 ms packet gap into two
 transcripts. In both cases the transcripts retained both spoken facts.
 A forced worker exit still let Parakeet transcribe retained audio.
 
+#### Starting the elapsed-silence timer sooner
+
+The application recognizer replayed eleven paired German inputs
+locally. One setting started feeding elapsed silence after 120 ms
+without a voice packet and the other started after 60 ms. Both kept
+the 350 ms silence confirmation and limited padding to elapsed
+capture time.
+
+| Input | Pairs | Paired change in final confirmation with the 60 ms timer |
+| --- | ---: | ---: |
+| Packets stop at speech end | 4 | 0 ms |
+| 240 ms packet gaps during speech | 2 | +8 ms |
+| 60–120 ms packet delays followed by a burst | 4 | +3 ms |
+| Continuous packets through a 340 ms speech pause | 1 | −7 ms |
+
+Each pair produced identical transcript text. In the four runs where
+packets stopped at speech end, the original timer confirmed a median
+of 481 ms after the last received speech frame. Silero's reported ends
+ranged from 4 ms before to 100 ms after the clip annotations. Beginning
+the timer sooner produced no median gain at confirmation in those
+four cases. This test measured recognition through the final transcript.
+
+#### Shortening the audio supplied after a detected speech end
+
+An isolated native Cohere test reused 76 detected speech regions from
+47 German recordings. Thirty-one regions came from a short-speech
+set. Forty-five came from an independent set with longer recordings.
+All candidates retained the original 160 ms of audio before the start.
+The comparator retained 80 ms of audio after Silero's detected end.
+
+| Input after the detected end | Exact transcript matches against the 80 ms baseline | Matches after normalizing case and punctuation |
+| --- | ---: | ---: |
+| 40 ms of the recording | 70/76 | 74/76 |
+| Cut at the detected end | 71/76 | 74/76 |
+| 40 ms of the recording followed by zero samples through 80 ms | 72/76 | 75/76 |
+| Zero samples through 80 ms | 75/76 | 76/76 |
+
+Zero padding preserves the input length. It can still change words
+when it replaces recorded samples. In one region the 40 ms padded
+variant turned four spoken digit words into a different written
+number. The application uses the recorded 80 ms tail.
+[LiveKit German replay audio and annotations](https://huggingface.co/datasets/livekit/eot-bench-data)
+
+#### Verifying an early silence-padded decode
+
+A prototype started decoding after 40 ms of tail audio when the two
+most recent frames contained only zero samples. It filled the rest
+with zeros and verified those samples against the subsequently
+received frames before releasing the draft. A mismatch required
+decoding the recorded tail for the confirmed transcript.
+
+The local recognizer replay matched every transcript across 12
+pairs, including two tests that inserted a quiet nonzero frame.
+In the four questions where packets stopped at the end of speech,
+the prototype published a draft 24 ms sooner at the paired median.
+One injected frame differed from the padded samples. The fallback
+preserved the transcript and delayed it by 120 ms in that pair.
+These results measure recognition ahead of the dialogue and audio
+stages. The byte check protected the transcript and exposed the cost
+of a second decode.
+
 ### When the next phrase starts before the last transcript arrives
 
 A previous replay observed Silero reporting a new speech onset while
