@@ -477,6 +477,52 @@ audio frames, with zero premature replies and zero gaps from the
 playback queue running empty.
 [Enable the experimental option](../control/docs/TTS.md#experimental-german-opening-clauses)
 
+## GPU offload with the integrated Cascade profile
+
+A local replay compared Qwen3.5 4B Q6_K on the RTX 5070 using an
+8,192-token context and six dialogue CPU threads. CPU Cohere Nano,
+Brain retrieval, ONNX E5 and Piper Thorsten with clause playback were
+held constant. Each setting replayed two generated memory questions
+and four recorded German turns after a separate warm-up. The two
+generated inputs stopped sending packets at speech end. The recorded
+inputs included their silence tails.
+
+| CUDA offload | First audible output after speech end, median | Decode tokens/s, median | Dedicated dialogue VRAM after replay | Early replies | Fully delivered replies |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 12 layers | 1,072 ms | 22.7 | 1,753 MiB | 0/6 | 6/6 |
+| 22 layers | 930 ms | 33.3 | 2,707 MiB | 0/6 | 6/6 |
+| 26 layers | 839 ms | 44.1 | 3,095 MiB | 0/6 | 6/6 |
+| Full | 624 ms | 89.2 | 3,863 MiB | 1/6 | 5/6 |
+
+All settings answered both memory questions correctly, including the
+one with an unknown name. Full offload started speaking during a natural
+pause in a longer recording and the caller resumed. The 624 ms median
+uses output after the annotated speech end. It excludes the premature
+playback from the latency column.
+
+A follow-up used three longer recorded turns (11.6–15.0 seconds) and
+repeated the two generated controls. All three profiles transcribed the
+same audio with the same model. Each configuration used 8,192 context
+tokens, six dialogue threads and the same CPU recognition and synthesis.
+
+| Backend and offload | First audible output after speech end, median | Slowest output onset | Dedicated dialogue VRAM after replay | Early replies | Fully delivered replies |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CUDA, 26 layers | 909 ms | 4,252 ms | 3,109 MiB | 0/5 | 5/5 |
+| Vulkan, 26 layers | 877 ms | 1,236 ms | 3,299 MiB | 0/5 | 4/5 |
+| CUDA, Full | 698 ms | 1,023 ms | 3,863 MiB | 1/5 | 3/5 |
+
+Vulkan and Full CUDA each lost an earlier fragment from at least one
+final dialogue input after an initially generated reply entered playback.
+CUDA with 26 layers delivered all eleven replies across both runs. The
+12-layer setting used about 1.3 GiB less dialogue VRAM in the first run.
+
+The runtime memory estimator reported 1,983 MiB for 12 layers before
+the configured reserve. In a separate startup check, the actual CUDA
+model generated a reply with the free-memory report simulated at
+2,600 MiB. The same setup refused startup at 2,497 MiB with the
+512 MiB reserve.
+[Runtime memory estimator](https://github.com/ggml-org/llama.cpp/blob/b13075/tools/fit-params/README.md)
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record

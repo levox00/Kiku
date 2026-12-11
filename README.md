@@ -107,7 +107,7 @@ Click any demo screenshot to view it at full size.
 <details>
 <summary>Dialog Runtime settings</summary>
 
-[![Settings page with Auto, CUDA and Vulkan choices and GPU layer controls](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png)
+[![Dialog Runtime settings preview with CUDA and 12-layer offload selected](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png)
 
 </details>
 

@@ -47,6 +47,47 @@ test('unmanaged port and insufficient GPU are rejected before spawn',async t=>{
   const b=fixture(t,{free:1000});await assert.rejects(b.service.load('dialog-qwen35-4b-q6'),/VRAM/);assert.equal(b.calls.length,0);
 });
 
+test('explicit partial offload can fit under the catalog estimate while preserving the reserve',async t=>{
+  const {service,calls}=fixture(t,{free:6000});
+  service.backend='cuda';
+  service.dialogOptions.gpuLayers=12;
+  const planner=join(service.root,'vendor','llama.cpp','llama-fit-params.exe');
+  writeFileSync(planner,'stub');
+  let free=2600;
+  let plan='CUDA0 1368 110 505\nHost 2421 195 34\n';
+  const probes=[];
+  service.probeImpl=async(exe,args)=>{
+    probes.push({exe,args});
+    if(args[0]==='--list-devices')return {stdout:'Available devices:\n  CUDA0: Test GPU (4096 MiB, '+free+' MiB free)\n'};
+    return {stdout:plan};
+  };
+  await service.load('dialog-qwen35-4b-q6');
+  assert.equal(probes[1].exe,planner);
+  const check=probes[1].args;
+  assert.deepEqual(check.slice(-2),['--fit-print','on']);
+  assert.deepEqual(check.slice(0,-2),calls[0].slice(0,calls[0].indexOf('--host')));
+  await service.unload('dialog');
+
+  free=2497;
+  await assert.rejects(service.load('dialog-qwen35-4b-q6'),/VRAM/);
+  assert.equal(calls.length,1);
+  free=2600;
+  plan='Host 1368 110 505\n';
+  await assert.rejects(service.load('dialog-qwen35-4b-q6'),/VRAM/);
+  assert.equal(calls.length,1);
+});
+
+test('replacing a dialog model checks free memory after the old model unloads',async t=>{
+  const {service,calls}=fixture(t);
+  service.backend='cuda';
+  service.probeImpl=async()=>({stdout:'CUDA0: Test GPU (8192 MiB, '+
+    (service.running.has('dialog')?500:7000)+' MiB free)\n'});
+  await service.load('dialog-qwen35-4b-q6');
+  await service.load('dialog-qwen35-4b-q8');
+  assert.equal(calls.length,2);
+  await service.unload('dialog');
+});
+
 test('community variants have pinned and independently verifiable downloads',async()=>{
  const {TEXT_MODELS}=await import('../src/models/text-catalog.js');
  const ids=['dialog-gemma3-4b-heretic-q8','dialog-gemma3-4b-heretic-q4','dialog-qwen3-4b-heretic-q6','dialog-qwen3-4b-heretic-q4','dialog-qwen35-9b-heretic-q4'];

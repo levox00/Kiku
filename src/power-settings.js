@@ -4,7 +4,7 @@ import { LANGUAGES } from './models/catalog.js';
 // callIdleMinutes, and applied to ModelManager (enforceHeadroom/chooseFit).
 // Defaults match the values the manager used before these settings existed.
 export const LANGUAGE_MODES = ['auto', ...LANGUAGES];
-const DIALOG_GPU_LAYERS = [22, 26, 99];
+const DIALOG_GPU_LAYERS = [12, 22, 26, 99];
 export const POWER_LIMITS = {
   idleUnloadMinutes: [0, 240],
   callIdleMinutes: [0, 240],
@@ -88,7 +88,7 @@ export function mergePowerSettings(current = {}, patch = {}) {
     next.dialogBackend = patch.dialogBackend;
   }
   if (Object.hasOwn(patch, 'dialogGpuLayers')) {
-    if (!DIALOG_GPU_LAYERS.includes(patch.dialogGpuLayers)) throw new Error('Choose 22 layers, 26 layers or full GPU offload.');
+    if (!DIALOG_GPU_LAYERS.includes(patch.dialogGpuLayers)) throw new Error('Choose 12, 22 or 26 layers, or full GPU offload.');
     next.dialogGpuLayers = patch.dialogGpuLayers;
   }
   if (Object.hasOwn(patch, 'autoDowngrade')) {

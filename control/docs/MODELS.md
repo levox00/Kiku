@@ -44,10 +44,18 @@
 
 In **Settings → Dialog Runtime**, select **Auto**, **CUDA** or **Vulkan**.
 The control app saves the runtime and GPU offload selection for the next local
-llama.cpp load. Select **Full**, **22 layers** or **26 layers**. A layer limit puts
-the remaining dialog layers on the CPU. The model's VRAM check still uses its
-catalog estimate and the configured reserve. End the call and unload the
-dialog and Brain models before changing these settings.
+llama.cpp load. Select **Full**, **12 layers**, **22 layers** or **26 layers**.
+A layer limit places the remaining dialog layers on the CPU. End the call
+and unload the dialog and Brain models before changing these settings.
+
+For an explicit CUDA or Vulkan device, Kiku checks the free VRAM reported
+by the runtime. When the catalog estimate exceeds available memory for a
+partial offload, Kiku can use the installed `llama-fit-params` utility to
+estimate the model, context and compute allocations for the selected
+layer count. Kiku includes the configured reserve in both checks.
+[llama.cpp memory estimation](https://github.com/ggml-org/llama.cpp/blob/b13075/tools/fit-params/README.md)
+
+[Offload benchmarks](../../docs/BENCHMARKS.md#gpu-offload-with-the-integrated-cascade-profile)
 
 Windows Vulkan setup uses the pinned
 `setup/install-llama-vulkan.ps1` installer. Put the compatible Windows CUDA

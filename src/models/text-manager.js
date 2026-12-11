@@ -1,7 +1,7 @@
 import {spawn, execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {existsSync, readFileSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TEXT_MODELS} from './text-catalog.js';
 
@@ -24,17 +24,38 @@ export class TextModels {
   runtimePath(backend=this.backend){
     return join(this.root,'vendor',backend==='vulkan'?'llama.cpp-vulkan-b13075':'llama.cpp','llama-server.exe');
   }
-  async validateBackend(backend){
+  async validateBackend(backend){return (await this.inspectBackend(backend)).exe;}
+  async inspectBackend(backend){
     if(!['auto','cuda','vulkan'].includes(backend))throw new Error('Choose Auto, CUDA or Vulkan.');
     const exe=this.runtimePath(backend);
     if(!existsSync(exe))throw new Error(backend==='vulkan'?'Vulkan dialog runtime is not installed. Run setup/install-llama-vulkan.ps1.':`${backend} dialog runtime is not installed.`);
-    if(backend==='cuda'||backend==='vulkan'){
-      let output;
-      try{output=await this.probeImpl(exe,['--list-devices'],{timeout:10000,windowsHide:true});}
-      catch{throw new Error(`Could not check the ${backend} dialog runtime.`);}
-      if(!new RegExp(`\\b${backend}0\\b`,'i').test(`${output.stdout??''}\n${output.stderr??''}`))throw new Error(`No ${backend} device is available in this runtime.`);
-    }
-    return exe;
+    if(backend!=='cuda'&&backend!=='vulkan')return {exe,device:null,free:null};
+    const device=backend==='cuda'?'CUDA0':'Vulkan0';
+    let output;
+    try{output=await this.probeImpl(exe,['--list-devices'],{timeout:10000,windowsHide:true});}
+    catch{throw new Error(`Could not check the ${backend} dialog runtime.`);}
+    const devices=`${output.stdout??''}\n${output.stderr??''}`;
+    if(!new RegExp(`\\b${device}\\b`,'i').test(devices))throw new Error(`No ${backend} device is available in this runtime.`);
+    const line=devices.split(/\r?\n/).find(value=>value.trimStart().startsWith(device+':'));
+    const memory=line?.match(/(\d+) MiB free\)\s*$/);
+    return {exe,device,free:memory?Number(memory[1]):null};
+  }
+  async dialogFits(model,runtime,args){
+    const reserve=this.manager.vramReserveMb??512;
+    const free=runtime.free ?? (await this.manager.gpuProbe())?.free;
+    if(!Number.isFinite(free))return false;
+    if(free>=model.vramEstimateMb+reserve)return true;
+    if(!runtime.device||runtime.free===null||this.dialogOptions.gpuLayers===99)return false;
+    const planner=join(dirname(runtime.exe),'llama-fit-params.exe');
+    if(!existsSync(planner))return false;
+    try{
+      const {stdout}=await this.probeImpl(planner,[...args,'--fit-print','on'],{timeout:10000,windowsHide:true});
+      const line=stdout?.match(new RegExp(`^${runtime.device}\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s*$`,'m'));
+      if(!line)return false;
+      const estimate=line.slice(1).map(Number).reduce((sum,value)=>sum+value,0);
+      // llama-fit-params truncates each of the three buffers to whole MiB.
+      return Number.isSafeInteger(estimate)&&estimate>0&&free>=estimate+3+reserve;
+    }catch{return false;}
   }
   port(role){return role==='brain'?8082:8081;}
   path(m){
@@ -57,18 +78,22 @@ export class TextModels {
     const m=this.spec(id);if(!m)throw new Error('Unknown text model.');
     if(!this.installed(m))throw new Error('Download this model first.');
     const role=m.role,port=this.port(role),old=this.running.get(role);
-    const exe=await this.validateBackend(this.backend);
+    let runtime=await this.inspectBackend(this.backend);
     if(old?.id===id&&old.process.exitCode===null&&await this.healthy(port))return {loaded:true};
-    if(old)await this.unload(role);
-    if(await this.healthy(port))throw new Error(`Port ${port} is already used by an external server; stop it yourself before switching.`);
-    if(role==='dialog'){
-      if(this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
-      const gpu=await this.manager.gpuProbe();
-      if(!gpu||gpu.free<m.vramEstimateMb+(this.manager.vramReserveMb??512))throw new Error('Not enough confirmed free VRAM for this dialog model and reserve.');
+    if(old){
+      await this.unload(role);
+      if(role==='dialog'&&runtime.device)runtime=await this.inspectBackend(this.backend);
     }
-    const args=['-m',this.path(m),'--host','127.0.0.1','--port',String(port),'-c','8192','-np','1','-ngl',role==='brain'?'0':String(this.dialogOptions.gpuLayers),'-t',role==='brain'?'4':'6','--sleep-idle-seconds','300'];
-    if(role==='dialog' && this.backend!=='auto')args.push('--device',this.backend==='cuda'?'CUDA0':'Vulkan0');
-    const child=this.spawnImpl(exe,args,{cwd:this.root,windowsHide:true,stdio:['ignore','ignore','pipe'],shell:false});
+    if(await this.healthy(port))throw new Error(`Port ${port} is already used by an external server; stop it yourself before switching.`);
+    const isDialog=role==='dialog';
+    const args=['-m',this.path(m),'-c','8192','-np','1','-ngl',String(isDialog?this.dialogOptions.gpuLayers:0),'-t',isDialog?'6':'4'];
+    if(isDialog&&runtime.device)args.push('--device',runtime.device);
+    if(isDialog){
+      if(this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
+      if(!await this.dialogFits(m,runtime,args))throw new Error('Not enough confirmed free VRAM for this dialog model and reserve.');
+    }
+    args.push('--host','127.0.0.1','--port',String(port),'--sleep-idle-seconds','300');
+    const child=this.spawnImpl(runtime.exe,args,{cwd:this.root,windowsHide:true,stdio:['ignore','ignore','pipe'],shell:false});
     let error=null,tail='';child.once('error',e=>{error=e;});child.stderr?.on('data',buf=>{tail=(tail+String(buf)).slice(-600);});
     const record={id,process:child};this.running.set(role,record);
     child.once('exit',()=>{if(this.running.get(role)===record)this.running.delete(role);});

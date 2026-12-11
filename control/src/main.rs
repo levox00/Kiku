@@ -3086,6 +3086,7 @@ fn settings_page(s: &State) -> El {
         .child(text("Dialog GPU offload").font(type_::BODY).color(ink()))
         .child(row().gap(8.0).flex_wrap()
             .child(model_action_button(if s.dialog_gpu_layers == 99 { "Full · selected" } else { "Full" }, true, |st| set_dialog_gpu_layers(st, 99)).key("dialog-gpu-offload-99"))
+            .child(model_action_button(if s.dialog_gpu_layers == 12 { "12 layers · selected" } else { "12 layers" }, true, |st| set_dialog_gpu_layers(st, 12)).key("dialog-gpu-offload-12"))
             .child(model_action_button(if s.dialog_gpu_layers == 22 { "22 layers · selected" } else { "22 layers" }, true, |st| set_dialog_gpu_layers(st, 22)).key("dialog-gpu-offload-22"))
             .child(model_action_button(if s.dialog_gpu_layers == 26 { "26 layers · selected" } else { "26 layers" }, true, |st| set_dialog_gpu_layers(st, 26)).key("dialog-gpu-offload-26")))
         .child(text("A layer limit places the remaining dialog layers on the CPU.").font(type_::LABEL).color(dim()).w_full())

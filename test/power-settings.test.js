@@ -147,6 +147,7 @@ test('dialog GPU offload settings persist validated limits independently of the 
   assert.equal(powerSettings(updated).dialogGpuLayers,26);
   assert.equal(powerSettings(updated).dialogBackend,'cuda');
   assert.equal(mergePowerSettings(updated,{dialogGpuLayers:22}).dialogGpuLayers,22);
-  assert.throws(()=>mergePowerSettings(updated,{dialogGpuLayers:0}), /Choose 22 layers/);
-  assert.throws(()=>mergePowerSettings(updated,{dialogGpuLayers:24.5}), /Choose 22 layers/);
+  assert.equal(powerSettings(mergePowerSettings(updated,{dialogGpuLayers:12})).dialogGpuLayers,12);
+  assert.throws(()=>mergePowerSettings(updated,{dialogGpuLayers:0}), /Choose 12, 22 or 26 layers/);
+  assert.throws(()=>mergePowerSettings(updated,{dialogGpuLayers:24.5}), /Choose 12, 22 or 26 layers/);
 });
