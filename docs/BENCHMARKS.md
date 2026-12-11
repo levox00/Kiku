@@ -116,6 +116,53 @@ implementation remains on the existing ranking. These tests used
 synthetic inputs with manually supplied types and measured retrieval
 and text separately from audio playback.
 
+### LFM3 1.7B Q6_K for CPU dialogue
+
+The local llama.cpp b13075 comparison supplied the same facts to both
+models. It used twelve German questions, temperatures 0.1 and 0.7,
+the same seed, two CPU threads, no GPU offload and an 8,192-token
+context. Each request started with a warm system prefix. Reasoning
+was disabled in the server and the chat-template parameters.
+
+| Model and prompt | Median first visible token | Median first speakable text | Dialogue process working set after the replay |
+| --- | ---: | ---: | ---: |
+| Qwen3.5 4B Q6_K, standard prompt | 997 ms | 1,996 ms | 4,053 MiB |
+| LFM3 1.7B Q6_K, standard prompt | 447 ms | 1,050 ms | 1,798 MiB |
+| LFM3 1.7B Q6_K, short German instructions and a German note list | 434 ms | 896 ms | 1,789 MiB |
+
+With the standard prompt, both models guessed a room for tomorrow's
+team meeting even though the supplied facts named rooms only for a
+customer meeting and today's team meeting. LFM3 acknowledged that the
+home street was missing at both temperatures. Qwen supplied the
+workplace street as the home street. LFM3 also repeated unrelated
+saved facts in both arithmetic answers and emitted a literal closing
+thinking tag in some text sent to the speech splitter.
+
+The German instructions required the exact person, detail and time
+to match a note. With this prompt, LFM3 kept the arithmetic answers
+separate from the unrelated personal facts and omitted thinking tags
+in all 24 replies. It still used today's team meeting room for
+tomorrow's meeting, at both temperatures.
+[Liquid AI model card](https://huggingface.co/LiquidAI/LFM3-1.7B) · [Tested GGUF revision](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/tree/cd0c74c575b5c416f3011b5b4c298077f26ca8c2)
+
+The shorter German prompt also ran through the complete local
+Cohere, Brain, E5, dialogue and Piper path over Opus/UDP. It used
+the six inputs from the Radeon comparison, the current draft worker
+and two dialogue CPU threads. LFM3 used temperature 0.1. The Qwen
+reference used the application's standard prompt and temperature 0.7.
+[CPU reference replay](#integrated-radeon-for-local-dialogue)
+
+| CPU dialogue profile | Median first audible reply | Median dialogue tokens/s | Complete replies | Early replies |
+| --- | ---: | ---: | ---: | ---: |
+| Qwen3.5 4B Q6_K reference | 3,238 ms | 9.9 | 6/6 | 0/6 |
+| LFM3 1.7B Q6_K with the German prompt | 1,661 ms | 23.1 | 6/6 | 0/6 |
+
+LFM3 answered the short bicycle question correctly. In the question
+with a 340 ms pause, it recalled the color and acknowledged the
+missing name, but referred to the caller's bicycle as its own.
+The benchmark compared two complete profiles. Qwen3.5 4B Q6_K
+remains the configured dialogue model.
+
 ## What improved the prototype
 
 | Change | Observed effect |
