@@ -217,6 +217,60 @@ Windows process snapshots after replies. The integrated profile is opt-in
 for solo Cascade with CPU Parakeet v3.
 [Enable the continuation profile](../control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile)
 
+### Where the remaining delay came from
+
+On a follow-up CUDA replay of the same six recordings at 12 GPU layers,
+the released continuation profile reached the last transcript in 540 ms
+and the first audible reply 757 ms after that, measured as separate
+per-turn medians. From transcript to first dialog token took 295 ms,
+including a 9 ms Brain lookup. The next interval, from the first token
+until a sentence reached Piper, took 323 ms. Piper generated its first
+PCM after a further 63 ms. These medians describe separate intervals.
+
+| ASR silence and input chunk | Last transcript | First audible reply | Word edits in the final dialogue input |
+| --- | ---: | ---: | ---: |
+| 350 ms / 80 ms, released profile | 540 ms | 1,410 ms | 34 / 96 |
+| 300 ms / 40 ms | 515 ms | 1,434 ms | 34 / 96 |
+| 260 ms / 40 ms | 476 ms | 1,352 ms | 29 / 96 |
+
+Every profile recovered all eight fragment boundaries. None produced an
+audible reply before the annotated end. On a per-clip comparison, the
+260 ms profile gained a median of 44 ms over the released profile. The
+shorter window remains an experiment on this set of recordings.
+
+### Completed-clip probe with Cohere Transcribe 2 Nano
+
+A separate CPU-only test fed the same six recordings through Opus and
+Cohere Transcribe 2 Nano Q4_K_M using two CPU threads. The test supplied
+the annotated boundary in advance. With each clip cut at that boundary,
+the median worker round trip was 326 ms, with 24 word edits across 96
+reference words. Giving the worker another 160 ms of recorded input kept
+the edit count at 24 and raised the median round trip to 349 ms, before
+counting the extra recording time. This test measures completed-clip
+decoding. Live speech-boundary detection and response playback were
+outside the test. [Cohere model reference](https://docs.cohere.com/v2/changelog/transcribe-2)
+
+### Shorter opening instructions
+
+A prompt variant asked the dialog model to start with a complete answer
+of fewer than ten words when possible and put requested details in
+later sentences. The test held CPU Parakeet, ONNX E5, the CUDA offload
+and Piper constant and replayed the same six German recordings.
+
+| Dialog instruction | Median words in opening sentence | First dialog token to synthesis start | First audible reply |
+| --- | ---: | ---: | ---: |
+| Released | 5 | 326 ms | 1,467 ms |
+| Brief opening | 5 | 436 ms | 1,496 ms |
+
+Both settings kept every recognized fragment, with 34 word edits across
+96 reference words in the final dialogue input and zero early audible
+replies. In a separate replay of eight synthetic memory questions with
+packets stopping at speech end, both variants passed all eight answer
+checks and delivered all response packets. The brief opening lowered the
+warm median from 1,446 to 1,297 ms. Six transcripts per variant matched
+their references exactly. The latency gain was specific to this
+synthetic question set.
+
 ## Compare on your system
 
 Use the same WAV and language in **Test Center → Voice speed test**. Record

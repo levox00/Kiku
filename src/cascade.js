@@ -463,6 +463,7 @@ export class Cascade {
       turnId: t.turnId,
       phase: t.phase,
       transcriptToTurnMs: since(t.turnStartAt),
+      brainLookupMs: t.brainLookupMs ?? null,
       transcriptToFirstTokenMs: since(t.firstTokenAt),
       transcriptToTtsStartMs: since(t.firstTtsStartedAt),
       transcriptToFirstTtsMs: since(t.firstTtsAt),
@@ -510,6 +511,7 @@ export class Cascade {
     // 1. Audience-scoped retrieval. Failure means answering without memories.
     let memories = [];
     if (this.brain?.retrieve && scope && listeners.length) {
+      const lookupStartedAt = this.now();
       try {
         const result = await raceTimeout(
           Promise.resolve(this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit })),
@@ -519,6 +521,8 @@ export class Cascade {
       } catch (e) {
         if (signal.aborted) return;
         this.noteFailure('brain', e);
+      } finally {
+        turn.timing.brainLookupMs = Math.max(0, Math.round(this.now() - lookupStartedAt));
       }
     }
     if (signal.aborted) return;

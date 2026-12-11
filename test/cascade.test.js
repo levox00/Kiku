@@ -64,13 +64,19 @@ function setup(overrides = {}) {
   return { cascade, played };
 }
 
-test('live timing tracks one turn through transcript, first token, TTS and its queue frame', async () => {
+test('live timing records memory retrieval, the first token, TTS and the first queued frame', async () => {
   let time=100,playout;
-  const {cascade}=setup({now:()=>time,dialog:{fetchImpl:dialogFetch(()=>{time=150;return sseResponse([delta('Hello'),()=>{time=165;},delta('.')]);})},tts:{sampleRate:24000,async *synthesize(){time=180;yield Buffer.alloc(960,1);}},play:async(_,meta)=>{playout=meta.onFirstPlayout;}});
+  const {cascade}=setup({
+    now:()=>time,
+    brain:{async retrieve(){time=120;return [];}},
+    dialog:{fetchImpl:dialogFetch(()=>{time=150;return sseResponse([delta('Hello'),()=>{time=165;},delta('.')]);})},
+    tts:{sampleRate:24000,async *synthesize(){time=180;yield Buffer.alloc(960,1);}},
+    play:async(_,meta)=>{playout=meta.onFirstPlayout;},
+  });
   assert.equal(cascade.liveTiming(),null);
   cascade.beginSession({sessionId:'s'});cascade.onTranscript({userId:'20',text:'private words'});
   await cascade.drain();
-  assert.deepEqual(cascade.liveTiming(),{turnId:1,phase:'generated',transcriptToTurnMs:0,transcriptToFirstTokenMs:50,transcriptToTtsStartMs:65,transcriptToFirstTtsMs:80,transcriptToFirstPlayoutMs:null,audioReceiveToTranscriptMs:null});
+  assert.deepEqual(cascade.liveTiming(),{turnId:1,phase:'generated',transcriptToTurnMs:0,brainLookupMs:20,transcriptToFirstTokenMs:50,transcriptToTtsStartMs:65,transcriptToFirstTtsMs:80,transcriptToFirstPlayoutMs:null,audioReceiveToTranscriptMs:null});
   time=210;playout();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,110);assert.equal(cascade.liveTiming().phase,'output');
   time=240;playout();assert.equal(cascade.liveTiming().transcriptToFirstPlayoutMs,110);
   assert.ok(!JSON.stringify(cascade.liveTiming()).includes('private words'));

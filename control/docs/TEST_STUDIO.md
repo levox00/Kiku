@@ -48,6 +48,11 @@ dialog-model loading and all Discord latency; it is not a performance promise.
 
 ### Separating dialogue and synthesis timing
 
+The authenticated local `/api/live-timing` response reports
+`brainLookupMs` when the turn attempted a memory lookup. This is the time
+spent waiting for the retrieval path, including embeddings when used.
+The value is included in the transcript-to-first-token interval.
+
 The private local live-timing response exposes `transcriptToTtsStartMs`,
 the elapsed time from the finalized transcript until the first text segment
 is passed to the synthesizer. Subtract `transcriptToFirstTokenMs` to
