@@ -102,8 +102,10 @@ local Q4_K cache on first load. Reference-based voices have their own
 requirements. [Model and voice guide](VOICE-MODELS.md)
 
 **External audio models** offers Salesforce SOV-Omni-1-Mini as an optional
-62.8 GB download for a separate vLLM server. It takes English audio and
-returns text or tool calls. Pair it with a TTS engine for spoken replies.
+62.8 GB download for a separate vLLM server. In English Cascade calls,
+Kiku can send completed speech turns to that server and read the reply
+using the selected local TTS voice. The BF16 deployment documented by
+Salesforce uses an 80 GB GPU.
 [External runtime setup](VOICE-MODELS.md#salesforce-sov-omni-1-mini)
 
 </details>

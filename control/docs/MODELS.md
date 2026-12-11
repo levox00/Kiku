@@ -25,7 +25,8 @@
 ### External audio models
 
 - Salesforce SOV-Omni-1-Mini (Apache 2.0) is a manual download for external vLLM.
-  Its output is text or tool calls. For voice output use a separate TTS engine.
+  Configure the vLLM endpoint to use it for English Cascade turns. Kiku sends
+  completed audio segments and speaks the text reply with the selected TTS voice.
   [Setup and storage](../../VOICE-MODELS.md#salesforce-sov-omni-1-mini)
 
 ### Chosen for the interface (first two)

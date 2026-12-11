@@ -70,11 +70,29 @@ vllm serve "/path/to/Kiku/models/external/sov-omni-1-mini" \
   --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4
 ```
 
-Der Server nimmt pro Turn 16-kHz-Mono-Audio an und gibt Text oder
-strukturierte Tool Calls zurück. Das Salesforce-Cookbook ergänzt VAD,
-Tool-Ausführung und TTS. Verwende für Discord weiterhin einen der in Kiku
-auswählbaren Cascade- oder Duplex-Backends. Download und Inferenz wurden
-für diesen Checkpoint nicht live ausgeführt.
+Wähle in Kiku **Cascade**, **English**, eine verfügbare englische TTS-Stimme
+und ein speech.cpp-ASR-Modell wie Parakeet v3. Setze dann in der lokalen
+`.env` die Adresse und starte Kiku neu.
+
+```dotenv
+KIKU_SOV_OMNI_URL=http://127.0.0.1:8000
+# Optional if vLLM is started with --api-key:
+# KIKU_SOV_OMNI_KEY=
+```
+
+Kiku verwendet ASR für die Sprechgrenzen und den Textkontext für Brain.
+An vLLM sendet es den aktuellen Audioabschnitt im RAM als 16-kHz-Mono-WAV.
+Die ausgewählte lokale TTS-Stimme spricht den Antworttext. Abschnitte über
+30 Sekunden oder ohne verlässliche Samplegrenzen werden übersprungen.
+Der Adapter arbeitet zugweise und verarbeitet Antworttext. Tool-Ausführung
+und natives Full-Duplex gehören nicht zu diesem Pfad. Bei einem Server auf
+einem anderen Rechner nutze einen lokalen Tunnel zu einem Server, dem du die
+Audiodaten und den Gesprächskontext anvertrauen willst. Entferne
+`KIKU_SOV_OMNI_URL` und starte Kiku neu, um zum normalen Dialog zurückzukehren.
+
+Die Integration wurde mit synthetischem PCM und simulierten API-Antworten
+geprüft. Gewichte, vLLM-Inferenz und Discord-Lauf blieben ungetestet.
+[Salesforce-Modellkarte](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini) · [Lizenzhinweise](LICENSING.md)
 [Salesforce-Modellkarte](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini) · [Voice-Agent-Cookbook](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini/tree/7afe5258479f60e3a1f00d44070fd8ced82f3bb4/cookbook) · [Lizenzhinweise](LICENSING.md)
 
 ## Weitere englische TTS-Optionen

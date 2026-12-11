@@ -41,3 +41,19 @@ export const SOV_OMNI = {
     { name: 'ultravox_processing.py', size: 13930, sha256: '0857d552868f59fb9c90d65e168766d620028a40e60c6bb74710d026227644e7' },
   ],
 };
+
+export function sovOmniDialog(value, apiKey = '') {
+  if (!value) return null;
+  let url;
+  try { url = new URL(value); } catch {}
+  if (!url || !['http:', 'https:'].includes(url.protocol) ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('KIKU_SOV_OMNI_URL must be a loopback vLLM origin, for example http://127.0.0.1:8000.');
+  }
+  return {
+    url: new URL('/v1/chat/completions', url).href,
+    modelsUrl: new URL('/v1/models', url).href,
+    model: SOV_OMNI.repo, apiKey, audioInput: true, temperature: 0, chatTemplateKwargs: null,
+  };
+}

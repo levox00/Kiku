@@ -13,6 +13,7 @@ import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
 import { AsrHub } from '../src/asr.js';
 import { localCohereConfig, localVadConfig } from '../src/streaming-vad.js';
+import { sovOmniDialog } from '../src/models/sov-omni.js';
 import { ensurePipeline, isUsable } from '../src/models/catalog.js';
 import { recommend } from '../src/recommend.js';
 import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/power-settings.js';
@@ -44,6 +45,7 @@ const dataDir=HARU_DATA_DIR||resolve(process.cwd(),'data/companion-studio');
 // The Studio does not need the token in FFmpeg/Python child processes.
 delete process.env.DISCORD_TOKEN;
 if(!token||!guildId||!dataDir){console.error('Run START.cmd instead of starting the host directly.');process.exit(1);}
+const sovOmni = sovOmniDialog(process.env.KIKU_SOV_OMNI_URL,process.env.KIKU_SOV_OMNI_KEY);
 const manager=new ModelManager({root:process.cwd(),dataDir,exe:speechExe,device:modelDevice,python,ffmpeg,hfToken,env:process.env,log:console.log});
 // Idle power policy (Settings → Idle & Power in the Rune app):
 // - no call and no activity for N minutes → unload the model, freeing VRAM
@@ -170,7 +172,7 @@ const runtime={
   async status({guildId,userId}={}){
     const h=await manager.health();
     const label=h.active.label??'None';
-    return {audioModel:h.ready?label+' ('+(h.active.info?.device??'GPU')+')':label+' (not loaded)',pipeline:power.duplex?'semi-full-duplex':'cascade',llm:power.duplex?'Single full-duplex speech-to-speech model':'3-layer cascade (ASR -> brain -> TTS)',...(h.gpu?{gpu:`${h.gpu.used} / ${h.gpu.total} MiB VRAM used (${Math.round(h.gpu.used/h.gpu.total*100)}%)`,vram:`${h.gpu.free} MiB free · ${h.gpu.util}% GPU load`}:{gpu:'Not reported',vram:'Not reported'}),loading:h.switching?'Switching model':h.ready?'Loaded':(h.active.lastError??'Not loaded'),...(active?{voiceChannel:'Preview operation',conversation:'Voice preview'}:live.status(guildId,userId))};
+    return {audioModel:h.ready?label+' ('+(h.active.info?.device??'GPU')+')':label+' (not loaded)',pipeline:power.duplex?'semi-full-duplex':'cascade',llm:power.duplex?'Single full-duplex speech-to-speech model':sovOmni?'SOV-Omni · external vLLM + local TTS':'3-layer cascade (ASR -> brain -> TTS)',...(h.gpu?{gpu:`${h.gpu.used} / ${h.gpu.total} MiB VRAM used (${Math.round(h.gpu.used/h.gpu.total*100)}%)`,vram:`${h.gpu.free} MiB free · ${h.gpu.util}% GPU load`}:{gpu:'Not reported',vram:'Not reported'}),loading:h.switching?'Switching model':h.ready?'Loaded':(h.active.lastError??'Not loaded'),...(active?{voiceChannel:'Preview operation',conversation:'Voice preview'}:live.status(guildId,userId))};
   },
   async canPlayInVoice(i){return !active&&!live.busy&&!unloadController?.status().running&&!!authorizedChannel(i);},
   async preview(args){if(active||closing||live.busy||unloadController?.status().running)throw new UserError('Kiku is busy. End the live call or wait for model unloading before previewing.');active=true;try{const result=await backend.preview(args);if(args.playInChannel){await play(args.interaction,result.wav);result.played=true;}return result;}finally{active=false;}},
@@ -193,7 +195,7 @@ studio.haru=backend;
 // Cascade never waits on the brain in the audio path.
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':!power.duplex;};
 const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
-const cohereEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'cohere';
+const cohereEndpoint = !sovOmni && process.env.KIKU_VOICE_ENDPOINT === 'cohere';
 const cohereDraftRequested = () => cohereEndpoint && process.env.KIKU_VOICE_DIALOG_DRAFT === '1' &&
   !process.env.HARU_DIALOG_URL && localBrain && power.languageMode==='de';
 const cohereDialogDraft = () => cohereDraftRequested() && textModels.running.get('dialog')?.id==='dialog-qwen35-4b-q6';
@@ -252,16 +254,16 @@ const cascadeBrain={
 const cascade=new Cascade({
   brain:cascadeBrain,
   tts:ttsVoices,
-  dialog:{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
-  reuseDialogContext:()=>!process.env.HARU_DIALOG_URL &&
+  dialog:sovOmni??{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
+  reuseDialogContext:()=>!sovOmni && !process.env.HARU_DIALOG_URL &&
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
   draftDialog:cohereDialogDraft,
   savedClock:()=>(process.env.KIKU_VOICE_SAVED_CLOCK==='1'||process.env.KIKU_VOICE_DIRECT_MEMORY==='1') && cohereDialogDraft(),
   savedFacts:()=>process.env.KIKU_VOICE_DIRECT_MEMORY==='1' && cohereDialogDraft(),
-  mergeContinuations:segment=>segment.continuationProfile,
+  mergeContinuations:segment=>!sovOmni && segment.continuationProfile,
   splitOpeningClause:()=>process.env.KIKU_VOICE_SENTENCE==='clause' && ttsVoices.state.model==='thorsten' && ttsVoices.piperWorkerAvailable() && !process.env.HARU_DIALOG_URL,
-  language:()=>power.languageMode,
+  language:()=>sovOmni?'en':power.languageMode,
   scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,
   audience:()=>{
     // Audience is host context: the people actually opted into this call.
@@ -280,7 +282,7 @@ const cascade=new Cascade({
   onBargeIn:()=>live?.clearCascadeOutput?.(),
   log:console.log,
 });
-const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(candidate),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
+const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(candidate),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';
@@ -293,6 +295,25 @@ const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
 const ensureCascadeModels=async({name,signal})=>{
   const session=live?.lease?.current;
   const scope=session?`${session.guildId}:${session.owner}`:'';
+  if(sovOmni){
+    if(power.languageMode!=='en')throw new UserError('Set the voice language to English for SOV-Omni.');
+    if(!speechExe || !existsSync(speechExe) || asrHub.backend!=='speech.cpp'){
+      throw new UserError('Select a speech.cpp ASR model to delimit SOV-Omni audio turns.');
+    }
+    const selected=ttsVoices.view();
+    if(!selected.models.some(voice=>voice.id===selected.model&&voice.available&&voice.languages.includes('en'))){
+      throw new UserError('Select an available English TTS voice for SOV-Omni.');
+    }
+    const models=await fetch(sovOmni.modelsUrl,{
+      signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),redirect:'error',
+      headers:sovOmni.apiKey?{authorization:'Bearer '+sovOmni.apiKey}:{},
+    }).then(response=>response.ok?response.json():null).catch(()=>null);
+    if(!Array.isArray(models?.data)||!models.data.some(item=>item?.id===sovOmni.model)){
+      throw new UserError('Start vLLM with the documented SOV-Omni model name and check KIKU_SOV_OMNI_URL.');
+    }
+    if(manager.client)await manager.unload();
+    await textModels.unload('dialog');
+  }
   if(embedding.enabled){
     const isCurrent=()=>{
       if(!session||signal.aborted||session.closed||session.group||live?.lease?.current!==session)return false;
@@ -308,13 +329,15 @@ const ensureCascadeModels=async({name,signal})=>{
   const voiceWarm=ttsVoices.warmPiper(signal).catch(error=>{
     if(!signal.aborted)console.warn('[Voice] Prewarm unavailable: '+error.message);
   });
-  const id=textModels.selected.dialog;
-  if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
-  else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
-  if(session&&!session.group&&!signal.aborted){
-    await cascade.prepareDialogContext({scope,userId:session.owner,name,signal}).catch(()=>{
-      if(!signal.aborted)console.warn('[Cascade] Dialog context prewarm unavailable.');
-    });
+  if(!sovOmni){
+    const id=textModels.selected.dialog;
+    if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
+    else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
+    if(session&&!session.group&&!signal.aborted){
+      await cascade.prepareDialogContext({scope,userId:session.owner,name,signal}).catch(()=>{
+        if(!signal.aborted)console.warn('[Cascade] Dialog context prewarm unavailable.');
+      });
+    }
   }
   await voiceWarm;
   if(!signal.aborted)ensureSharedBrain();

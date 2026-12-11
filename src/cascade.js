@@ -8,6 +8,7 @@
 // - Barge-in aborts the active turn (LLM tokens, TTS jobs and buffered audio).
 // - Every queue is bounded and drops the oldest entry under pressure.
 // - One turn at a time globally (single voice output), FIFO per speaker.
+import { pcmWav } from './speech-worker.js';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
@@ -789,6 +790,19 @@ export class Cascade {
     const input = await this.dialogInput(turn, segment);
     if (!input || signal.aborted) return;
     const {directReply, messages, userText} = input;
+    if (this.dialog.audioInput && messages) {
+      if (!Buffer.isBuffer(segment.audioPcm) || !segment.audioPcm.length) {
+        this.noteFailure('dialog', new Error('Missing audio for this speech turn.'));
+        return;
+      }
+      const wav = pcmWav(resamplePcm16(segment.audioPcm, CASCADE_OUTPUT_RATE, 16000), 16000);
+      messages[messages.length - 1] = {
+        role: 'user',
+        content: [{type:'input_audio',input_audio:{data:wav.toString('base64'),format:'wav'}}],
+      };
+      // Only the transcript goes into conversation history.
+      delete segment.audioPcm;
+    }
     const verifiedParts = directReply?.split('\n');
     const splitOpeningClause = turn.language === 'de' && this.splitOpeningClause();
     // Reserve room for every verified answer or the extra opening clause.
@@ -817,7 +831,10 @@ export class Cascade {
           turn.reply += delta;
           queueChunks(chunker.push(delta));
         });
-        if (!signal.aborted) this.failureCounts.delete('dialog');
+        if (!signal.aborted) {
+          if (this.dialog.audioInput && !clean(turn.reply)) throw new Error('SOV-Omni returned no reply text.');
+          this.failureCounts.delete('dialog');
+        }
       }
     } catch (e) {
       if (!signal.aborted) this.noteFailure('dialog', e);
@@ -883,6 +900,7 @@ export class Cascade {
   async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false }) {
     const res = await this.fetchImpl(this.dialog.url, {
       method: 'POST',
+      ...(this.dialog.audioInput ? {redirect:'error'} : {}),
       headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
       body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens, ...(stream && returnProgress ? { return_progress:true } : {}), ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
       signal,

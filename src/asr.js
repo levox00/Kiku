@@ -28,8 +28,8 @@ function candidateKey(start, end) {
 }
 
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
-    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCandidate, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCandidate, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -148,6 +148,7 @@ export class AsrHub {
   }
   open(userId, cohere = this.cohereConfig(userId), preparationSignal = null) {
     const sp = { userId, streamId: randomUUID(), name: '', ring: [], buffered: 0, dropped: 0, sent: 0, flushPending: false, clockAnchor: null, clockUncertain: false, timeline: new CaptureTimeline(), utterances: new Map(), child: null, dead: false, logged: false, lastAudioAt: Date.now(), timer: null, flushTimer: null, seq: 0 };
+    if (this.captureTurnAudio()) sp.audio = [];
     this.speakers.set(userId, sp);
     if (preparationSignal) {
       const cancel = () => { if (this.speakers.get(userId) === sp) this.detach(userId); };
@@ -254,7 +255,27 @@ export class AsrHub {
       if (use === first.data.length) sp.ring.shift(); else { first.data = first.data.subarray(use); if (first.captureStart !== null) first.captureStart += use / BYTES_PER_MS; }
     }
     sp.buffered -= n;
-    return parts.length === 1 ? parts[0] : Buffer.concat(parts, n);
+    const data = parts.length === 1 ? parts[0] : Buffer.concat(parts, n);
+    if (sp.audio) {
+      // Retain offsets in the worker's input stream, including inserted silence.
+      sp.audio.push({offset:sp.sent,data});
+      const cutoff = sp.sent + n - this.ringBytes;
+      while (sp.audio[0].offset + sp.audio[0].data.length <= cutoff) sp.audio.shift();
+    }
+    return data;
+  }
+  turnAudio(sp, startMs, endMs) {
+    if (!sp.audio?.length || !Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
+    const start = 2 * Math.round(startMs * ASR_RATE / 1000);
+    const end = 2 * Math.round(endMs * ASR_RATE / 1000);
+    if (start < Math.max(0, sp.sent - this.ringBytes, sp.audio[0].offset) || end > sp.sent || end <= start) return null;
+    const parts = [];
+    for (const {offset, data} of sp.audio) {
+      if (offset >= end) break;
+      if (offset + data.length > start) parts.push(data.subarray(Math.max(0,start-offset),end-offset));
+    }
+    const pcm = Buffer.concat(parts);
+    return pcm.length === end - start ? pcm : null;
   }
   pump(sp) {
     if (sp.dead || !sp.child?.stdin?.writable) return;
@@ -350,11 +371,13 @@ export class AsrHub {
     }
     const final = msg.final === true || msg.is_final === true || typeof msg.completed === 'string' || /completed|final/.test(type) || (!!text && /committed|stopped/.test(type));
     if (final) {
+      if (sp.cohere || sp.audio) {
+        if (Number.isFinite(msg.audio_start_ms)) segment.startMs=msg.audio_start_ms;
+        if (Number.isFinite(msg.audio_end_ms)) segment.endMs=msg.audio_end_ms;
+      }
       if (sp.cohere) {
         const cohere = sp.cohere;
-        if (Number.isFinite(msg.audio_start_ms)) segment.startMs=msg.audio_start_ms;
         if (Number.isFinite(msg.audio_end_ms)) {
-          segment.endMs=msg.audio_end_ms;
           cohere.committed=Math.max(cohere.committed, Math.round(msg.audio_end_ms * BYTES_PER_MS));
         }
         cohere.pending.delete(key);
@@ -402,6 +425,7 @@ export class AsrHub {
         streamId:sp.streamId, continuationProfile:sp.continuationProfile,
         ...(cohere ? {asrItemId:key,asrAudioDurationMs,followingSpeech} : {}),
         ...(cohere?.draft ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),
+        ...(sp.audio && said && this.captureTurnAudio() ? {audioPcm:this.turnAudio(sp,segment.startMs,segment.endMs)} : {}),
         seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}`,
       });
     } catch {}
@@ -446,6 +470,7 @@ export class AsrHub {
     sp.streamId = randomUUID();
     sp.timeline = new CaptureTimeline();
     sp.sent = 0;
+    if (sp.audio) sp.audio.length = 0;
     sp.dropped = 0;
     sp.ring = retained.flatMap(({data, captureStart, elapsedGap, offset}) => {
       const skip = Math.max(0, committed - offset);

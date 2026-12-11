@@ -14,7 +14,9 @@ runtime and the Apache-2.0 Cohere Labs model in Handy's GGUF format.
 
 Moshiko by Kyutai is offered as an on-demand download under CC BY 4.0.
 Kiku's moshi.cpp integration quantizes the downloaded weights to Q4_K
-and saves them in GGUF format on the user's machine.
+and saves them in GGUF format on the user's machine. When sharing the
+quantized weights, credit Kyutai, link the original and the license, and
+identify the quantization as a change.
 [Kyutai's original weights and credits](https://huggingface.co/kyutai/moshiko-pytorch-bf16) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Runtime license and notices](https://github.com/Codes4Fun/moshi.cpp)
 
 Salesforce SOV-Omni-1-Mini is an optional download from the publisher under

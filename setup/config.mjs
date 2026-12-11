@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
+import { sovOmniDialog } from '../src/models/sov-omni.js';
 export function loadConfig(root) {
   const file=resolve(root,'.env');
   if(!existsSync(file)) throw new Error('Missing .env. Run INSTALL.cmd first.');
@@ -23,7 +24,10 @@ export function loadConfig(root) {
   if (!['0','1'].includes(voiceDirectMemory)) throw new Error('KIKU_VOICE_DIRECT_MEMORY must be 0 or 1.');
   const dialogMtp = c.KIKU_DIALOG_MTP?.trim() || '0';
   if (!['0','1'].includes(dialogMtp)) throw new Error('KIKU_DIALOG_MTP must be 0 or 1.');
-  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
+  const sovOmniUrl = (process.env.KIKU_SOV_OMNI_URL ?? c.KIKU_SOV_OMNI_URL)?.trim() || '';
+  const sovOmniKey = (process.env.KIKU_SOV_OMNI_KEY ?? c.KIKU_SOV_OMNI_KEY)?.trim() || '';
+  sovOmniDialog(sovOmniUrl, sovOmniKey);
+  return {sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

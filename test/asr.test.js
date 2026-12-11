@@ -7,6 +7,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../src/store.js';
 import {AsrHub} from '../src/asr.js';
+import {Cascade} from '../src/cascade.js';
+import {sovOmniDialog, SOV_OMNI} from '../src/models/sov-omni.js';
 const tick=()=>new Promise((r)=>setImmediate(r));
 const pcm=(ms)=>Buffer.alloc(ms*48,1); // 24 kHz mono s16le = 48 bytes/ms
 const line=(obj)=>JSON.stringify(obj)+'\n';
@@ -471,4 +473,81 @@ test('ASR worker process does not inherit credentials',async t=>{
  const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl);
  const key='KIKU_ASR_TEST_TOKEN',old=process.env[key];process.env[key]='test-only-secret';
  try{h.tap('20',pcm(20),'Test');assert.equal(spawnImpl.children[0].spawnOptions.env[key],undefined);}finally{if(old===undefined)delete process.env[key];else process.env[key]=old;h.close();}
+});
+
+
+test('SOV-Omni sends only the finalized speaker region and speaks the returned text', async t => {
+  const spoken = [], requests = [];
+  const dialog = sovOmniDialog('http://127.0.0.1:8000','local-test-key');
+  assert.throws(() => sovOmniDialog('https://example.com'), /loopback/);
+  const cascade = new Cascade({
+    dialog,
+    fetchImpl: async (url, options) => {
+      requests.push({url, ...options, body:JSON.parse(options.body)});
+      return new Response('data: {"choices":[{"delta":{"content":"Hello there."}}]}\n\ndata: [DONE]\n\n', {
+        headers:{'content-type':'text/event-stream'},
+      });
+    },
+    tts:{sampleRate:24000,async *synthesize(text) { spoken.push(text); yield Buffer.alloc(20); }},
+    play:async () => {},
+    language:()=>'en',
+    log:()=>{},
+  });
+  const spawnImpl=fakeSpawn();
+  const h=new AsrHub({exe:'speech.exe',spawnImpl,enabled:()=>true,captureTurnAudio:()=>true,chunkMs:20,
+    onFinal:seg=>cascade.onTranscript(seg),log:()=>{}});
+  t.after(()=>{h.close();cascade.close();});
+  h.tap('20',Buffer.alloc(960,1));
+  h.tap('20',Buffer.alloc(960,2));
+  h.tap('20',Buffer.alloc(960,3));
+  h.tap('21',Buffer.alloc(960,4));
+  const child=spawnImpl.children[0];
+  child.stdout.write(line({type:'input_audio_buffer.speech_started',item_id:'turn',audio_start_ms:20}));
+  child.stdout.write(line({type:'input_audio_buffer.speech_stopped',item_id:'turn',audio_end_ms:40}));
+  child.stdout.write(line({type:'conversation.item.input_audio_transcription.completed',item_id:'turn',transcript:'Hello Kiku'}));
+  await cascade.drain();
+
+  assert.equal(requests.length,1);
+  const request = requests[0];
+  assert.equal(request.url,'http://127.0.0.1:8000/v1/chat/completions');
+  assert.equal(request.redirect,'error');
+  assert.equal(request.headers.authorization,'Bearer local-test-key');
+  assert.equal(request.body.model,SOV_OMNI.repo);
+  assert.equal(request.body.temperature,0);
+  assert.equal(request.body.chat_template_kwargs,undefined);
+  const [{type,input_audio:audio}] = request.body.messages.at(-1).content;
+  assert.equal(type,'input_audio');
+  assert.equal(audio.format,'wav');
+  const wav=Buffer.from(audio.data,'base64');
+  assert.equal(wav.toString('ascii',0,4),'RIFF');
+  assert.equal(wav.readUInt16LE(22),1);
+  assert.equal(wav.readUInt32LE(24),16000);
+  assert.equal(wav.readUInt32LE(40),640);
+  assert.deepEqual(wav.subarray(44),Buffer.alloc(640,2));
+  assert.deepEqual(spoken,['Hello there.']);
+  assert.match(cascade.history.find(m=>m.role==='user').content,/Hello Kiku/);
+});
+
+test('SOV-Omni skips a turn when its full sample range is unavailable', async t => {
+  const finals=[];
+  const h=new AsrHub({exe:'speech.exe',spawnImpl:fakeSpawn(),enabled:()=>true,captureTurnAudio:()=>true,chunkMs:20,ringMs:40,
+    onFinal:seg=>finals.push(seg),log:()=>{}});
+  t.after(()=>h.close());
+  for(let i=0;i<4;i++) h.tap('20',pcm(20));
+  const sp=h.speakers.get('20');
+  sp.child.stdout.write(line({type:'transcription.final',text:'Too old',audio_start_ms:0,audio_end_ms:80}));
+  sp.child.stdout.write(line({type:'transcription.final',text:'Missing timestamps'}));
+  assert.deepEqual(finals.map(seg=>seg.audioPcm),[null,null]);
+
+  let requested=false;
+  const cascade=new Cascade({
+    dialog:sovOmniDialog('http://127.0.0.1:8000'),
+    fetchImpl:async()=>{requested=true;},
+    log:()=>{},
+  });
+  t.after(()=>cascade.close());
+  cascade.onTranscript(finals[0]);
+  await cascade.drain();
+  assert.equal(requested,false);
+  assert.equal(cascade.liveTiming().phase,'failed');
 });
