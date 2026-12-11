@@ -310,6 +310,26 @@ retained audio. Automated tests also verified that a session change
 discards buffered audio.
 [Install and enable the experimental profile](../control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
+### Cohere worker startup during call setup
+
+A paired local replay used two short generated German questions and two
+recorded German turns. The Cohere worker started fresh for each run.
+Both runs in a pair waited 1,500 ms to simulate call setup. The comparison
+started Cohere either at the start of that wait or with the first audio
+packet. The other models were already warm. The replay used CUDA with
+12 Qwen3.5 4B Q6_K layers on the GPU, ONNX E5 and Piper.
+
+| When Cohere starts | Worker ready relative to first packet, median | Speech end to first audible reply, median |
+| --- | ---: | ---: |
+| During call setup | 546 ms before | 994 ms |
+| With the first audio packet | 933 ms after | 980 ms |
+
+All eight transcripts matched their references. The worker was ready
+before the first packet in all four preloaded runs. Both settings
+finished loading before the first completed speech segment was needed
+in these clips, and preloading showed no reduction in median reply time.
+The delay simulated a Discord join. Reply audio used local UDP playout.
+
 ### Shorter opening instructions
 
 A prompt variant asked the dialog model to start with a complete answer

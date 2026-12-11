@@ -129,6 +129,33 @@ test('continuation starts one local onset detector and stops it with the recogni
   h.close();
 });
 
+test('a prepared Cohere worker consumes no audio until claimed and stops on setup cancellation', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn();
+  const h = hub(s, spawnImpl, {cohereFor:()=>({python:'python.exe',args:['-u','cohere_nano.py']})});
+  const cancelled = new AbortController();
+  assert.equal(h.prewarmCohere('20',cancelled.signal),true);
+  const first = spawnImpl.children[0];
+  assert.deepEqual(first.stdin.received,[]);
+  assert.equal(h.speakers.get('20').clockAnchor,null);
+  cancelled.abort();
+  assert.equal(first.killed,true);
+  assert.equal(h.speakers.has('20'),false);
+
+  const connected = new AbortController();
+  assert.equal(h.prewarmCohere('20',connected.signal),true);
+  const second = spawnImpl.children[1];
+  second.stdout.write(line({type:'ready'}));
+  assert.ok(h.speakers.get('20').cohere.readyAt>=h.speakers.get('20').cohere.startedAt);
+  h.tap('20',pcm(20),'Alex');
+  connected.abort();
+  assert.equal(spawnImpl.children.length,2);
+  assert.equal(second.killed,false);
+  assert.deepEqual(second.stdin.received,[pcm(20)]);
+  h.detach('20');
+  assert.equal(second.killed,true);
+  h.close();
+});
+
 test('a failed Cohere worker replays only uncommitted audio through Parakeet', async t => {
   const s = await store(t), spawnImpl = fakeSpawn(), transcripts = [];
   const h = hub(s, spawnImpl, {

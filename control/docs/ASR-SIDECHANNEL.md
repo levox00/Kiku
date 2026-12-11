@@ -57,6 +57,10 @@ When the app's language is set to Auto, this profile uses German recognition.
 Selecting another language uses Parakeet. Use `standard` to return to the
 default endpoint.
 
+Kiku starts the Cohere worker while joining an eligible solo call.
+It begins receiving audio when the first permitted microphone packet
+arrives. Canceling the join stops the worker.
+
 The worker confirms speech boundaries after 350 ms of silence. It may
 decode a candidate after 180 ms, but passes the transcript to Cascade
 only when the detector confirms that region. A failed worker replays

@@ -31,6 +31,23 @@ export class AsrHub {
   get enabled() { try { return !this.closed && !this.paused && !!this.setting(); } catch { return false; } }
   get fastEndpointEnabled() { return this.fastEndpoint && this.backend === 'speech.cpp'; }
   get chunkBytes() { return (this.chunkMs ?? (this.fastEndpointEnabled ? ASR_FAST_CHUNK_MS : ASR_CHUNK_MS)) * BYTES_PER_MS; }
+  get cpuParakeet() {
+    return this.backend === 'speech.cpp' && this.device === 'cpu' &&
+      /(?:^|[\\/])parakeet-tdt-0\.6b-v3(?::q8_0|-q8_0\.gguf)$/i.test(this.model);
+  }
+  cohereConfig(id) {
+    if (!this.cpuParakeet) return null;
+    try { return this.cohereFor?.(id) ?? null; } catch { return null; }
+  }
+  prewarmCohere(userId, signal) {
+    const id = String(userId ?? '');
+    if (!id || !signal || signal.aborted || !this.enabled || this.speakers.has(id) ||
+        this.speakers.size >= this.maxSpeakers) return false;
+    const cohere = this.cohereConfig(id);
+    if (!cohere || signal.aborted || !this.enabled) return false;
+    this.open(id, cohere, signal);
+    return true;
+  }
   // Stop every per-speaker worker before freeing models. While paused, audio
   // packets cannot silently create replacement GPU workers in the same call.
   async pause() {
@@ -75,6 +92,11 @@ export class AsrHub {
         if (this.speakers.size >= this.maxSpeakers) return;
         sp = this.open(id);
       }
+      if (sp.releasePreparation) {
+        sp.releasePreparation();
+        sp.releasePreparation = null;
+        this.arm(sp);
+      }
       if (sp.cohere?.isCurrent?.() === false) {
         this.workerFailed(sp, 'the session changed');
         return;
@@ -107,20 +129,22 @@ export class AsrHub {
     this.speakers.clear();
     for (const child of this.retiring) { try { child.kill?.(); } catch {} }
   }
-  open(userId) {
+  open(userId, cohere = this.cohereConfig(userId), preparationSignal = null) {
     const sp = { userId, streamId: randomUUID(), name: '', ring: [], buffered: 0, dropped: 0, sent: 0, flushPending: false, clockAnchor: null, clockUncertain: false, timeline: new CaptureTimeline(), utterances: new Map(), child: null, dead: false, logged: false, lastAudioAt: Date.now(), timer: null, flushTimer: null, seq: 0 };
     this.speakers.set(userId, sp);
-    this.start(sp);
+    if (preparationSignal) {
+      const cancel = () => { if (this.speakers.get(userId) === sp) this.detach(userId); };
+      preparationSignal.addEventListener('abort',cancel,{once:true});
+      sp.releasePreparation = () => preparationSignal.removeEventListener('abort',cancel);
+    }
+    this.start(sp, cohere);
     return sp;
   }
-  start(sp, allowCohere = true) {
+  start(sp, cohere = null) {
     const redux = this.backend === 'transcribe.cpp';
-    const parakeetCpu = this.backend === 'speech.cpp' && this.device === 'cpu' &&
-      /(?:^|[\\/])parakeet-tdt-0\.6b-v3(?::q8_0|-q8_0\.gguf)$/i.test(this.model);
-    let continuationVad, cohere;
-    if (parakeetCpu) {
-      try { if (allowCohere) cohere = this.cohereFor?.(sp.userId); } catch {}
-      try { if (!cohere) continuationVad = this.continuationVadFor?.(sp.userId); } catch {}
+    let continuationVad;
+    if (!cohere && this.cpuParakeet) {
+      try { continuationVad = this.continuationVadFor?.(sp.userId); } catch {}
     }
     const exe = cohere?.python ?? (redux ? this.reduxExe : this.exe);
     if (!exe) { sp.dead = true; return; }
@@ -128,7 +152,8 @@ export class AsrHub {
     sp.chunkBytes = cohere ? 20 * BYTES_PER_MS :
       continuationVad ? (this.chunkMs ?? ASR_FAST_CHUNK_MS) * BYTES_PER_MS : this.chunkBytes;
     const earlyVad = cohere ? null : continuationVad || this.earlyVad;
-    if (cohere) sp.cohere = {audio:[], seen:0, bytes:0, committed:0, pending:new Set(), isCurrent:cohere.isCurrent};
+    if (cohere) sp.cohere = {audio:[], seen:0, bytes:0, committed:0, pending:new Set(),
+      isCurrent:cohere.isCurrent, startedAt:performance.now(), readyAt:null};
     try {
       const args = cohere ? cohere.args : redux ? [this.model] :
         ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device];
@@ -246,7 +271,11 @@ export class AsrHub {
     try { msg = JSON.parse(line); } catch { return; }
     if (msg.error || msg.type === 'error') { this.workerFailed(sp, 'reported an error'); return; }
     const type = String(msg.type ?? msg.event ?? '');
-    if (sp.cohere && type === 'ready') { clearTimeout(sp.cohereTimer); return; }
+    if (sp.cohere && type === 'ready') {
+      sp.cohere.readyAt ??= performance.now();
+      clearTimeout(sp.cohereTimer);
+      return;
+    }
     const key = typeof msg.item_id === 'string' && msg.item_id ? msg.item_id.slice(0,200) : '__legacy__';
     let segment = sp.utterances.get(key);
     if (!segment) { segment = {text:'', startMs:null, endMs:null}; sp.utterances.set(key, segment); }
@@ -301,7 +330,7 @@ export class AsrHub {
   }
   arm(sp) {
     clearTimeout(sp.timer);
-    if (sp.dead) return;
+    if (sp.dead || sp.releasePreparation) return;
     sp.timer = setTimeout(() => {
       if (sp.dead) return;
       if (Date.now() - (sp.lastAudioAt ?? 0) > this.idleTimeoutMs) this.fail(sp, 'timed out');
@@ -341,7 +370,7 @@ export class AsrHub {
     });
     sp.buffered = sp.ring.reduce((total, entry)=>total+entry.data.length,0);
     this.log(`[ASR] Cohere Nano stopped (${reason}); continuing with Parakeet.`);
-    this.start(sp, false);
+    this.start(sp);
     this.pump(sp);
   }
 
@@ -363,6 +392,8 @@ export class AsrHub {
     clearTimeout(sp.timer);
     clearTimeout(sp.flushTimer);
     clearTimeout(sp.cohereTimer);
+    sp.releasePreparation?.();
+    sp.releasePreparation = null;
     sp.dead = true;
     this.stopEarlyVad(sp);
     if (sp.cohere) {

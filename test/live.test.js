@@ -100,15 +100,19 @@ test('another participant joins: stop immediately and release lease',async t=>{c
 test('voice upload missing or preview busy rejects join without starting a bridge',async t=>{const f=fixture(t,{snapshot:{...snap(),voice:null}});await assert.rejects(f.calls.start(f.i),/No active voice/);assert.equal(f.calls.busy,false);assert.equal(f.child,undefined);const g=fixture(t,{previewBusy:()=>true});await assert.rejects(g.calls.start(g.i),/busy/);assert.equal(g.child,undefined);});
 test('parameter-free join sends notice before subscribing, duplicate join is harmless, owner-bound leave',async t=>{const f=fixture(t);const messages=[];await f.calls.handle({...f.i,editReply:async v=>{if(!messages.length)assert.equal(f.microphones.size,0);messages.push(v2text(v));}});assert.match(messages[0],/microphone is processed live/);assert.match(messages[1],/connected/);const s=f.calls.lease.current;assert.equal(s.limit,undefined);await f.calls.handle(f.i);assert.match(v2text(f.i.response),/already talking/);assert.equal(f.calls.lease.current,s);await f.calls.handle({...f.i,commandName:'leave',user:{id:'21'},editReply:async v=>{assert.match(v2text(v),/Only the caller/);}});assert.equal(f.calls.lease.current,s);await f.calls.handle({...f.i,commandName:'leave'});assert.equal(f.calls.busy,false);});
 test('cancellation while Haru session creation pending holds lease until setup unwinds',async t=>{let release;const waiting=new Promise(r=>release=r);const f=fixture(t,{sessionWait:waiting});const pending=f.calls.start(f.i);pending.catch(()=>{});for(let i=0;i<20&&!f.sessionArgs;i++)await delay(5);assert.ok(f.sessionArgs);const s=f.calls.lease.current;await f.calls.stop(s,'cancel');assert.equal(f.calls.busy,true);await assert.rejects(f.calls.start(f.i),/busy/);release();await assert.rejects(pending,/cancelled/);assert.equal(f.calls.busy,false);assert.equal(f.child,undefined);});
-test('leaving during cascade setup aborts the dialog prewarm', async t=>{
+test('leaving during cascade setup aborts both recognizer and dialog preparation', async t=>{
   const f=fixture(t,{cascade:{enabled:true}});
   const entered=Promise.withResolvers();
+  let recognizer;
+  f.calls.asr={prewarmCohere:(id,signal)=>{recognizer={id,signal};}};
   f.calls.ensureCascadeModels=async({signal})=>{
     entered.resolve(signal);
     await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
   };
   const pending=f.calls.start(f.i);
   const signal=await Promise.race([entered.promise,pending.then(()=>assert.fail('The call joined before prewarm was cancelled.'))]);
+  assert.deepEqual(recognizer,{id:f.i.user.id,signal});
+  assert.equal(f.microphones.size,0);
   await f.calls.stop(f.calls.lease.current,'cancel');
   await assert.rejects(pending,/cancelled/i);
   assert.equal(signal.aborted,true);

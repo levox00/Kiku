@@ -239,6 +239,9 @@ export class LiveCalls {
       // Freeze architecture for the lifetime of this session; settings
       // changed during the call take effect for the next one.
       s.pipeline=cascade?'cascade':'semi-full-duplex';
+      if(cascade&&!s.group){
+        try{if(this.canListen(s.owner)!==false)this.asr?.prewarmCohere?.(s.owner,s.setupAbort.signal);}catch{}
+      }
       if(cascade&&this.ensureCascadeModels){await this.ensureCascadeModels({name:callerName,signal:s.setupAbort.signal});check();}
       if(!cascade)this.ensureSharedBrain?.();
       const inputs=await this.studio.sessionInputs(s.guildId,s.owner,{group:s.group,participants});
