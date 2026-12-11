@@ -163,6 +163,34 @@ missing name, but referred to the caller's bicycle as its own.
 The benchmark compared two complete profiles. Qwen3.5 4B Q6_K
 remains the configured dialogue model.
 
+#### Splitting CPU threads between prompt processing and generation
+
+A follow-up used the same six German inputs, including the 340 ms pause
+control. It kept the LFM3 Q6_K model and German prompt, Cohere, Brain,
+ONNX E5 and Piper over local Opus/UDP. It varied only llama.cpp's
+generation threads (`-t`) and batch threads (`-tb`). All three runs used
+below-normal Windows priority for the dialogue server, disabled polling
+and left GPU offload at zero. Each run warmed up on the same first input.
+
+| Generation / batch threads | Prompt processing, median | Final transcript to first token, median | First audible reply, median | Paired difference from 2 / 2 | Dialogue CPU time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2 / 2 | 508 ms | 462 ms | 1,374 ms | 0 ms | 31.8 s |
+| 2 / 4 | 350 ms | 301 ms | 1,266 ms | −78 ms | 43.3 s |
+| 4 / 4 | 252 ms | 158 ms | 1,076 ms | −350 ms | 48.0 s |
+
+The paired differences use six matched inputs per setting. CPU time is
+the Windows dialogue-process total across the warm-up and all six inputs.
+The four-thread profile reached the receiver 136–766 ms earlier on every
+input, using 51% more dialogue CPU time. In that run, the median time from
+speech end to final transcript was 465 ms, the confirmed Brain lookup
+took 8 ms, and Piper took 84 ms from the first request to the first PCM.
+
+All 18 replies arrived in full after the annotated ends. Transcript and
+reply text matched across all three settings. The model still confirmed
+an incorrectly transcribed number and repeated unrelated saved notes on
+one input. The timings describe a CPU benchmark profile with a known
+answer-quality limitation.
+
 #### Attributing memories to the caller
 
 LFM3 repeated two prior questions and answered fourteen new synthetic
