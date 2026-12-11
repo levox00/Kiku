@@ -335,6 +335,51 @@ of 120 ms. The shorter setting made six extra decode requests and used
 about 30% more process CPU time during decode intervals.
 The profile keeps the 180 ms window.
 
+### Preparing dialogue before transcript confirmation
+
+A local prototype replayed six German inputs in pairs through CPU Cohere
+Nano, Brain, ONNX E5, Qwen3.5 4B Q6_K (12 CUDA layers), Piper Thorsten
+with clause playback and local Opus/UDP. The prototype started a read-only
+memory lookup and local dialogue request when the ASR candidate was
+available. Cascade used the drafted answer only after the same audio
+region and text were confirmed and the complete dialogue prompt matched.
+
+| Strategy | First audible reply, median | Replies delivered in full |
+| --- | ---: | ---: |
+| Start dialogue after confirmation | 1,010 ms | 6/6 |
+| Prepare dialogue during the tentative pause | 1,006 ms | 6/6 |
+
+The candidate text was available a median of 125 ms before confirmation
+when a matching candidate was present. Five prepared requests were reused,
+with a median 99 ms head start at the dialogue request. The paired median
+gain at the receiver was 15 ms. Every pair produced identical reply text.
+A separate local test checked that revoked, mismatched and group-call
+candidates were neither played nor written to conversation memory.
+
+In the regular comparison runs, Brain retrieval took a median of 7 ms,
+transcript to first model token took 191 ms, first token to first
+synthesis request took 280 ms and Piper took 54 ms to produce PCM.
+These are separate per-stage medians.
+
+### Shortening the final silence requirement
+
+A detector-only sweep used nine recorded and two generated German inputs
+with Opus decoding and the same CPU Silero model and settings. The detector
+received the full audio with a silence tail. The table counts confirmations
+before the annotated end of each recording. These events can become
+potential interruptions if later audio is part of the same turn.
+
+| Required silence | Median from annotated end to final confirmation | Confirmations before the annotated end | Inputs with any early confirmation |
+| --- | ---: | ---: | ---: |
+| 350 ms | 400 ms | 10 | 5/11 |
+| 320 ms | 380 ms | 13 | 7/11 |
+| 280 ms | 340 ms | 13 | 7/11 |
+| 240 ms | 300 ms | 13 | 7/11 |
+
+The shorter windows introduced extra boundaries in the same three
+recordings. The released profile uses 350 ms. This sweep measured
+detector decisions only.
+
 ### Handling gaps in voice packets
 
 A local replay used two generated German instructions with a 240 ms
