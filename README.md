@@ -74,7 +74,7 @@ PyTorch setup.
 </details>
 
 <details>
-<summary>Experimental speech recognition for solo Cascade</summary>
+<summary>Experimental options for solo Cascade</summary>
 
 With CPU **Parakeet v3**, the continuation profile can join consecutive pieces
 of speech across a short pause. The **Cohere Transcribe 2 Nano** profile runs on
@@ -82,8 +82,10 @@ CPU for German and uses Parakeet as its fallback. Both profiles are opt-in for
 solo calls. The Test Center WAV test uses the recognizer selected in **Models**.
 [Parakeet continuation setup](control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile) · [Cohere Nano setup](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
-An optional local dialogue draft can shorten the pause before a reply with
-Cohere Nano and **Qwen3.5 4B Q6_K**. [Enable the dialogue draft](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
+With Cohere Nano and local **Qwen3.5 4B Q6_K**, the optional dialogue draft
+can prepare a reply while a short German utterance is being confirmed.
+Playback waits for confirmation.
+[Dialogue draft setup](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft) · [Local replay results](docs/BENCHMARKS.md#integrated-local-dialogue-draft)
 
 </details>
 
