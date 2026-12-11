@@ -20,6 +20,12 @@ frame to the first audible decoded output frame. Warm medians omit the
 initial turn. VRAM figures below are Windows dedicated-memory snapshots for
 the dialog process after replay.
 
+For context on human turn-taking, a study of informal question–answer
+sequences across ten languages found that the most frequent response gap
+in each sample fell between 0 and 200 ms. The participants and conversation
+tasks differed from the local replay inputs below.
+[Stivers et al., PNAS](https://cognitionandculture.net/wp-content/uploads/pnas.0903616106.pdf#page=2)
+
 ## Low-VRAM comparison
 
 The two Vulkan dialogue profiles used a 2,048-token context and four dialogue
@@ -350,6 +356,38 @@ checks and delivered all response packets. The brief opening lowered the
 warm median from 1,446 to 1,297 ms. Six transcripts per variant matched
 their references exactly. The latency gain was specific to this
 synthetic question set.
+
+### Starting Piper at an opening clause
+
+A paired end-to-end replay tested nine generated German questions and
+three recorded turns with CPU Cohere Nano, Brain and ONNX E5, Qwen3.5 4B
+Q6_K (12 CUDA layers), Piper Thorsten and local Opus/UDP delivery. Kiku
+could start synthesizing after an eligible opening clause while the
+dialogue model was generating the rest of the sentence.
+
+| Strategy before adjusting the pause between clauses | First audible reply, median | Replies delivered in full |
+| --- | ---: | ---: |
+| Complete sentence | 1,505 ms | 12/12 |
+| Start at an eligible clause | 1,278 ms | 12/12 |
+
+Five of the twelve replies qualified for an earlier start. In those five
+pairs the median improvement was 463 ms. All twelve pairs produced
+identical dialogue text. The dialogue process used approximately 1,703
+MiB of dedicated VRAM after the replay.
+
+Piper added 435–454 ms of quiet at the join in a separate PCM check
+using three sentences. Keeping a short pause and trimming the padding
+at both edges lowered the quiet interval to approximately 130–172 ms.
+Each part is still synthesized independently, so intonation may vary.
+
+The final implementation was replayed on six of those inputs, including
+four that had qualified and two controls. The median time to first
+audible reply was 1,549 ms with complete sentences and 1,270 ms with
+opening clauses. The four qualifying pairs gained a median of 363 ms.
+All six pairs had identical response text. Every run delivered all
+audio frames, with zero premature replies and zero gaps from the
+playback queue running empty.
+[Enable the experimental option](../control/docs/TTS.md#experimental-german-opening-clauses)
 
 ## Compare on your system
 

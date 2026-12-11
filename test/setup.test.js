@@ -17,6 +17,11 @@ test('installer config: the continuation voice profile is optional and validated
   const invalid=fixture(t,config+'KIKU_VOICE_ENDPOINT=unknown\n');
   assert.throws(()=>loadConfig(invalid),/KIKU_VOICE_ENDPOINT/);
 });
+test('installer config: clause playback is opt-in and validated',t=>{
+  assert.equal(loadConfig(fixture(t)).voiceSentence,'sentence');
+  assert.equal(loadConfig(fixture(t,config+'KIKU_VOICE_SENTENCE=clause\n')).voiceSentence,'clause');
+  assert.throws(()=>loadConfig(fixture(t,config+'KIKU_VOICE_SENTENCE=unknown\n')),/KIKU_VOICE_SENTENCE/);
+});
 test('installer config: env text is never evaluated as shell code',t=>{const root=fixture(t,config+'HF_TOKEN="$(touch no-file)"\n');assert.equal(loadConfig(root).hf,'$(touch no-file)');});
 test('installer config: child env strips unrelated secrets, tokens and injection variables',()=>{assert.deepEqual(safeEnv({Path:'path',SYSTEMROOT:'root',DISCORD_TOKEN:'secret',OPENAI_API_KEY:'secret',HF_TOKEN:'secret',NODE_OPTIONS:'--require malicious',PYTHONPATH:'malicious'}),{Path:'path',SYSTEMROOT:'root'});});
 test('installer config: tool paths checked and UTF-8 BOM accepted',t=>{const root=fixture(t);assert.throws(()=>loadTools(root),/INSTALL/);const exe=join(root,'setup','studio-host.mjs');const tools={node:exe,python:exe,ffmpeg:exe,ffprobe:exe};writeFileSync(join(root,'setup','tools.json'),'\uFEFF'+JSON.stringify(tools));assert.deepEqual(loadTools(root),tools);rmSync(exe);assert.throws(()=>loadTools(root),/Missing node/);});

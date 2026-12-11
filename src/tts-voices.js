@@ -14,19 +14,20 @@ import { CHATTERBOX_TURBO } from './models/chatterbox-tts.js';
 import { safeChildEnv } from './safe-child-env.js';
 
 const clean = v => String(v ?? '').trim();
-// Piper can generate several silent frames before the first phoneme. Keep
-// 20 ms of lead-in and leave the waveform unchanged if no onset is found.
-function trimPiperLeadIn(pcm, sampleRate) {
+// Inspect up to 400 ms from either edge. Leave silence in place when
+// the scan cannot find the adjacent speech.
+function piperPadding(pcm, sampleRate, framesToKeep, fromEnd = false) {
   const samples = Math.floor(sampleRate / 100);
   const frameBytes = samples * 2;
-  const end = Math.min(pcm.length, frameBytes * 40);
+  const frames = Math.min(Math.floor(pcm.length / frameBytes), 40);
   const threshold = samples * (32768 * AUDIBLE_RMS) ** 2;
-  for (let offset = 0; offset + frameBytes <= end; offset += frameBytes) {
+  for (let frame = 0; frame < frames; frame++) {
+    const offset = fromEnd ? pcm.length - (frame + 1) * frameBytes : frame * frameBytes;
     let power = 0;
     for (let i = offset; i < offset + frameBytes; i += 2) power += pcm.readInt16LE(i) ** 2;
-    if (power >= threshold) return pcm.subarray(Math.max(0, offset - 2 * frameBytes));
+    if (power >= threshold) return Math.max(0, frame - framesToKeep) * frameBytes;
   }
-  return pcm;
+  return 0;
 }
 
 export class TtsVoices {
@@ -187,7 +188,7 @@ export class TtsVoices {
     await this.generateReference(model, 'Ready.', null, signal);
     return true;
   }
-  async *synthesize(text, {signal, language='auto', firstSentence=false} = {}) {
+  async *synthesize(text, {signal, language='auto', firstSentence=false, clausePart} = {}) {
     // Capture the selection for the entire sentence, so changing a voice never
     // changes the sample rate half way through an utterance.
     const model = this.state.model;
@@ -213,7 +214,11 @@ export class TtsVoices {
     this.workerBusy = true;
     try {
       const pcm = await this.generateReference(model, text, ref, signal, language);
-      if (!signal?.aborted) yield piper && firstSentence ? trimPiperLeadIn(pcm, this.sampleRate) : pcm;
+      if (!signal?.aborted) {
+        const lead = piper && (firstSentence || clausePart === 'continuation') ? piperPadding(pcm, this.sampleRate, 2) : 0;
+        const tail = piper && clausePart === 'opening' ? piperPadding(pcm, this.sampleRate, 10, true) : 0;
+        yield lead || tail ? pcm.subarray(lead, pcm.length - tail) : pcm;
+      }
     } catch (e) {
       if (!piper || signal?.aborted) throw e;
       this.stopWorker();

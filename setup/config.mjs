@@ -13,7 +13,9 @@ export function loadConfig(root) {
   if(!existsSync(entry)||! /\.(?:mjs|cjs|js)$/i.test(entry)) throw new Error('BOT_ENTRY is not an existing JavaScript file.');
   const voiceEndpoint = c.KIKU_VOICE_ENDPOINT?.trim().toLowerCase() || 'standard';
   if (!['standard','continuation','cohere'].includes(voiceEndpoint)) throw new Error('KIKU_VOICE_ENDPOINT must be standard, continuation or cohere.');
-  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint};
+  const voiceSentence = c.KIKU_VOICE_SENTENCE?.trim().toLowerCase() || 'sentence';
+  if (!['sentence','clause'].includes(voiceSentence)) throw new Error('KIKU_VOICE_SENTENCE must be sentence or clause.');
+  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

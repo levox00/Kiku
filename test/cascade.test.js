@@ -414,6 +414,54 @@ test('a later successful turn recovers from a transient dialogue failure', async
   assert.equal(cascade.history.length,2,'the failed turn is not stored as a successful exchange');
 });
 
+test('German opening clause plays before the rest of the streamed reply', async () => {
+  const opening = 'Regelmäßige Pausen helfen beim Lernen,';
+  const rest = 'weil du dich danach besser konzentrierst.';
+  const more = ['Kurz warten.', 'Dann geht es weiter.'];
+  const texts = [], clauseParts = [];
+  const tts = {sampleRate:24000, async *synthesize(text, {clausePart}) {
+    texts.push(text);
+    clauseParts.push(clausePart);
+    yield Buffer.alloc(960);
+  }};
+  const {cascade} = setup({
+    tts,
+    language: () => 'de',
+    splitOpeningClause: () => true,
+    sentenceLimit: 2,
+    dialog: {fetchImpl:dialogFetch(() => sseResponse([
+      delta(opening),
+      () => assert.deepEqual(texts, []),
+      delta(' weil du'),
+      () => waitFor(() => texts.length === 1),
+      delta(' dich danach besser konzentrierst. ' + more.join(' ')),
+    ]))},
+  });
+  cascade.beginSession({sessionId:'s'});
+  cascade.onTranscript({userId:'20',text:'Warum helfen Pausen?'});
+  await cascade.drain();
+  const chunks = [opening, rest, ...more];
+  assert.deepEqual(texts, chunks);
+  assert.deepEqual(clauseParts, ['opening', 'continuation', undefined, undefined]);
+  assert.equal(cascade.history.at(-1)?.content, chunks.join(' '));
+});
+
+test('opening clause waits for adequate context and splits only once', () => {
+  const dependent = new SentenceChunker({splitOpeningClause:true});
+  assert.deepEqual(dependent.push('Wenn du morgen Zeit hast, und '), []);
+  const decimal = new SentenceChunker({splitOpeningClause:true});
+  assert.deepEqual(decimal.push('Der Wert liegt bei ungefähr 2,5 Prozent'), []);
+  const complete = new SentenceChunker({splitOpeningClause:true});
+  const sentence = 'Eine kleine Pause hilft beim Lernen, weil Konzentration nachlässt.';
+  assert.deepEqual(complete.push(sentence), [sentence]);
+  assert.deepEqual(complete.push('Davon hast du besonders viel, weil du '), []);
+  const once = new SentenceChunker({splitOpeningClause:true});
+  assert.deepEqual(once.push('Mit kurzen Pausen kannst du leichter lernen, weil du '),
+    ['Mit kurzen Pausen kannst du leichter lernen,']);
+  assert.deepEqual(once.push('dich danach besser konzentrierst, und das '), []);
+  assert.deepEqual(once.push('hilft dir im Alltag.'), ['weil du dich danach besser konzentrierst, und das hilft dir im Alltag.']);
+});
+
 test('sentence chunker streams complete sentences, flushes the rest and caps length', () => {
   const chunker = new SentenceChunker({ maxChars: 60 });
   assert.deepEqual(chunker.push('Hello'), []);

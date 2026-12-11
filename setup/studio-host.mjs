@@ -251,6 +251,7 @@ const cascade=new Cascade({
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
   mergeContinuations:segment=>segment.continuationProfile,
+  splitOpeningClause:()=>process.env.KIKU_VOICE_SENTENCE==='clause' && ttsVoices.state.model==='thorsten' && ttsVoices.piperWorkerAvailable() && !process.env.HARU_DIALOG_URL,
   language:()=>power.languageMode,
   scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,
   audience:()=>{

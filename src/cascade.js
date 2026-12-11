@@ -80,18 +80,38 @@ class AudioPipe {
 // Turns token deltas into speakable sentences so TTS can start before the
 // LLM has finished. Long unpunctuated runs are cut at a word boundary.
 export class SentenceChunker {
-  constructor({ maxChars = 300 } = {}) { this.maxChars = clampInt(maxChars, 40, 2000, 300); this.buffer = ''; }
+  constructor({ maxChars = 300, splitOpeningClause = false } = {}) {
+    this.maxChars = clampInt(maxChars, 40, 2000, 300);
+    this.buffer = '';
+    this.splitOpeningClause = splitOpeningClause;
+    this.didSplitOpeningClause = false;
+  }
   push(delta) {
     this.buffer += String(delta ?? '');
     const out = [];
     for (;;) {
       const match = this.buffer.match(/^([\s\S]*?[.!?…]+["')\]]?)(\s+|$)/);
       if (match && clean(match[1])) {
+        this.splitOpeningClause = false;
         out.push(clean(match[1]));
         this.buffer = this.buffer.slice(match[0].length);
         continue;
       }
+      if (this.splitOpeningClause) {
+        // Wait for the next word to distinguish a German clause break from
+        // a decimal, a list separator or punctuation still being streamed.
+        const clause = this.buffer.match(/^[^.!?…,;:–—]+(?:(?:;|:| –| —)(?=\s+\p{L})|,(?=\s+(?:aber|damit|denn|doch|und|weil|obwohl|sodass|sondern)\b\s))/iu)?.[0];
+        if (clause && !/^\s*(?:wenn|weil|obwohl|falls|sobald|während|bevor|nachdem|da|als|indem|damit|ob)\b/iu.test(clause) &&
+            (clause.match(/\p{L}+/gu)?.length ?? 0) >= 5) {
+          this.splitOpeningClause = false;
+          this.didSplitOpeningClause = true;
+          out.push(clean(clause));
+          this.buffer = this.buffer.slice(clause.length).trimStart();
+          continue;
+        }
+      }
       if (this.buffer.length > this.maxChars) {
+        this.splitOpeningClause = false;
         const cut = this.buffer.lastIndexOf(' ', this.maxChars);
         const at = cut > 40 ? cut : this.maxChars;
         const piece = clean(this.buffer.slice(0, at));
@@ -244,6 +264,7 @@ export class Cascade {
     queueLimit = 3,
     sentenceLimit = 4,
     maxSentenceChars = 300,
+    splitOpeningClause = () => false,
     retrievalLimit = 6,
     retrievalTimeoutMs = 2500,
     requestTimeoutMs = 30000,
@@ -252,7 +273,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -547,21 +568,32 @@ export class Cascade {
       ...this.history,
       { role: 'user', content: currentText },
     ];
-    turn.sentences = new AsyncBoundedQueue(this.sentenceLimit);
+    const splitOpeningClause = language === 'de' && this.splitOpeningClause();
+    // Splitting one opening sentence can add one item to the existing queue.
+    turn.sentences = new AsyncBoundedQueue(this.sentenceLimit + (splitOpeningClause ? 1 : 0));
     const ttsRun = this.runTts(turn, segment);
-    const chunker = new SentenceChunker({ maxChars: this.maxSentenceChars });
+    const chunker = new SentenceChunker({ maxChars: this.maxSentenceChars, splitOpeningClause });
+    const clauseParts = ['opening', 'continuation'];
+    let chunksQueued = 0;
+    const queueChunks = chunks => {
+      for (const text of chunks) {
+        const clausePart = chunker.didSplitOpeningClause ? clauseParts[chunksQueued] : undefined;
+        turn.sentences.push({text,clausePart});
+        chunksQueued++;
+      }
+    };
     try {
       await this.streamDialog(messages, turn, (delta) => {
         if (this.dead) return;
         if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
         turn.reply += delta;
-        for (const sentence of chunker.push(delta)) turn.sentences.push(sentence);
+        queueChunks(chunker.push(delta));
       });
       if (!signal.aborted) this.failureCounts.delete('dialog');
     } catch (e) {
       if (!signal.aborted) this.noteFailure('dialog', e);
     } finally {
-      for (const sentence of chunker.flush()) turn.sentences.push(sentence);
+      queueChunks(chunker.flush());
       turn.sentences.close();
     }
     await ttsRun;
@@ -695,12 +727,14 @@ export class Cascade {
         if (!signal.aborted) this.noteFailure('tts', e);
       } finally { audio.close(true); }
     })();
-    try { for await (const sentence of turn.sentences) {
+    try { for await (const {text,clausePart} of turn.sentences) {
       if (signal.aborted || this.dead || audio.closed) break;
       if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
       try {
         turn.timing.firstTtsStartedAt ??= this.now();
-        for await (const pcm of this.tts.synthesize(sentence, { signal, language: turn.language, firstSentence: turn.timing.firstTtsAt === null })) {
+        for await (const pcm of this.tts.synthesize(text, {
+          signal, language:turn.language, firstSentence:turn.timing.firstTtsAt === null, clausePart,
+        })) {
           if (signal.aborted || this.dead) break;
           if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
           if (!pcm?.length || !this.play) continue;

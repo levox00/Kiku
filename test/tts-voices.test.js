@@ -24,7 +24,7 @@ test('first Piper sentence drops leading silence and preserves the speech and pa
   voices.piperWorkerAvailable = () => true;
   const silence = Buffer.alloc(4800);
   const speech = Buffer.alloc(960, 8);
-  const tail = Buffer.alloc(960);
+  const tail = Buffer.alloc(11520);
   const pcm = Buffer.concat([silence, speech, tail]);
   voices.generateReference = async () => pcm;
   const collect = async options => {
@@ -34,6 +34,8 @@ test('first Piper sentence drops leading silence and preserves the speech and pa
   };
   assert.deepEqual(await collect({firstSentence:true}), Buffer.concat([Buffer.alloc(960),speech,tail]));
   assert.deepEqual(await collect({firstSentence:false}), pcm);
+  assert.deepEqual(await collect({firstSentence:true,clausePart:'opening'}), Buffer.concat([Buffer.alloc(960),speech,Buffer.alloc(4800)]));
+  assert.deepEqual(await collect({clausePart:'continuation'}), Buffer.concat([Buffer.alloc(960),speech,tail]));
   voices.generateReference = async () => silence;
   assert.deepEqual(await collect({firstSentence:true}), silence);
 });
