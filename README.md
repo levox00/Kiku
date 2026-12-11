@@ -74,15 +74,23 @@ PyTorch setup.
 </details>
 
 <details>
-<summary>Duplex models and optional memory</summary>
+<summary>Experimental speech recognition for solo Cascade</summary>
+
+With CPU **Parakeet v3**, the continuation profile can join consecutive pieces
+of speech across a short pause. The **Cohere Transcribe 2 Nano** profile runs on
+CPU for German and uses Parakeet as its fallback. Both profiles are opt-in for
+solo calls. The Test Center WAV test uses the recognizer selected in **Models**.
+[Parakeet continuation setup](control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile) · [Cohere Nano setup](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
+
+</details>
+
+<details>
+<summary>Duplex models and voices</summary>
 
 For Duplex, choose **Haru-4B Q6_K** in **Models**. Its weights are 5.61 GB and a
 launch with Duplex enabled can download them if needed. PersonaPlex and Moshika
 are separate English-language backends. Reference-based voices have their own
 requirements. [Model and voice guide](VOICE-MODELS.md)
-
-The optional Brain service has its own build and database setup.
-[Brain service](Brain_Cascade_Starter/README.md) · [Brain and consent](control/docs/LIVE_BRAIN.md)
 
 </details>
 
@@ -149,26 +157,21 @@ flowchart TD
     Duplex --> Reply
 ```
 
-In Cascade, Brain can use embeddings to rank eligible memories. It can also
-search by keyword while the embedding worker starts. The dialogue model can
-reply without saved context. [Brain and consent](control/docs/LIVE_BRAIN.md)
+The optional Brain service uses a local database. In Cascade, Kiku can use
+embeddings to rank memories permitted for the current audience and fall back
+to keyword search while the embedding worker starts.
+[Brain setup](Brain_Cascade_Starter/README.md) · [Memory and consent](control/docs/LIVE_BRAIN.md)
 
 ## Benchmarks
 
-For solo Cascade with CPU Parakeet v3, the optional continuation profile can
-join speech split at a pause. [Enable the experimental profile](control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile)
-
-An optional CPU Cohere Nano profile is available for German conversations.
-[Cohere setup](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
-
 | Method | What it measures |
 | --- | --- |
-| Test Center WAV | Offline timings for speech recognition, dialogue and synthesis |
-| Local Opus replay | Time from the end of replayed speech to the first audible packet at a local receiver |
+| Test Center WAV | Stage timings from a completed recording through recognition, dialogue and synthesis |
+| Local Opus replay | Time from the end of replayed speech to the first audible decoded frame at a local UDP receiver |
 
-Results depend on the hardware, models, backend, warm-up and background load.
-The benchmark report includes setup, sample sizes and accuracy checks.
-[Benchmark report](docs/BENCHMARKS.md)
+The report records hardware, model settings, sample sizes and answer checks.
+For comparisons, keep the input and measurement method consistent.
+[Full benchmark report](docs/BENCHMARKS.md) · [German speech pauses](docs/BENCHMARKS.md#german-conversation-pauses) · [GPU offload comparison](docs/BENCHMARKS.md#gpu-offload-with-the-integrated-cascade-profile) · [Compare on your system](docs/BENCHMARKS.md#compare-on-your-system)
 
 ## Contributing
 
