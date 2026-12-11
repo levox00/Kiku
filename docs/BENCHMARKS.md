@@ -339,6 +339,29 @@ five drafts and delivered all six replies in full after speech end.
 The measured improvement is from local CPU replay.
 [Setup and listening windows](../control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
 
+### Integrated Radeon for local dialogue
+
+A separate local replay compared CPU dialogue with full Vulkan
+offload to the integrated AMD Radeon in the Ryzen 9 9900X3D. A
+benchmark override selected the Radeon explicitly. Both settings
+used build b13075, Qwen3.5 4B Q6_K, an 8,192-token context, two
+dialogue CPU threads and the same six inputs from the longer-draft
+test. CPU Cohere, Brain, ONNX E5, Piper and local Opus/UDP remained
+in the path.
+
+| Dialogue device | Median first audible reply | Median dialogue tokens/s | Complete replies | Early replies |
+| --- | ---: | ---: | ---: | ---: |
+| CPU, no GPU offload | 3,238 ms | 9.9 | 6/6 | 0/6 |
+| Integrated Radeon, full Vulkan offload | 7,051 ms | 4.2 | 6/6 | 0/6 |
+
+Confirmed prompts matched on all six inputs. Four reply texts
+matched exactly. The known bicycle color and the unknown name were
+handled the same way by both runs. One Windows sample attributed
+about 3.45 GiB of shared memory to the Radeon for the dialogue process.
+The RTX was occupied by a game during the comparison. The numbers
+measure local audio delivery. The integrated Radeon was slower than
+the two-thread CPU setting for this model.
+
 ## CUDA offload at 26 layers
 
 A follow-up with 26 CUDA layers used the same eight German questions. A replay
@@ -1154,6 +1177,19 @@ preserved the transcript and delayed it by 120 ms in that pair.
 These results measure recognition ahead of the dialogue and audio
 stages. The byte check protected the transcript and exposed the cost
 of a second decode.
+
+A follow-up started the second decode as soon as the full recorded
+tail was available and its samples differed. Six German inputs were
+replayed through recognition with the standard worker and both
+prototypes. All three produced the same transcripts. In the repeated
+quiet-noise case that triggered a second decode, the standard worker
+confirmed the transcript after 403 ms. Waiting until confirmation to
+retry took 541 ms, while scheduling the retry earlier took 405 ms.
+The early retry still published the draft 123 ms later than the
+standard worker in that case. For the four inputs where packets
+stopped at speech end, it published drafts 42 ms earlier at the paired
+median. The trade-off is an extra CPU decode when the samples differ,
+with any gain at the receiver still to be measured.
 
 ### When the next phrase starts before the last transcript arrives
 
