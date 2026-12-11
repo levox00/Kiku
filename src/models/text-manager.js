@@ -8,6 +8,7 @@ import {TEXT_MODELS} from './text-catalog.js';
 
 // The standalone memory planner estimates the main context only.
 const MTP_VRAM_ALLOWANCE_MIB = 256;
+const MTP_ARGS = ['--spec-type','draft-mtp','--spec-draft-n-max','2'];
 
 // Owns only child processes started by this instance. Never kills a server
 // already listening on a port; the user may be running it for another app.
@@ -43,6 +44,13 @@ export class TextModels {
     const line=devices.split(/\r?\n/).find(value=>value.trimStart().startsWith(device+':'));
     const memory=line?.match(/(\d+) MiB free\)\s*$/);
     return {exe,device,free:memory?Number(memory[1]):null};
+  }
+  async supportsCpuMtp(exe){
+    try{
+      const {stdout,stderr}=await this.probeImpl(exe,['--help'],{timeout:10000,windowsHide:true});
+      const help=(stdout??'')+'\n'+(stderr??'');
+      return ['draft-mtp','--spec-draft-n-max','--spec-draft-ngl','--poll-draft'].every(flag=>help.includes(flag));
+    }catch{return false;}
   }
   async dialogFits(model,runtime,args,extraMiB=0){
     const reserve=(this.manager.vramReserveMb??512)+extraMiB;
@@ -95,11 +103,15 @@ export class TextModels {
     if(cpuDialog)args.push('--device','none','-tb','4','--poll','0');
     if(isDialog&&runtime.device)args.push('--device',runtime.device);
     if(isDialog&&this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
+    const qwenMtp=this.dialogOptions.multiTokenPrediction===true && id==='dialog-qwen35-4b-q6';
+    if(cpuDialog&&qwenMtp){
+      if(await this.supportsCpuMtp(runtime.exe))args.push(...MTP_ARGS,'--spec-draft-ngl','0','--poll-draft','0');
+      else this.log('[Dialog] This CPU runtime does not advertise multi-token prediction. Using standard decoding.');
+    }
     if(isDialog&&!cpuDialog){
-      const wantsMtp=this.dialogOptions.multiTokenPrediction===true && runtime.device==='CUDA0' &&
-        this.dialogOptions.gpuLayers===26 && id==='dialog-qwen35-4b-q6';
+      const wantsMtp=qwenMtp && runtime.device==='CUDA0' && this.dialogOptions.gpuLayers===26;
       if(wantsMtp && await this.dialogFits(m,runtime,args,MTP_VRAM_ALLOWANCE_MIB)){
-        args.push('--spec-type','draft-mtp','--spec-draft-n-max','2');
+        args.push(...MTP_ARGS);
       }else{
         if(!await this.dialogFits(m,runtime,args))throw new Error('Not enough confirmed free VRAM for this dialog model and reserve.');
         if(wantsMtp)this.log('[Dialog] VRAM available for standard decoding. Using that profile.');

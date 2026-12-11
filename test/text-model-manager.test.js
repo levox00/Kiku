@@ -46,6 +46,10 @@ test('CPU dialog uses its prompt thread preset without GPU memory checks', async
   const {service,calls}=fixture(t,{free:0});
   service.backend='cpu';
   service.dialogOptions.multiTokenPrediction=true;
+  service.probeImpl=async(_exe,args)=>{
+    assert.deepEqual(args,['--help']);
+    return {stdout:'Standard decoding only'};
+  };
   service.manager.gpuProbe=async()=>assert.fail('CPU dialog must not require a GPU probe.');
   await service.load('dialog-qwen35-4b-q6');
   const args=calls[0],value=flag=>args[args.indexOf(flag)+1];
@@ -55,6 +59,32 @@ test('CPU dialog uses its prompt thread preset without GPU memory checks', async
   assert.equal(value('-tb'),'4');
   assert.equal(value('--poll'),'0');
   assert.equal(args.includes('--spec-type'),false);
+  await service.unload('dialog');
+});
+
+test('CPU multi-token prediction keeps both contexts on CPU for the supported Qwen file', async t=>{
+  const {service,calls}=fixture(t,{free:0});
+  service.backend='cpu';
+  service.dialogOptions.multiTokenPrediction=true;
+  service.manager.gpuProbe=async()=>assert.fail('CPU dialog must not require a GPU probe.');
+  let probes=0;
+  service.probeImpl=async(_exe,args)=>{
+    probes++;
+    assert.deepEqual(args,['--help']);
+    return {stdout:'--spec-type draft-mtp --spec-draft-n-max --spec-draft-ngl --poll-draft'};
+  };
+  await service.load('dialog-qwen35-4b-q6');
+  const args=calls[0],value=flag=>args[args.indexOf(flag)+1];
+  assert.equal(value('--device'),'none');
+  assert.equal(value('-ngl'),'0');
+  assert.equal(value('--spec-type'),'draft-mtp');
+  assert.equal(value('--spec-draft-n-max'),'2');
+  assert.equal(value('--spec-draft-ngl'),'0');
+  assert.equal(value('--poll-draft'),'0');
+
+  await service.load('dialog-qwen35-4b-q8');
+  assert.equal(calls[1].includes('--spec-type'),false);
+  assert.equal(probes,1);
   await service.unload('dialog');
 });
 

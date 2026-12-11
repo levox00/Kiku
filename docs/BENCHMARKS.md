@@ -742,6 +742,53 @@ recalled the expected facts or acknowledged missing information.
 
 [Enable Q6 multi-token prediction](../control/docs/MODELS.md#experimental-q6-multi-token-prediction)
 
+### Q6 multi-token prediction on CPU
+
+An isolated screen used the same Qwen3.5 4B Q6_K file, two generation
+threads, four prompt threads, no GPU offload, and an 8,192-token context
+on the Ryzen 9 9900X3D. A game was running and the dialogue process
+used below-normal priority. The two standard passes bracketed one
+pass with two-token multi-token prediction (MTP) and one pass with
+n-gram speculation (three-token lookup and six-token proposals).
+Each strategy used the same five German requests and greedy decoding.
+
+| Decoder | First visible token, median | First speakable text, median | Generation rate, median | Accepted proposals |
+| --- | ---: | ---: | ---: | ---: |
+| Standard, two passes | 444 ms | 1,444 ms | 14.2 tokens/s | — |
+| Two-token MTP | 487 ms | 1,194 ms | 20.9 tokens/s | 64/105 |
+| N-gram | 435 ms | 1,388 ms | 14.2 tokens/s | 15/42 |
+
+All five reply texts matched across the strategies. Against the
+standard result for each request, MTP reached speakable text 200 ms
+earlier at the paired median. N-gram reached it 22 ms earlier.
+
+The production model manager then loaded each CPU profile for six
+synthetic German replays with the normal temperature of 0.7 and a fixed
+test seed. Each profile warmed up on the same initial input. The six
+scored inputs ran in reverse order for the second profile. The path
+included Cohere Nano, scoped Brain retrieval, ONNX E5, German opening
+clauses, Piper Thorsten, and local Opus/UDP.
+
+| Request | Standard CPU, first audible audio | Two-token CPU MTP, first audible audio |
+| --- | ---: | ---: |
+| Dental office location | 1,726 ms | 1,507 ms |
+| Picnic with an allergy note | 2,248 ms | 2,005 ms |
+| Bicycle color and favorite fruit | 1,880 ms | 1,556 ms |
+| Why drink water after a flight | 3,353 ms | 3,038 ms |
+| Localized rain | 2,747 ms | 2,852 ms |
+| Opening time and exact price (direct control) | 946 ms | 968 ms |
+
+For the five generated replies, the median paired onset improvement
+was 243 ms. Four reply texts matched. The open question about rain
+varied in wording and started later with MTP. The direct answer after
+resumed speech bypassed dialogue in both runs. All twelve replies
+played in full after speech end.
+
+Peak dialogue working set reached 4,054 MiB with standard decoding
+and 4,270 MiB with MTP. During these replays, including warm-up, the
+dialogue process used 67.3 CPU-seconds and 82.0 CPU-seconds respectively.
+[Enable the CPU experiment](../control/docs/MODELS.md#experimental-q6-multi-token-prediction)
+
 ### Stage timings with the two-token CUDA profile
 
 The twelve local Opus replays above included six turns that reused a

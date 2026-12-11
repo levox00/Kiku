@@ -82,13 +82,17 @@ transcript takes priority over an unfinished preparation.
 
 ### Experimental Q6 multi-token prediction
 
-Select **CUDA** and **26 layers** under **Settings → Dialog Runtime**
-and load the local **Qwen3.5 4B Q6_K** model. Add
-`KIKU_DIALOG_MTP=1` to the local `.env` and restart Kiku. The model
-already contains the prediction head.
+Load the local **Qwen3.5 4B Q6_K** model, add `KIKU_DIALOG_MTP=1` to
+the local `.env`, and restart Kiku. The model contains the prediction
+head. Choose one of these profiles under **Settings → Dialog Runtime**.
 
-Kiku checks VRAM for the draft context before enabling up to two
-proposed tokens. Standard decoding is used when there is room for the
-main context alone. The local replay measured about 228 MiB of
-additional dedicated VRAM at startup.
+- **CPU.** The main and draft contexts stay on the CPU. Kiku checks that
+  llama.cpp advertises the required options before enabling up to two
+  proposed tokens. The local replay measured about 216 MiB more peak
+  RAM and higher CPU time with MTP.
+  [CPU voice-loop benchmark](../../docs/BENCHMARKS.md#q6-multi-token-prediction-on-cpu)
+- **CUDA**, **26 layers.** Kiku checks VRAM for the draft context before
+  enabling up to two proposed tokens. Standard decoding is used when
+  there is room for the main context alone. The local replay measured
+  about 228 MiB of additional dedicated VRAM at startup.
 [Matched voice-loop benchmark](../../docs/BENCHMARKS.md#q6-multi-token-prediction-at-26-cuda-layers)
