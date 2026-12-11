@@ -522,6 +522,46 @@ transcript and playback can still take the later score into account.
 
 [LiveKit audio and annotations](https://huggingface.co/datasets/livekit/eot-bench-data) · [Pipecat Smart Turn v3.2 CPU](https://huggingface.co/pipecat-ai/smart-turn-v3/blob/main/smart-turn-v3.2-cpu.onnx) · [p99lab turn-1-mini ONNX](https://huggingface.co/p99lab/turn-1-mini/blob/82b7d7cfef85647e9abe40d3a0b41a12beab870f/onnx/README.md)
 
+### Adaptive playback window through the full voice loop
+
+A local prototype used the Smart Turn score only for solo Cohere turns
+spanning at least 2.4 s. Below a score of 0.80, it could wait up to 1.6 s
+from the detected speech end before playback and accept a matching
+continuation across that gap. Brain retrieval and Piper could start
+during the pause. The comparison kept the existing 780 ms and 900 ms
+windows for the fixed setting.
+
+The paired replay used CPU Cohere Nano, Brain and ONNX E5, a two-thread
+Qwen3.5 0.8B Q4_K_M dialogue fixture, and Piper Thorsten. The receiver
+decoded the actual Opus packets over local UDP. Starts more than 50 ms
+before the annotation counted as early. The six cases contained
+three long pauses selected from the preceding classifier screen, two
+longer controls, and a short question. Qwen and Piper were warm and each
+replay used a fresh Cohere worker. The GPU was unused by the benchmark.
+
+| Playback setting | First new audio after annotated end, median | Replies starting before annotated end | Complete output at receiver | Word edits in final dialogue input |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed window | 1,025 ms | 2/6 | 3/6 | 26 |
+| Adaptive window | 1,102 ms | 0/6 | 6/6 | 12 |
+
+The paired median difference after the annotated end was 78 ms. Both
+settings had 12 word edits in the recognizer output. The candidate kept
+all consecutive fragments from the three paused contributions in the
+final dialogue input. In the fixed runs, all three lost a fragment or
+had incomplete audio. The single short question took 671 ms with the
+fixed window and 616 ms with the adaptive prototype. Its score was
+never requested.
+
+A separate three-pair stress replay checked two true ends with low
+scores and one 1.12 s internal pause with a high score. The two
+false holds added 806 ms and 73 ms after speech end, with identical
+replies. The high-scoring pause lost the same fragment from the final
+dialogue input in both settings. In that pair, the fixed replay
+produced the only audible early start. These replays measured a
+prototype under controlled
+local playback. The extra wait on genuine ends remains a trade-off
+for a conversational preset.
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two
