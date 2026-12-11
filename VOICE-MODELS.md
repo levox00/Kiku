@@ -12,6 +12,9 @@ Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den C
 
 Unter **Settings → Dialog Runtime** lassen sich Auto, CUDA oder Vulkan und das GPU-Limit für den lokalen Dialogprozess wählen. **22 layers** und **26 layers** verlagern die übrigen Schichten auf die CPU. Die Auswahl gilt beim nächsten Laden. [Einrichtung und Speicherabschätzung](control/docs/MODELS.md#dialog-gpu-offload)
 
+Mit **CUDA** und **26 layers** lässt sich bei **Qwen3.5 4B Q6_K** die
+Mehrtoken-Vorhersage des lokalen Dialogmodells testen. [Einrichtung](control/docs/MODELS.md#experimental-q6-multi-token-prediction)
+
 ## Aktuell angebundene Modelle
 
 Für deutsche Solo-Cascade-Anrufe gibt es ein optionales CPU-Profil mit

@@ -17,7 +17,9 @@ export function loadConfig(root) {
   if (!['sentence','clause'].includes(voiceSentence)) throw new Error('KIKU_VOICE_SENTENCE must be sentence or clause.');
   const voiceDialogDraft = c.KIKU_VOICE_DIALOG_DRAFT?.trim() || '0';
   if (!['0','1'].includes(voiceDialogDraft)) throw new Error('KIKU_VOICE_DIALOG_DRAFT must be 0 or 1.');
-  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft};
+  const dialogMtp = c.KIKU_DIALOG_MTP?.trim() || '0';
+  if (!['0','1'].includes(dialogMtp)) throw new Error('KIKU_DIALOG_MTP must be 0 or 1.');
+  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,dialogMtp};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

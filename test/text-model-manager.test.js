@@ -77,6 +77,34 @@ test('explicit partial offload can fit under the catalog estimate while preservi
   assert.equal(calls.length,1);
 });
 
+test('multi-token prediction uses the verified CUDA profile and reserves space for the draft context',async t=>{
+  const {service,calls}=fixture(t);
+  service.backend='cuda';
+  Object.assign(service.dialogOptions,{gpuLayers:26,multiTokenPrediction:true});
+  writeFileSync(join(service.root,'vendor','llama.cpp','llama-fit-params.exe'),'stub');
+  let free=3900;
+  service.probeImpl=async(_exe,args)=>{
+    assert.equal(args.includes('--spec-type'),false);
+    return args[0]==='--list-devices' ? {stdout:`CUDA0: Test GPU (8192 MiB, ${free} MiB free)`} : {stdout:'CUDA0 2880 110 110\n'};
+  };
+  await service.load('dialog-qwen35-4b-q6');
+  const spec=args=>args.includes('--spec-type');
+  assert.deepEqual(calls[0].slice(calls[0].indexOf('--spec-type'),calls[0].indexOf('--host')),
+    ['--spec-type','draft-mtp','--spec-draft-n-max','2']);
+  await service.unload('dialog');
+
+  free=3840;
+  await service.load('dialog-qwen35-4b-q6');
+  assert.equal(spec(calls[1]),false);
+  await service.unload('dialog');
+
+  free=6500;
+  service.dialogOptions.gpuLayers=22;
+  await service.load('dialog-qwen35-4b-q6');
+  assert.equal(spec(calls[2]),false);
+  await service.unloadAll();
+});
+
 test('replacing a dialog model checks free memory after the old model unloads',async t=>{
   const {service,calls}=fixture(t);
   service.backend='cuda';

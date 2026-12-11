@@ -154,6 +154,48 @@ reduced the longest warm delay in this series. The earlier 20-layer
 standard run reached a 1,213 ms median, showing variance across runs.
 Speculative decoding remains an experiment. [Timing fields](../control/docs/TEST_STUDIO.md#separating-dialogue-and-synthesis-timing)
 
+### Q6 multi-token prediction at 26 CUDA layers
+
+An isolated llama.cpp b13075 comparison used Qwen3.5 4B Q6_K,
+26 CUDA layers, six dialogue CPU threads and an 8,192-token context.
+Each run reset the slot and warmed the shared system prompt. Two rounds
+of four synthetic German questions tested the GGUF's embedded
+multi-token prediction head. Timings use Cascade's splitter to identify
+when the first text is ready for synthesis.
+[llama.cpp speculative decoding guide](https://github.com/ggml-org/llama.cpp/blob/c0bdc415ba4e845d6d26dc952148a2be50bd4201/docs/speculative.md#--spec-type-type)
+
+| Maximum proposed tokens | Median first visible token | Median first speakable text | Paired difference from standard decoding | Accepted proposals |
+| --- | ---: | ---: | ---: | ---: |
+| Standard decoding | 146 ms | 434 ms | 0 ms | — |
+| 1 | 155 ms | 352 ms | −79 ms | 56/60 |
+| 2 | 171 ms | 358 ms | −95 ms | 70/92 |
+| 3 | 164 ms | 348 ms | −76 ms | 72/126 |
+
+The four replies matched across all settings. The median generation rate
+rose from 37.2 tokens/s to 61.9 tokens/s with up to two proposed tokens.
+
+The local voice-loop comparison then used the same twelve inputs in
+each setting. It kept the integrated Cohere dialogue draft, Brain,
+ONNX E5, Qwen3.5 4B Q6_K and Piper over Opus/UDP.
+
+| Maximum proposed tokens | Median first audible reply | Paired difference | Median on the six original inputs | Dedicated dialogue VRAM at startup |
+| --- | ---: | ---: | ---: | ---: |
+| Standard decoding | 921 ms | 0 ms | 729 ms | 3,087 MiB |
+| 1 | 913 ms | −9 ms | 743 ms | 3,313 MiB |
+| 2 | 911 ms | −50 ms | 648 ms | 3,315 MiB |
+
+All 36 replies arrived in full after the annotated end. Each MTP
+setting matched eleven of twelve standard replies word for word, with
+different wording on one longer recording. Both resumed-speech controls
+cancelled their drafts at each setting. The two-token setting is
+available as an experiment for the tested CUDA profile.
+The application model manager also loaded the profile for a six-input
+check at the normal dialogue temperature of 0.7 with a fixed test seed.
+All six replies arrived in full after speech end. The synthetic answers
+recalled the expected facts or acknowledged missing information.
+
+[Enable Q6 multi-token prediction](../control/docs/MODELS.md#experimental-q6-multi-token-prediction)
+
 ## CUDA offload at 26 layers
 
 A follow-up with 26 CUDA layers used the same eight German questions. A replay

@@ -108,7 +108,7 @@ async function main(){
   await ensureBrainService(env);
   if(stopping)return;
   console.log('[Discord] Starting the JavaScript bot. The selected voice architecture controls which models are loaded.');
-  const bot=child(t.node,[c.entry],{...env,DISCORD_TOKEN:c.token,DISCORD_GUILD_ID:c.guild,DISCORD_OPERATOR_IDS:c.operators.join(','),HARU_PYTHON:t.python,HARU_SPEECH_EXE:process.env.HARU_SPEECH_EXE||'',HARU_MODEL_DEVICE:process.env.HARU_MODEL_DEVICE||'gpu',FFMPEG_PATH:t.ffmpeg,FFPROBE_PATH:t.ffprobe,HARU_DATA_DIR:dataDir,HARU_HF_TOKEN:c.hf,HARU_BRAIN_URL:process.env.HARU_BRAIN_URL||'',HARU_BRAIN_TOKEN:process.env.HARU_BRAIN_TOKEN||'',KIKU_VOICE_ENDPOINT:process.env.KIKU_VOICE_ENDPOINT??c.voiceEndpoint,KIKU_VOICE_SENTENCE:process.env.KIKU_VOICE_SENTENCE??c.voiceSentence,KIKU_VOICE_DIALOG_DRAFT:process.env.KIKU_VOICE_DIALOG_DRAFT??c.voiceDialogDraft});
+  const bot=child(t.node,[c.entry],{...env,DISCORD_TOKEN:c.token,DISCORD_GUILD_ID:c.guild,DISCORD_OPERATOR_IDS:c.operators.join(','),HARU_PYTHON:t.python,HARU_SPEECH_EXE:process.env.HARU_SPEECH_EXE||'',HARU_MODEL_DEVICE:process.env.HARU_MODEL_DEVICE||'gpu',FFMPEG_PATH:t.ffmpeg,FFPROBE_PATH:t.ffprobe,HARU_DATA_DIR:dataDir,HARU_HF_TOKEN:c.hf,HARU_BRAIN_URL:process.env.HARU_BRAIN_URL||'',HARU_BRAIN_TOKEN:process.env.HARU_BRAIN_TOKEN||'',KIKU_VOICE_ENDPOINT:process.env.KIKU_VOICE_ENDPOINT??c.voiceEndpoint,KIKU_VOICE_SENTENCE:process.env.KIKU_VOICE_SENTENCE??c.voiceSentence,KIKU_VOICE_DIALOG_DRAFT:process.env.KIKU_VOICE_DIALOG_DRAFT??c.voiceDialogDraft,KIKU_DIALOG_MTP:process.env.KIKU_DIALOG_MTP??c.dialogMtp});
   const r=await bot.result;
   if(!stopping&&r.code!==0)throw new Error('Discord bot stopped unexpectedly ('+(r.code??r.signal)+'). See the output above.');
 }

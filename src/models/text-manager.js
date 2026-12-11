@@ -5,6 +5,9 @@ import {dirname,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TEXT_MODELS} from './text-catalog.js';
 
+// The standalone memory planner estimates the main context only.
+const MTP_VRAM_ALLOWANCE_MIB = 256;
+
 // Owns only child processes started by this instance. Never kills a server
 // already listening on a port; the user may be running it for another app.
 export class TextModels {
@@ -40,8 +43,8 @@ export class TextModels {
     const memory=line?.match(/(\d+) MiB free\)\s*$/);
     return {exe,device,free:memory?Number(memory[1]):null};
   }
-  async dialogFits(model,runtime,args){
-    const reserve=this.manager.vramReserveMb??512;
+  async dialogFits(model,runtime,args,extraMiB=0){
+    const reserve=(this.manager.vramReserveMb??512)+extraMiB;
     const free=runtime.free ?? (await this.manager.gpuProbe())?.free;
     if(!Number.isFinite(free))return false;
     if(free>=model.vramEstimateMb+reserve)return true;
@@ -90,7 +93,14 @@ export class TextModels {
     if(isDialog&&runtime.device)args.push('--device',runtime.device);
     if(isDialog){
       if(this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
-      if(!await this.dialogFits(m,runtime,args))throw new Error('Not enough confirmed free VRAM for this dialog model and reserve.');
+      const wantsMtp=this.dialogOptions.multiTokenPrediction===true && runtime.device==='CUDA0' &&
+        this.dialogOptions.gpuLayers===26 && id==='dialog-qwen35-4b-q6';
+      if(wantsMtp && await this.dialogFits(m,runtime,args,MTP_VRAM_ALLOWANCE_MIB)){
+        args.push('--spec-type','draft-mtp','--spec-draft-n-max','2');
+      }else{
+        if(!await this.dialogFits(m,runtime,args))throw new Error('Not enough confirmed free VRAM for this dialog model and reserve.');
+        if(wantsMtp)this.log('[Dialog] VRAM available for standard decoding. Using that profile.');
+      }
     }
     args.push('--host','127.0.0.1','--port',String(port),'--sleep-idle-seconds','300');
     const child=this.spawnImpl(runtime.exe,args,{cwd:this.root,windowsHide:true,stdio:['ignore','ignore','pipe'],shell:false});

@@ -22,6 +22,11 @@ test('installer config: the dialogue draft flag is off by default and opt-in',t=
   assert.equal(loadConfig(fixture(t,config+'KIKU_VOICE_DIALOG_DRAFT=1\n')).voiceDialogDraft,'1');
   assert.throws(()=>loadConfig(fixture(t,config+'KIKU_VOICE_DIALOG_DRAFT=unknown\n')),/KIKU_VOICE_DIALOG_DRAFT/);
 });
+test('installer config: multi-token prediction is opt-in and validated',t=>{
+  assert.equal(loadConfig(fixture(t)).dialogMtp,'0');
+  assert.equal(loadConfig(fixture(t,config+'KIKU_DIALOG_MTP=1\n')).dialogMtp,'1');
+  assert.throws(()=>loadConfig(fixture(t,config+'KIKU_DIALOG_MTP=unknown\n')),/KIKU_DIALOG_MTP/);
+});
 test('installer config: clause playback is opt-in and validated',t=>{
   assert.equal(loadConfig(fixture(t)).voiceSentence,'sentence');
   assert.equal(loadConfig(fixture(t,config+'KIKU_VOICE_SENTENCE=clause\n')).voiceSentence,'clause');

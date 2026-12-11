@@ -69,3 +69,16 @@ spoken conversation history when the caller starts speaking again.
 This primes the prompt cache while the caller speaks. A finalized
 transcript takes priority over an unfinished preparation.
 [Prompt preparation benchmarks](../../docs/BENCHMARKS.md#prompt-threads-and-speech-start-history-preparation)
+
+### Experimental Q6 multi-token prediction
+
+Select **CUDA** and **26 layers** under **Settings → Dialog Runtime**
+and load the local **Qwen3.5 4B Q6_K** model. Add
+`KIKU_DIALOG_MTP=1` to the local `.env` and restart Kiku. The model
+already contains the prediction head.
+
+Kiku checks VRAM for the draft context before enabling up to two
+proposed tokens. Standard decoding is used when there is room for the
+main context alone. The local replay measured about 228 MiB of
+additional dedicated VRAM at startup.
+[Matched voice-loop benchmark](../../docs/BENCHMARKS.md#q6-multi-token-prediction-at-26-cuda-layers)
