@@ -125,6 +125,58 @@ test('an adjacent segment can recover an unheard fragment without changing Brain
   assert.match(fetch.requests[1].body.messages.at(-1).content,/What color is my bicycle\?/);
 });
 
+test('a late final waits for the already started fragment and keeps both pieces', async () => {
+  const brain=fakeBrain();
+  const fetch=dialogFetch(()=>reply('Your bicycle is purple.'));
+  const {cascade,played}=setup({brain,mergeContinuations:segment=>segment.continuationProfile,dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  const timing={userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate',continuationProfile:true};
+  cascade.onSpeechStart('20');
+  const old=cascade.onTranscript({...timing,asrItemId:'a',seq:1,startedAt:100,endedAt:800,
+    followingSpeech:{id:'b',gapMs:500},text:'What color is'});
+  assert.equal(old.deferred,true);
+  await cascade.drain();
+  assert.equal(fetch.requests.length,0);
+  assert.equal(played.length,0);
+  const next=cascade.onTranscript({...timing,asrItemId:'b',seq:2,startedAt:1300,endedAt:2000,text:'my bicycle?'});
+  assert.equal(next.joined,true);
+  await cascade.drain();
+  assert.deepEqual(brain.ingests.map(segment=>segment.text),['What color is','my bicycle?']);
+  assert.deepEqual(brain.calls.map(call=>call.query),['What color is my bicycle?']);
+  assert.equal(fetch.requests.length,1);
+  assert.equal(played.length,1);
+});
+
+test('a late final is joined only to the actual next Cohere item', async () => {
+  const brain=fakeBrain();
+  const {cascade}=setup({brain,mergeContinuations:true});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  const timing={userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate'};
+  cascade.onTranscript({...timing,asrItemId:'a',seq:1,startedAt:100,endedAt:800,
+    followingSpeech:{id:'b',gapMs:500},text:'Earlier question'});
+  const next=cascade.onTranscript({...timing,asrItemId:'c',seq:2,startedAt:1300,endedAt:2000,text:'Independent question'});
+  assert.equal(next.joined,undefined);
+  await cascade.drain();
+  assert.deepEqual(brain.calls.map(call=>call.query),['Independent question']);
+});
+
+test('an empty expected fragment releases the held text only in the same scope', async () => {
+  for(const scopeChanged of [false,true]){
+    const brain=fakeBrain();
+    let scope='10:20';
+    const {cascade}=setup({brain,scopeFor:()=>scope,mergeContinuations:true});
+    cascade.beginSession({sessionId:'solo',ownerId:'20'});
+    const timing={userId:'20',streamId:'mic-a',timeQuality:'arrival_estimate'};
+    cascade.onTranscript({...timing,asrItemId:'a',seq:1,startedAt:100,endedAt:800,
+      followingSpeech:{id:'b',gapMs:550},text:'What color is my bicycle?'});
+    if(scopeChanged)scope='11:20';
+    cascade.onTranscript({...timing,asrItemId:'b',seq:2,startedAt:1350,endedAt:1510,text:''});
+    await cascade.drain();
+    assert.deepEqual(brain.ingests.map(segment=>segment.text),['What color is my bicycle?']);
+    assert.deepEqual(brain.calls.map(call=>call.query),scopeChanged?[]:['What color is my bicycle?']);
+  }
+});
+
 test('continuation respects playback, stream, audience and the active ASR profile', async () => {
   for (const boundary of ['heard','stream','audience','profile']) {
     const gate = deferred();

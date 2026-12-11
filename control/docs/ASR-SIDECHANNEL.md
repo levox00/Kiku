@@ -70,6 +70,10 @@ If audio packets pause, Kiku feeds elapsed silence in small frames so a
 short packet gap does not simulate a longer speech pause.
 These frames advance the detector clock while capture timestamps still
 refer to received microphone packets.
+If Silero reports the next onset before the preceding transcript
+arrives, Cascade holds the earlier fragment for that specific ASR item
+in the same solo call. A completed continuation with no recognized
+words releases the preceding phrase.
 Group and Duplex calls use their existing recognizers. This profile
 applies to the live audio path. Test Center's offline WAV control uses
 the model selected in Models.

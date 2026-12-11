@@ -180,6 +180,31 @@ test('Cohere adds only elapsed frames during a packet gap and caps the silence t
   h.close();
 });
 
+test('Cohere reports the next onset when an older transcript arrives late', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn(), transcripts = [];
+  const h = hub(s, spawnImpl, {
+    cohereFor:()=>({python:'python.exe',args:['-u','cohere_nano.py']}),
+    onFinal:segment=>transcripts.push(segment),
+  });
+  h.tap('20',pcm(1600),'Alex');
+  const worker=spawnImpl.children[0];
+  const send=event=>worker.stdout.write(line(event));
+  send({type:'speech_started',item_id:'a',audio_start_ms:0});
+  send({type:'speech_stopped',item_id:'a',audio_end_ms:500});
+  send({type:'speech_started',item_id:'b',audio_start_ms:860});
+  send({type:'transcription.final',item_id:'a',audio_start_ms:0,audio_end_ms:500,text:'What color is'});
+  assert.equal(transcripts.length,1);
+  assert.equal(transcripts[0].asrItemId,'a');
+  assert.deepEqual(transcripts[0].followingSpeech,{id:'b',gapMs:360});
+  send({type:'transcription.final',item_id:'b',audio_start_ms:860,audio_end_ms:1100,text:''});
+  send({type:'transcription.final',item_id:'c',audio_start_ms:1200,audio_end_ms:1500,text:''});
+  assert.equal(transcripts.length,2);
+  assert.equal(transcripts[1].asrItemId,'b');
+  assert.equal(transcripts[1].text,'');
+  assert.equal(transcripts[1].seq,transcripts[0].seq+1);
+  h.close();
+});
+
 test('a failed Cohere worker replays only uncommitted audio through Parakeet', async t => {
   const s = await store(t), spawnImpl = fakeSpawn(), transcripts = [];
   const h = hub(s, spawnImpl, {

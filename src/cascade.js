@@ -353,7 +353,7 @@ export class Cascade {
   }
 
   rememberUnheardFragment(userId) {
-    if (!this.mergeContinuations || this.group || !this.sessionId || this.ownerId !== userId) return;
+    if (this.unheardFragment?.deferredFor || !this.mergeContinuations || this.group || !this.sessionId || this.ownerId !== userId) return;
     const turn = this.active;
     if (!turn || turn.failed || turn.controller.signal.aborted || turn.timing.firstPlayoutAt !== null) return;
     const {segment, audienceKey, scope} = turn;
@@ -369,13 +369,27 @@ export class Cascade {
     if (typeof this.mergeContinuations === 'function' && !this.mergeContinuations(segment)) return null;
     if (!previous || segment.timeQuality !== 'arrival_estimate' ||
         previous.segment.userId !== userId || previous.segment.streamId !== segment.streamId ||
-        previous.segment.seq + 1 !== segment.seq || this.audienceKey() !== userId ||
+        previous.segment.seq + 1 !== segment.seq || (previous.deferredFor && previous.deferredFor !== segment.asrItemId) ||
+        this.audienceKey() !== userId ||
         this.scopeFor(userId) !== previous.scope) return null;
 
     const pause = segment.startedAt - previous.segment.endedAt;
     if (!Number.isFinite(segment.startedAt) || pause < -MAX_CAPTURE_OVERLAP_MS || pause > MAX_CONTINUATION_GAP_MS) return null;
-    const joined = `${previous.segment.text} ${text}`;
+    const joined = text ? `${previous.segment.text} ${text}` : previous.segment.text;
     return joined.length <= MAX_CONTINUATION_CHARS ? {text:joined, scope:previous.scope} : null;
+  }
+
+  deferContinuation(segment, userId) {
+    const following = segment.followingSpeech;
+    if (!following?.id || !Number.isFinite(following.gapMs) || following.gapMs < 0 ||
+        following.gapMs > MAX_CONTINUATION_GAP_MS || !this.mergeContinuations || this.group ||
+        !this.sessionId || this.ownerId !== userId || this.audienceKey() !== userId ||
+        segment.timeQuality !== 'arrival_estimate' || !segment.streamId || !Number.isFinite(segment.endedAt)) return false;
+    if (typeof this.mergeContinuations === 'function' && !this.mergeContinuations(segment)) return false;
+    const scope = this.scopeFor(userId);
+    if (!scope) return false;
+    this.unheardFragment = {segment, scope, deferredFor:following.id};
+    return true;
   }
 
   cancel(reason = 'cancelled') {
@@ -410,18 +424,27 @@ export class Cascade {
     const transcriptAt = this.now();
     const userId = String(segment.userId ?? segment.user_id ?? '');
     const text = clean(segment.text ?? segment.transcript);
-    if (!userId || !text) return { queued: false, reason: 'empty' };
+    const held = this.unheardFragment;
+    if (!userId || (!text && (!held?.deferredFor || held.deferredFor !== segment.asrItemId ||
+        held.segment.userId !== userId || held.segment.streamId !== segment.streamId))) {
+      return { queued: false, reason: 'empty' };
+    }
     // The consented transcript store is independent of cascade health: a dead
     // TTS must not silently stop transcripts from reaching the brain.
-    this.ingest(segment, text);
+    if (text) this.ingest(segment, text);
     if (!this.enabled) {
       this.unheardFragment = null;
       return { queued: false, reason: 'disabled' };
     }
     this.rememberUnheardFragment(userId);
     const continuation = this.takeContinuation(segment, userId, text);
+    if (!text && !continuation) return { queued: false, reason: 'empty' };
     this.cancel('barge-in');
-    const dropped = this.speaker(userId).queue.push({ ...segment, userId, text, transcriptAt, continuation });
+    const value = {...segment, userId, text, transcriptAt, continuation};
+    if (this.deferContinuation({...value, text:continuation?.text ?? text}, userId)) {
+      return { queued: false, deferred:true, ...(continuation ? {joined:true} : {}) };
+    }
+    const dropped = this.speaker(userId).queue.push(value);
     this.pump();
     return { queued: true, dropped, ...(continuation ? {joined:true} : {}) };
   }
@@ -457,6 +480,7 @@ export class Cascade {
     if (continuation && this.audienceKey() === value.userId && this.scopeFor(value.userId) === continuation.scope) {
       value.text = continuation.text;
     }
+    if (!value.text) { this.pump(); return; }
     const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsStartedAt: null, firstTtsAt: null, firstPlayoutAt: null, audioEndToTranscriptMs:Number.isFinite(value.audioEndToTranscriptMs) && value.audioEndToTranscriptMs>=0 ? value.audioEndToTranscriptMs : null, phase: 'processing' };
     const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '', timing };
     timing.turnId = turn.id;

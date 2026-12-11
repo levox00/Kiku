@@ -164,7 +164,7 @@ export class AsrHub {
       continuationVad ? (this.chunkMs ?? ASR_FAST_CHUNK_MS) * BYTES_PER_MS : this.chunkBytes;
     const earlyVad = cohere ? null : continuationVad || this.earlyVad;
     if (cohere) sp.cohere = {audio:[], seen:0, bytes:0, committed:0, pending:new Set(),
-      isCurrent:cohere.isCurrent, startedAt:performance.now(), readyAt:null, lastPacketAt:null, gapSilenceMs:0};
+      isCurrent:cohere.isCurrent, startedAt:performance.now(), readyAt:null, lastPacketAt:null, gapSilenceMs:0, awaitedItem:null};
     try {
       const args = cohere ? cohere.args : redux ? [this.model] :
         ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device];
@@ -347,8 +347,22 @@ export class AsrHub {
   flush(sp, key = '__legacy__') {
     const segment = sp.utterances.get(key);
     sp.utterances.delete(key);
-    const said = String(segment?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
-    if (!said) return;
+    if (!segment) return;
+    const said = segment.text.replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
+    const cohere = sp.cohere;
+    const wasAwaited = cohere?.awaitedItem === key;
+    if (!said && !wasAwaited) return;
+    let followingSpeech;
+    if (cohere) {
+      // The decoder can finish an older region after Silero reports the
+      // next speech onset. Keep the two items in their original order.
+      for (const [id, next] of sp.utterances) {
+        if (!Number.isFinite(segment.endMs) || !Number.isFinite(next.startMs) || next.startMs < segment.endMs) continue;
+        const gapMs = next.startMs - segment.endMs;
+        if (!followingSpeech || gapMs < followingSpeech.gapMs) followingSpeech = {id, gapMs};
+      }
+      cohere.awaitedItem = followingSpeech?.id ?? null;
+    }
     // A finalized segment carries an immutable per-session external id so the
     // brain ingest is idempotent. Callbacks run in try/catch: the voice path
     // and this side channel are never affected by their consumers.
@@ -358,8 +372,17 @@ export class AsrHub {
     const endMono=times?.quality==='arrival_estimate' && sp.clockAnchor ? sp.clockAnchor.mono + (times.endedAt - sp.clockAnchor.wall) : null;
     const elapsed=endMono===null ? null : performance.now()-endMono;
     const audioEndToTranscriptMs=Number.isFinite(elapsed) && elapsed>=0 ? Math.round(elapsed) : null;
-    try { this.onFinal?.({ userId: sp.userId, name: sp.name, text: said, at: times?.startedAt ?? finalizedAt, startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt, timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs, streamId:sp.streamId, continuationProfile:sp.continuationProfile, seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}` }); } catch {}
-    if (!this.store) return;
+    try {
+      this.onFinal?.({
+        userId:sp.userId, name:sp.name, text:said, at:times?.startedAt ?? finalizedAt,
+        startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt,
+        timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs,
+        streamId:sp.streamId, continuationProfile:sp.continuationProfile,
+        ...(cohere ? {asrItemId:key,followingSpeech} : {}),
+        seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}`,
+      });
+    } catch {}
+    if (!said || !this.store) return;
     try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
   }
   arm(sp) {

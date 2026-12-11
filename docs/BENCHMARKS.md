@@ -404,6 +404,33 @@ gap inside one transcript and split a 520 ms packet gap into two
 transcripts. In both cases the transcripts retained both spoken facts.
 A forced worker exit still let Parakeet transcribe retained audio.
 
+### When the next phrase starts before the last transcript arrives
+
+A previous replay observed Silero reporting a new speech onset while
+Cohere was still decoding the preceding phrase. Cascade now holds that
+late fragment for the already started ASR item. It can then send both
+pieces to the dialogue model in order within an eligible solo call.
+
+A controlled local Opus/UDP replay used two generated German questions
+with a 520 ms mid-question pause. The first transcript event was delayed
+by 240 ms to reproduce that ordering. Both versions used the same audio,
+CPU Cohere Nano, Brain and ONNX E5, Qwen3.5 4B Q6_K and Piper Thorsten.
+
+| Backend | Handling of the late fragment | Dialogue requests per question | Fully delivered replies | Word edits in the final dialogue input |
+| --- | --- | ---: | ---: | ---: |
+| Full CUDA | Start a reply immediately | 2 | 0/2 | 5 |
+| Full CUDA | Hold for the next ASR item | 1 | 2/2 | 0 |
+| Vulkan, 26 layers | Start a reply immediately | 2 | 0/2 | 5 |
+| Vulkan, 26 layers | Hold for the next ASR item | 1 | 2/2 | 0 |
+
+All four held runs had their first audible output after speech end
+(745–1,258 ms). The control delivered a full reply on each backend.
+A repeated CUDA run recalled the correct bicycle color and withheld an
+unknown name. The latter reply included an unrelated remark.
+In a separate replay of recordings without the simulated delay,
+Full CUDA still began early in two recordings where the earlier
+transcript had already arrived before any continuation was known.
+
 ### Cohere worker startup during call setup
 
 A paired local replay used two short generated German questions and two
