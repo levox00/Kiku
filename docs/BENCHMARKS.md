@@ -163,6 +163,55 @@ missing name, but referred to the caller's bicycle as its own.
 The benchmark compared two complete profiles. Qwen3.5 4B Q6_K
 remains the configured dialogue model.
 
+#### Attributing memories to the caller
+
+LFM3 repeated two prior questions and answered fourteen new synthetic
+questions at temperature 0.1. The checks required the requested
+details or an explicit statement that a detail was unknown. Mentioning
+an unrelated person, place or time from the supplied notes could fail
+a check even when the answer also acknowledged the missing detail.
+
+| How notes were supplied | Passed | Median first speakable text |
+| --- | ---: | ---: |
+| Previous short German instructions and a note list | 8/16 | 759 ms |
+| Explicit caller attribution and individually quoted notes | 9/16 | 675 ms |
+| Explicit caller attribution and a JSON list of notes | 5/16 | 745 ms |
+
+Explicit attribution helped on some personal questions. In four
+new questions with missing time or place information, every format
+either guessed, omitted the missing detail or repeated facts about
+another date or person. The caller-attribution instruction also
+produced a literal thinking tag in one reply.
+
+#### Re-ranking memories for LFM3
+
+A quantized English–German MiniLM cross-encoder on two CPU threads
+re-ranked twelve candidates retrieved by E5 from the same fifty
+synthetic memories per question. Across the 28 earlier questions,
+the first six results contained 28 of 30 supporting facts with E5
+and 29 with re-ranking. In the fourteen new questions both routes
+put 9/9 supporting facts in the first six. The extra re-ranking pass
+took a warm median of 13–20 ms across the two runs.
+
+The re-ranker scored a wrong meeting room highly in a question
+about tomorrow's team meeting. It also put both wrong train times
+ahead of the note for the requested train date. The scores express
+passage relevance and can rank related details above a note that
+omits the requested answer. [Tested MiniLM ONNX revision](https://huggingface.co/cross-encoder/msmarco-MiniLM-L6-en-de-v1/tree/9eb610d90d409cfefb7422e13debd405f8465af6)
+
+| Memories supplied to LFM3 on the fourteen new questions | Passed | Median first speakable text after retrieval |
+| --- | ---: | ---: |
+| First six E5 results | 7/14 | 661 ms |
+| First six re-ranked results | 8/14 | 713 ms |
+| First three re-ranked results | 6/14 | 553 ms |
+
+In a separate control, supplying only the matching event note made
+LFM3 acknowledge the missing detail in all five time and place
+questions tested. The control used hand-picked notes. With just the
+matching car note, the model still described the caller's car as its
+own. These tests measured text ready for synthesis. Kiku keeps the
+existing E5 selection and Qwen dialogue profile.
+
 ## What improved the prototype
 
 | Change | Observed effect |
