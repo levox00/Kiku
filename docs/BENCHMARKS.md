@@ -250,6 +250,47 @@ counting the extra recording time. This test measures completed-clip
 decoding. Live speech-boundary detection and response playback were
 outside the test. [Cohere model reference](https://docs.cohere.com/v2/changelog/transcribe-2)
 
+### Cohere Nano with automatic speech boundaries
+
+A development adapter fed continuous Opus audio to CPU Silero and
+Cohere Transcribe 2 Nano Q4_K_M (`transcribe.cpp` 0.6.0). The detector
+confirmed a boundary after 350 ms of silence. In the overlapping
+variant, the two-thread decoder could start after 120 ms of tentative
+silence. Only a result for the confirmed region could enter Cascade.
+Both variants used the same continuation recovery as Parakeet. The
+annotations were used to score latency and transcript quality.
+
+The six German recordings reached a local UDP receiver through the
+same Qwen3.5 4B Q6_K (12 CUDA layers), CPU ONNX E5 and Piper Thorsten
+setup. Each profile included a separate warm-up.
+
+| ASR profile | Median to last transcript | Median to first audible reply | Early audible replies | Word edits in final dialogue input |
+| --- | ---: | ---: | ---: | ---: |
+| Parakeet v3, released continuation profile | 536 ms | 1,420 ms | 0/6 | 34 / 96 |
+| Cohere Nano, decode after confirmation | 513 ms | 1,339 ms | 0/6 | 27 / 96 |
+| Cohere Nano, decode during tentative silence | 406 ms | 1,193 ms | 0/6 | 27 / 96 |
+
+Every profile responded to all six recordings and rejoined eight
+fragment boundaries. The paired median to first audible reply improved
+by 186 ms from Parakeet to the overlapping variant. The overlap reduced
+the median delay from detector confirmation to transcript from 84 ms
+to 0 ms across confirmed Cohere segments. It used 25 decode requests
+for 14 confirmed segments, compared with 14 requests when decoding
+only after confirmation.
+
+On three additional German recordings (11.6 to 15.0 seconds of speech),
+both profiles used 12 Vulkan layers and the overlap began after 180 ms
+of tentative silence. Parakeet began playback before the annotated end
+on all three. Cohere began after the end on all three, with a median of
+1,427 ms. Both recognizers made two word edits across 84 reference words.
+The last dialogue input had 52 edits with Parakeet and two with Cohere
+because earlier fragments were lost from the Parakeet dialogue inputs.
+Cohere used eight decode requests for five confirmed segments.
+
+These results describe a prototype in local replay. They exclude live
+Discord transport, microphone variation, and other work sharing CPU
+cores. [Cohere model reference](https://docs.cohere.com/v2/changelog/transcribe-2) · [Native runtime release](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)
+
 ### Shorter opening instructions
 
 A prompt variant asked the dialog model to start with a complete answer
