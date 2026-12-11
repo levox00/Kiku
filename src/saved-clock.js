@@ -33,7 +33,7 @@ export function readSavedClock(question, notes, selected) {
   if (!eventPattern.test(topic) || qualified.test(topic)) return null;
 
   const actions = action === 'beginnt' || action === 'startet' ? ['beginnt', 'startet'] : [action];
-  const prefixes = actions.map(verb => `${event} ${verb} um `);
+  const prefixes = actions.flatMap(verb => [`mein ${topic} ${verb} um `, `meine ${topic} ${verb} um `]);
   let answer = null;
   let retrieved = false;
   for (const raw of notes) {

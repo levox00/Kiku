@@ -116,6 +116,31 @@ test('a direct memory reply waits for confirmation and uses a fresh Brain lookup
   assert.equal(cascade.history.at(-1)?.content,'Um 9 Uhr.');
 });
 
+test('verified answers are synthesized separately only after confirmation', async () => {
+  const fetch = dialogFetch(()=>reply('Ich prüfe das.'));
+  const tts = fakeTts();
+  const text = 'Wann öffnet meine Werkstatt am 12. April? Wie heißt meine Schwester?';
+  let reads = 0;
+  const {cascade,played} = setup({
+    language:()=> 'de',draftDialog:()=>true,savedClock:()=>true,savedFacts:()=>true,
+    sentenceLimit:1,tts,dialog:{fetchImpl:fetch},
+    brain:{async retrieve(){
+      return {memories:[],directReply:++reads===1?'Um 8 Uhr 30.\nMai.':'Um 9 Uhr 12.\nMai.'};
+    }},
+  });
+  cascade.beginSession({sessionId:'s',ownerId:'20'});
+  cascade.onCandidate({userId:'20',streamId:'stream',key:'end',text});
+  await cascade.dialogDraft.run;
+  assert.deepEqual(tts.texts,[]);
+  cascade.onTranscript({userId:'20',streamId:'stream',asrDraftKey:'end',text});
+  await cascade.drain();
+  assert.equal(reads,2);
+  assert.deepEqual(fetch.requests,[]);
+  assert.deepEqual(tts.texts,['Um 9 Uhr 12.','Mai.']);
+  assert.equal(played.length,2);
+  assert.equal(cascade.history.at(-1)?.content,'Um 9 Uhr 12. Mai.');
+});
+
 test('a listener joining before confirmation discards the direct memory reply', async () => {
   const fetch = dialogFetch(()=>reply('Ich prüfe das.'));
   const tts = fakeTts();

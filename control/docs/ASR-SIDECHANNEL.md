@@ -128,11 +128,16 @@ selected voice if an active, ranked Brain memory explicitly supplies the
 requested detail. The rule checks the complete scoped snapshot of up to
 50 active memories. For a dated start time, the rule treats “beginnt” and
 “startet” alike. It still requires the same event, date, and one consistent
-time. For a known color or name, an explicit update such as
-“Mein Fahrrad ist jetzt gelb” in the same conversation history takes
-priority for the reply as session context.
-Ambiguous notes, additional questions and incomplete snapshots use the
-dialogue route. Set `KIKU_VOICE_SAVED_CLOCK=1` to enable only the clock rule.
+time. The same first-person ownership check accepts “mein” and “meine”
+when recognition drops the ending. For a known color or name, an explicit
+update such as “Mein Fahrrad ist jetzt gelb” in the same conversation
+history takes priority for the reply as session context.
+
+Two separate supported questions can be answered in order when both
+answers come from the same complete, ranked snapshot. Kiku synthesizes
+each verified answer separately. Ambiguous notes, unsupported questions
+and incomplete snapshots send the full request through dialogue. Set
+`KIKU_VOICE_SAVED_CLOCK=1` to enable only the clock rule.
 
 A tentative transcript can identify this route before starting a dialogue
 draft. Only the confirmed transcript can request synthesis, using a fresh

@@ -8,6 +8,17 @@ function candidates(snapshot){
     .filter(node=>node.kind==='memory'&&node.status==='active'&&typeof node.label==='string'&&node.label.trim());
 }
 
+function verifiedReply(query, notes, ranked, {savedClock,savedFacts,recentSpeech}){
+  const read = question => (savedClock && readSavedClock(question,notes,ranked)) ||
+    (savedFacts && readSavedFact(question,notes,ranked,recentSpeech)) || null;
+  const pair = query.trim().match(/^([^?]+\?)\s+(?:und\s+)?([^?]+\?)$/iu);
+  if (!pair) return read(query);
+  const first = read(pair[1]);
+  const second = first && read(pair[2]);
+  // One line per complete answer keeps the synthesis boundaries explicit.
+  return second ? first + '\n' + second : null;
+}
+
 export async function prepareBrainRetrieval(client,embedding,{scope,users,isCurrent=()=>true,signal}){
   if(!embedding.enabled || !scope || users?.length!==1 || signal?.aborted || !isCurrent())return 0;
   const nodes=candidates(await client.snapshot({scope,users,...(signal?{signal}:{})})).slice(0,50);
@@ -32,7 +43,8 @@ export function createBrainRetrieval(client,embedding){
         const nodes=eligible.slice(0,50);
         if(nodes.length){
           const count = Math.min(args.limit ?? nodes.length,nodes.length);
-          const selected = await embedding.select(args.query,nodes.map(node=>node.label),count,signal);
+          const notes = nodes.map(node=>node.label);
+          const selected = await embedding.select(args.query,notes,count,signal);
           signal?.throwIfAborted();
           if (Array.isArray(selected) && selected.length===count &&
               selected.every(row=>Number.isInteger(row?.index) && nodes[row.index] && Number.isFinite(row.score)) &&
@@ -40,9 +52,8 @@ export function createBrainRetrieval(client,embedding){
             const memories=selected.map(({index,score})=>({value:nodes[index].label,score}));
             let directReply;
             if((savedClock||savedFacts)&&args.users.length===1&&snapshot.has_more===false&&eligible.length<=50){
-              const notes=nodes.map(node=>node.label), ranked=memories.map(memory=>memory.value);
-              if(savedClock)directReply=readSavedClock(args.query,notes,ranked);
-              if(!directReply&&savedFacts)directReply=readSavedFact(args.query,notes,ranked,recentSpeech);
+              const ranked=memories.map(memory=>memory.value);
+              directReply=verifiedReply(args.query,notes,ranked,{savedClock,savedFacts,recentSpeech});
             }
             return directReply ? {memories,directReply} : {memories};
           }

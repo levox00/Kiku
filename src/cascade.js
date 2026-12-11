@@ -788,9 +788,11 @@ export class Cascade {
     const input = await this.dialogInput(turn, segment);
     if (!input || signal.aborted) return;
     const {directReply, messages, userText} = input;
+    const verifiedParts = directReply?.split('\n');
     const splitOpeningClause = turn.language === 'de' && this.splitOpeningClause();
-    // Splitting one opening sentence can add one item to the existing queue.
-    turn.sentences = new AsyncBoundedQueue(this.sentenceLimit + (splitOpeningClause ? 1 : 0));
+    // Reserve room for every verified answer or the extra opening clause.
+    const queuedParts = Math.max(verifiedParts?.length ?? 0, this.sentenceLimit + (splitOpeningClause ? 1 : 0));
+    turn.sentences = new AsyncBoundedQueue(queuedParts);
     const ttsRun = this.runTts(turn, segment);
     const chunker = new SentenceChunker({ maxChars: this.maxSentenceChars, splitOpeningClause, language: turn.language });
     const clauseParts = ['opening', 'continuation'];
@@ -806,7 +808,7 @@ export class Cascade {
       if (directReply) {
         this.cancelDialogDraft();
         turn.reply = directReply;
-        queueChunks(chunker.push(directReply));
+        queueChunks(verifiedParts);
       } else {
         await this.streamConfirmedDialog(messages, turn, (delta) => {
           if (this.dead) return;

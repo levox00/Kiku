@@ -447,6 +447,37 @@ Conflicting start times and a continued question still used dialogue.
 All six replies reached the receiver in full after speech end. The
 results come from one paired replay per input.
 
+##### Two verified answers in one turn
+
+A six-pair CPU screen used Cohere, Brain, ONNX E5, Qwen3.5 4B Q6_K and
+Piper Thorsten over local Opus/UDP. It tested answering two separately
+spoken questions from one ranked snapshot with 50 active synthetic
+notes. Both answers had to be verified before the response could take
+the direct route. A missing or contradictory name and an unsupported
+question about repair cost sent the full transcript to dialogue.
+
+A three-pair follow-up tested the final implementation. Both settings
+used the same CPU profile, dialogue temperature of 0.7, and direct
+single-question answers. The only change was support for the confirmed
+pair, including recognition of “mein” and “meine” as the same
+first-person owner for dated events.
+
+| Confirmed request | First audible audio before | First audible audio after |
+| --- | ---: | ---: |
+| Bicycle color and brother's name after a 340 ms pause | 2,456 ms | 917 ms |
+| Workshop opening time and dog's name | 3,474 ms | 1,049 ms |
+| Workshop opening time and repair cost | 3,620 ms | 3,529 ms |
+
+The two verified pairs opened zero dialogue streams on the new path.
+Each fact was synthesized separately and played in question order
+with no queue underrun. Cohere transcribed “mein Werkstatt” in the
+second case. Kiku discarded the prepared time reply when the speaker
+continued, before encoding any of that audio, then answered both
+questions from the confirmed transcript. All six replies arrived in full
+after speech end. The conflicts in the initial screen still challenged
+the dialogue fallback, which proposed both candidate names in its reply.
+[Configuration](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
+
 #### Discarding cancelled E5 requests
 
 An isolated native ONNX replay started embedding 50 synthetic memories,

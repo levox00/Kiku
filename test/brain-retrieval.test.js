@@ -120,6 +120,48 @@ test('equivalent start verbs use an exact event and date and reject conflicting 
   assert.equal((await retrieve(args, options)).directReply,undefined);
 });
 
+test('two confirmed questions need independently supported answers in the same ranked snapshot', async () => {
+  const bike = 'Mein Fahrrad ist violett.';
+  const dog = 'Mein Hund heißt Milo.';
+  const clock = 'Meine Werkstatt am 12. April öffnet um 8:30 Uhr.';
+  let notes = [bike,dog,clock];
+  let ranked = [0,1,2];
+  let snapshots = 0;
+  let rankingCalls = 0;
+  let hasMore = false;
+  const retrieve = createBrainRetrieval({
+    snapshot: async () => {
+      snapshots++;
+      return {has_more:hasMore,nodes:notes.map(label => ({kind:'memory',status:'active',label}))};
+    },
+  }, {enabled:true,readyForSearch:true,select:async () => {
+    rankingCalls++;
+    return ranked.map(index => ({index,score:.9}));
+  }});
+  const args = {scope:'10:20',users:['20'],query:'Welche Farbe hat mein Fahrrad? Und wie heißt mein Hund?',limit:3};
+  const verified = {savedFacts:true,savedClock:true};
+
+  assert.equal((await retrieve(args,verified)).directReply,'Violett.\nMilo.');
+  assert.equal(snapshots,1);
+  assert.equal(rankingCalls,1);
+  assert.equal((await retrieve({...args,query:'Wann öffnet mein Werkstatt am 12. April? Wie heißt mein Hund?'},verified)).directReply,
+    'Um 8 Uhr 30.\nMilo.');
+  assert.equal((await retrieve({...args,query:'Wann öffnet ihre Werkstatt am 12. April? Wie heißt mein Hund?'},verified)).directReply,
+    undefined);
+  assert.equal((await retrieve({...args,query:args.query+' Und was kostet die Reparatur?'},verified)).directReply,undefined);
+  assert.equal((await retrieve({...args,users:['20','30']},verified)).directReply,undefined);
+  assert.equal((await retrieve({...args,query:'Wann öffnet meine Werkstatt am 12. April? Wie heißt mein Hund?'},{savedClock:true})).directReply,
+    undefined);
+  ranked = [0,2];
+  assert.equal((await retrieve({...args,limit:2},verified)).directReply,undefined);
+  ranked = [0,1,2];
+  hasMore = true;
+  assert.equal((await retrieve(args,verified)).directReply,undefined);
+  hasMore = false;
+  notes = [bike,dog,clock,'Mein Hund heißt Bruno.'];
+  assert.equal((await retrieve(args,verified)).directReply,undefined);
+});
+
 test('a cancelled snapshot never queues semantic ranking or starts a keyword fallback', async () => {
   const controller = new AbortController();
   const snapshot = Promise.withResolvers();
