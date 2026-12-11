@@ -1,4 +1,6 @@
-// Local model catalog. Only models with a verified runtime and files are usable.
+import { SOV_OMNI } from './sov-omni.js';
+
+// Catalog for the built-in duplex runtime and optional external model downloads.
 // Figures marked vramEstimateMb are estimates; real measurements live in data/model-benchmarks.json.
 export const LANGUAGES = ['de', 'en', 'es', 'fr', 'ja', 'ko', 'pt', 'ru', 'zh'];
 // Which voice architecture a model can actually serve (control/docs/PIPELINES.md):
@@ -71,6 +73,7 @@ export const CATALOG = [
     tool: 'moshi-sts', root: 'moshi', context: 1000, dir: 'moshi/kyutai/moshiko-pytorch-bf16',
     repo: 'kyutai/moshiko-pytorch-bf16', revision: '2bfc9ae6e89079a5cc7ed2a68436010d91a3d289',
     quantization: 'Q4_K', moshiQuantize: 'q4_k', languages: ['en'], vramEstimateMb: 8192,
+    manualDownload: true,
     license: 'CC-BY-4.0', pipelines: S2S,
     capabilities: { fullDuplex: true, voiceCloning: false, characterCards: false, german: false, streaming: true, bargeIn: true, interruption: true },
     files: [
@@ -78,7 +81,7 @@ export const CATALOG = [
       { name: 'tokenizer-e351c8d8-checkpoint125.safetensors', size: 384644900, sha256: '09b782f0629851a271227fb9d36db65c041790365f11bbe5d3d59369cf863f50' },
       { name: 'tokenizer_spm_32k_3.model', size: 552778, sha256: '78d4336533ddc26f9acf7250d7fb83492152196c6ea4212c841df76933f18d2d' },
     ],
-    support: { status: 'experimental', reason: 'English only. The 15.8 GB official BF16 download is converted to a local Q4_K cache by moshi.cpp on first load. VRAM and realtime performance are unmeasured in Kiku.' },
+    support: { status: 'experimental', reason: '15.8 GB BF16 download · English only\nFirst load builds a Q4_K cache · CC BY 4.0\nExperimental · Live performance unmeasured' },
   },
   {
     id: 'minicpm-o', label: 'MiniCPM-o 4.5', short: 'MiniCPM-o', family: 'MiniCPM-o', backend: 'external',
@@ -89,9 +92,11 @@ export const CATALOG = [
       reason: 'Requires the MiniCPM-o runtime with its audio encoder/decoder and ~18 GB bf16 weights; no verified Windows 12 GB quantized full-duplex runtime.',
     },
   },
+  SOV_OMNI,
 ];
 export function modelById(id) { return CATALOG.find((m) => m.id === id) ?? null; }
 export function isUsable(model) { return ['supported', 'experimental'].includes(model?.support?.status); }
+export function isDownloadable(model) { return isUsable(model) || model?.support?.status === 'download-only'; }
 export function supportsPipeline(model, pipeline) { return (model?.pipelines ?? []).includes(pipeline); }
 export function pipelineLabel(pipeline) { return pipeline === 'cascade' ? 'the 3-layer cascade' : pipeline === 'semi-full-duplex' ? 'the semi-full-duplex pipeline' : String(pipeline); }
 // Shared by the bridge and the tests so the rejection text cannot drift.

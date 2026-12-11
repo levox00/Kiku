@@ -1,3 +1,5 @@
+import { isDownloadable, isUsable } from './models/catalog.js';
+
 // A single background job for model downloads and live-backend benchmarks.
 // Calls never run model operations on the control bridge request thread.
 export class ModelJobs {
@@ -18,7 +20,7 @@ export class ModelJobs {
     if (!['download', 'benchmark', 'load', 'disable'].includes(action)) throw new Error('Unknown model action.');
     const model = this.manager.catalog.find(m => m.id === id) ?? this.extraModels.find(m => m.id === id);
     if (!model) throw new Error('Unknown model.');
-    if (!['supported', 'experimental'].includes(model.support?.status)) throw new Error(model.support?.reason || 'This runtime is not supported.');
+    if (!(action === 'download' ? isDownloadable(model) : isUsable(model))) throw new Error(model.support?.reason || 'This runtime is not supported.');
     if (this.job?.running || this.manager.switching) throw new Error('Another model operation is running.');
     if (action === 'load' && (!this.extraModels.includes(model) || !this.loadExtra)) throw new Error('This model has no load adapter.');
     if (action === 'disable' && (!this.extraModels.includes(model) || !this.disableExtra)) throw new Error('This model has no disable adapter.');

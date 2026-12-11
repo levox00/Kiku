@@ -22,6 +22,12 @@
 - [x] Moshika 7B Q4_K – `s2s`, moshi, English only.
 - [x] Moshiko 7B – experimental `s2s` option for English. The on-demand BF16 download is converted to Q4_K by moshi.cpp on first load. Inference is unverified in Kiku. [Setup and storage](../../VOICE-MODELS.md#moshiko-7b)
 
+### External audio models
+
+- Salesforce SOV-Omni-1-Mini (Apache 2.0) is a manual download for external vLLM.
+  Its output is text or tool calls. For voice output use a separate TTS engine.
+  [Setup and storage](../../VOICE-MODELS.md#salesforce-sov-omni-1-mini)
+
 ### Chosen for the interface (first two)
 
 - [ ] **Parakeet TDT 0.6B** – `asr`, ONNX via sherpa-onnx, English + fast, tiny VRAM. Why: speaker-attributed transcripts for the brain and the cascade.

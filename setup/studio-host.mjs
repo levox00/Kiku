@@ -13,7 +13,7 @@ import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
 import { AsrHub } from '../src/asr.js';
 import { localCohereConfig, localVadConfig } from '../src/streaming-vad.js';
-import { ensurePipeline } from '../src/models/catalog.js';
+import { ensurePipeline, isUsable } from '../src/models/catalog.js';
 import { recommend } from '../src/recommend.js';
 import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/power-settings.js';
 import { gpuStats, modelState, personalityView, applyPersonality, revertPersonality, controlCallStatus } from '../src/control-api.js';
@@ -175,7 +175,7 @@ const runtime={
   async canPlayInVoice(i){return !active&&!live.busy&&!unloadController?.status().running&&!!authorizedChannel(i);},
   async preview(args){if(active||closing||live.busy||unloadController?.status().running)throw new UserError('Kiku is busy. End the live call or wait for model unloading before previewing.');active=true;try{const result=await backend.preview(args);if(args.playInChannel){await play(args.interaction,result.wav);result.played=true;}return result;}finally{active=false;}},
   models:{
-    list:()=>manager.list(),
+    list:async()=>(await manager.list()).filter(m=>m.support.status!=='download-only'),
     current:async()=>{const h=await manager.health();return {...h.active,gpu:h.gpu,switching:h.switching};},
     install:(id,onProgress)=>directModelOperation(()=>manager.install(id,{onProgress})),
     // Switching during a call swaps the backend under the live session; the call itself stays up.
@@ -400,7 +400,7 @@ live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'
   const modelRoster=async()=>{
     const mode=power.languageMode,per=power.modelLanguages;
     const lang=(id)=>effectiveLanguage({languageMode:mode,modelLanguages:per},id);
-    const models=(await manager.list()).map(m=>({id:m.id,label:m.label,short:m.short,backend:m.backend,quantization:m.quantization,languages:m.languages,installed:m.installed,active:m.active,loaded:m.loaded,vramEstimateMb:m.vramEstimateMb??null,pipelines:m.pipelines??[],capabilities:m.capabilities??null,support:m.support,benchmark:m.benchmark??null,language:lang(m.id)}));
+    const models=(await manager.list()).map(m=>({id:m.id,label:m.label,short:m.short,backend:m.backend,quantization:m.quantization,languages:m.languages,installed:m.installed,active:m.active,loaded:m.loaded,vramEstimateMb:m.vramEstimateMb??null,pipelines:m.pipelines??[],capabilities:m.capabilities??null,support:m.support,benchmark:m.benchmark??null,language:lang(m.id),manualDownload:m.manualDownload===true,license:m.license}));
     const selected=ttsVoices.view();
     const activeTts=selected.models.find(m=>m.id===selected.model);
     const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:activeTts.languages??['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:power.languageMode,support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead&&!sp.cohere)}:{}),language:lang(c.id)}));
@@ -572,6 +572,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     const pipeline=body?.pipeline==null?null:String(body.pipeline);
     const m=manager.catalog.find((x)=>x.id===id);
     if(!m)throw new Error('Unknown model.');
+    if(!isUsable(m))throw new Error(m.support.reason);
     if(pipeline)ensurePipeline(m,pipeline);
     const language=effectiveLanguage(power,id);
     if(language!=='auto'&&!(m.languages??[]).includes(language))throw new Error(`${m.label} does not support ${language}.`);
@@ -614,7 +615,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     const models=(await modelRoster()).models,gpu=await manager.gpuProbe();
     return {ok:true,...recommend({gpu,catalog:models,installed:models.filter((m)=>m.installed).map((m)=>m.id),pipeline,language,preferred,reserveMb:manager.vramReserveMb})};
   },
-  '/api/models':async()=>{const {mode,models}=await modelRoster();return {ok:true,mode,models:models.filter(m=>!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
+  '/api/models':async()=>{const {mode,models}=await modelRoster();return {ok:true,mode,models:models.filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{
     const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));
     let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}

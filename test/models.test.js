@@ -4,9 +4,10 @@ import { mkdtemp, rm, mkdir, writeFile, stat, readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CATALOG, migrateS2sModelId, modelById, isUsable } from '../src/models/catalog.js';
+import { CATALOG, migrateS2sModelId, modelById, isUsable, isDownloadable, supportsPipeline } from '../src/models/catalog.js';
 import { ModelManager } from '../src/models/manager.js';
 import { MoshiWorker } from '../src/models/moshi.js';
+import { ModelJobs } from '../src/model-jobs.js';
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'haru-model-test-'));
@@ -36,14 +37,15 @@ test('catalog offers Haru Q6 only and exposes explicit blockers', () => {
   assert.match(pp.support.reason, /frames\/s/);
   assert.equal(modelById('moshika').support.status, 'experimental');
   assert.equal(modelById('moshika').tool, 'moshi-sts');
+  assert.equal(modelById('moshiko').manualDownload, true);
   assert.equal(new Set(CATALOG.map((m) => m.id)).size, CATALOG.length);
 });
 
 test('moshi models pin every file and refuse unsupported languages before spawning', async () => {
-  for (const id of ['personaplex', 'moshika']) {
+  for (const id of ['personaplex', 'moshika', 'moshiko']) {
     const m = modelById(id);
     assert.equal(m.backend, 'moshi');
-    assert.ok(m.files.length >= 4);
+    assert.ok(m.files.length >= (id === 'moshiko' ? 3 : 4));
     for (const f of m.files) {
       assert.match(f.sha256, /^[0-9a-f]{64}$/);
       assert.ok(f.size > 0);
@@ -52,6 +54,30 @@ test('moshi models pin every file and refuse unsupported languages before spawni
   const w = new MoshiWorker({ exe: 'missing.exe', modelDir: 'missing', modelRoot: 'missing', languages: ['en'] });
   await assert.rejects(w.session({ card: { language: 'de' } }), /EN only/);
   assert.equal(w.running, false);
+});
+
+test('external audio download stays out of Kiku inference and recommendation inputs', async (t) => {
+  const root = await fixture(t);
+  const external = modelById('sov-omni-1-mini');
+  assert.equal(isDownloadable(external), true);
+  assert.equal(isUsable(external), false);
+  assert.equal(supportsPipeline(external, 'semi-full-duplex'), false);
+  assert.equal(supportsPipeline(external, 'cascade'), false);
+  assert.equal(external.files.filter(f => /^model-.*safetensors$/.test(f.name)).length, 14);
+  assert.ok(external.files.every(f => f.size > 0 && /^[a-f0-9]{64}$/.test(f.sha256)));
+  const manager = new ModelManager({ root, fetchImpl: () => assert.fail('Unexpected network request') });
+  assert.equal((await manager.detail(external.id)).installed, false);
+  await assert.rejects(manager.activate(external.id), /external vLLM/i);
+  let downloads = 0;
+  manager.install = async id => { assert.equal(id, external.id); downloads++; };
+  const jobs = new ModelJobs({ manager });
+  assert.throws(() => jobs.start('benchmark', external.id), /external vLLM/i);
+  assert.throws(() => jobs.start('load', external.id), /external vLLM/i);
+  assert.equal(downloads, 0);
+  assert.equal(jobs.start('download', external.id).running, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(downloads, 1);
+  assert.equal(jobs.status().phase, 'done');
 });
 
 test('installed() requires every declared file at the exact size', async (t) => {

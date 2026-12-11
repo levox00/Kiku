@@ -8,7 +8,8 @@ import {ModelManager} from '../src/models/manager.js';
 
 test('every catalog model declares the pipelines it can actually serve', () => {
   for (const m of CATALOG) {
-    assert.ok(Array.isArray(m.pipelines) && m.pipelines.length > 0, m.id + ' has no pipelines');
+    assert.ok(Array.isArray(m.pipelines), m.id + ' has no pipeline metadata');
+    assert.equal(m.pipelines.length === 0, m.support.status === 'download-only', m.id);
     for (const p of m.pipelines) assert.ok(PIPELINES.includes(p), m.id + ' has unknown pipeline ' + p);
   }
 });
@@ -38,6 +39,6 @@ test('the manager list keeps pipelines on every model', async t => {
   mgr.installed=()=>false;
   const list=await mgr.list();
   assert.equal(list.length, CATALOG.length);
-  assert.ok(list.every((m) => Array.isArray(m.pipelines) && m.pipelines.length));
+  assert.deepEqual(list.map(m => m.pipelines), CATALOG.map(m => m.pipelines));
   assert.deepEqual(modelById('haru-q6').pipelines, ['semi-full-duplex']);
 });

@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile, rename, rm, stat, open, statfs } from 'node
 import { existsSync, statSync, createReadStream } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { gpuMemory } from './gpu.js';
-import { CATALOG, DEFAULT_S2S_MODEL_ID, migrateS2sModelId, modelById, isUsable } from './catalog.js';
+import { CATALOG, DEFAULT_S2S_MODEL_ID, migrateS2sModelId, modelById, isUsable, isDownloadable } from './catalog.js';
 import { SpeechWorker } from '../speech-worker.js';
 import { TorchBackend } from './torch.js';
 import { MoshiWorker } from './moshi.js';
@@ -50,7 +50,7 @@ export class ModelManager {
     if (!existsSync(p)) return false;
     return f.size ? statSync(p).size === f.size : true;
   }
-  installed(m) { return isUsable(m) && !!m.files?.length && m.files.every((f) => this.fileOk(m, f)); }
+  installed(m) { return isDownloadable(m) && !!m.files?.length && m.files.every((f) => this.fileOk(m, f)); }
   installedSize(m) {
     try { return m.files.reduce((n, f) => n + (existsSync(join(this.dirFor(m), f.name)) ? statSync(join(this.dirFor(m), f.name)).size : 0), 0); } catch { return 0; }
   }
@@ -68,7 +68,7 @@ export class ModelManager {
     const savedId = state.preferred ?? state.active ?? null;
     const wantedId = migrateS2sModelId(savedId);
     this.preferredId = wantedId;
-    const installed = this.catalog.filter((m) => this.installed(m));
+    const installed = this.usableInstalled().filter((m) => !m.manualDownload || m.id === wantedId);
     if (!installed.length && !autoLoad) { this.activeId = null; return this.current(); }
     ensure(installed.length > 0, 'No AI model is installed. Run START.cmd once to download the default model.');
     const wanted = wantedId ? modelById(wantedId) : null;
@@ -97,14 +97,14 @@ export class ModelManager {
     return this.current();
   }
   progress(fn, phase, extra = {}) { try { fn?.({ phase, ...extra }); } catch {} }
-  usableInstalled() { return this.catalog.filter((m) => this.installed(m)); }
+  usableInstalled() { return this.catalog.filter((m) => isUsable(m) && this.installed(m)); }
   // Keep the requested model when it fits; otherwise the largest smaller quantization that does.
   chooseFit(requested, gpu) {
     if (!this.autoDegrade || !gpu || !requested?.vramEstimateMb) return requested;
     const fits = (m) => !m.vramEstimateMb || !gpu.free || m.vramEstimateMb + this.vramReserveMb <= gpu.free;
     if (fits(requested)) return requested;
     const candidates = this.usableInstalled()
-      .filter((m) => m.backend === requested.backend && m.id !== requested.id && (m.vramEstimateMb ?? Infinity) < requested.vramEstimateMb && fits(m))
+      .filter((m) => !m.manualDownload && m.backend === requested.backend && m.id !== requested.id && (m.vramEstimateMb ?? Infinity) < requested.vramEstimateMb && fits(m))
       .sort((a, b) => (b.vramEstimateMb ?? 0) - (a.vramEstimateMb ?? 0));
     return candidates[0] ?? requested;
   }
@@ -276,7 +276,7 @@ export class ModelManager {
       this.calmHits = 0;
       if (this.pressureHits < (immediate ? 1 : this.pressure.pressureHits)) return { changed: false, pressure: true, pending: true, gpu, active: this.current() };
       const smaller = this.usableInstalled()
-        .filter((m) => m.backend === current.backend && m.id !== current.id && (m.vramEstimateMb ?? Infinity) < (current.vramEstimateMb ?? Infinity))
+        .filter((m) => !m.manualDownload && m.backend === current.backend && m.id !== current.id && (m.vramEstimateMb ?? Infinity) < (current.vramEstimateMb ?? Infinity))
         .filter((m) => (m.vramEstimateMb ?? Infinity) + this.vramReserveMb <= capacity)
         .sort((a, b) => (b.vramEstimateMb ?? 0) - (a.vramEstimateMb ?? 0))[0];
       if (!smaller) return { changed: false, pressure: true, gpu, reason: 'No smaller installed model fits the remaining VRAM.' };
@@ -349,7 +349,7 @@ export class ModelManager {
     }
     const url = `https://huggingface.co/${f.repo ?? m.repo}/resolve/${m.revision ?? 'main'}/${f.remote ?? f.name}?download=true`;
     let offset = existsSync(part) ? statSync(part).size : 0;
-    if (f.size && offset === f.size) offset = 0;
+    if (f.size && offset >= f.size) offset = 0;
     let res = await this.fetch(url, { redirect: 'follow', signal, headers: { ...(this.hfToken ? { Authorization: `Bearer ${this.hfToken}` } : {}), ...(offset ? { Range: `bytes=${offset}-` } : {}) } });
     if (offset && res.status !== 206) { offset = 0; await rm(part, { force: true }); res = await this.fetch(url, { redirect: 'follow', signal, headers: this.hfToken ? { Authorization: `Bearer ${this.hfToken}` } : {} }); }
     if (!res.ok) throw new UserError(`Download failed (HTTP ${res.status}) for ${f.name}.`);
@@ -404,10 +404,15 @@ export class ModelManager {
     ensure(!this.switching, 'A model switch is in progress.');
     const m = modelById(id);
     ensure(m, 'Unknown model.');
-    ensure(isUsable(m), `${m.label} cannot be used on this machine: ${m.support.reason}`);
+    ensure(isDownloadable(m), `${m.label} cannot be downloaded: ${m.support.reason}`);
     if (this.installed(m)) { this.progress(onProgress, 'installed', { id, label: m.label }); return { installed: true, reused: true, model: m }; }
     if (m.backend === 'moshi') await this.ensureMoshiRuntime(onProgress);
-    const need = m.files.reduce((n, f) => n + (f.size ?? 0), 0) * 1.1;
+    const remaining = m.files.reduce((bytes, file) => {
+      if (!file.size || this.fileOk(m, file)) return bytes;
+      const partial = statSync(join(this.dirFor(m), file.name) + '.part', { throwIfNoEntry: false })?.size ?? 0;
+      return bytes + file.size - (partial < file.size ? partial : 0);
+    }, 0);
+    const need = remaining * 1.1;
     try { const s = await statfs(this.root); if (s.bavail * s.bsize < need) throw new UserError(`Not enough free disk space. Need about ${fmtMb(need / 1024 / 1024)}.`); } catch (e) { if (e instanceof UserError) throw e; }
     await this.downloadFiles(m, { onProgress, signal });
     ensure(this.installed(m), `${m.label} files are incomplete after download.`);

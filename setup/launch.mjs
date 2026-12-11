@@ -55,6 +55,7 @@ async function ensureModel(t,env,hfToken){
   if(!isUsable(m)){console.log(`[Models] ${m.label} is not usable here: ${m.support.reason} The bot will start; use /model to choose another model.`);return;}
   const manager=new ModelManager({root,dataDir,exe:process.env.HARU_SPEECH_EXE,device:process.env.HARU_MODEL_DEVICE||'gpu',python:t.python,ffmpeg:t.ffmpeg,hfToken,env,log:console.log});
   if(manager.installed(m)){console.log(`[Models] ${m.label} is installed.`);return;}
+  if(m.manualDownload){console.log('[Models] Download this model explicitly in Models or /model. The bot will start without it.');return;}
   const total=(m.files??[]).reduce((n,f)=>n+(f.size??0),0);
   console.log(`[Models] Downloading ${m.label} (${fmtMb(total)}) from Hugging Face. Existing files are reused.`);
   let last=0;

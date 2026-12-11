@@ -38,9 +38,10 @@ Nicht alle weiteren in der Wunschliste genannten Modelle besitzen bereits Adapte
 
 ### Moshiko 7B
 
-Unter **Models → Semi-full-duplex** und mit Sprache **Auto** oder **English**
-kannst du bei **Kyutai Moshiko 7B** die offiziellen BF16-Dateien (15,8 GB)
-herunterladen. Beim ersten **Use** erzeugt moshi.cpp einen Q4_K-Cache auf
+Unter **Models → Speech to speech** lädt der Download-Pfeil bei **Kyutai
+Moshiko 7B** die offiziellen BF16-Dateien (15,8 GB). Kiku lädt sie nur auf
+Anfrage. Stelle zum Ausführen die Modellsprache auf **Auto** oder **English**.
+Beim ersten **Use** erzeugt moshi.cpp einen Q4_K-Cache auf
 derselben Festplatte. Plane insgesamt mindestens 21 GB freien Speicher
 für die Modelldateien und den Cache ein. Der erste Start kann mehrere
 Minuten dauern. Weitere Starts verwenden den Cache. Die Originaldateien
@@ -49,10 +50,32 @@ rund 8 GiB. Download, Inferenz und Echtzeitbetrieb wurden für diese Integration
 nicht ausgeführt. Moshiko spricht Englisch mit fester Stimme.
 [Kyutai-Modellkarte](https://huggingface.co/kyutai/moshiko-pytorch-bf16) · [moshi.cpp](https://github.com/Codes4Fun/moshi.cpp) · [Lizenzhinweise](LICENSING.md)
 
-Salesforce SOV-Omni-1-Mini verarbeitet Sprache und kann Tool Calls ausgeben.
-Der Apache-2.0-Checkpoint antwortet mit Text pro Turn. Salesforce dokumentiert
-rund 62,8 GB BF16-Gewichte und eine 80-GB-GPU für die Referenzausführung.
-[Salesforce-Modellkarte](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini)
+### Salesforce SOV-Omni-1-Mini
+
+Der Download unter **Models → External audio models** speichert das englische
+BF16-Modell in `models/external/sov-omni-1-mini` unter dem Kiku-Ordner.
+Kiku lädt 62,8 GB. Plane etwa 70 GB freien Speicher für den Download ein.
+Salesforce dokumentiert für vLLM eine H100 oder H200 mit 80 GB VRAM.
+
+Starte den Checkpoint auf dem Rechner mit dieser GPU in einem separat
+eingerichteten vLLM-Server. Ersetze den Beispielpfad durch den dort erreichbaren
+Modellordner. Unter WSL sind Windows-Laufwerke zum Beispiel unter `/mnt/d`
+eingehängt. `--trust-remote-code` erlaubt vLLM, den Modellcode aus diesem
+Ordner auszuführen.
+
+```bash
+vllm serve "/path/to/Kiku/models/external/sov-omni-1-mini" \
+  --served-model-name salesforce-sovereign-intelligence/SOV-Omni-1-Mini \
+  --host 127.0.0.1 --max-model-len 32768 --trust-remote-code --dtype bfloat16 \
+  --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4
+```
+
+Der Server nimmt pro Turn 16-kHz-Mono-Audio an und gibt Text oder
+strukturierte Tool Calls zurück. Das Salesforce-Cookbook ergänzt VAD,
+Tool-Ausführung und TTS. Verwende für Discord weiterhin einen der in Kiku
+auswählbaren Cascade- oder Duplex-Backends. Download und Inferenz wurden
+für diesen Checkpoint nicht live ausgeführt.
+[Salesforce-Modellkarte](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini) · [Voice-Agent-Cookbook](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini/tree/7afe5258479f60e3a1f00d44070fd8ced82f3bb4/cookbook) · [Lizenzhinweise](LICENSING.md)
 
 ## Weitere englische TTS-Optionen
 

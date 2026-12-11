@@ -1961,7 +1961,7 @@ static ICON_EMBED: Icon = Icon { name: "model-embed", view: 16.0, body: r#"<path
 static ICON_DUPLEX: Icon = Icon { name: "model-duplex", view: 16.0, body: r#"<path d="M3 5h9M9 2l3 3-3 3M13 11H4m3-3-3 3 3 3" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"# };
 
 fn can_download(m: &ModelRow) -> bool {
-    !m.installed && matches!(m.support.as_str(), "supported" | "experimental")
+    !m.installed && matches!(m.support.as_str(), "supported" | "experimental" | "download-only")
         && !(m.id.starts_with("tts-") && !m.id.starts_with("tts-qwen-") && !m.id.starts_with("tts-piper-") && !m.id.starts_with("tts-kokoro-") && m.id != "tts-chatterbox-turbo")
         && !m.id.starts_with("embedding-")
 }
@@ -2129,7 +2129,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     let id = m.id.clone();
     let mut actions = row().w_full().center().gap(6.0).flex_wrap();
     let mut action_count = 0;
-    if m.installed && use_label != "Selected" {
+    if m.installed && m.support != "download-only" && use_label != "Selected" {
         actions = actions.child(model_action_button(use_label,use_enabled,use_action).key(format!("model-use-{}", m.id)));
         action_count += 1;
     }
@@ -2156,8 +2156,10 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     }
     let mut card = col().key(format!("{}-{}", if cascade {"cascade"} else {"model"}, m.id)).w_full().padding(11.0).gap(8.0).radius(9.0)
         .fill(panel()).border(1.0, if m.active || m.loaded { rim() } else { line() })
-        .child(heading).child(variants).child(status_line)
-        .child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
+        .child(heading).child(variants).child(status_line);
+    if m.support != "download-only" {
+        card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
+    }
     if same_download_family(&s.model_job,m) { card=card.child(download_card_status(s,m)); }
     if m.runtime_ready == Some(false) {
         let hint = if m.id == "asr-parakeet-redux" { "Runtime missing · run setup/install-redux.ps1" }
@@ -2167,6 +2169,11 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         card = card.child(text(hint).font(micro_tok()).color(dim()).w_full().max_lines(2).truncate());
     } else if unsupported {
         card = card.child(text("Switch architecture to use").font(micro_tok()).color(dim()));
+    } else if m.support == "download-only" || m.id == "moshiko" {
+        let details = m.support_reason.lines().fold(col().gap(2.0).w_full(), |details, line| {
+            details.child(text(line.to_string()).font(micro_tok()).color(muted()).w_full().truncate())
+        });
+        card = card.child(details);
     } else if m.support == "blocked" && !m.support_reason.is_empty() {
         card = card.child(text(m.support_reason.clone()).font(micro_tok()).color(dim()).w_full().max_lines(2).truncate());
     } else if !m.installed && !can_download(m) {
@@ -2285,6 +2292,7 @@ fn model_group_description(title: &str) -> &'static str {
         "Text to speech" => "Turns the character's reply into spoken audio.",
         "Embeddings" => "Finds related memories by meaning, even when the words differ.",
         "Speech to speech" => "Processes spoken input and produces spoken output in one voice model.",
+        "External audio models" => "Optional downloads for a separate runtime. See the model guide for setup.",
         _ => "Additional components available to the voice system.",
     }
 }
@@ -2370,7 +2378,8 @@ fn component_library(s: &State, columns: usize) -> El {
 
 fn models_list(s: &State, columns: usize) -> El {
     let pipeline = pipeline_name(s.duplex);
-    let rows: Vec<_> = s.models.iter().filter(|m| !m.component).collect();
+    let rows: Vec<_> = s.models.iter().filter(|m| !m.component && m.support != "download-only").collect();
+    let external: Vec<_> = s.models.iter().filter(|m| m.support == "download-only").collect();
     let mut list = col().w_full().gap(8.0);
     if rows.is_empty() {
         let message = if s.models.is_empty() { "No models reported. Start the bot, then press Refresh.".to_string() }
@@ -2378,6 +2387,9 @@ fn models_list(s: &State, columns: usize) -> El {
         list = list.child(text(message).font(type_::BODY).color(muted()));
     } else {
         list = list.child(model_group(s, "Speech to speech", "S2S", &ICON_DUPLEX, &rows, false, pipeline, columns));
+    }
+    if !external.is_empty() {
+        list = list.child(model_group(s, "External audio models", "External runtime", &ICON_MODELS, &external, false, pipeline, columns));
     }
     if !s.snap.error.is_empty() {
         list = list.child(text(s.snap.error.clone()).font(type_::LABEL).color(muted()));

@@ -97,9 +97,14 @@ from 350 ms to 8 seconds. Playback waits for confirmation.
 For Duplex, choose **Haru-4B Q6_K** in **Models**. Its weights are 5.61 GB and a
 launch with Duplex enabled can download them if needed. PersonaPlex, Moshika
 and Moshiko are English-language alternatives. Moshiko is experimental and uses
-an optional 15.8 GB download of Kyutai's original weights, followed by local
-Q4_K conversion on first load. Reference-based voices have their own
+a manual 15.8 GB download of Kyutai's original weights. **Use** builds the
+local Q4_K cache on first load. Reference-based voices have their own
 requirements. [Model and voice guide](VOICE-MODELS.md)
+
+**External audio models** offers Salesforce SOV-Omni-1-Mini as an optional
+62.8 GB download for a separate vLLM server. It takes English audio and
+returns text or tool calls. Pair it with a TTS engine for spoken replies.
+[External runtime setup](VOICE-MODELS.md#salesforce-sov-omni-1-mini)
 
 </details>
 
@@ -119,7 +124,7 @@ an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
 
 Click any demo screenshot to view it at full size.
 
-[![Models page with Haru-4B Q6_K selected and other speech-to-speech models listed](docs/media/kiku-models.png)](docs/media/kiku-models.png)
+[![Models page with Haru Q6_K selected and separate Moshiko and Salesforce download options](docs/media/kiku-models.png)](docs/media/kiku-models.png)
 
 <details>
 <summary>Dialog Runtime settings</summary>

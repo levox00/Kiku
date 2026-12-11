@@ -17,4 +17,10 @@ Kiku's moshi.cpp integration quantizes the downloaded weights to Q4_K
 and saves them in GGUF format on the user's machine.
 [Kyutai's original weights and credits](https://huggingface.co/kyutai/moshiko-pytorch-bf16) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Runtime license and notices](https://github.com/Codes4Fun/moshi.cpp)
 
+Salesforce SOV-Omni-1-Mini is an optional download from the publisher under
+Apache 2.0. Recipients who redistribute it must include the license and
+retain applicable notices. Mark changed files and carry forward any supplied
+NOTICE when distributing derivatives.
+[Salesforce model card](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini) · [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0)
+
 The source is publicly available, but a noncommercial restriction means this is not an OSI-defined open-source license. The PolyForm license requires its terms and required notices to accompany distributed copies of the covered software; it does not by itself require every independently authored change in a fork to be published under identical terms.
