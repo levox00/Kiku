@@ -437,6 +437,41 @@ routes made four decode requests and delivered four complete responses
 with matching reply text. This set measures short generated questions
 and leaves natural conversational coverage open.
 
+### Early dialog drafts with a primed recognizer
+
+The first-audio comparison repeated six German inputs after
+priming Cohere Nano. It used the real Silero boundary detector,
+Brain retrieval, ONNX E5, Qwen3.5 4B Q6_K with 12 CUDA layers,
+Piper Thorsten and local Opus/UDP. Each case rotated a plain turn,
+a draft with the existing 180 ms tentative decode, and a draft
+that could begin decoding after 120 ms for a region up to 2.4 s.
+All three used 350 ms silence confirmation.
+
+The draft ran a read-only retrieval and began the dialogue
+request. The live turn adopted it only after matching the
+confirmed audio boundary, recognized text, conversation and
+complete dialogue prompt. Piper still ran on the confirmed turn.
+
+| Strategy | Median first audible reply | Paired difference from plain playback | Reused drafts | Decode requests |
+| --- | ---: | ---: | ---: | ---: |
+| Dialogue after confirmation | 1,191 ms | 0 ms | 0/6 | 10 |
+| Draft with 180 ms tentative decode | 979 ms | −87 ms | 6/6 | 10 |
+| Draft with 120 ms tentative decode on short audio | 1,027 ms | −163 ms | 6/6 | 11 |
+
+The dialogue request gained a median head start of 115 ms and
+160 ms in the two draft routes. All six reply texts matched
+across the three settings. Every reply reached the receiver in
+full and began after the annotated end.
+
+Two more replays reused the same opening question and appended a
+second phrase across 300 ms and 340 ms pauses. All four draft
+attempts were revoked when speech continued. Each variant used
+the full final transcript and played the same reply in full after
+the end. The revoked work added 179–232 ms to the first audible
+reply relative to the plain runs in those pairs. This measures a
+local draft prototype and its cost when the listener resumes
+speaking.
+
 ### Priming the prepared Cohere decoder
 
 An isolated CPU test decoded six clips once per fresh native session.
@@ -531,6 +566,36 @@ The shortest nominal lookahead produced the most backlog because
 the buffered encoder ran more often. This was a local CPU check
 with background activity. The runtime warned that the 160 / 400 ms
 combination fell outside its model's training menu. [transcribe.cpp v0.6.0 model and streaming options](https://github.com/handy-computer/transcribe.cpp/blob/v0.6.0/docs/models/nemotron-labs-unified-asr-0.6b.md)
+
+### Cache-aware Nemotron 3.5 partial transcripts
+
+The installed Nemotron 3.5 Q8_0 model was replayed through
+speech.cpp 0.12.0 with CPU recognition, Silero, 350 ms of silence
+and Opus input. The first delta appeared a median of 196 ms before
+the annotated end at a 160 ms chunk setting, and 178 ms before it
+at 80 ms. In the four single-segment recordings per setting, the
+first delta matching the complete transcript arrived with the
+final event. The earlier deltas could provide captions during speech.
+
+A separate native transcribe.cpp 0.6.0 screen used the release
+catalog's cache-aware Nemotron 3.5 Q6_K file, two CPU threads and
+German language conditioning. It fed ten Opus-decoded clips on a
+simulated real-time clock and finalized at the annotated speech
+end. The test excluded the VAD confirmation delay and downstream
+audio. Cohere made 24 word edits on the same 117 reference words
+with its completed-clip path.
+
+| Nemotron right-context frames | Median final transcript after known speech end | Word edits | Whole Cohere transcripts seen in partial output before end |
+| --- | ---: | ---: | ---: |
+| 0 | 31 ms | 42 | 0/10 |
+| 3 | 57 ms | 36 | 0/10 |
+| 6 | 82 ms | 35 | 0/10 |
+| 13 | 124 ms | 35 | 0/10 |
+
+The native stream finished quickly once given a boundary. Word
+edits increased at every tested right-context setting. The existing
+Cohere path preserves more of the spoken input on this set.
+[transcribe.cpp v0.6.0 Nemotron 3.5 streaming options](https://github.com/handy-computer/transcribe.cpp/blob/v0.6.0/docs/models/nemotron-3.5-asr-streaming-0.6b.md)
 
 ### Shortening the final silence requirement
 
