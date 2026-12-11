@@ -418,6 +418,53 @@ replay. A native worker check exercised both preparation paths with
 the same microphone fixture and received one matching transcript
 from each.
 
+### Integrated Radeon versus CPU for Cohere decoding
+
+The same Cohere Nano Q4_K_M weights and transcribe.cpp 0.6.0 package
+decoded six German clips three times per fresh worker after a prime.
+The comparison ran CPU, Radeon, Radeon, CPU. The model was bound to
+the Radeon Vulkan device and the loaded device handle was verified.
+This measured completed-clip decoding while the game was running.
+
+| Recognizer placement | Warm decode median | Short-question decode median |
+| --- | ---: | ---: |
+| CPU, two threads | 101 ms | 97 ms |
+| Integrated AMD Radeon, Vulkan | 194 ms | 169 ms |
+
+Every corresponding transcript matched exactly. The initial Radeon
+smoke test also spent 5.1 s on its first prime. The two measured
+Radeon runs took 168–184 ms to prime after that initial test.
+The CPU remains the faster placement in this configuration.
+
+### CPU thread count for Cohere decoding
+
+A separate sweep decoded the same six clips three times per worker,
+then repeated the sweep in reverse thread order. Each setting made 36
+measured decodes. CPU time counts work across the worker's threads and
+differs from elapsed wall time.
+
+| Decoder threads | Median wall time | Short-question median | Wall time p95 | Total process CPU time |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 183 ms | 159 ms | 752 ms | 8.89 s |
+| 2 | 121 ms | 107 ms | 459 ms | 10.37 s |
+| 3 | 93 ms | 80 ms | 305 ms | 11.45 s |
+| 4 | 85 ms | 73 ms | 295 ms | 13.92 s |
+
+The paused and short inputs produced identical transcripts across
+thread counts. Three threads saved 30 ms at the paired median versus
+two, with about 10% more total process CPU time. Four threads saved
+another 8 ms at the overall median and used about 22% more CPU time
+than three.
+
+The full voice-loop replay compared two and three Cohere threads on
+all six inputs, through Brain, ONNX E5, a two-thread Qwen3.5 0.8B
+Q4_K_M dialogue fixture and Piper to local UDP. Both settings produced
+all six replies in full, with identical texts. Three threads delivered
+the last transcript 2 ms earlier and the first audible frame 4 ms
+earlier at the paired medians. The shorter native decode was mostly
+hidden by the silence confirmation window. The recognizer uses two
+threads in the app.
+
 ### CPU streaming screen for Nemotron Labs Unified ASR
 
 A separate recognizer-only test used Nemotron Labs Unified ASR 0.6B
@@ -457,6 +504,39 @@ potential interruptions if later audio is part of the same turn.
 The shorter windows introduced extra boundaries in the same three
 recordings. The released profile uses 350 ms. This sweep measured
 detector decisions only.
+
+### Early playback eligibility for short utterances
+
+A separate detector screen compared 240 ms and 350 ms silence
+confirmation on Opus-decoded audio. It considered boundaries between
+350 ms and 2.4 s after the first detected speech onset. A last boundary
+counted as an end if it was within 250 ms of the annotated end.
+Other retained boundaries came before more detected speech.
+
+The tested cues were a Smart Turn v3.2 completion score of at least
+0.95, and a Cohere transcript that started with a German question
+word or interrogative verb and ended with a question mark. The
+acoustic score used audio up to 220 ms after the detected end.
+
+| Replay set | Signal to advance confirmation | Genuine ends accepted | Internal pauses accepted |
+| --- | --- | ---: | ---: |
+| Previously used inputs | Acoustic score | 4/5 | 7/9 |
+| Previously used inputs | Both cues | 3/5 | 0/9 |
+| 23 new German recordings | Acoustic score | 6/11 | 1/10 |
+| 23 new German recordings | Both cues | 0/11 | 0/10 |
+
+For matched ends that passed the acoustic threshold, the median
+estimated transcript gain was 100 ms in the new set. The estimate
+used the observed detector times and isolated decoder and classifier
+durations. Audible response timing was outside this screen.
+
+A controlled replay reused the exact waveform of a short question
+and appended another phrase after 300, 320 or 340 ms. All three
+continuations produced the same completion score and question text
+as the original at the early boundary. They passed both early cues.
+The 350 ms detector kept the question and continuation in the same
+region in those controls. The detector uses 350 ms for these cases.
+[LiveKit audio and annotations](https://huggingface.co/datasets/livekit/eot-bench-data)
 
 ### Handling gaps in voice packets
 
