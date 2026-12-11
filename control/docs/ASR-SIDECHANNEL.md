@@ -126,7 +126,9 @@ such as “Wann öffnet meine Werkstatt am 12. April?”, “Welche Farbe hat
 mein Fahrrad?” or “Wie heißt meine Katze?” can go straight to the
 selected voice if an active, ranked Brain memory explicitly supplies the
 requested detail. The rule checks the complete scoped snapshot of up to
-50 active memories. For a known color or name, an explicit update such as
+50 active memories. For a dated start time, the rule treats “beginnt” and
+“startet” alike. It still requires the same event, date, and one consistent
+time. For a known color or name, an explicit update such as
 “Mein Fahrrad ist jetzt gelb” in the same conversation history takes
 priority for the reply as session context.
 Ambiguous notes, additional questions and incomplete snapshots use the
@@ -142,6 +144,25 @@ turn's pending Brain work. The E5 worker receives one inference at a time.
 It can finish the request it is already processing while Kiku discards its
 result and removes cancelled requests that are still waiting in the host.
 [E5 cancellation replay](../../docs/BENCHMARKS.md#discarding-cancelled-e5-requests)
+
+##### Combined CPU configuration
+
+For a single German caller, select **Qwen3.5 4B Q6_K** and **Piper
+Thorsten**, then choose **CPU** under **Settings → Dialog Runtime**.
+Use the local Brain service with E5 embeddings and the installed Cohere
+profile. The combined replay used these settings in `.env`.
+
+```dotenv
+KIKU_VOICE_ENDPOINT=cohere
+KIKU_VOICE_DIALOG_DRAFT=1
+KIKU_VOICE_DIRECT_MEMORY=1
+KIKU_VOICE_SENTENCE=clause
+```
+
+With `KIKU_VOICE_SENTENCE=sentence`, Piper waits for complete sentences.
+Direct replies from verified notes still use the same path. See the combined
+test for examples of reply timing and a pause observed with clause playback.
+[Combined CPU replay](../../docs/BENCHMARKS.md#combined-cpu-profile-with-direct-memory-replies)
 
 ## 1. Where the audio is today
 

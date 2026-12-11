@@ -101,6 +101,25 @@ test('a saved time requires a single audience, complete active notes and ranked 
   assert.equal((await retrieve({...args,query:'Meine Bestätigungsnummer lautet 7453. Ist das richtig?'},enabled)).directReply,undefined);
 });
 
+test('equivalent start verbs use an exact event and date and reject conflicting times', async () => {
+  const starts = 'Mein Segelkurs am 20. Juli 2027 beginnt um 9:45 Uhr.';
+  const startsLater = 'Mein Segelkurs am 20. Juli 2027 startet um elf Uhr.';
+  let notes = [starts, 'Mein Segelkurs am 21. Juli 2027 startet um zehn Uhr.'];
+  const retrieve = createBrainRetrieval({
+    snapshot: async () => ({has_more:false, nodes:notes.map(label => ({kind:'memory',status:'active',label}))}),
+  }, {enabled:true,readyForSearch:true,select:async () => [{index:0,score:.9}]});
+  const args = {scope:'10:20',users:['20'],query:'Wann startet mein Segelkurs am 20. Juli 2027?',limit:1};
+  const options = {savedClock:true};
+
+  assert.equal((await retrieve(args, options)).directReply,'Um 9 Uhr 45.');
+  assert.equal((await retrieve({...args,query:'Wann endet mein Segelkurs am 20. Juli 2027?'}, options)).directReply,undefined);
+  assert.equal((await retrieve({...args,query:'Wann startet mein Segelkurs am 20. Juli 2028?'}, options)).directReply,undefined);
+  notes = [startsLater];
+  assert.equal((await retrieve({...args,query:'Wann beginnt mein Segelkurs am 20. Juli 2027?'}, options)).directReply,'Um 11 Uhr.');
+  notes.push(starts);
+  assert.equal((await retrieve(args, options)).directReply,undefined);
+});
+
 test('a cancelled snapshot never queues semantic ranking or starts a keyword fallback', async () => {
   const controller = new AbortController();
   const snapshot = Promise.withResolvers();

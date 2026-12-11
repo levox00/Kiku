@@ -415,6 +415,38 @@ All six other inputs went through the dialogue model and produced the
 same replies in both settings. One fallback used another owner's cat
 name. [Enable the experimental route](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
 
+##### Combined CPU profile with direct memory replies
+
+Eight paired German audio inputs compared the CPU dialogue preset with
+and without direct replies from verified notes. Both settings used Cohere
+Nano, Brain with 50 active synthetic notes per input, ONNX E5, dialogue
+drafts, Qwen3.5 4B Q6_K, German opening clauses, and Piper Thorsten.
+The clock ran from the annotated speech end to the first audible frame
+at the local Opus/UDP receiver. Qwen used greedy sampling for the comparison.
+[Configuration](../control/docs/ASR-SIDECHANNEL.md#combined-cpu-configuration)
+
+| Inputs | Dialogue generation | Direct replies enabled | Median paired change |
+| --- | ---: | ---: | ---: |
+| Eligible color, name and workshop time (3) | 1,757 ms | 588 ms | −1,169 ms |
+| Dialogue fallback (5) | 2,130 ms | 2,197 ms | +2 ms |
+| All inputs (8) | 1,954 ms | 1,887 ms | −80 ms |
+
+The three direct replies took 587–590 ms and opened zero dialogue streams.
+All 16 replies were delivered in full after speech end, with the same
+confirmed transcripts across each pair. The continuation after a 340 ms
+pause retained both questions and followed the dialogue route. Its
+playback queue ran empty for 280 ms and 380 ms in the two runs. Both
+settings also assigned a relative's cat name to the caller in the
+missing-name control.
+
+A follow-up at dialogue temperature 0.7 compared the same profile before
+and after treating “startet” and “beginnt” as equivalent for a dated event.
+A question using “startet” with a note using “beginnt” reached the receiver
+in **945 ms**, compared with **2,301 ms** through dialogue generation.
+Conflicting start times and a continued question still used dialogue.
+All six replies reached the receiver in full after speech end. The
+results come from one paired replay per input.
+
 #### Discarding cancelled E5 requests
 
 An isolated native ONNX replay started embedding 50 synthetic memories,

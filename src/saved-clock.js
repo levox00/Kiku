@@ -32,7 +32,8 @@ export function readSavedClock(question, notes, selected) {
   const topic = event.slice(event.indexOf(' ')+1);
   if (!eventPattern.test(topic) || qualified.test(topic)) return null;
 
-  const prefix = `${event} ${action} um `;
+  const actions = action === 'beginnt' || action === 'startet' ? ['beginnt', 'startet'] : [action];
+  const prefixes = actions.map(verb => `${event} ${verb} um `);
   let answer = null;
   let retrieved = false;
   for (const raw of notes) {
@@ -42,7 +43,8 @@ export function readSavedClock(question, notes, selected) {
     const content = removeDates(note);
     const words = content.replace(/[^\p{L}\p{N}-]+/gu,' ').trim();
     if (!(` ${words} `).includes(` ${topic} `)) continue;
-    if (dates.length !== 1 || dates[0].year !== date.year || !content.startsWith(prefix) || qualified.test(content)) return null;
+    const prefix = prefixes.find(value => content.startsWith(value));
+    if (dates.length !== 1 || dates[0].year !== date.year || !prefix || qualified.test(content)) return null;
     const time = content.slice(prefix.length).replace(/\.$/u,'').match(timePattern);
     if (!time) return null;
     const [, clock, minutes] = time;
