@@ -134,8 +134,10 @@ update such as “Mein Fahrrad ist jetzt gelb” in the same conversation
 history takes priority for the reply as session context. For a question
 like “Was kostet die Reparatur?”, Kiku can read back a single exact euro
 amount from a matching note such as “Die Reparatur kostet 72,50 Euro.”
-Price ranges, estimates, competing amounts, and recent price remarks
-send the question to the dialogue model.
+Kiku checks the whole scoped snapshot for competing exact amounts. With
+a price note in the ranking and two different exact amounts in the
+snapshot, it says that the price information conflicts. Price ranges,
+estimates, and recent price remarks use the dialogue model.
 
 Two separate supported questions can be answered in order when both
 answers come from the same complete, ranked snapshot. Kiku synthesizes

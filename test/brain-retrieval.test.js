@@ -207,7 +207,7 @@ test('direct color and name replies require a ranked exact note and current conv
   assert.equal((await retrieve({...args,query:cat},options)).directReply,undefined);
 });
 
-test('direct price replies require an exact agreed amount in the scoped and ranked notes', async () => {
+test('direct prices require an exact ranked note and check the whole scoped snapshot for conflicts', async () => {
   const question = 'Was kostet die Reparatur?';
   const date = 'Wann öffnet meine Werkstatt am 12. April?';
   const clock = 'Meine Werkstatt am 12. April öffnet um 8:30 Uhr.';
@@ -233,9 +233,18 @@ test('direct price replies require an exact agreed amount in the scoped and rank
   notes = [clock, amount, 'Die Reparatur ist am Montag.'];
   chosen = [0, 2];
   assert.equal((await retrieve({...args,query:date+' Und '+question},verified)).directReply,undefined);
+  notes = [clock, amount, 'Die Reparatur kostet 85 Euro.', 'Die Reparatur ist am Montag.'];
+  chosen = [0, 3];
+  assert.equal((await retrieve({...args,query:question},verified)).directReply,undefined);
+  chosen = [0, 1];
+  assert.equal((await retrieve({...args,query:question},verified)).directReply,
+    'Dazu habe ich unterschiedliche Preisangaben.');
+  chosen = [0, 1, 2];
+  assert.equal((await retrieve({...args,query:date+' Und '+question,limit:3},verified)).directReply,
+    'Um 8 Uhr 30.\nDazu habe ich unterschiedliche Preisangaben.');
+
   chosen = [0, 1];
   for (const other of [
-    'Die Reparatur kostet 85 Euro.',
     'Die Reparatur soll künftig 85 Euro kosten.',
     'Die Reparatur meiner Schwester kostet 85 Euro.',
     'Die Reparatur kostete 85 Euro.',

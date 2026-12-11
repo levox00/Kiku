@@ -34,6 +34,7 @@ function readSavedPrice(question, notes, selected, recentSpeech) {
   }
 
   let amount = null;
+  let conflicting = false;
   let ranked = false;
   for (const raw of notes) {
     const note = lower(normalize(raw)).replace(/\.$/u,'');
@@ -41,12 +42,13 @@ function readSavedPrice(question, notes, selected, recentSpeech) {
     const value = note.startsWith(prefix) ? note.slice(prefix.length).match(priceValue) : null;
     if (!value) return null;
     const cents = Number(value[1])*100 + Number((value[2] ?? '').padEnd(2,'0'));
-    if (amount !== null && amount !== cents) return null;
-    amount = cents;
+    amount ??= cents;
+    conflicting ||= amount !== cents;
     ranked ||= selected.includes(raw);
   }
 
   if (!ranked || amount === null) return null;
+  if (conflicting) return 'Dazu habe ich unterschiedliche Preisangaben.';
   const euros = Math.floor(amount/100);
   const cents = amount%100;
   if (!cents) return `${euros} Euro.`;

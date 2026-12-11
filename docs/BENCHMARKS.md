@@ -503,6 +503,28 @@ configurations. When the speaker continued, Kiku discarded the prepared
 clock audio before the listener decoded a frame.
 [Configuration](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
 
+##### Acknowledging conflicting saved prices
+
+Four paired CPU audio replays used the same Brain, E5, Qwen3.5 4B Q6_K,
+Piper Thorsten, and local Opus/UDP path. Each pair kept the same input
+and 50 scoped synthetic notes. Timings start at the end of recorded
+speech and stop at the first audible frame decoded by the receiver.
+
+| Confirmed request | Earlier rule | Explicit conflict reply |
+| --- | ---: | ---: |
+| Opening time and conflicting repair prices | 2,615 ms | 954 ms |
+| Conflicting repair prices alone | 1,600 ms | 686 ms |
+| Opening time and exact repair price (control) | 953 ms | 935 ms |
+| Opening time and conflict with one price in E5’s top two | 2,803 ms | 966 ms |
+
+In each conflict pair, the earlier rule used dialogue and spoke one
+amount. The new route verified the opening time where requested and
+said that it had conflicting price information. It opened zero dialogue
+streams for those replies. In the top-two trial, the ranking held the
+clock note and one price. The other price was present in the complete
+scoped snapshot. All eight replies played in full after speech end.
+[Configuration](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
+
 #### Discarding cancelled E5 requests
 
 An isolated native ONNX replay started embedding 50 synthetic memories,
@@ -1844,6 +1866,34 @@ checks and delivered all response packets. The brief opening lowered the
 warm median from 1,446 to 1,297 ms. Six transcripts per variant matched
 their references exactly. The latency gain was specific to this
 synthetic question set.
+
+#### Putting the answer before the explanation
+
+A second prompt experiment asked Qwen to lead with the actual detail,
+reason, or recommendation and omit prefaces. It used the CPU preset
+with Cohere Nano, Brain, ONNX E5, Qwen3.5 4B Q6_K, German opening clauses,
+and Piper Thorsten over local Opus/UDP. It replayed six synthetic requests
+with 50 active synthetic notes per request. Each request ran once per
+variant with execution order alternating across pairs.
+
+| Request | Existing prompt | Answer first |
+| --- | ---: | ---: |
+| Localized rain | 3,654 ms | 2,425 ms |
+| What to bring to a picnic | 2,725 ms | 3,058 ms |
+| Why drink water after a flight | 4,650 ms | 4,353 ms |
+| Recorded dental office location | 2,265 ms | 1,371 ms |
+| Bicycle color and favorite fruit | 2,180 ms | 2,196 ms |
+| Opening time and conflicting repair prices | 2,490 ms | 2,500 ms |
+
+The median first-token-to-synthesis interval fell from 1,222 to 1,078 ms.
+The median paired onset improvement was 143 ms. In the location case,
+Qwen spoke the correct street as a short phrase. On the picnic question,
+the previous prompt repeated an unrelated museum note and the changed
+prompt gave a relevant but later reply. The rain explanations differed
+between prompts. Both prompts gave an unqualified price in the conflict
+case, with one choosing 70 Euro and the other 90 Euro. All twelve replies
+played in full after speech end, with identical transcripts per pair.
+This was a benchmark prototype.
 
 ### Starting Piper at an opening clause
 
