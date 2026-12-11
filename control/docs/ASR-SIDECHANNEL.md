@@ -97,8 +97,8 @@ KIKU_VOICE_DIALOG_DRAFT=1
 ```
 
 The draft uses the built-in local dialogue server and a loopback Brain
-address. Short speech regions up to 2.4 s can start recognition after
-120 ms of tentative silence. Playback still waits for the 350 ms
+address. Speech regions between 350 ms and 2.4 s can start recognition
+after 80 ms of tentative silence. Playback requires the 350 ms
 confirmation and uses the prepared dialogue only when the region,
 transcript, audience and complete prompt match. Only confirmed
 transcripts go through the existing Brain consent and history flow.
@@ -109,7 +109,7 @@ For CUDA on the benchmark system, **22 layers** used about 2.6 GiB of
 dedicated dialogue VRAM. **26 layers** used about 3.0 GiB and saved
 96 ms at the paired median with the draft enabled. Select the offload
 level under **Settings → Dialog Runtime → Dialog GPU offload**.
-[CUDA profile comparison](../../docs/BENCHMARKS.md#cuda-offload-with-the-integrated-dialogue-draft)
+[CUDA profile comparison](../../docs/BENCHMARKS.md#cuda-offload-with-the-integrated-dialogue-draft) · [Earlier recognition and playback checks](../../docs/BENCHMARKS.md#earlier-decoding-with-sample-timed-playback)
 
 ## 1. Where the audio is today
 

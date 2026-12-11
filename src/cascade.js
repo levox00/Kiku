@@ -878,10 +878,13 @@ export class Cascade {
   async runTts(turn, segment) {
     const { signal } = turn.controller;
     const beganAt = segment.utteranceStartedAt ?? segment.startedAt;
+    // Use sample offsets for one ASR region and elapsed capture time for joined speech.
+    const durationMs = segment.utteranceStartedAt == null && Number.isFinite(segment.asrAudioDurationMs)
+      ? segment.asrAudioDurationMs : segment.endedAt - beganAt;
     const { transcriptAt, audioEndToTranscriptMs } = turn.timing;
     const guarded = segment.asrItemId && segment.timeQuality === 'arrival_estimate' &&
       Number.isFinite(beganAt) && Number.isFinite(segment.endedAt) &&
-      segment.endedAt - beganAt >= LONG_COHERE_TURN_MS && audioEndToTranscriptMs !== null;
+      durationMs >= LONG_COHERE_TURN_MS && audioEndToTranscriptMs !== null;
     // Synthesize during the natural pause. Only release the first audio
     // packet after the listening window for a longer turn has elapsed.
     const quietMs = segment.utteranceStartedAt == null ? LONG_COHERE_QUIET_MS : RESUMED_COHERE_QUIET_MS;

@@ -203,6 +203,7 @@ test('Cohere candidates carry their worker region and never enter the finalized 
   child.stdout.write(line({type:'transcription.final',...region,text:'Confirmed words.'}));
   await tick();
   assert.equal(finals[0].asrDraftKey, candidates[0].key);
+  assert.equal(finals[0].asrAudioDurationMs, 200);
   assert.equal(finals[0].streamId, candidates[0].streamId);
   assert.equal(finals[0].text, 'Confirmed words.');
 });

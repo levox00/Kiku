@@ -388,6 +388,8 @@ export class AsrHub {
     const seq = ++sp.seq;
     const finalizedAt = Date.now();
     const times = sp.timeline.interval(segment.startMs, segment.endMs);
+    const asrAudioDurationMs = Number.isFinite(segment.startMs) && Number.isFinite(segment.endMs)
+      && segment.endMs >= segment.startMs ? segment.endMs - segment.startMs : null;
     const endMono=times?.quality==='arrival_estimate' && sp.clockAnchor ? sp.clockAnchor.mono + (times.endedAt - sp.clockAnchor.wall) : null;
     const elapsed=endMono===null ? null : performance.now()-endMono;
     const audioEndToTranscriptMs=Number.isFinite(elapsed) && elapsed>=0 ? Math.round(elapsed) : null;
@@ -397,7 +399,7 @@ export class AsrHub {
         startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt,
         timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs,
         streamId:sp.streamId, continuationProfile:sp.continuationProfile,
-        ...(cohere ? {asrItemId:key,followingSpeech} : {}),
+        ...(cohere ? {asrItemId:key,asrAudioDurationMs,followingSpeech} : {}),
         ...(cohere?.draft ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),
         seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}`,
       });

@@ -5,7 +5,7 @@ import os
 import sys
 
 
-def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None, early_candidates=False):
+def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None, short_candidate_ms=None):
     dll = c.CDLL(dll_path)
     ptr = c.c_void_p
     out_ptr = c.POINTER(ptr)
@@ -98,10 +98,15 @@ def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None, earl
                     boundary_sink.revoke(draft_key)
                     draft_key = None
                 if candidate is not None:
-                    short = early_candidates and 0 < candidate[1] - candidate[0] <= 2400
-                    if candidate != last_candidate and total_bytes // 48 - candidate[1] >= (120 if short else 180):
+                    duration_ms = candidate[1] - candidate[0]
+                    short = short_candidate_ms is not None and 0 < duration_ms <= 2400
+                    publish = short and duration_ms >= 350
+                    candidate_wait_ms = 120 if short else 180
+                    if publish:
+                        candidate_wait_ms = short_candidate_ms
+                    if candidate != last_candidate and total_bytes // 48 - candidate[1] >= candidate_wait_ms:
                         last_candidate = candidate
-                        if boundary_sink.candidate(*candidate, publish=short):
+                        if boundary_sink.candidate(*candidate, publish=publish):
                             draft_key = candidate
     finally:
         free_detection(detection)

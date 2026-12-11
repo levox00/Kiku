@@ -198,6 +198,24 @@ test('short Cohere turns do not wait for the long-turn playback window', async (
   await cascade.drain();
 });
 
+test('Cohere uses sample duration at the long-turn limit even when estimated arrival times straddle it', async () => {
+  for (const [asrAudioDurationMs, arrivalSpan, wait] of [[2390,2410,false],[2400,2380,true]]) {
+    const ready = deferred();
+    const tts = {sampleRate:24000, async *synthesize() { ready.resolve(); yield Buffer.alloc(960,1); }};
+    const {cascade,played} = setup({tts});
+    cascade.beginSession({sessionId:'solo',ownerId:'20'});
+    cascade.onTranscript({userId:'20',streamId:'mic-a',asrItemId:'a',timeQuality:'arrival_estimate',
+      startedAt:100,endedAt:100+arrivalSpan,asrAudioDurationMs,audioEndToTranscriptMs:0,text:'Hallo.'});
+    await ready.promise;
+    if (wait) {
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(played.length,0);
+      cascade.onSpeechStart('20');
+    } else await waitFor(()=>played.length===1,150);
+    await cascade.drain();
+  }
+});
+
 test('an empty expected fragment releases the held text only in the same scope', async () => {
   for(const scopeChanged of [false,true]){
     const brain=fakeBrain();

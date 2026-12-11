@@ -15,6 +15,7 @@ from scipy.signal import resample_poly
 from streaming_vad import stream
 
 
+POST_ROLL_MS = 80
 ptr = c.c_void_p
 intp = c.c_int
 charp = c.c_char_p
@@ -121,7 +122,7 @@ class Endpoint:
 
     def submit(self, start_ms, end_ms):
         first = max(0, (start_ms - 160) // 20)
-        last = min(self.frame_count, (end_ms + 99) // 20)  # Up to 80 ms of post-roll.
+        last = min(self.frame_count, (end_ms + POST_ROLL_MS + 19) // 20)
         base = self.frame_count - len(self.frames)
         if first < base or last <= first:
             raise RuntimeError('Speech fell outside the retained audio window.')
@@ -188,8 +189,9 @@ def main():
             # Prime native inference with generated silence while Silero starts
             # listening. A live decode shares the same serialized session.
             executor.submit(decoder.decode, bytes(57_600))  # 1.2 s, 24 kHz mono PCM16.
-        stream(vad_library, vad_model, 0.4, 32, Endpoint(decoder, executor),
-               early_candidates=os.environ.get('KIKU_COHERE_DIALOG_DRAFT') == '1')
+        # Allow a draft once the decoder has its full post-roll.
+        short_candidate_ms = POST_ROLL_MS if os.environ.get('KIKU_COHERE_DIALOG_DRAFT') == '1' else None
+        stream(vad_library, vad_model, 0.4, 32, Endpoint(decoder, executor), short_candidate_ms=short_candidate_ms)
 
 
 if __name__ == '__main__':

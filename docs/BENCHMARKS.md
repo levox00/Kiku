@@ -541,6 +541,63 @@ in all four replays. In two replays the older reply had already sent one
 frame to the encoder before cancellation. The first audible output
 still followed the annotated end in all four replays.
 
+### Dialog CPU threads at 26 CUDA layers
+
+An isolated llama.cpp b13075 test kept 26 CUDA layers, Qwen3.5 4B Q6_K
+and the 8,192-token context fixed. It reset the slot and warmed the
+shared system prefix before each of four synthetic German prompts.
+Two rounds reversed the order of the four thread counts. The first
+speakable text came from Cascade's opening-clause and sentence splitter.
+
+| CPU threads | Median first visible token | Median first speakable text | Paired difference from six threads |
+| --- | ---: | ---: | ---: |
+| 2 | 154 ms | 430 ms | +37 ms |
+| 4 | 140 ms | 391 ms | +6 ms |
+| 6 | 136 ms | 387 ms | 0 ms |
+| 8 | 134 ms | 380 ms | −9 ms |
+
+Each prompt produced identical text across all eight requests. The
+full Cohere, Brain, E5, Qwen and Piper replay then paired six
+and eight threads on eight inputs. It kept the 120 ms tentative
+candidate window and 350 ms silence confirmation. Eight threads
+changed first audible delivery by −1 ms at the paired median.
+The dialogue server used 59.6 CPU-seconds across the six-thread
+run and 79.9 across the eight-thread run. Both used about 3,087 MiB
+of dedicated VRAM at startup and delivered all replies after the
+annotated ends. Kiku uses six dialog CPU threads.
+
+### Earlier decoding with sample-timed playback
+
+Kiku tested an 80 ms tentative decode for short Cohere regions, with
+350 ms silence confirmation. In an initial eight-input comparison,
+earlier decoding saved 27 ms at the paired median with 15 total ASR
+requests in each setting. All eight final replies matched.
+
+A replay near the long-turn cutoff exposed a separate timing effect.
+Silero measured a region at exactly 2,400 ms, while packet arrival
+estimates put it on different sides of the cutoff in the initial runs.
+Kiku now uses the ASR sample offsets to classify a single region and
+elapsed capture time for joined speech. With the new classification,
+the 2,400 ms replay used the longer playback window at both decode
+settings. First audible delivery differed by 7 ms in the final pair.
+
+An early reply in a recorded contribution came from a 128 ms region
+before the speaker resumed. Prepared dialogue now requires a region
+between 350 and 2,400 ms. Four replays of that recording after the
+change each delivered the complete final reply after the speech end.
+
+| Tentative decode with sample-timed playback | Median first audible reply | ASR decode requests | Complete replies | Early replies |
+| --- | ---: | ---: | ---: | ---: |
+| 120 ms | 756 ms | 20 | 10/10 | 0/10 |
+| 80 ms for eligible regions | 699 ms | 22 | 10/10 | 0/10 |
+
+The final comparison replayed ten German inputs with 26 CUDA layers,
+six dialog CPU threads, Brain, ONNX E5 and Piper over local Opus/UDP.
+The 80 ms setting saved 25 ms at the paired median. All ten final
+texts matched across the pair. Three additional repetitions of the
+recorded contribution brought the final 80 ms verification to
+13 complete replies and zero early replies.
+
 ### Early dialog drafts with a primed recognizer
 
 The first-audio comparison repeated six German inputs after
