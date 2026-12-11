@@ -194,6 +194,9 @@ studio.haru=backend;
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':!power.duplex;};
 const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
 const cohereEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'cohere';
+const cohereDraftRequested = () => cohereEndpoint && process.env.KIKU_VOICE_DIALOG_DRAFT === '1' &&
+  !process.env.HARU_DIALOG_URL && localBrain && power.languageMode==='de';
+const cohereDialogDraft = () => cohereDraftRequested() && textModels.running.get('dialog')?.id==='dialog-qwen35-4b-q6';
 const soloCascade = userId => {
   const session = live?.lease?.current;
   if (session?.pipeline !== 'cascade' || session.group || session.owner !== userId) return false;
@@ -221,9 +224,12 @@ const cohereFor = cohereEndpoint ? userId => {
     console.log(config ? '[ASR] Using the local Cohere Nano profile.' :
       '[ASR] Cohere Nano needs German mode, its installed runtime and cached Silero. Using Parakeet.');
   }
-  return config && {...config,isCurrent:()=>live.lease.current===session && cohereLanguage()==='de' && soloCascade(userId)};
+  const draft = cohereDraftRequested() && textModels.selected.dialog==='dialog-qwen35-4b-q6';
+  return config && {...config,draft,isCurrent:()=>live.lease.current===session && cohereLanguage()==='de' && soloCascade(userId)};
 } : null;
 const brainClient=new BrainClient({baseUrl:process.env.HARU_BRAIN_URL||'http://127.0.0.1:8766',token:process.env.HARU_BRAIN_TOKEN||'',timeoutMs:Number(process.env.HARU_BRAIN_TIMEOUT_MS)||2000,log:console.log});
+const localBrain = URL.canParse(brainClient.url) &&
+  ['localhost','127.0.0.1','[::1]'].includes(new URL(brainClient.url).hostname);
 // Serialize lifecycle updates so a slow start request cannot arrive after the
 // corresponding call-end request. Neither request blocks Discord audio.
 let brainVoiceQueue=Promise.resolve();
@@ -250,6 +256,7 @@ const cascade=new Cascade({
   reuseDialogContext:()=>!process.env.HARU_DIALOG_URL &&
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
+  draftDialog:cohereDialogDraft,
   mergeContinuations:segment=>segment.continuationProfile,
   splitOpeningClause:()=>process.env.KIKU_VOICE_SENTENCE==='clause' && ttsVoices.state.model==='thorsten' && ttsVoices.piperWorkerAvailable() && !process.env.HARU_DIALOG_URL,
   language:()=>power.languageMode,
@@ -271,7 +278,7 @@ const cascade=new Cascade({
   onBargeIn:()=>live?.clearCascadeOutput?.(),
   log:console.log,
 });
-const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
+const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:(seg)=>cascade.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(candidate),onSpeechStart:(userId)=>cascade.onSpeechStart(userId),log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';

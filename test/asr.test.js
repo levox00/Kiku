@@ -183,6 +183,30 @@ test('Cohere adds only elapsed frames during a packet gap and caps the silence t
   h.close();
 });
 
+test('Cohere candidates carry their worker region and never enter the finalized transcript path', async t => {
+  const s = await store(t), spawnImpl = fakeSpawn();
+  const candidates = [], finals = [];
+  const h = hub(s, spawnImpl, {
+    cohereFor:()=>({python:'python.exe',args:['-u','cohere_nano.py'],draft:true}),
+    onCandidate:event=>candidates.push(event), onFinal:event=>finals.push(event),
+  });
+  t.after(()=>h.close());
+  h.tap('20',pcm(20),'Alex');
+  const child = spawnImpl.children[0];
+  const region = {item_id:'0',audio_start_ms:0,audio_end_ms:200};
+  child.stdout.write(line({type:'transcription.candidate',...region,text:'First words.'}));
+  child.stdout.write(line({type:'transcription.candidate_revoked',...region}));
+  await tick();
+  assert.equal(child.spawnOptions.env.KIKU_COHERE_DIALOG_DRAFT, '1');
+  assert.deepEqual(finals, []);
+  assert.deepEqual(candidates.map(({key,text})=>[key,text]), [['0:200','First words.'],['0:200','']]);
+  child.stdout.write(line({type:'transcription.final',...region,text:'Confirmed words.'}));
+  await tick();
+  assert.equal(finals[0].asrDraftKey, candidates[0].key);
+  assert.equal(finals[0].streamId, candidates[0].streamId);
+  assert.equal(finals[0].text, 'Confirmed words.');
+});
+
 test('Cohere reports the next onset when an older transcript arrives late', async t => {
   const s = await store(t), spawnImpl = fakeSpawn(), transcripts = [];
   const h = hub(s, spawnImpl, {

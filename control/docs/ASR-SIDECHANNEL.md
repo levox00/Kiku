@@ -85,6 +85,26 @@ the model selected in Models.
 
 [Local replay measurements](../../docs/BENCHMARKS.md#cohere-nano-with-automatic-speech-boundaries)
 
+### Experimental local dialogue draft
+
+For German solo Cascade, select **German** and **Qwen3.5 4B Q6_K** in
+Kiku. With the Cohere profile installed, set these values in the local
+`.env` and restart Kiku.
+
+```dotenv
+KIKU_VOICE_ENDPOINT=cohere
+KIKU_VOICE_DIALOG_DRAFT=1
+```
+
+The draft uses the built-in local dialogue server and a loopback Brain
+address. Short speech regions up to 2.4 s can start recognition after
+120 ms of tentative silence. Playback still waits for the 350 ms
+confirmation and uses the prepared dialogue only when the region,
+transcript, audience and complete prompt match. Only confirmed
+transcripts go through the existing Brain consent and history flow.
+Set `KIKU_VOICE_DIALOG_DRAFT=0` to use the standard Cohere profile.
+[Integrated replay results](../../docs/BENCHMARKS.md#integrated-local-dialogue-draft)
+
 ## 1. Where the audio is today
 
 ```

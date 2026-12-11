@@ -407,6 +407,73 @@ test('dialog prewarm uses the real system prefix without retrieving or recording
   assert.match(fetch.requests[1].body.messages.at(-1).content, /Your bike is purple/);
 });
 
+test('a matching Cohere candidate starts local dialogue but waits for the final before ingest and playback', async () => {
+  const brain = fakeBrain();
+  const tts = fakeTts();
+  const fetchImpl = dialogFetch(() => reply('Your bicycle is purple.'));
+  const {cascade, played} = setup({brain, tts, dialog:{fetchImpl}, draftDialog:()=>true});
+  cascade.beginSession({sessionId:'call', ownerId:'20'});
+  const candidate = {userId:'20', name:'Alex', streamId:'worker', key:'100:800', text:'What color is my bicycle?'};
+  cascade.onCandidate(candidate);
+  await cascade.dialogDraft.run;
+  assert.equal(fetchImpl.requests.length, 1);
+  assert.equal(brain.ingests.length, 0);
+  assert.deepEqual(tts.texts, []);
+  assert.deepEqual(played, []);
+  assert.deepEqual(cascade.history, []);
+
+  cascade.onTranscript({...candidate, asrDraftKey:candidate.key});
+  await cascade.drain();
+  assert.equal(fetchImpl.requests.length, 1);
+  assert.equal(brain.ingests.length, 1);
+  assert.equal(played.length, 1);
+  assert.deepEqual(tts.texts, ['Your bicycle is purple.']);
+  assert.equal(cascade.dialogDraft, null);
+});
+
+test('a changed prompt or region and a revoked candidate all use confirmed dialogue', async () => {
+  for (const reason of ['prompt', 'region', 'revoked']) {
+    let value = 'purple';
+    const brain = fakeBrain(() => [{value}]);
+    const fetchImpl = dialogFetch((_, index) => reply(index === 0 ? 'Draft answer.' : 'Final answer.'));
+    const tts = fakeTts();
+    const {cascade} = setup({brain, tts, dialog:{fetchImpl}, draftDialog:()=>true});
+    cascade.beginSession({sessionId:'call', ownerId:'20'});
+    const candidate = {userId:'20', name:'Alex', streamId:'worker', key:'100:800', text:'What color is my bicycle?'};
+    cascade.onCandidate(candidate);
+    await cascade.dialogDraft.run;
+    if (reason === 'prompt') value = 'blue';
+    if (reason === 'revoked') cascade.onCandidate({...candidate, text:''});
+    cascade.onTranscript({...candidate, asrDraftKey:reason === 'region' ? '100:900' : candidate.key});
+    await cascade.drain();
+    assert.equal(fetchImpl.requests.length, 2, reason);
+    assert.deepEqual(tts.texts, ['Final answer.'], reason);
+    assert.equal(cascade.dialogDraft, null, reason);
+  }
+});
+
+test('a changed audience aborts pending local dialogue without playing or ingesting the candidate', async () => {
+  const hold = deferred();
+  let audience = [{id:'20', name:'Alex'}];
+  const brain = fakeBrain();
+  const fetchImpl = dialogFetch(() => sseResponse([() => hold.promise, delta('Draft answer.')]));
+  const {cascade, played} = setup({brain, dialog:{fetchImpl}, audience:()=>audience, draftDialog:()=>true});
+  cascade.beginSession({sessionId:'call', ownerId:'20'});
+  const candidate = {userId:'20', name:'Alex', streamId:'worker', key:'100:800', text:'What color is my bicycle?'};
+  cascade.onCandidate(candidate);
+  const draft = cascade.dialogDraft;
+  await waitFor(() => fetchImpl.requests.length === 1);
+  audience = [...audience, {id:'21', name:'Sam'}];
+  cascade.audienceChanged();
+  assert.equal(fetchImpl.requests[0].signal.aborted, true);
+  hold.resolve();
+  await draft.run;
+  cascade.onCandidate(candidate);
+  assert.equal(cascade.dialogDraft, null);
+  assert.equal(brain.ingests.length, 0);
+  assert.deepEqual(played, []);
+});
+
 test('a streamed reply preserves UTF-8 characters split across response chunks', async () => {
   const expected = 'Du fährst mit der Straßenbahn.';
   const bytes = Buffer.from(delta(expected));

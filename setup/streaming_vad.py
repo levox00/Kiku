@@ -5,7 +5,7 @@ import os
 import sys
 
 
-def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None):
+def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None, early_candidates=False):
     dll = c.CDLL(dll_path)
     ptr = c.c_void_p
     out_ptr = c.POINTER(ptr)
@@ -58,6 +58,7 @@ def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None):
             boundary_sink.ready()
         last_start = -1
         last_candidate = None
+        draft_key = None
         confirmed = 0
         total_bytes = 0
         pcm_frame = c.c_float * 480
@@ -83,14 +84,25 @@ def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None):
                 for index in range(confirmed, region_count(detection)):
                     left, right = c.c_double(), c.c_double()
                     call(region, detection, index, c.byref(left), c.byref(right))
-                    boundary_sink.confirmed(round(left.value * 1000), round(right.value * 1000))
+                    confirmed_key = (round(left.value * 1000), round(right.value * 1000))
+                    if draft_key is not None and draft_key != confirmed_key:
+                        boundary_sink.revoke(draft_key)
+                    draft_key = None
+                    boundary_sink.confirmed(*confirmed_key)
                     confirmed += 1
                 right = c.c_double()
+                candidate = None
                 if active and ending(detection, c.byref(right)):
                     candidate = (round(position.value * 1000), round(right.value * 1000))
-                    if candidate != last_candidate and total_bytes // 48 - candidate[1] >= 180:
+                if draft_key is not None and draft_key != candidate:
+                    boundary_sink.revoke(draft_key)
+                    draft_key = None
+                if candidate is not None:
+                    short = early_candidates and 0 < candidate[1] - candidate[0] <= 2400
+                    if candidate != last_candidate and total_bytes // 48 - candidate[1] >= (120 if short else 180):
                         last_candidate = candidate
-                        boundary_sink.candidate(*candidate)
+                        if boundary_sink.candidate(*candidate, publish=short):
+                            draft_key = candidate
     finally:
         free_detection(detection)
         free_request(request)

@@ -491,6 +491,25 @@ and 1,745 MiB of dedicated VRAM respectively. The fastest reply at 22
 layers arrived after 621 ms. The draft path was a prototype tested over
 local UDP.
 
+### Integrated local dialogue draft
+
+The application ASR worker and Cascade code repeated the same eight
+German inputs with the dialogue draft flag off and on. Both runs used
+the shared-prefix reset, local Brain and ONNX E5, Qwen3.5 4B Q6_K with
+22 CUDA layers and Piper Thorsten over local Opus/UDP.
+
+| Cohere profile | Median first audible reply | Complete replies | Early replies |
+| --- | ---: | ---: | ---: |
+| Standard | 1,003 ms | 8/8 | 0/8 |
+| Local dialogue draft | 915 ms | 8/8 | 0/8 |
+
+The draft gained 174 ms at the paired median and was reused on six
+inputs. Both resumed-speech controls revoked their drafts and preserved
+the full transcript. All eight final replies matched the standard run.
+The fastest reply began 640 ms after the annotated end. The dialog
+process used 2,699 MiB of dedicated VRAM in the startup snapshot.
+This replay measured local delivery. [Enable the experimental draft](../control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
+
 ### Early dialog drafts with a primed recognizer
 
 The first-audio comparison repeated six German inputs after

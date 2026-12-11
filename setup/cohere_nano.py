@@ -100,6 +100,7 @@ class Endpoint:
         self.frames = deque(maxlen=1500)  # 30 seconds at 20 ms per frame.
         self.frame_count = 0
         self.speculative = None
+        self.draft_key = None
         self.pending = 0
         self.lock = threading.Lock()
         self.output_lock = threading.Lock()
@@ -127,17 +128,39 @@ class Endpoint:
         pcm = b''.join(list(self.frames)[first - base:last - base])
         return self.executor.submit(self.decoder.decode, pcm)
 
-    def candidate(self, start_ms, end_ms):
+    def candidate(self, start_ms, end_ms, publish=False):
+        key = (start_ms, end_ms)
         with self.lock:
             if self.pending or (self.speculative and not self.speculative[1].done()):
-                return
-        self.speculative = ((start_ms, end_ms), self.submit(start_ms, end_ms))
+                return False
+            future = self.submit(*key)
+            self.speculative = (key, future)
+            self.draft_key = key if publish else None
+        if publish:
+            future.add_done_callback(lambda completed: self.publish_candidate(key, completed))
+        return publish
+
+    def publish_candidate(self, key, future):
+        try:
+            text = future.result()
+        except Exception:
+            return
+        with self.lock:
+            if self.draft_key == key and text:
+                self.emit('transcription.candidate', audio_start_ms=key[0], audio_end_ms=key[1], text=text)
+
+    def revoke(self, key):
+        with self.lock:
+            if self.draft_key == key:
+                self.draft_key = None
+                self.emit('transcription.candidate_revoked', audio_start_ms=key[0], audio_end_ms=key[1])
 
     def confirmed(self, start_ms, end_ms):
         with self.lock:
             if self.pending >= 2:
                 raise RuntimeError('Cohere could not keep up with confirmed speech.')
             self.pending += 1
+            self.draft_key = None
         key = (start_ms, end_ms)
         future = self.speculative[1] if self.speculative and self.speculative[0] == key else self.submit(*key)
         self.speculative = None
@@ -165,7 +188,8 @@ def main():
             # Prime native inference with generated silence while Silero starts
             # listening. A live decode shares the same serialized session.
             executor.submit(decoder.decode, bytes(57_600))  # 1.2 s, 24 kHz mono PCM16.
-        stream(vad_library, vad_model, 0.4, 32, Endpoint(decoder, executor))
+        stream(vad_library, vad_model, 0.4, 32, Endpoint(decoder, executor),
+               early_candidates=os.environ.get('KIKU_COHERE_DIALOG_DRAFT') == '1')
 
 
 if __name__ == '__main__':

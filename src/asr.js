@@ -21,9 +21,14 @@ const BYTES_PER_MS = ASR_RATE * 2 / 1000;
 const COHERE_FRAME_MS = 20;
 const COHERE_GAP_LIMIT_MS = 520;
 
+function candidateKey(start, end) {
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 &&
+    end > start && end - start <= 2400 ? `${start}:${end}` : null;
+}
+
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
-    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCandidate, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -164,7 +169,7 @@ export class AsrHub {
       continuationVad ? (this.chunkMs ?? ASR_FAST_CHUNK_MS) * BYTES_PER_MS : this.chunkBytes;
     const earlyVad = cohere ? null : continuationVad || this.earlyVad;
     if (cohere) sp.cohere = {audio:[], seen:0, bytes:0, committed:0, pending:new Set(),
-      isCurrent:cohere.isCurrent, startedAt:performance.now(), readyAt:null, lastPacketAt:null, gapSilenceMs:0, awaitedItem:null};
+      isCurrent:cohere.isCurrent, draft:cohere.draft === true, startedAt:performance.now(), readyAt:null, lastPacketAt:null, gapSilenceMs:0, awaitedItem:null};
     try {
       const args = cohere ? cohere.args : redux ? [this.model] :
         ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device];
@@ -173,7 +178,10 @@ export class AsrHub {
       }
       if (continuationVad) args.push('--threads', '2');
       const env = safeChildEnv();
-      if (cohere) env.KIKU_COHERE_PRIME_DECODER = sp.releasePreparation ? '1' : '0';
+      if (cohere) {
+        env.KIKU_COHERE_PRIME_DECODER = sp.releasePreparation ? '1' : '0';
+        env.KIKU_COHERE_DIALOG_DRAFT = cohere.draft === true ? '1' : '0';
+      }
       const child = this.spawnImpl(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env });
       sp.child = child;
       const failed = reason => { if (sp.child === child) this.workerFailed(sp, reason); };
@@ -312,6 +320,15 @@ export class AsrHub {
       clearTimeout(sp.cohereTimer);
       return;
     }
+    if (type === 'transcription.candidate' || type === 'transcription.candidate_revoked') {
+      const key = candidateKey(msg.audio_start_ms, msg.audio_end_ms);
+      if (sp.cohere?.draft && key) {
+        const text = type === 'transcription.candidate' && typeof msg.text === 'string'
+          ? msg.text.slice(-ASR_MAX_TRANSCRIPT) : '';
+        this.reportCandidate(sp, key, text);
+      }
+      return;
+    }
     const key = typeof msg.item_id === 'string' && msg.item_id ? msg.item_id.slice(0,200) : '__legacy__';
     let segment = sp.utterances.get(key);
     if (!segment) { segment = {text:'', startMs:null, endMs:null}; sp.utterances.set(key, segment); }
@@ -381,12 +398,17 @@ export class AsrHub {
         timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs,
         streamId:sp.streamId, continuationProfile:sp.continuationProfile,
         ...(cohere ? {asrItemId:key,followingSpeech} : {}),
+        ...(cohere?.draft ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),
         seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}`,
       });
     } catch {}
     if (!said || !this.store) return;
     try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
   }
+  reportCandidate(sp, key, text) {
+    try { this.onCandidate?.({userId:sp.userId, name:sp.name, streamId:sp.streamId, key, text}); } catch {}
+  }
+
   arm(sp) {
     clearTimeout(sp.timer);
     if (sp.dead || sp.releasePreparation) return;
@@ -408,6 +430,7 @@ export class AsrHub {
       this.fail(sp, reason);
       return;
     }
+    if (sp.cohere.draft) this.reportCandidate(sp, null, '');
     const { audio, committed, isCurrent } = sp.cohere;
     const retained = isCurrent?.() === false ? [] : audio;
     clearTimeout(sp.cohereTimer);
@@ -448,6 +471,7 @@ export class AsrHub {
     if (!sp.logged) { sp.logged = true; this.log(`[ASR] Transcription for one speaker is off (${reason}); the call continues.`); }
   }
   kill(sp) {
+    if (sp.cohere?.draft) this.reportCandidate(sp, null, '');
     clearTimeout(sp.timer);
     clearTimeout(sp.flushTimer);
     clearTimeout(sp.cohereTimer);

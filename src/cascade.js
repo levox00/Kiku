@@ -263,6 +263,7 @@ export class Cascade {
     onBargeIn = null,           // () => clear buffered Discord frames
     enabled = () => true,
     reuseDialogContext = () => false,
+    draftDialog = () => false,
     mergeContinuations = false,
     historyLimit = 16,
     queueLimit = 3,
@@ -277,7 +278,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -299,6 +300,7 @@ export class Cascade {
     this.now = now;
     this.latestTiming = null;
     this.dialogPrefill = null;
+    this.dialogDraft = null;
     this.prefilledHistory = null;
   }
 
@@ -315,6 +317,7 @@ export class Cascade {
 
   beginSession({ sessionId = '', guildId = '', ownerId = '', group = false, participants = [] } = {}) {
     this.cancel('new session');
+    this.cancelDialogDraft();
     this.cancelDialogPrefill();
     this.prefilledHistory = null;
     this.unheardFragment = null;
@@ -341,6 +344,7 @@ export class Cascade {
   endSession() {
     this.sessionId = '';
     this.cancel('call ended');
+    this.cancelDialogDraft();
     this.cancelDialogPrefill();
     this.prefilledHistory = null;
     this.unheardFragment = null;
@@ -359,6 +363,7 @@ export class Cascade {
   // Called by the ASR hub on VAD speech start: stop talking immediately.
   onSpeechStart(userId = '') {
     const id = String(userId);
+    this.cancelDialogDraft();
     this.rememberUnheardFragment(id);
     if (this.active || this.enabled) this.cancel(`speech from ${id.slice(0, 20)}`);
     this.prepareHistoryDuringSpeech(id);
@@ -440,6 +445,7 @@ export class Cascade {
       } catch {}
       return false;
     }
+    this.cancelDialogDraft();
     if (turn.controller.signal.aborted) return true;
     if (turn.timing) turn.timing.phase = 'interrupted';
     try { turn.controller.abort(new Error(reason)); } catch {}
@@ -449,6 +455,7 @@ export class Cascade {
   }
 
   cancelAll() {
+    this.cancelDialogDraft();
     this.cancelDialogPrefill();
     this.prefilledHistory = null;
     this.unheardFragment = null;
@@ -462,6 +469,8 @@ export class Cascade {
     const userId = String(segment.userId ?? segment.user_id ?? '');
     const text = clean(segment.text ?? segment.transcript);
     const held = this.unheardFragment;
+    if (this.dialogDraft && (held || this.active || segment.followingSpeech ||
+        !this.matchesDialogCandidate(this.dialogDraft, {...segment, userId, text}))) this.cancelDialogDraft();
     if (!userId || (!text && (!held?.deferredFor || held.deferredFor !== segment.asrItemId ||
         held.segment.userId !== userId || held.segment.streamId !== segment.streamId))) {
       return { queued: false, reason: 'empty' };
@@ -582,7 +591,94 @@ export class Cascade {
     }
   }
 
-  async runTurn(turn, segment) {
+  onCandidate({userId, name, streamId, key, text}) {
+    text = clean(text);
+    const current = this.dialogDraft;
+    if (!text) {
+      if (current?.userId === userId && current.streamId === streamId &&
+          (!key || key === current.key)) this.cancelDialogDraft();
+      return;
+    }
+    const [caller, other] = this.audienceList();
+    const scope = String(this.scopeFor(userId) ?? '');
+    if (!key || !streamId || !scope || !this.sessionId || other || caller?.id !== userId ||
+        this.ownerId !== userId || this.group || this.active || this.unheardFragment ||
+        !this.enabled || !this.draftDialog()) return;
+
+    this.cancelDialogDraft();
+    this.cancelDialogPrefill();
+    const draft = {userId, streamId, key, text, scope, sessionId:this.sessionId,
+      controller:new AbortController(), chunks:[], length:0};
+    this.dialogDraft = draft;
+    draft.timer = setTimeout(() => this.cancelDialogDraft(draft), 2500);
+    draft.timer.unref?.();
+    draft.run = this.generateDialogDraft(draft, name).catch(error => { draft.error = error; });
+  }
+
+  matchesDialogCandidate(draft, segment) {
+    return draft.userId === segment.userId && draft.streamId === segment.streamId &&
+      draft.key === segment.asrDraftKey && draft.text === segment.text && !draft.controller.signal.aborted &&
+      this.draftIsCurrent(draft);
+  }
+
+  draftIsCurrent(draft) {
+    return this.sessionId === draft.sessionId && !this.group && this.ownerId === draft.userId &&
+      this.audienceKey() === draft.userId && String(this.scopeFor(draft.userId) ?? '') === draft.scope &&
+      this.enabled && this.draftDialog();
+  }
+
+  cancelDialogDraft(draft = this.dialogDraft) {
+    if (!draft || this.dialogDraft !== draft) return;
+    this.dialogDraft = null;
+    clearTimeout(draft.timer);
+    draft.controller.abort();
+    draft.chunks.length = 0;
+  }
+
+  async generateDialogDraft(draft, name) {
+    const context = await this.dialogInput(draft, {userId:draft.userId, name, text:draft.text});
+    if (!context || !this.draftIsCurrent(draft)) return;
+    draft.prompt = JSON.stringify(context.messages);
+    await this.streamDialog(context.messages, draft, delta => {
+      if (draft.controller.signal.aborted) return;
+      if (draft.forward) { draft.forward(delta); return; }
+      draft.length += delta.length;
+      if (draft.length > 12_000) { this.cancelDialogDraft(draft); return; }
+      draft.chunks.push(delta);
+    });
+  }
+
+  async streamConfirmedDialog(messages, turn, onDelta) {
+    const draft = this.dialogDraft;
+    if (!draft || draft.error || !this.matchesDialogCandidate(draft, turn.segment) ||
+        draft.prompt !== JSON.stringify(messages)) {
+      this.cancelDialogDraft();
+      return this.streamDialog(messages, turn, onDelta);
+    }
+    clearTimeout(draft.timer);
+    const { signal } = turn.controller;
+    const abort = () => this.cancelDialogDraft(draft);
+    signal.addEventListener('abort', abort, {once:true});
+    let emitted = false;
+    const forward = delta => {
+      if (signal.aborted) return;
+      emitted = true;
+      onDelta(delta);
+    };
+    try {
+      draft.forward = forward;
+      for (const delta of draft.chunks) forward(delta);
+      draft.chunks.length = 0;
+      await draft.run;
+      if (draft.error && emitted && !signal.aborted) throw draft.error;
+      if (!emitted && !signal.aborted) return await this.streamDialog(messages, turn, onDelta);
+    } finally {
+      signal.removeEventListener('abort', abort);
+      this.cancelDialogDraft(draft);
+    }
+  }
+
+  async dialogInput(turn, segment) {
     const { signal } = turn.controller;
     const userId = segment.userId;
     const name = clean(segment.name) || `User ${userId}`.slice(0, 80);
@@ -605,9 +701,9 @@ export class Cascade {
         memories = memoryLines(result, this.retrievalLimit);
       } catch (e) {
         if (signal.aborted) return;
-        this.noteFailure('brain', e);
+        if (turn.timing) this.noteFailure('brain', e);
       } finally {
-        turn.timing.brainLookupMs = Math.max(0, Math.round(this.now() - lookupStartedAt));
+        if (turn.timing) turn.timing.brainLookupMs = Math.max(0, Math.round(this.now() - lookupStartedAt));
       }
     }
     if (signal.aborted) return;
@@ -617,7 +713,10 @@ export class Cascade {
     if (signal.aborted) return;
 
     // Re-check the actual listeners after retrieval and personality I/O.
-    if (!this.sameAudience(turn)) { this.cancel('audience changed'); return; }
+    if (!this.sameAudience(turn)) {
+      if (turn.timing) this.cancel('audience changed');
+      return;
+    }
 
     // 3. Dialogue request.
     const userText = `${name}: ${segment.text}`;
@@ -632,7 +731,15 @@ export class Cascade {
       ...this.history,
       { role: 'user', content: currentText },
     ];
-    const splitOpeningClause = language === 'de' && this.splitOpeningClause();
+    return {messages, userText};
+  }
+
+  async runTurn(turn, segment) {
+    const { signal } = turn.controller;
+    const input = await this.dialogInput(turn, segment);
+    if (!input || signal.aborted) return;
+    const {messages, userText} = input;
+    const splitOpeningClause = turn.language === 'de' && this.splitOpeningClause();
     // Splitting one opening sentence can add one item to the existing queue.
     turn.sentences = new AsyncBoundedQueue(this.sentenceLimit + (splitOpeningClause ? 1 : 0));
     const ttsRun = this.runTts(turn, segment);
@@ -647,7 +754,7 @@ export class Cascade {
       }
     };
     try {
-      await this.streamDialog(messages, turn, (delta) => {
+      await this.streamConfirmedDialog(messages, turn, (delta) => {
         if (this.dead) return;
         if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
         turn.reply += delta;

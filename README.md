@@ -82,6 +82,9 @@ CPU for German and uses Parakeet as its fallback. Both profiles are opt-in for
 solo calls. The Test Center WAV test uses the recognizer selected in **Models**.
 [Parakeet continuation setup](control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile) · [Cohere Nano setup](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
+An optional local dialogue draft can shorten the pause before a reply with
+Cohere Nano and **Qwen3.5 4B Q6_K**. [Enable the dialogue draft](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
+
 </details>
 
 <details>

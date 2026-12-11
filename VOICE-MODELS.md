@@ -18,6 +18,10 @@ Für deutsche Solo-Cascade-Anrufe gibt es ein optionales CPU-Profil mit
 Cohere Transcribe 2 Nano und Parakeet v3 als Fallback. Die Modelle für
 den Offline-WAV-Test wählst du weiterhin separat. [Einrichtung](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
+Mit **Qwen3.5 4B Q6_K** kann Cascade den Dialog bei kurzen Sprechpausen
+vorbereiten. Die experimentelle Option nutzt lokale Modelle und das
+Cohere-Profil. [Dialogentwurf aktivieren](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
+
 - ASR: Parakeet TDT 0.6B v3, Nemotron 3.5 ASR 0.6B, Qwen3-ASR 0.6B und 1.7B jeweils Q8 via speech.cpp. Der bestehende Discord-Pfad arbeitet mit VAD/Segmenten; native End-to-End-Streaming-Latenz ist nicht zugesichert.
 - Dialog: Qwen3.5 4B Q6_K / Q8_0, Qwen3.5 9B Q4_K_M, Qwen3 4B Instruct 2507, Gemma 3 4B IT, Ministral 3 3B Instruct und Qwen3.5 4B Heretic via llama.cpp und GPU. Nur die Qwen3.5-4B-Q6-Baseline wurde hier bisher mit echten Gewichten gemessen; die übrigen Modelle sind experimentell.
 - Brain: Qwen3.5 2B Q6_K / Q8_0, Qwen3.5 0.8B, Qwen3 1.7B und 0.6B, Gemma 3 1B IT und SmolLM3 3B via llama.cpp und CPU. Nur Qwen3.5 2B Q6 wurde bisher mit echten Gewichten getestet. Der Brain-Dienst verarbeitet neue Transkripte zeitversetzt und speichert Vorschläge zunächst zur Prüfung.
