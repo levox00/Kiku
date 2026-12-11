@@ -100,3 +100,19 @@ test('a saved time requires a single audience, complete active notes and ranked 
   assert.equal((await retrieve(args,enabled)).directReply,undefined);
   assert.equal((await retrieve({...args,query:'Meine Bestätigungsnummer lautet 7453. Ist das richtig?'},enabled)).directReply,undefined);
 });
+
+test('a cancelled snapshot never queues semantic ranking or starts a keyword fallback', async () => {
+  const controller = new AbortController();
+  const snapshot = Promise.withResolvers();
+  const client = {
+    snapshot({signal}) { assert.equal(signal,controller.signal);return snapshot.promise; },
+    retrieve() { assert.fail('Unexpected keyword lookup after cancellation'); },
+  };
+  const embedding = {enabled:true,readyForSearch:true,select(){assert.fail('Unexpected E5 request after cancellation');}};
+  const configured = createBrainRetrieval(client,embedding);
+  const pending = configured({scope:'10:20',users:['20'],query:'tea',limit:1},{signal:controller.signal});
+  const cancelled = assert.rejects(pending,{name:'AbortError'});
+  controller.abort();
+  snapshot.resolve({nodes:[{kind:'memory',status:'active',label:'Tea'}]});
+  await cancelled;
+});

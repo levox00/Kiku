@@ -358,6 +358,21 @@ model. All 20 replies arrived in full after the annotated ends. Tests
 also covered changed notes between draft and confirmation and a listener
 joining the conversation.
 
+#### Discarding cancelled E5 requests
+
+An isolated native ONNX replay started embedding 50 synthetic memories,
+queued eight retrieval requests, cancelled them and submitted a confirmed
+query. The old host passed all eight discarded requests to E5 in each
+run. The new host kept the queue outside the worker and passed zero.
+The confirmed rankings and scores matched exactly in all three pairs.
+
+The confirmed queries completed in 294, 207 and 180 ms with the old host,
+and in 240, 237 and 164 ms with the new host. The measurement includes the
+remaining work from the already active request. These are isolated retrieval
+times with variable warm-up costs. Separate tests verified that a cancelled
+Brain snapshot skips ranking and keyword fallback and that the dialogue
+continues after the lookup deadline.
+
 ## What improved the prototype
 
 | Change | Observed effect |

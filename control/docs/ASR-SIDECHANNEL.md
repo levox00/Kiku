@@ -128,6 +128,12 @@ draft. Only the confirmed transcript can request synthesis, using a fresh
 Brain lookup and the current audience. Playback follows the same listening
 window and interruption rules as generated replies.
 
+A continuation, an audience change or the lookup deadline cancels the
+turn's pending Brain work. The E5 worker receives one inference at a time.
+It can finish the request it is already processing while Kiku discards its
+result and removes cancelled requests that are still waiting in the host.
+[E5 cancellation replay](../../docs/BENCHMARKS.md#discarding-cancelled-e5-requests)
+
 ## 1. Where the audio is today
 
 ```

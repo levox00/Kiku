@@ -7,28 +7,32 @@ function candidates(snapshot){
     .filter(node=>node.kind==='memory'&&node.status==='active'&&typeof node.label==='string'&&node.label.trim());
 }
 
-export async function prepareBrainRetrieval(client,embedding,{scope,users,isCurrent=()=>true}){
-  if(!embedding.enabled || !scope || users?.length!==1 || !isCurrent())return 0;
-  const nodes=candidates(await client.snapshot({scope,users})).slice(0,50);
-  if(!nodes.length || !isCurrent())return 0;
-  return embedding.prime(nodes.map(node=>node.label),isCurrent);
+export async function prepareBrainRetrieval(client,embedding,{scope,users,isCurrent=()=>true,signal}){
+  if(!embedding.enabled || !scope || users?.length!==1 || signal?.aborted || !isCurrent())return 0;
+  const nodes=candidates(await client.snapshot({scope,users,...(signal?{signal}:{})})).slice(0,50);
+  if(!nodes.length || signal?.aborted || !isCurrent())return 0;
+  return embedding.prime(nodes.map(node=>node.label),isCurrent,signal);
 }
 
 export function createBrainRetrieval(client,embedding){
-  return async (args,{savedClock=false}={})=>{
+  return async (args,{savedClock=false,signal}={})=>{
+    signal?.throwIfAborted();
+    const request=signal?{...args,signal}:args;
     if(embedding.enabled&&args.users?.length){
       if(!embedding.readyForSearch){
         // Serve the scoped keyword lookup while the embedding worker starts.
         void embedding.warm().catch(()=>{});
-        return client.retrieve(args);
+        return client.retrieve(request);
       }
       try{
-        const snapshot=await client.snapshot({scope:args.scope,users:args.users});
+        const snapshot=await client.snapshot({scope:args.scope,users:args.users,...(signal?{signal}:{})});
+        signal?.throwIfAborted();
         const eligible=candidates(snapshot);
         const nodes=eligible.slice(0,50);
         if(nodes.length){
           const count = Math.min(args.limit ?? nodes.length,nodes.length);
-          const selected = await embedding.select(args.query,nodes.map(node=>node.label),count);
+          const selected = await embedding.select(args.query,nodes.map(node=>node.label),count,signal);
+          signal?.throwIfAborted();
           if (Array.isArray(selected) && selected.length===count &&
               selected.every(row=>Number.isInteger(row?.index) && nodes[row.index] && Number.isFinite(row.score)) &&
               new Set(selected.map(row=>row.index)).size===count) {
@@ -40,6 +44,7 @@ export function createBrainRetrieval(client,embedding){
         }
       }catch{/* Scoped keyword fallback below. */}
     }
-    return client.retrieve(args);
+    signal?.throwIfAborted();
+    return client.retrieve(request);
   };
 }

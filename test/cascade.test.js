@@ -138,6 +138,21 @@ test('a listener joining before confirmation discards the direct memory reply', 
   assert.deepEqual(tts.texts,['Ich prüfe das.']);
 });
 
+test('the Cascade lookup deadline aborts Brain work and dialogue can continue', async () => {
+  const fetch = dialogFetch(()=>reply('Ich prüfe das.'));
+  let lookup;
+  const {cascade} = setup({retrievalTimeoutMs:10,dialog:{fetchImpl:fetch},brain:{retrieve(_args,{signal}){
+    lookup=signal;
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  }}});
+  cascade.beginSession({sessionId:'s',ownerId:'20'});
+  cascade.onTranscript({userId:'20',text:'Question'});
+  await waitFor(()=>lookup?.aborted);
+  await cascade.drain();
+  assert.match(lookup.reason.message,/timed out/);
+  assert.equal(fetch.requests.length,1);
+});
+
 test('interrupted or older turns cannot receive a later playout timestamp', async () => {
   let now=100;const gate=deferred(),callbacks=[];
   const {cascade}=setup({now:()=>now,play:async(_,meta)=>{callbacks.push(meta.onFirstPlayout);await gate.promise;}});

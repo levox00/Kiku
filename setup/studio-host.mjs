@@ -300,7 +300,7 @@ const ensureCascadeModels=async({name,signal})=>{
     };
     void embedding.warm().then(async()=>{
       if(embedding.runtime==='onnx'&&isCurrent()){
-        await prepareBrainRetrieval(brainClient,embedding,{scope,users:[session.owner],isCurrent});
+        await prepareBrainRetrieval(brainClient,embedding,{scope,users:[session.owner],isCurrent,signal});
       }
     }).catch(()=>{});
   }

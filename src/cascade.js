@@ -216,16 +216,22 @@ export class PiperTts {
 }
 
 // ------------------------------ helpers ------------------------------------
-function raceTimeout(promise, ms, signal) {
-  if (!(ms > 0)) return promise;
+function raceTimeout(run, ms, signal) {
+  const deadline = new AbortController();
+  const lookup = AbortSignal.any([signal, deadline.signal]);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms);
-    timer.unref?.();
-    const onAbort = () => { clearTimeout(timer); reject(signal?.reason ?? new Error('aborted')); };
-    if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener('abort', onAbort, { once: true }); }
-    Promise.resolve(promise).then(
-      (value) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve(value); },
-      (error) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); reject(error); },
+    const timer = ms > 0 ? setTimeout(() => deadline.abort(new Error(`timed out after ${ms} ms`)), ms) : null;
+    timer?.unref?.();
+    const finish = () => { clearTimeout(timer); lookup.removeEventListener('abort', onAbort); };
+    const onAbort = () => { finish(); reject(lookup.reason); };
+    if (lookup.aborted) return onAbort();
+    lookup.addEventListener('abort', onAbort, {once:true});
+    Promise.resolve().then(() => {
+      lookup.throwIfAborted();
+      return run(lookup);
+    }).then(
+      value => { finish(); resolve(value); },
+      error => { finish(); reject(error); },
     );
   });
 }
@@ -699,7 +705,7 @@ export class Cascade {
       const lookupStartedAt = this.now();
       try {
         const result = await raceTimeout(
-          Promise.resolve(this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock})),
+          lookup => this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock,signal:lookup}),
           this.retrievalTimeoutMs, signal,
         );
         memories = memoryLines(result, this.retrievalLimit);
