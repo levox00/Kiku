@@ -677,13 +677,14 @@ export class Cascade {
     const context = await this.dialogInput(draft, {userId:draft.userId, name, text:draft.text});
     if (!context || context.directReply || !this.draftIsCurrent(draft)) return;
     draft.prompt = JSON.stringify(context.messages);
+    // Prompt progress lets the local server observe cancellation during prefill.
     await this.streamDialog(context.messages, draft, delta => {
       if (draft.controller.signal.aborted) return;
       if (draft.forward) { draft.forward(delta); return; }
       draft.length += delta.length;
       if (draft.length > 12_000) { this.cancelDialogDraft(draft); return; }
       draft.chunks.push(delta);
-    });
+    }, {returnProgress:this.dialog.draftProgress === true});
   }
 
   async streamConfirmedDialog(messages, turn, onDelta) {
@@ -879,18 +880,18 @@ export class Cascade {
     return parts.join('\n\n');
   }
 
-  async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature }) {
+  async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false }) {
     const res = await this.fetchImpl(this.dialog.url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
-      body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens, ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
+      body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens, ...(stream && returnProgress ? { return_progress:true } : {}), ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
       signal,
     });
     if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);
     return res;
   }
 
-  async streamDialog(messages, turn, onDelta) {
+  async streamDialog(messages, turn, onDelta, {returnProgress = false} = {}) {
     const controller = new AbortController();
     const { signal } = turn.controller;
     const onAbort = () => controller.abort(signal.reason);
@@ -899,7 +900,7 @@ export class Cascade {
     const timer = setTimeout(() => controller.abort(new Error('dialogue timeout')), this.requestTimeoutMs);
     timer.unref?.();
     try {
-      const res = await this.requestDialog(messages, { signal: controller.signal });
+      const res = await this.requestDialog(messages, { signal: controller.signal, returnProgress });
       const type = res.headers?.get?.('content-type') ?? '';
       if (!res.body || type.includes('application/json')) {
         const data = await res.json();

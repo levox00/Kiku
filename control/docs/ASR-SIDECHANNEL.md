@@ -112,6 +112,11 @@ next audio frame when the decoder was busy. The profile keeps one native
 decoder per speaker and the same silence requirement for confirmation.
 [Busy-decoder replay](../../docs/BENCHMARKS.md#retrying-a-boundary-after-a-busy-decoder)
 
+The local dialogue server sends prompt-progress events for tentative
+responses. These events let it release a cancelled draft during prompt
+processing when the caller resumes speaking.
+[CPU cancellation benchmark](../../docs/BENCHMARKS.md#releasing-a-cancelled-cpu-draft-sooner)
+
 For CUDA on the benchmark system, **22 layers** used about 2.6 GiB of
 dedicated dialogue VRAM. **26 layers** used about 3.0 GiB and saved
 96 ms at the paired median with the draft enabled. Select the offload

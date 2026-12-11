@@ -542,13 +542,15 @@ test('dialog prewarm uses the real system prefix without retrieving or recording
 test('a matching Cohere candidate starts local dialogue but waits for the final before ingest and playback', async () => {
   const brain = fakeBrain();
   const tts = fakeTts();
-  const fetchImpl = dialogFetch(() => reply('Your bicycle is purple.'));
-  const {cascade, played} = setup({brain, tts, dialog:{fetchImpl}, draftDialog:()=>true});
+  const progress = 'data: {"prompt_progress":{"processed":6,"total":12},"choices":[{"delta":{}}]}\n\n';
+  const fetchImpl = dialogFetch(() => sseResponse([progress, delta('Your bicycle is purple.')]));
+  const {cascade, played} = setup({brain, tts, dialog:{fetchImpl,draftProgress:true}, draftDialog:()=>true});
   cascade.beginSession({sessionId:'call', ownerId:'20'});
   const candidate = {userId:'20', name:'Alex', streamId:'worker', key:'100:800', text:'What color is my bicycle?'};
   cascade.onCandidate(candidate);
   await cascade.dialogDraft.run;
   assert.equal(fetchImpl.requests.length, 1);
+  assert.equal(fetchImpl.requests[0].body.return_progress,true);
   assert.equal(brain.ingests.length, 0);
   assert.deepEqual(tts.texts, []);
   assert.deepEqual(played, []);
@@ -569,7 +571,7 @@ test('a changed prompt or region and a revoked candidate all use confirmed dialo
     const brain = fakeBrain(() => [{value}]);
     const fetchImpl = dialogFetch((_, index) => reply(index === 0 ? 'Draft answer.' : 'Final answer.'));
     const tts = fakeTts();
-    const {cascade} = setup({brain, tts, dialog:{fetchImpl}, draftDialog:()=>true});
+    const {cascade} = setup({brain, tts, dialog:{fetchImpl,draftProgress:true}, draftDialog:()=>true});
     cascade.beginSession({sessionId:'call', ownerId:'20'});
     const candidate = {userId:'20', name:'Alex', streamId:'worker', key:'100:800', text:'What color is my bicycle?'};
     cascade.onCandidate(candidate);
@@ -579,6 +581,8 @@ test('a changed prompt or region and a revoked candidate all use confirmed dialo
     cascade.onTranscript({...candidate, asrDraftKey:reason === 'region' ? '100:900' : candidate.key});
     await cascade.drain();
     assert.equal(fetchImpl.requests.length, 2, reason);
+    assert.equal(fetchImpl.requests[0].body.return_progress,true);
+    assert.equal(fetchImpl.requests[1].body.return_progress,undefined);
     assert.deepEqual(tts.texts, ['Final answer.'], reason);
     assert.equal(cascade.dialogDraft, null, reason);
   }

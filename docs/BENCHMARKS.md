@@ -1444,6 +1444,42 @@ played the same complete reply after the annotated end. The earlier
 the no-draft runs to reuse the final prompt. Both follow-up tests used
 local prototypes.
 
+#### Releasing a cancelled CPU draft sooner
+
+A follow-up cancellation probe used Qwen3.5 4B Q6_K on llama.cpp b13075
+with two CPU generation threads, four prompt threads and two-token MTP.
+It cancelled each experimental draft after 120 ms and warmed the same
+system prefix before each run. Prompt-progress events let llama.cpp
+observe cancellation earlier while processing the prompt.
+
+| Isolated scenario | Ordinary draft stream | Draft with prompt-progress events |
+| --- | ---: | ---: |
+| Request starts about 30 ms after cancellation. Time to first final token. | 836–924 ms | 682–828 ms |
+| Follow-up about 580 ms after cancellation. Time to release the server slot. | 388–465 ms | 279–342 ms |
+
+Without a draft, the immediate follow-up reached its first token in
+449–515 ms. Prompt-progress events saved 96–174 ms in the immediate
+pairs and freed the slot 109–158 ms sooner in the continuation pairs.
+The later final requests had the same response text in all profiles.
+
+The local Opus/UDP replay used the same CPU dialogue preset with Cohere
+Nano, Brain, E5, and Piper Thorsten. It paired four synthetic German
+records with the progress option off and on. Two included a pause
+followed by more speech.
+
+| Request | Ordinary draft stream, first audible audio | With prompt progress, first audible audio |
+| --- | ---: | ---: |
+| Dental office location | 1,529 ms | 1,536 ms |
+| Why drink water after a flight | 3,102 ms | 3,106 ms |
+| Caller continues after 340 ms | 1,545 ms | 1,542 ms |
+| Caller continues after 300 ms | 1,570 ms | 1,550 ms |
+
+Kiku reused the matching draft for every completed turn. When speech
+continued, Kiku cancelled the draft for the first fragment.
+The confirmed prompt and reply text matched within every pair.
+All eight replies arrived in full after speech end.
+[Local dialogue draft setup](../control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
+
 ### Priming the prepared Cohere decoder
 
 An isolated CPU test decoded six clips once per fresh native session.

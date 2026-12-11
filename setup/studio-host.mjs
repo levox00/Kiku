@@ -252,7 +252,7 @@ const cascadeBrain={
 const cascade=new Cascade({
   brain:cascadeBrain,
   tts:ttsVoices,
-  dialog:{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000},
+  dialog:{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
   reuseDialogContext:()=>!process.env.HARU_DIALOG_URL &&
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
