@@ -596,6 +596,33 @@ five drafts and delivered all six replies in full after speech end.
 The measured improvement is from local CPU replay.
 [Setup and listening windows](../control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
 
+#### Retrying a boundary after a busy decoder
+
+If speech resumes while the provisional Cohere inference is still running,
+the newer boundary can become eligible while the decoder is busy. The
+worker now retries admission on subsequent 20 ms frames while that
+boundary remains current. Once admitted, the confirmed transcript can
+reuse the exact same decode. Confirmation remains at 350 ms of silence.
+
+A local recognition-only replay sent Opus-decoded audio with a 340 ms
+internal pause into the native Cohere and Silero workers. To reproduce a
+busy decoder, the first inference returned its result 1.45 s after it
+started. Times run from the annotated end of speech to the final transcript.
+
+| Replay | Previous worker | Retry on the next frame |
+| --- | ---: | ---: |
+| Busy decoder, first pair | 573 ms | 486 ms |
+| Busy decoder, second pair | 587 ms | 476 ms |
+| Continued speech without the injected wait | 441 ms | 444 ms |
+| Short control with dialogue drafts disabled | 482 ms | 481 ms |
+
+The paired transcripts, boundaries and number of native decodes matched.
+In both busy pairs, the final decode started before confirmation in the
+retry setting. A separate 1.8 s hold kept the worker busy through
+confirmation. Both settings then started the final decode at the
+confirmed boundary and returned the same text. These timings cover
+recognition through the final transcript.
+
 ### Integrated Radeon for local dialogue
 
 A separate local replay compared CPU dialogue with full Vulkan

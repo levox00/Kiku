@@ -130,6 +130,7 @@ class Endpoint:
         return self.executor.submit(self.decoder.decode, pcm)
 
     def candidate(self, start_ms, end_ms, publish=False):
+        """Return whether the decoder accepted this region for inference."""
         key = (start_ms, end_ms)
         with self.lock:
             if self.pending or (self.speculative and not self.speculative[1].done()):
@@ -139,7 +140,7 @@ class Endpoint:
             self.draft_key = key if publish else None
         if publish:
             future.add_done_callback(lambda completed: self.publish_candidate(key, completed))
-        return publish
+        return True
 
     def publish_candidate(self, key, future):
         try:

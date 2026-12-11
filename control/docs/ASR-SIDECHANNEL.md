@@ -107,6 +107,11 @@ transcripts go through the existing Brain consent and history flow.
 Set `KIKU_VOICE_DIALOG_DRAFT=0` to use the standard Cohere profile.
 [Integrated replay results](../../docs/BENCHMARKS.md#integrated-local-dialogue-draft) · [Longer-region CPU replay](../../docs/BENCHMARKS.md#preparing-dialogue-for-longer-speech-regions)
 
+After speech resumes, Cohere retries the current tentative boundary on the
+next audio frame when the decoder was busy. The profile keeps one native
+decoder per speaker and the same silence requirement for confirmation.
+[Busy-decoder replay](../../docs/BENCHMARKS.md#retrying-a-boundary-after-a-busy-decoder)
+
 For CUDA on the benchmark system, **22 layers** used about 2.6 GiB of
 dedicated dialogue VRAM. **26 layers** used about 3.0 GiB and saved
 96 ms at the paired median with the draft enabled. Select the offload

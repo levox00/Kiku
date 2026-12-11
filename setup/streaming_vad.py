@@ -89,6 +89,7 @@ def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None, shor
                         boundary_sink.revoke(draft_key)
                     draft_key = None
                     boundary_sink.confirmed(*confirmed_key)
+                    last_candidate = confirmed_key
                     confirmed += 1
                 right = c.c_double()
                 candidate = None
@@ -106,9 +107,12 @@ def stream(dll_path, model_path, threshold, minimum_ms, boundary_sink=None, shor
                     if short and publish:
                         candidate_wait_ms = short_candidate_ms
                     if candidate != last_candidate and total_bytes // 48 - candidate[1] >= candidate_wait_ms:
-                        last_candidate = candidate
+                        # A revoked decode can still be running. Recheck the
+                        # current boundary on the next frame if admission was busy.
                         if boundary_sink.candidate(*candidate, publish=publish):
-                            draft_key = candidate
+                            last_candidate = candidate
+                            if publish:
+                                draft_key = candidate
     finally:
         free_detection(detection)
         free_request(request)
