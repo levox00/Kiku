@@ -472,6 +472,42 @@ reply relative to the plain runs in those pairs. This measures a
 local draft prototype and its cost when the listener resumes
 speaking.
 
+### Cancelled drafts and dialog caching
+
+An isolated llama.cpp b13075 test ran three synthetic prompt pairs with
+Qwen3.5 4B Q6_K, 12 CUDA layers, six CPU threads and a single dialog slot.
+It reset the slot before each run and disabled the separate RAM prompt
+cache to control which prompt was resident. Each draft was cancelled
+120 ms after the request started. First-token differences below compare
+against a no-draft run started with the same cache and follow-up timing.
+
+| Cache before each run | Final request after cancellation | First-token difference with a draft |
+| --- | ---: | ---: |
+| Shared system prefix | About 1.13 s | −59 to +47 ms |
+| Repeated final prompt | About 1.13 s | +185 to +214 ms |
+| Shared system prefix | About 30 ms | +172 to +208 ms |
+| Shared system prefix, with draft progress events | About 30 ms | +120 to +147 ms |
+
+The ranges cover three prompts at microbatch sizes 512 and 64. With a
+shared prefix and ordinary streaming, the slot returned to idle 198–248 ms
+after cancellation. In the repeated-prompt runs, the no-draft variant only
+evaluated four input tokens. After a draft, the final request evaluated
+55–72. With a close follow-up, draft progress events reduced time to the
+first visible token by 25–78 ms across the same comparisons. Every final
+response matched its no-draft counterpart. [llama.cpp server documentation](https://github.com/ggml-org/llama.cpp/blob/c0bdc415ba4e845d6d26dc952148a2be50bd4201/tools/server/README.md)
+
+The full voice-loop replay also reset the slot and warmed only the shared
+system prefix before every run. It reused the two German recordings
+with 300 and 340 ms pauses, CPU Cohere Nano, Brain, ONNX E5,
+Qwen3.5 4B Q6_K with 12 CUDA layers, and Piper Thorsten over local
+Opus/UDP. Every confirmed prompt reused 152 input tokens and evaluated
+109. The four revoked drafts delayed first audible audio by 7–42 ms,
+measured against the no-draft run for the same recording. All four
+played the same complete reply after the annotated end. The earlier
+179–232 ms comparison reused the server across replays and allowed
+the no-draft runs to reuse the final prompt. Both follow-up tests used
+local prototypes.
+
 ### Priming the prepared Cohere decoder
 
 An isolated CPU test decoded six clips once per fresh native session.
