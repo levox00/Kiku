@@ -81,6 +81,13 @@ class AudioPipe {
 }
 
 // ----------------------------- sentence split ------------------------------
+const CLAUSE_SUBJECT = String.raw`(?:ich|du|er|sie|es|wir|ihr|(?:der|die|das|mein(?:e)?|dein(?:e)?|sein(?:e)?|ihr(?:e)?|unser(?:e)?|euer|eure)\s+\p{L}+)`;
+const CLAUSE_VERB = String.raw`(?:bin|bist|ist|sind|seid|war|warst|waren|hat|hast|habe|haben|habt|kann|kannst|können|könnt|will|willst|wollen|soll|sollst|sollen|sollte(?:st|n|t)?|muss|musst|müssen|wird|wirst|werden|mag|magst|heißt|liegt|fährt|fährst|dauert|beginnt|öffnet|endet|gehört|braucht)`;
+const COORDINATED_OPENING = new RegExp(
+  String.raw`^\s*${CLAUSE_SUBJECT}\s+${CLAUSE_VERB}\s+\p{L}[^.!?…,;:–—]*?\s+(?=(?:und|aber)\s+${CLAUSE_SUBJECT}\s+${CLAUSE_VERB}\s+\p{L})`,
+  'iu',
+);
+
 // Turns token deltas into speakable sentences so TTS can start before the
 // LLM has finished. Long unpunctuated runs are cut at a word boundary.
 export class SentenceChunker {
@@ -105,12 +112,17 @@ export class SentenceChunker {
         // Wait for the next word to distinguish a German clause break from
         // a decimal, a list separator or punctuation still being streamed.
         const clause = this.buffer.match(/^[^.!?…,;:–—]+(?:(?:;|:| –| —)(?=\s+\p{L})|,(?=\s+(?:aber|damit|denn|doch|und|weil|obwohl|sodass|sondern)\b\s))/iu)?.[0];
-        if (clause && !/^\s*(?:wenn|weil|obwohl|falls|sobald|während|bevor|nachdem|da|als|indem|damit|ob)\b/iu.test(clause) &&
-            (clause.match(/\p{L}+/gu)?.length ?? 0) >= 5) {
+        // With no punctuation, require explicit subjects and common finite
+        // verbs on both sides. A bare "und" could still introduce a list item.
+        const coordinated = this.buffer.match(COORDINATED_OPENING)?.[0];
+        const opening = (coordinated?.match(/\p{L}+/gu)?.length ?? 0) >= 4 ? coordinated : null;
+        if (opening || (clause && !/^\s*(?:wenn|weil|obwohl|falls|sobald|während|bevor|nachdem|da|als|indem|damit|ob)\b/iu.test(clause) &&
+            (clause.match(/\p{L}+/gu)?.length ?? 0) >= 5)) {
           this.splitOpeningClause = false;
           this.didSplitOpeningClause = true;
-          out.push(clean(clause));
-          this.buffer = this.buffer.slice(clause.length).trimStart();
+          const piece = opening ?? clause;
+          out.push(clean(piece));
+          this.buffer = this.buffer.slice(piece.length).trimStart();
           continue;
         }
       }

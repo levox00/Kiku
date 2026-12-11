@@ -755,6 +755,34 @@ test('German opening clause plays before the rest of the streamed reply', async 
   assert.equal(cascade.history.at(-1)?.content, chunks.join(' '));
 });
 
+test('German opening clauses can split at an unpunctuated coordination with two explicit subjects', () => {
+  const splitter = new SentenceChunker({splitOpeningClause:true});
+  assert.deepEqual(splitter.push('  Dein Fahrrad ist violett und dein Lieblingsobst sin'),[]);
+  assert.deepEqual(splitter.push('d '),[]);
+  assert.deepEqual(splitter.push('K'),['Dein Fahrrad ist violett']);
+  assert.deepEqual(splitter.push('irschen.'),['und dein Lieblingsobst sind Kirschen.']);
+  assert.deepEqual(splitter.flush(),[]);
+
+  const advice = new SentenceChunker({splitOpeningClause:true});
+  assert.deepEqual(advice.push('Dein Lieblingsobst sind Kirschen und du solltest '),[]);
+  assert.deepEqual(advice.push('wegen'),['Dein Lieblingsobst sind Kirschen']);
+
+  const controls = [
+    ['Dein Fahrrad ist blau und ', 'schwarz.'],
+    ['Äpfel und ', 'Wasser sind für dein Picknick eingeplant.'],
+    ['Wenn dein Fahrrad violett ist und dein Helm ', 'eine andere Farbe hat, fallen sie auf.'],
+  ];
+  for (const [prefix, suffix] of controls) {
+    const chunker = new SentenceChunker({splitOpeningClause:true});
+    assert.deepEqual(chunker.push(prefix),[]);
+    assert.deepEqual(chunker.push(suffix),[prefix+suffix]);
+    assert.equal(chunker.didSplitOpeningClause,false);
+  }
+  const ordinary = new SentenceChunker();
+  const sentence = 'Dein Fahrrad ist violett und dein Lieblingsobst sind Kirschen.';
+  assert.deepEqual(ordinary.push(sentence),[sentence]);
+});
+
 test('opening clause waits for adequate context and splits only once', () => {
   const dependent = new SentenceChunker({splitOpeningClause:true});
   assert.deepEqual(dependent.push('Wenn du morgen Zeit hast, und '), []);

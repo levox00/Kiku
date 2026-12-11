@@ -1789,6 +1789,32 @@ audio frames, with zero premature replies and zero gaps from the
 playback queue running empty.
 [Enable the experimental option](../control/docs/TTS.md#experimental-german-opening-clauses)
 
+#### Starting before an unpunctuated conjunction
+
+A first screen compared two opening-clause rules on nine paired German
+inputs. It used the CPU dialog preset, Cohere Nano, scoped Brain retrieval,
+ONNX E5 and Piper Thorsten with local Opus/UDP playback. The prototype
+added a split in one reply, which reached the receiver 426 ms earlier.
+The median paired change over all nine inputs was 24 ms slower.
+
+A targeted follow-up used the shipped coordination rule with three inputs
+from the screen. Both arms retained the previous rules for punctuation.
+The new rule could start synthesis before **und** when each part had an
+explicit subject and a recognizable finite verb.
+
+| Input | Previous rule | Coordination rule | New split |
+| --- | ---: | ---: | --- |
+| Bicycle color and favorite fruit | 2,814 ms | 2,450 ms | Yes |
+| Favorite fruit and allergy | 3,386 ms | 2,695 ms | Yes |
+| Picnic items | 2,522 ms | 2,393 ms | No |
+
+Times run from the annotated speech end to the first audible decoded
+frame. The two qualifying replies gained 364 and 691 ms. Each setting
+ran once per input. The picnic list stayed together, and all six runs
+preserved the dialogue text and delivered the full reply with no
+premature output or gaps from the playback queue running empty.
+The rule is part of the opt-in German Piper opening-clause setting.
+
 ## GPU offload with the integrated Cascade profile
 
 A local replay compared Qwen3.5 4B Q6_K on the RTX 5070 using an

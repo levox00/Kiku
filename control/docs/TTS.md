@@ -11,8 +11,10 @@ Installed locally: Amy Piper medium (22.05 kHz); existing Lessac medium; ZipVoic
 For local Cascade with German selected and the Piper Thorsten worker, set
 `KIKU_VOICE_SENTENCE=clause` in the local `.env` and restart Kiku. A reply
 can start playing at the first qualifying clause boundary while the dialogue
-model finishes the sentence. Kiku shortens Piper’s padding at the join.
-Piper generates each part separately, which can change the intonation.
+model finishes the sentence. Kiku can also split before an unpunctuated
+**und** or **aber** when each part has a recognizable subject and finite verb.
+Kiku shortens Piper’s padding at the join. Piper generates each part
+separately, which can change the intonation.
 Use `KIKU_VOICE_SENTENCE=sentence` for standard sentence playback.
 
 [Replay measurements](../../docs/BENCHMARKS.md#starting-piper-at-an-opening-clause)
