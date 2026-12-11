@@ -270,11 +270,11 @@ function memoryLines(result, limit) {
   const rows = Array.isArray(result) ? result
     : Array.isArray(result?.memories) ? result.memories
       : Array.isArray(result?.data) ? result.data : [];
-  return rows.slice(0, limit).map((row) => {
+  const lines = rows.slice(0, limit).map((row) => {
     if (typeof row === 'string') return clean(row);
-    const text = clean([row?.predicate, row?.value].filter(Boolean).join(': ') || row?.content || row?.text || '');
-    return text;
+    return clean([row?.predicate, row?.value].filter(Boolean).join(': ') || row?.content || row?.text || '');
   }).filter(Boolean);
+  return [...new Set(lines)];
 }
 
 const LANGUAGE_NAME = { de: 'German', en: 'English', es: 'Spanish', fr: 'French', ja: 'Japanese', ko: 'Korean', pt: 'Portuguese', ru: 'Russian', zh: 'Chinese' };

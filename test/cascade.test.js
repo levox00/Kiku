@@ -429,6 +429,25 @@ test('a reusable dialog prefix keeps prior saved facts out of the conversation h
   assert.equal(third[1].content, 'Sam: New audience');
 });
 
+test('the dialogue prompt sends each identical memory once and keeps competing details', async () => {
+  const brain = fakeBrain(() => [
+    {value:'Die Reparatur kostet 70 Euro.'},
+    {value:'Die Reparatur   kostet 70 Euro.'},
+    {value:'Die Reparatur kostet 90 Euro.'},
+    {value:'Die Reparatur kostet 70 Euro.'},
+  ]);
+  const fetchImpl = dialogFetch(() => reply('Dazu habe ich unterschiedliche Preisangaben.'));
+  const {cascade} = setup({brain, reuseDialogContext:()=>true, dialog:{fetchImpl}});
+  cascade.beginSession({sessionId:'solo',ownerId:'20'});
+  cascade.onTranscript({userId:'20',name:'Alex',text:'Was kostet die Reparatur?'});
+  await cascade.drain();
+
+  const content = fetchImpl.requests[0].body.messages.at(-1).content;
+  const [context, question] = content.split('\n\n');
+  assert.equal(context, 'Saved facts from the caller: ["Die Reparatur kostet 70 Euro.","Die Reparatur kostet 90 Euro."]');
+  assert.equal(question, 'Alex: Was kostet die Reparatur?');
+});
+
 test('speech-start prefill caches the spoken history once without copying saved facts', async () => {
   const brain = fakeBrain(() => [{value:'SAVED-ONLY'}]);
   const fetch = dialogFetch(body => body.stream ? reply('Your bicycle is purple.') : new Response('{"choices":[]}'));

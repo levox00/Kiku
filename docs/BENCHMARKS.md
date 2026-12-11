@@ -277,6 +277,56 @@ matching car note, the model still described the caller's car as its
 own. These tests measured text ready for synthesis. Kiku keeps the
 existing E5 selection and Qwen dialogue profile.
 
+#### Removing duplicate note text from the dialogue prompt
+
+Kiku now serializes each identical note once. This happens after
+E5 selection, so distinct details keep their order and competing
+values can still appear separately. In a synthetic Brain database
+the same note text was stored under distinct predicates. E5 selected
+six copies of the dental office location. The other fixture supplied
+six distinct notes.
+
+Two German inputs ran in both A/B orders with Cohere Nano, CPU
+Qwen3.5 4B Q6_K, ONNX E5, and Piper Thorsten over local Opus/UDP.
+Values are medians of both runs for each arm.
+
+| Request | Newly evaluated prompt tokens | Transcript to first token | Speech end to first audible audio |
+| --- | ---: | ---: | ---: |
+| Dental office location with repeated notes | 109 → 44 | 382 → 144 ms | 1,731 → 1,480 ms |
+| Bicycle color and favorite fruit (distinct notes) | 105 → 105 | 482 → 476 ms | 1,895 → 1,894 ms |
+
+Both variants produced identical reply text in each pair. The distinct
+note control produced the same dialogue request. All eight replies
+played in full after speech end.
+
+#### Omitting the prompt's notes on weak E5 scores
+
+A prototype held back the entire E5 note block when every selected score
+was below 0.80. It kept the retriever and direct-memory verification paths.
+The cutoff was selected on 28 synthetic calibration questions and retained
+all 29 supporting notes that the six-result ranking found there. Filtering
+individual notes by both 0.80 and the gap from the top score dropped
+support in later compound questions, so the audio experiment used the
+whole-block rule.
+
+Six paired German CPU replays ran through Cohere Nano, Brain, E5,
+Qwen3.5 4B Q6_K, Piper Thorsten, and Opus/UDP. Two inputs met the cutoff.
+The other four pairs used the same notes and produced identical dialogue
+text. All twelve replies played in full after speech end.
+
+| Request where the note block was omitted | Newly evaluated prompt tokens | Transcript to first token | Speech end to first audible audio |
+| --- | ---: | ---: | ---: |
+| Localized rain | 122 → 26 | 528 → 186 ms | 2,721 → 2,146 ms |
+| What to bring to a picnic | 119 → 24 | 461 → 91 ms | 2,039 → 2,019 ms |
+
+Reductions in prompt latency translated into a smaller and inconsistent
+change in audible onset. The picnic reply stopped repeating the unrelated
+museum note. In a separate eight-case retrieval check with implicit
+connections, seven supporting notes appeared in the first six results.
+The cutoff reduced that to six. It hid the retrieved allergy note for a
+question about what to keep in mind at a barbecue. The cutoff was tested
+as a benchmark prototype.
+
 #### Checking dates before sending notes to the dialogue model
 
 A prototype checked the dates in the E5 results for 20 synthetic
