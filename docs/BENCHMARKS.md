@@ -89,6 +89,33 @@ Several versions also described the team meeting as unplanned when
 only its room was missing. These isolated results describe prompt
 experiments on the tested model and seed.
 
+### What semantic scores can tell us about personal facts
+
+The local CPU test used multilingual E5 Small through ONNX and 50
+synthetic German passages per question. In the 28-question comparison the
+dialogue received up to six memories. A note confirming that a team
+meeting takes place tomorrow scored 0.903 for a question about its room.
+The note naming the tram as the caller's commute scored 0.832 for the
+matching question. A cutoff high enough to exclude the meeting note would
+also exclude the commute answer. [E5 model card](https://huggingface.co/intfloat/multilingual-e5-small#faq)
+
+| Candidate | Result |
+| --- | --- |
+| Score the two parts of a question separately | All eight additional two-part questions already had both facts in the first six results. Combining the scores from the whole question and each part added no evidence across the 28 questions. |
+| Prefix the example passages with hand-assigned fact types before ranking | The breakfast drink rose from rank 7 to 2, the known delivery address from 5 to 1, and the picnic transport from 17 to 7. The picnic transport remained outside the six memories sent to the dialogue. |
+| Keep the original ranking and add previously omitted passages from the first two typed results | Only the breakfast question changed. With 12 further questions and types on all 50 passages, none of the six-memory selections changed. Five of eight expected facts made the cut in both variants. The extra warm CPU pass took a median of 5.2 ms in that follow-up. |
+
+Two isolated dialogue replays used Qwen3.5 4B Q6_K with 26 CUDA
+layers, two-token multi-token prediction, a fixed seed and temperatures
+0 and 0.7. Replaying only the changed order let the model answer the
+breakfast question at both temperatures. It also made the model give the
+brother's age as the sister's at both temperatures. Passing the fact
+types through to the model helped it identify the missing home street
+and introduced an unsupported picnic detail at 0.7. The retrieval
+implementation remains on the existing ranking. These tests used
+synthetic inputs with manually supplied types and measured retrieval
+and text separately from audio playback.
+
 ## What improved the prototype
 
 | Change | Observed effect |
