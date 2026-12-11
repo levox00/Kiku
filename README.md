@@ -124,7 +124,7 @@ Click any demo screenshot to view it at full size.
 <details>
 <summary>Dialog Runtime settings</summary>
 
-[![Dialog Runtime settings preview with CUDA and 12-layer offload selected](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png)
+[![Dialog Runtime settings with the CPU preset selected](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png)
 
 </details>
 

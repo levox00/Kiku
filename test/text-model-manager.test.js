@@ -42,6 +42,22 @@ test('the chosen GPU limit applies on the next dialog process, while Brain stays
   await service.unloadAll();
 });
 
+test('CPU dialog uses its prompt thread preset without GPU memory checks', async t=>{
+  const {service,calls}=fixture(t,{free:0});
+  service.backend='cpu';
+  service.dialogOptions.multiTokenPrediction=true;
+  service.manager.gpuProbe=async()=>assert.fail('CPU dialog must not require a GPU probe.');
+  await service.load('dialog-qwen35-4b-q6');
+  const args=calls[0],value=flag=>args[args.indexOf(flag)+1];
+  assert.equal(value('-ngl'),'0');
+  assert.equal(value('--device'),'none');
+  assert.equal(value('-t'),'2');
+  assert.equal(value('-tb'),'4');
+  assert.equal(value('--poll'),'0');
+  assert.equal(args.includes('--spec-type'),false);
+  await service.unload('dialog');
+});
+
 test('unmanaged port and insufficient GPU are rejected before spawn',async t=>{
   const a=fixture(t,{occupied:true});await assert.rejects(a.service.load('brain-qwen35-2b-q6'),/external server/);assert.equal(a.calls.length,0);
   const b=fixture(t,{free:1000});await assert.rejects(b.service.load('dialog-qwen35-4b-q6'),/VRAM/);assert.equal(b.calls.length,0);

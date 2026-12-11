@@ -116,6 +116,43 @@ implementation remains on the existing ranking. These tests used
 synthetic inputs with manually supplied types and measured retrieval
 and text separately from audio playback.
 
+### CPU dialogue runtime comparison
+
+Kiku's pinned llama.cpp b13075 and Kinetic 0.1.1 ran the same installed
+Qwen3.5 4B Q6_K file with two CPU threads, no GPU offload and an 8,192
+token context. Two passes over six synthetic German requests reversed
+engine and question order. Each server warmed a shared system prefix.
+Greedy sampling and the chat messages were identical. [Kinetic release](https://github.com/Veloresearch/kinetic/releases/tag/v0.1.1)
+
+| Runtime | First visible token, median | First speakable text, median |
+| --- | ---: | ---: |
+| llama.cpp | 907 ms | 2,031 ms |
+| Kinetic | 1,730 ms | 3,774 ms |
+
+Ten of the twelve paired text replies matched exactly. Both runtimes
+drew an unsupported conclusion on the combined home-address and
+meeting question.
+
+Four matched German inputs then ran through CPU Cohere Nano, scoped
+Brain retrieval, ONNX E5 and Piper Thorsten to a local Opus/UDP
+receiver. The test included a caller who continued after a 340 ms
+pause. During replay the game was running and the dialogue process
+used below-normal priority. Each profile warmed up on the same first
+input, which was excluded from the table.
+
+| Dialogue runtime and threads (generation / prompt) | Final transcript to first token, median | Speech end to first audible reply, median | Median paired change from llama.cpp 2 / 2 |
+| --- | ---: | ---: | ---: |
+| llama.cpp 2 / 2 | 1,421 ms | 2,724 ms | 0 ms |
+| Kinetic 2 / 2 | 2,556 ms | 4,488 ms | +1,764 ms |
+| llama.cpp 2 / 4 | 784 ms | 2,097 ms | −578 ms |
+
+The 2 / 4 profile reached the receiver 39–728 ms earlier on the four
+inputs. All 12 replies arrived in full after speech end, with identical
+transcript and reply text within each matched input. The comparison used
+one run per profile and input. It measures the CPU dialog path and local
+playout. The test did not measure game frame times or live Discord delay.
+Kiku offers the llama.cpp 2 / 4 profile under **Settings → Dialog Runtime → CPU**.
+
 ### LFM3 1.7B Q6_K for CPU dialogue
 
 The local llama.cpp b13075 comparison supplied the same facts to both

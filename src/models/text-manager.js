@@ -2,6 +2,7 @@ import {spawn, execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {existsSync, readFileSync, statSync, mkdirSync, writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
+import {constants as osConstants,setPriority} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TEXT_MODELS} from './text-catalog.js';
 
@@ -29,7 +30,7 @@ export class TextModels {
   }
   async validateBackend(backend){return (await this.inspectBackend(backend)).exe;}
   async inspectBackend(backend){
-    if(!['auto','cuda','vulkan'].includes(backend))throw new Error('Choose Auto, CUDA or Vulkan.');
+    if(!['auto','cpu','cuda','vulkan'].includes(backend))throw new Error('Choose Auto, CPU, CUDA or Vulkan.');
     const exe=this.runtimePath(backend);
     if(!existsSync(exe))throw new Error(backend==='vulkan'?'Vulkan dialog runtime is not installed. Run setup/install-llama-vulkan.ps1.':`${backend} dialog runtime is not installed.`);
     if(backend!=='cuda'&&backend!=='vulkan')return {exe,device:null,free:null};
@@ -89,10 +90,12 @@ export class TextModels {
     }
     if(await this.healthy(port))throw new Error(`Port ${port} is already used by an external server; stop it yourself before switching.`);
     const isDialog=role==='dialog';
-    const args=['-m',this.path(m),'-c','8192','-np','1','-ngl',String(isDialog?this.dialogOptions.gpuLayers:0),'-t',isDialog?'6':'4'];
+    const cpuDialog=isDialog&&this.backend==='cpu';
+    const args=['-m',this.path(m),'-c','8192','-np','1','-ngl',String(isDialog&&!cpuDialog?this.dialogOptions.gpuLayers:0),'-t',isDialog?(cpuDialog?'2':'6'):'4'];
+    if(cpuDialog)args.push('--device','none','-tb','4','--poll','0');
     if(isDialog&&runtime.device)args.push('--device',runtime.device);
-    if(isDialog){
-      if(this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
+    if(isDialog&&this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
+    if(isDialog&&!cpuDialog){
       const wantsMtp=this.dialogOptions.multiTokenPrediction===true && runtime.device==='CUDA0' &&
         this.dialogOptions.gpuLayers===26 && id==='dialog-qwen35-4b-q6';
       if(wantsMtp && await this.dialogFits(m,runtime,args,MTP_VRAM_ALLOWANCE_MIB)){
@@ -104,6 +107,10 @@ export class TextModels {
     }
     args.push('--host','127.0.0.1','--port',String(port),'--sleep-idle-seconds','300');
     const child=this.spawnImpl(runtime.exe,args,{cwd:this.root,windowsHide:true,stdio:['ignore','ignore','pipe'],shell:false});
+    if(cpuDialog&&child.pid){
+      try{setPriority(child.pid,osConstants.priority.PRIORITY_BELOW_NORMAL);}
+      catch{this.log('[Dialog] Could not lower the CPU dialog process priority.');}
+    }
     let error=null,tail='';child.once('error',e=>{error=e;});child.stderr?.on('data',buf=>{tail=(tail+String(buf)).slice(-600);});
     const record={id,process:child};this.running.set(role,record);
     child.once('exit',()=>{if(this.running.get(role)===record)this.running.delete(role);});

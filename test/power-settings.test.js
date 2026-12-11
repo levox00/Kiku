@@ -146,6 +146,9 @@ test('dialog GPU offload settings persist validated limits independently of the 
   const updated=mergePowerSettings(powerSettings(),{dialogBackend:'cuda',dialogGpuLayers:26});
   assert.equal(powerSettings(updated).dialogGpuLayers,26);
   assert.equal(powerSettings(updated).dialogBackend,'cuda');
+  const cpu=powerSettings(mergePowerSettings(updated,{dialogBackend:'cpu'}));
+  assert.equal(cpu.dialogBackend,'cpu');
+  assert.equal(cpu.dialogGpuLayers,26);
   assert.equal(mergePowerSettings(updated,{dialogGpuLayers:22}).dialogGpuLayers,22);
   assert.equal(powerSettings(mergePowerSettings(updated,{dialogGpuLayers:12})).dialogGpuLayers,12);
   assert.throws(()=>mergePowerSettings(updated,{dialogGpuLayers:0}), /Choose 12, 22 or 26 layers/);

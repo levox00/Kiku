@@ -5,6 +5,7 @@ import { LANGUAGES } from './models/catalog.js';
 // Defaults match the values the manager used before these settings existed.
 export const LANGUAGE_MODES = ['auto', ...LANGUAGES];
 const DIALOG_GPU_LAYERS = [12, 22, 26, 99];
+const DIALOG_BACKENDS = ['auto','cpu','cuda','vulkan'];
 export const POWER_LIMITS = {
   idleUnloadMinutes: [0, 240],
   callIdleMinutes: [0, 240],
@@ -54,7 +55,7 @@ export function powerSettings(raw = {}, fallback = {}) {
     listenAll: typeof raw.listenAll === 'boolean' ? raw.listenAll : true,
     listenUserIds: storedIds(raw.listenUserIds),
     languageMode: LANGUAGE_MODES.includes(raw.languageMode) ? raw.languageMode : 'auto',
-    dialogBackend: ['auto','cuda','vulkan'].includes(raw.dialogBackend) ? raw.dialogBackend : 'auto',
+    dialogBackend: DIALOG_BACKENDS.includes(raw.dialogBackend) ? raw.dialogBackend : 'auto',
     dialogGpuLayers: DIALOG_GPU_LAYERS.includes(raw.dialogGpuLayers) ? raw.dialogGpuLayers : 99,
     modelLanguages: raw.modelLanguages && typeof raw.modelLanguages === 'object' && !Array.isArray(raw.modelLanguages)
       ? Object.fromEntries(Object.entries(raw.modelLanguages).filter(([k, v]) => k && LANGUAGE_MODES.includes(v)).slice(0, 500))
@@ -84,7 +85,7 @@ export function powerSettings(raw = {}, fallback = {}) {
 export function mergePowerSettings(current = {}, patch = {}) {
   const next = { ...current };
   if (Object.hasOwn(patch, 'dialogBackend')) {
-    if (!['auto','cuda','vulkan'].includes(patch.dialogBackend)) throw new Error('Choose Auto, CUDA or Vulkan for the dialog runtime.');
+    if (!DIALOG_BACKENDS.includes(patch.dialogBackend)) throw new Error('Choose Auto, CPU, CUDA or Vulkan for the dialog runtime.');
     next.dialogBackend = patch.dialogBackend;
   }
   if (Object.hasOwn(patch, 'dialogGpuLayers')) {

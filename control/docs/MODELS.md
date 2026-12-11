@@ -43,7 +43,10 @@
 
 ## Dialog GPU offload
 
-In **Settings → Dialog Runtime**, select **Auto**, **CUDA** or **Vulkan**.
+In **Settings → Dialog Runtime**, select **Auto**, **CPU**, **CUDA** or **Vulkan**.
+The CPU preset runs local dialogue with two generation threads, four prompt
+threads, and below-normal process priority. It keeps dialogue off the GPU.
+GPU layer controls appear with the GPU backends. [CPU replay results](../../docs/BENCHMARKS.md#cpu-dialogue-runtime-comparison)
 The control app saves the runtime and GPU offload selection for the next local
 llama.cpp load. Select **Full**, **12 layers**, **22 layers** or **26 layers**.
 A layer limit places the remaining dialog layers on the CPU. End the call
