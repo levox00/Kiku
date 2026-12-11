@@ -271,6 +271,7 @@ export class Cascade {
     reuseDialogContext = () => false,
     draftDialog = () => false,
     savedClock = () => false,
+    savedFacts = () => false,
     mergeContinuations = false,
     historyLimit = 16,
     queueLimit = 3,
@@ -285,7 +286,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, savedClock, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, savedClock, savedFacts, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -699,17 +700,20 @@ export class Cascade {
     // 1. Audience-scoped retrieval. Failure means answering without memories.
     let memories = [];
     let directReply;
-    const savedClock = language === 'de' && !this.group && listeners.length === 1 &&
-      listeners[0].id === userId && this.ownerId === userId && this.savedClock();
+    const soloGerman = language === 'de' && !this.group && listeners.length === 1 &&
+      listeners[0].id === userId && this.ownerId === userId;
+    const savedClock = soloGerman && this.savedClock();
+    const savedFacts = soloGerman && this.savedFacts();
+    const recentSpeech = savedFacts ? this.history.filter(message=>message.role==='user').map(message=>message.content) : [];
     if (this.brain?.retrieve && scope && listeners.length) {
       const lookupStartedAt = this.now();
       try {
         const result = await raceTimeout(
-          lookup => this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock,signal:lookup}),
+          lookup => this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock,savedFacts,recentSpeech,signal:lookup}),
           this.retrievalTimeoutMs, signal,
         );
         memories = memoryLines(result, this.retrievalLimit);
-        if (savedClock && typeof result?.directReply === 'string') directReply = result.directReply;
+        if ((savedClock||savedFacts) && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
         if (signal.aborted) return;
         if (turn.timing) this.noteFailure('brain', e);
@@ -719,7 +723,8 @@ export class Cascade {
     }
     if (signal.aborted) return;
     const userText = `${name}: ${segment.text}`;
-    if (directReply && this.savedClock() && this.sameAudience(turn) && scope === String(this.scopeFor(userId) ?? '')) {
+    if (directReply && (!savedClock||this.savedClock()) && (!savedFacts||this.savedFacts()) &&
+        this.sameAudience(turn) && scope === String(this.scopeFor(userId) ?? '')) {
       return {directReply, userText};
     }
 

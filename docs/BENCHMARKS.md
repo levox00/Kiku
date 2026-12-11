@@ -358,6 +358,26 @@ model. All 20 replies arrived in full after the annotated ends. Tests
 also covered changed notes between draft and confirmation and a listener
 joining the conversation.
 
+##### Direct replies for colors and names
+
+The same opt-in route can answer simple German color or name questions
+from an approved, ranked note. An explicit correction in the caller's
+conversation history can take precedence over a previously saved value.
+
+A local replay submitted thirteen confirmed synthetic transcripts to
+Cascade with Brain, ONNX E5 and two-thread LFM3 fallback. Each scoped
+snapshot held fifty active synthetic notes. The clock stopped when the
+first speakable text reached the synthesis callback.
+
+The seven eligible responses were ready in 8 ms at the median, compared
+with 531 ms for dialogue generation. The median paired reduction was
+523 ms. All seven returned the expected detail without a dialogue request.
+When the caller had just said their bicycle was now yellow, the direct
+reply used yellow and the dialogue reference used the saved violet.
+All six other inputs went through the dialogue model and produced the
+same replies in both settings. One fallback used another owner's cat
+name. [Enable the experimental route](../control/docs/ASR-SIDECHANNEL.md#experimental-direct-replies-from-an-approved-memory)
+
 #### Discarding cancelled E5 requests
 
 An isolated native ONNX replay started embedding 50 synthetic memories,

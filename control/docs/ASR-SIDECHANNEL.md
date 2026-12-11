@@ -121,12 +121,16 @@ level under **Settings → Dialog Runtime → Dialog GPU offload**.
 #### Experimental direct replies from an approved memory
 
 With the German solo Cascade draft profile above and local E5 embeddings,
-set `KIKU_VOICE_SAVED_CLOCK=1` in `.env` and restart Kiku. A question such
-as “Wann öffnet meine Werkstatt am 12. April?” can go straight to the
-selected voice if an active, ranked Brain memory explicitly supplies its
-time. The rule checks the event, calendar date and time against the
-complete scoped snapshot of up to 50 active memories. Ambiguous notes,
-additional questions and incomplete snapshots use the dialogue route.
+set `KIKU_VOICE_DIRECT_MEMORY=1` in `.env` and restart Kiku. A question
+such as “Wann öffnet meine Werkstatt am 12. April?”, “Welche Farbe hat
+mein Fahrrad?” or “Wie heißt meine Katze?” can go straight to the
+selected voice if an active, ranked Brain memory explicitly supplies the
+requested detail. The rule checks the complete scoped snapshot of up to
+50 active memories. For a known color or name, an explicit update such as
+“Mein Fahrrad ist jetzt gelb” in the same conversation history takes
+priority for the reply as session context.
+Ambiguous notes, additional questions and incomplete snapshots use the
+dialogue route. Set `KIKU_VOICE_SAVED_CLOCK=1` to enable only the clock rule.
 
 A tentative transcript can identify this route before starting a dialogue
 draft. Only the confirmed transcript can request synthesis, using a fresh

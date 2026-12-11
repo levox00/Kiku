@@ -19,9 +19,11 @@ export function loadConfig(root) {
   if (!['0','1'].includes(voiceDialogDraft)) throw new Error('KIKU_VOICE_DIALOG_DRAFT must be 0 or 1.');
   const voiceSavedClock = c.KIKU_VOICE_SAVED_CLOCK?.trim() || '0';
   if (!['0','1'].includes(voiceSavedClock)) throw new Error('KIKU_VOICE_SAVED_CLOCK must be 0 or 1.');
+  const voiceDirectMemory = c.KIKU_VOICE_DIRECT_MEMORY?.trim() || '0';
+  if (!['0','1'].includes(voiceDirectMemory)) throw new Error('KIKU_VOICE_DIRECT_MEMORY must be 0 or 1.');
   const dialogMtp = c.KIKU_DIALOG_MTP?.trim() || '0';
   if (!['0','1'].includes(dialogMtp)) throw new Error('KIKU_DIALOG_MTP must be 0 or 1.');
-  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,dialogMtp};
+  return {token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

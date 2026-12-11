@@ -1,4 +1,5 @@
 import {readSavedClock} from './saved-clock.js';
+import {readSavedFact} from './saved-fact.js';
 
 // Search only data the Brain service returned for the complete current audience.
 // Semantic ranking is optional and never replaces the scoped FTS fallback.
@@ -15,7 +16,7 @@ export async function prepareBrainRetrieval(client,embedding,{scope,users,isCurr
 }
 
 export function createBrainRetrieval(client,embedding){
-  return async (args,{savedClock=false,signal}={})=>{
+  return async (args,{savedClock=false,savedFacts=false,recentSpeech=[],signal}={})=>{
     signal?.throwIfAborted();
     const request=signal?{...args,signal}:args;
     if(embedding.enabled&&args.users?.length){
@@ -37,8 +38,12 @@ export function createBrainRetrieval(client,embedding){
               selected.every(row=>Number.isInteger(row?.index) && nodes[row.index] && Number.isFinite(row.score)) &&
               new Set(selected.map(row=>row.index)).size===count) {
             const memories=selected.map(({index,score})=>({value:nodes[index].label,score}));
-            const directReply=savedClock && args.users.length===1 && snapshot.has_more===false && eligible.length<=50
-              ? readSavedClock(args.query,nodes.map(node=>node.label),memories.map(memory=>memory.value)) : null;
+            let directReply;
+            if((savedClock||savedFacts)&&args.users.length===1&&snapshot.has_more===false&&eligible.length<=50){
+              const notes=nodes.map(node=>node.label), ranked=memories.map(memory=>memory.value);
+              if(savedClock)directReply=readSavedClock(args.query,notes,ranked);
+              if(!directReply&&savedFacts)directReply=readSavedFact(args.query,notes,ranked,recentSpeech);
+            }
             return directReply ? {memories,directReply} : {memories};
           }
         }

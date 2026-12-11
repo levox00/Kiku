@@ -116,3 +116,32 @@ test('a cancelled snapshot never queues semantic ranking or starts a keyword fal
   snapshot.resolve({nodes:[{kind:'memory',status:'active',label:'Tea'}]});
   await cancelled;
 });
+
+test('direct color and name replies require a ranked exact note and current conversation context', async () => {
+  const bicycle='Welche Farbe hat mein Fahrrad?';
+  const cat='Wie heißt meine Katze?';
+  const facts=['Mein Fahrrad ist violett.','Meine Katze heißt Nala.','Mein Auto ist rot.'];
+  let notes=facts;
+  let selected=0;
+  const retrieve=createBrainRetrieval({snapshot:async()=>({has_more:false,
+    nodes:notes.map(label=>({kind:'memory',status:'active',label}))})},
+  {enabled:true,readyForSearch:true,select:async()=>[{index:selected,score:.9}]});
+  const args={scope:'10:20',users:['20'],limit:1};
+  const options={savedFacts:true};
+  assert.equal((await retrieve({...args,query:bicycle},options)).directReply,'Violett.');
+  assert.equal((await retrieve({...args,query:bicycle},{...options,recentSpeech:['Alex: '+bicycle]})).directReply,'Violett.');
+  assert.equal((await retrieve({...args,query:bicycle},{...options,recentSpeech:['Alex: Mein Fahrrad ist jetzt rot.']})).directReply,'Rot.');
+  assert.equal((await retrieve({...args,query:bicycle},{...options,recentSpeech:['Alex: Mein Fahrrad ist jetzt rot.','Alex: Mein Fahrrad ist vielleicht bald grün.']})).directReply,undefined);
+  selected=1;
+  assert.equal((await retrieve({...args,query:cat},options)).directReply,'Nala.');
+  assert.equal((await retrieve({...args,query:cat},{savedClock:true})).directReply,undefined);
+  assert.equal((await retrieve({...args,query:bicycle},options)).directReply,undefined);
+  assert.equal((await retrieve({...args,query:'Wie heißt meine Katze und welche Farbe hat mein Fahrrad?'},options)).directReply,undefined);
+  selected=0;
+  notes=[...facts,'Die Farbe meines Fahrrads ist jetzt rot.'];
+  assert.equal((await retrieve({...args,query:bicycle},options)).directReply,undefined);
+  notes=[...facts,'Das Fahrrad meiner Schwester ist blau.'];
+  assert.equal((await retrieve({...args,query:bicycle},options)).directReply,undefined);
+  notes=['Meine Katze heißt vielleicht Nala.'];
+  assert.equal((await retrieve({...args,query:cat},options)).directReply,undefined);
+});
