@@ -88,6 +88,17 @@ pub fn get_private(path: &str) -> Result<serde_json::Value, String> {
     request("GET", path, None, Some(&token))
 }
 
+/// Keep transient avatar data local. Only a fixed gesture name, timing and
+/// normalized volume are forwarded to the service, never arbitrary bridge JSON.
+pub(super) fn avatar_drive() -> Option<serde_json::Value> {
+    let token = token().ok()?;
+    let data = request_at(&endpoint(), "POST", "/api/waifu/drive", Some("{}"), Some(&token), Duration::from_millis(100)).ok()?;
+    let in_call = data["inCall"].as_bool()?;
+    let gesture = data["gesture"].as_str().filter(|name| in_call && matches!(*name, "nod"|"tilt"|"smile"|"shake"|"blink"|"surprise"));
+    let mouth = if in_call { data["mouth"].as_f64().unwrap_or(0.0).clamp(0.0,1.0) } else { 0.0 };
+    Some(serde_json::json!({"inCall":in_call,"gesture":gesture,"mouth":mouth,"elapsed":data["elapsed"].as_u64().unwrap_or(0).min(1250)}))
+}
+
 /// Percent-encode one URL path/query component.
 pub fn encode_component(raw: &str) -> String {
     let mut out = String::new();

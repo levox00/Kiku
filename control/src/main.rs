@@ -15,6 +15,8 @@ mod dashboard;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
 mod moderation;
+mod waifu;
+mod waifu_service;
 mod mouse;
 use controls::{accent_button, pressable};
 use dropdown::Field;
@@ -60,6 +62,7 @@ enum Tab {
     Voices,
     Brain,
     Personality,
+    Waifu,
     Settings,
     Logs,
 }
@@ -74,6 +77,7 @@ impl Tab {
             Tab::Voices => "Voices",
             Tab::Brain => "Brain",
             Tab::Personality => "Personality",
+            Tab::Waifu => "Kiku Waifu",
             Tab::Settings => "Settings",
             Tab::Logs => "Logs",
         }
@@ -203,6 +207,7 @@ impl Default for PersonalityForm {
 struct State {
     tab: Tab,
     history: navigation::History,
+    waifu: waifu::Companion,
     snap: Snapshot,
     models: Vec<ModelRow>,
     // Only one reconnect probe may be outstanding while the host is offline.
@@ -323,6 +328,7 @@ impl Default for State {
         Self {
             tab: Tab::Overview,
             history: navigation::History::default(),
+            waifu: waifu::Companion::default(),
             snap: Snapshot::default(),
             models: Vec::new(),
             reconnect: None,
@@ -1658,14 +1664,16 @@ fn tab_icon(tab: Tab) -> &'static Icon {
         Tab::Voices => &ICON_VOICE,
         Tab::Brain => &ICON_BRAIN,
         Tab::Personality => &ICON_PERSONALITY,
+        Tab::Waifu => &waifu::MARK,
         Tab::Settings => &ICON_SETTINGS,
         Tab::Logs => &ICON_LOGS,
     }
 }
 
 fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El {
-    let short = height < 670.0;
-    let minimal = height < 490.0;
+    // Keep Settings and Logs reachable after adding the avatar page.
+    let short = height < 708.0;
+    let minimal = height < 600.0;
     let row_height = if minimal { 27.0 } else if short { 31.0 } else { 37.0 };
     let mut items = col().w_full().gap(if short { 1.0 } else { 3.0 });
     for &(caption, tabs) in navigation::GROUPS {
@@ -3209,6 +3217,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
             .child(tts_card(s)),
         Tab::Brain => return brain_ui::workspace(s, cx, compact),
         Tab::Personality => personality_page(s, compact),
+        Tab::Waifu => waifu::page(s, cx.window_size().0, cx.system_reduced_motion()),
         Tab::Settings => settings_page(s, cx.system_reduced_motion()),
         Tab::Logs => logs_page(s),
     };
@@ -3286,11 +3295,12 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "studio" | "test-preview" | "workspace-preview")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "waifu" | "studio" | "test-preview" | "workspace-preview")
     }) {
         s.brain_ui.dev = true;
         return s;
     }
+    s.waifu.load();
     s.tint = tint::Tint::load();
     s.animations = tint::load_motion();
     // HARU_POINTER=x,y pins the eased pointer for headless snapshot checks.
@@ -3341,6 +3351,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         if changed { tx.wake_after(std::time::Duration::from_millis(16)); }
         return changed | brain_ui::tick(s, now, tx, s.tab == Tab::Brain);
     }
+    changed |= waifu::poll(s, tx);
     changed |= drain_brain(s);
     if s.offline {
         // Do not block each animation frame on a succession of failed localhost reads.
@@ -3554,6 +3565,7 @@ fn main() {
             ("studio", |s| { seed_brain(s); s.tab = Tab::Overview; }),
             ("appearance", |s| { seed_brain(s); s.tab = Tab::Settings; }),
             ("moderation", moderation::seed),
+            ("waifu", |s| { seed_workspace(s); s.tab = Tab::Waifu; }),
             ("test-preview", seed_test_center),
             ("workspace-preview", seed_workspace),
             ("brain-person", |s| {
@@ -3571,7 +3583,7 @@ fn main() {
     // Closing the studio frees the model's VRAM; a refusal (call active) is
     // ignored and never blocks the exit for long.
     rune::App::new(spec)
-        .on_close(|st: &mut State, _: &mut Tx| { if !st.brain_ui.dev { bridge::unload_on_close(); } })
+        .on_close(|st: &mut State, _: &mut Tx| { st.waifu.close(); if !st.brain_ui.dev { bridge::unload_on_close(); } })
         .run();
 }
 

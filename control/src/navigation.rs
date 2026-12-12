@@ -46,7 +46,7 @@ static BACK: Icon = Icon {
 
 pub(super) const GROUPS: &[(&str, &[Tab])] = &[
     ("WORKSPACE", &[Tab::Overview, Tab::Call]),
-    ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality]),
+    ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Waifu]),
     ("TOOLS", &[Tab::Models, Tab::TestCenter]),
     ("APP", &[Tab::Settings, Tab::Logs]),
 ];
@@ -417,11 +417,17 @@ pub(super) fn nav_item(tab: Tab, s: &State, rail: bool, height: f32, idle: bool)
                 .font(TextStyle::new(13.0, if active { 650.0 } else { 520.0 }))
                 .color(fg),
         );
+        if tab == Tab::Waifu && s.waifu.camera() {
+            body = body.child(el().grow(1.0)).child(icon(&waifu::CAMERA,15.0).color(tint).label("Camera on"));
+        }
         if tab == Tab::Call && s.joined {
             body = body
                 .child(el().grow(1.0))
                 .child(el().size(6.0, 6.0).radius(3.0).fill(tint));
         }
+    }
+    if rail && tab==Tab::Waifu && s.waifu.camera() {
+        body=body.child(icon(&waifu::CAMERA,12.0).absolute(27.0,1.0).color(tint).label("Camera on"));
     }
     let mut button = pressable(
         el().key(key)

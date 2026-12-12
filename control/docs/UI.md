@@ -2,6 +2,13 @@
 
 The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL shaders draw the background, navigation highlight, buttons, menus, graph markers and color picker. Open it with `KIKU-CONTROL.cmd` after building the controller.
 
+## Kiku Waifu
+
+Open **Companion → Kiku Waifu** to start a local avatar and choose its framing.
+Once linked, the same ∞ icon in Overview returns you to the controls. Click the
+live avatar in Overview or Call to open the full preview. A camera icon in
+the sidebar indicates active local output. [Setup and controls](KIKU_WAIFU.md)
+
 ## Appearance
 
 Open **Settings → Appearance**. Drag across the hue strip, then use the large field to change saturation horizontally and brightness vertically. The interface previews changes while dragging and saves them on release. Hover over one of the seven swatches to preview its tint across the interface. The ring and hex field keep showing your current selection. Click to apply the preview or move away to cancel it. For an exact color, enter six hexadecimal digits with or without a leading `#` and press **Enter** or **Apply**.

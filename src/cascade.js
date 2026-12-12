@@ -1,3 +1,5 @@
+import { GestureFilter, gesturePrompt } from './avatar-drive.js';
+
 // Per-speaker voice cascade: finalized ASR transcript -> audience-scoped
 // retrieval (brain service) + personality brief -> streaming dialogue LLM
 // (llama-server :8081) -> streaming sentence TTS (Piper) -> Discord out.
@@ -303,6 +305,7 @@ function languageLine(language) {
 // ------------------------------- Cascade -----------------------------------
 export class Cascade {
   constructor({
+    avatar = null,
     brain = null,               // BrainClient-like: retrieve({scope, users, query, limit})
     personality = null,         // async ({scope, userId, name, language}) => brief
     dialog = {},                // { url, model, apiKey, temperature, maxTokens }
@@ -332,7 +335,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, savedClock, savedFacts, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { avatar, brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, savedClock, savedFacts, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -810,6 +813,10 @@ export class Cascade {
       ...this.history,
       { role: 'user', content: currentText },
     ];
+    if (this.avatar?.active) {
+      messages[0].content += '\n\n' + gesturePrompt;
+      turn.avatarFilter = new GestureFilter();
+    }
     return {messages, userText};
   }
 
@@ -856,8 +863,9 @@ export class Cascade {
         await this.streamConfirmedDialog(messages, turn, (delta) => {
           if (this.dead) return;
           if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
-          turn.reply += delta;
-          queueChunks(chunker.push(delta));
+          const spoken = turn.avatarFilter ? turn.avatarFilter.push(delta) : delta;
+          turn.reply += spoken;
+          if (spoken) queueChunks(chunker.push(spoken));
         });
         if (!signal.aborted) {
           if (this.dialog.audioInput && !clean(turn.reply)) throw new Error('SOV-Omni returned no reply text.');
@@ -867,6 +875,8 @@ export class Cascade {
     } catch (e) {
       if (!signal.aborted) this.noteFailure('dialog', e);
     } finally {
+      const tail = turn.avatarFilter?.push('', true);
+      if (tail) { turn.reply += tail; queueChunks(chunker.push(tail)); }
       queueChunks(chunker.flush());
       turn.sentences.close();
     }
@@ -1014,6 +1024,7 @@ export class Cascade {
               if (signal.aborted || this.latestTiming !== turn.timing || turn.timing.firstPlayoutAt !== null) return;
               turn.timing.firstPlayoutAt = this.now();
               turn.timing.phase = 'output';
+              this.avatar?.perform(turn.avatarFilter?.gesture);
             };
           }
           await this.play(pcm, { speaker: segment.userId, name: segment.name ?? '', signal, onFirstPlayout });

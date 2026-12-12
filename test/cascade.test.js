@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Cascade, AsyncBoundedQueue, SentenceChunker, resamplePcm16, PiperTts, piperSampleRate } from '../src/cascade.js';
 
+import { AvatarDrive } from '../src/avatar-drive.js';
+
 const deferred = () => { let resolve, reject; const promise = new Promise((ok, bad) => { resolve = ok; reject = bad; }); return { promise, resolve, reject }; };
 async function waitFor(cond, ms = 2000) {
   const start = Date.now();
@@ -63,6 +65,24 @@ function setup(overrides = {}) {
   });
   return { cascade, played };
 }
+
+test('the model can cue a gesture at first playout without speaking or storing the control tag', async () => {
+  const avatar = new AvatarDrive();
+  const tts = fakeTts();
+  const fetchImpl = dialogFetch(()=>sseResponse([delta('[['),delta('smi'),delta('le]]'),delta('Hi there.')]));
+  const {cascade,played}=setup({avatar,tts,dialog:{fetchImpl}});
+  cascade.beginSession({sessionId:'s'});
+  avatar.poll(true);
+  cascade.onTranscript({userId:'20',text:'Hi'});
+  await cascade.drain();
+  assert.match(fetchImpl.requests[0].body.messages[0].content,/VTuber/);
+  assert.deepEqual(tts.texts,['Hi there.']);
+  assert.equal(cascade.history.at(-1).content,'Hi there.');
+  assert.equal(avatar.poll(true).gesture,null);
+  played[0].onFirstPlayout();
+  assert.equal(avatar.poll(true).gesture,'smile');
+  cascade.endSession();
+});
 
 test('live timing records memory retrieval, the first token, TTS and the first queued frame', async () => {
   let time=100,playout;

@@ -39,6 +39,7 @@ import { cascadeComponents, mergeModelRoster } from '../src/models/cascade.js';
 import { BrainClient } from '../src/brain-client.js';
 import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrieval.js';
 import { Cascade } from '../src/cascade.js';
+import { AvatarDrive } from '../src/avatar-drive.js';
 import { TtsVoices } from '../src/tts-voices.js';
 import { brainBridgeHandlers } from './brain-bridge.mjs';
 import { characterOptions } from '../src/haru.js';
@@ -254,7 +255,9 @@ const cascadeBrain={
   retrieve:createBrainRetrieval(brainClient,embedding),
   ingest:async(args)=>{if(!studio.store.prefs(args.scope).autoMemory)return;const grant=grants.get(args.scope);if(!grant)return;await grant;if(!studio.store.prefs(args.scope).autoMemory)return;return brainClient.ingest(args);},
 };
+const avatar=new AvatarDrive();
 const cascade=new Cascade({
+  avatar,
   brain:cascadeBrain,
   tts:ttsVoices,
   dialog:sovOmni??{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
@@ -447,6 +450,11 @@ residentModels=new ResidentModels({roster:modelRoster,manager,textModels,tts:tts
 const defaultBrainScope=()=>`${guildId}:${[...operators][0]??''}`;
 const brainEvents=createServiceBrainEventStream({client:brainClient,defaultScope:defaultBrainScope,log:console.log});
 const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:{
+  '/api/waifu/drive':({method,auth})=>{
+    if(method!=='POST'||!auth)throw new UserError('Authenticated POST required.');
+    const call=live.lease.current;
+    return avatar.poll(call&&!call.closed&&!call.setupPending);
+  },
   '/api/moderation':request=>moderation.control(request),
   '/api/tts':async({method,body,auth})=>{
     if(!auth)throw new Error('Unauthorized.');

@@ -13,6 +13,10 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 [profile.dev.package.rune]
 opt-level = 1
 
+# Decode live avatar frames off the UI thread, including in the launcher build.
+[profile.dev.package.png]
+opt-level = 2
+
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }
 sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f" }

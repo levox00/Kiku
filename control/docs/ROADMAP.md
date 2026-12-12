@@ -65,8 +65,9 @@ Full brief and checkboxes: [LIVE_BRAIN.md](LIVE_BRAIN.md).
 
 ## Kiku Waifu – optional local viewer
 
-See the [interaction design and simulated preview](KIKU_WAIFU.md).
+See [Kiku Waifu setup and controls](KIKU_WAIFU.md).
 
-- [x] Prototype the Companion page and Overview shortcut with sample data.
-- [ ] Connect the dedicated viewer session and verify manual launch and recovery.
-- [ ] Validate camera status and opt-in controls with the active model before shipping.
+- [x] Embed the local viewer in Companion, Overview and Call with an optional window.
+- [x] Drive the model from Kiku's outgoing voice level and Cascade gestures.
+- [x] Keep camera controls separate and verify the service with local test exports.
+- [ ] Check the full camera and speech path in a live Discord call.

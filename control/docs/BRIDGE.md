@@ -1,20 +1,25 @@
 # Bridge – Bot ↔ Interface Control API
 
-**Goal:** One localhost-only HTTP API that exposes the bot's state and accepts the same actions as the Discord commands, so the Rune app never touches SQLite or processes directly.
+The local HTTP API exposes bot state and actions to Studio. The optional [Kiku Waifu viewer](KIKU_WAIFU.md) runs separately as a child of Studio. Its private pipe carries avatar frames and local controls.
 
 **Index:** [PLAN.md](../PLAN.md) · related: [UI.md](UI.md) (`what is shown`), [LIVE_BRAIN.md](LIVE_BRAIN.md) (`event contract`), [MODELS.md](MODELS.md) (`model actions`), [PIPELINES.md](PIPELINES.md) (`call actions`), [ROADMAP.md](ROADMAP.md) (`when`).
+
+## Avatar control
+
+Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` (0–1), `gesture` (an allowed name or null) and `elapsed` (milliseconds). A request renews the avatar control lease for 1.5 seconds. The mouth level expires after 180 ms without playout. A gesture lasts up to 1.25 seconds. The endpoint accepts no camera, window or model commands.
 
 ## Shape
 
 - Server inside `setup/studio-host.mjs`, bound to `127.0.0.1` only.
 - Bearer token from `data/companion-studio/control-token` (generated on first start, never sent to Discord).
 - JSON in / JSON out (the brain event stream is the one SSE exception); long operations return a job id that the UI polls.
-- The UI is a pure client: no shell access, no path arguments, no arbitrary model ids beyond the catalog.
+- Studio sends no viewer or avatar file paths to the bot. It passes those paths directly to its local viewer helper.
 
 ## Endpoints
 
 | Method | Path | Purpose | Status |
 |---|---|---|---|
+| POST | `/api/waifu/drive` | Read Kiku's current mouth level and gesture (bearer token) | [x] |
 | GET | `/api/status` | GPU/VRAM, loaded model, call state, uptime | [x] |
 | GET | `/api/models` | Catalog with installed/active/loaded flags | [x] |
 | POST | `/api/models/activate` | Switch model (live swap during a call) | [x] |

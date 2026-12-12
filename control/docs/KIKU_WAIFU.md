@@ -1,34 +1,42 @@
 # Kiku Waifu in Studio
 
-**Design proposal.** Kiku Waifu is a separate local avatar viewer. This page describes how Studio could connect to it. The screenshot comes from an isolated Windows prototype based on Studio v0.6.0. All model, session and camera data are simulated. The prototype controls at the bottom are for testing only.
+**Companion → Kiku Waifu** runs a Live2D model inside Studio. You can try the viewer without starting the Discord bot. The avatar is optional and has no effect on a normal voice call when the service is off.
 
-![Studio design preview with Kiku Waifu under Companion, the sample avatar Aster running and virtual camera output simulated](../../docs/media/kiku-waifu-plan.png)
+![First run of the Kiku Waifu page with the viewer unlinked and camera output off](../../docs/media/kiku-waifu.png)
 
-## Where to find it
+## Connect a local viewer
 
-Place **Kiku Waifu** after **Personality** in **Companion**. Use the same tilted ∞ icon in the sidebar, page title and Overview shortcut. Show the shortcut once the viewer is linked. Opening the page, navigating back or joining a call should never start a viewer or a camera.
+1. Install a trusted Kiku Waifu viewer that supports service mode. Its Python client must support `start(..., service=True)`, `frame`, `window`, `inspect`, `playback`, `track`, `status`, `stop` and `close`. Studio starts the helper with the project's Python environment or `python` on PATH. The tested development viewer also needs JDK 21, Kotlin 2.4.10, its local rendering libraries and OpenGL 4.5 on an interactive Windows desktop. The viewer, its libraries and model files are separate from this repository.
+2. Launch `KIKU-CONTROL.cmd` from the Kiku installation. Select **Link viewer** and pick the installed `viewer.py`. This is executable Python code. Only link an installation you trust.
+3. Click **Choose model** and select an authorized local `.model3.json` export. Keep the referenced MOC3, textures and other assets together. Click **Start service**. The first run may compile the viewer.
+4. Use **Test movement** to check speech movement, nodding and smiling. Visible results depend on the input mappings and the actual deformations in the model. A mapped parameter can still have no visible effect on an unfinished rig.
 
-Keep the primary action in one place. A **Viewer** panel shows the window, model and playback state. A separate **Virtual camera** panel shows local output and video format. Stack these panels on narrow windows. Use the Studio tint and motion preferences for the animated mark. Status labels must also work in monochrome with motion off.
+Studio remembers the two file locations and the AI control preference in the ignored local file `data/companion-studio/waifu.json`. Opening Studio, visiting a page or joining a call does not start the service or the camera.
 
-| State | Primary action | Expected result |
-| --- | --- | --- |
-| First run | Link viewer | Choose and verify a local viewer installation. Keep the rest of Studio usable if the viewer is absent. |
-| Linked | Choose model | Select a local `.model3.json` file. Cancel keeps the previous selection. |
-| Ready | Open viewer | Start the selected model only after an explicit click. |
-| Running | Refresh status | Show the active model and playback. Use Alt+Tab to switch windows until the viewer provides a focus command. |
-| Hidden | Refresh status | Keep the session and direct the user to the taskbar. |
-| Unavailable | Retry status | Show unknown values until a fresh response arrives. Never treat a timeout as permission to relaunch. |
+## Use the avatar
 
-## Integration plan
+| Control | Effect |
+| --- | --- |
+| **Close-up** / **Full view** | Changes the framing in Studio. The viewer window and camera keep their own framing. |
+| **Open window** / **Hide window** | Shows or hides the same running model. The window's X also hides it. |
+| **Overview** and **Call** | Show a smaller live preview. Click it to return to the avatar. The Overview shortcut appears after linking. |
+| **AI control** | Lets Kiku move mapped inputs during calls. Switch it off for manual control. |
+| **Virtual camera** | Explicitly sends the active avatar to OBS Virtual Camera when supported. Select that device yourself in the Discord client. Local output does not imply a Discord stream. |
+| **Stop service** | Closes the owned viewer session and releases its camera. Then use **Change model** or **Change viewer**. Closing Studio also ends its service. |
 
-- Reserve the viewer session `companion` for Studio. Leave independently opened sessions alone. Use the viewer's session helper to check status before starting. If another model occupies the session, show its name and let the user resolve the conflict.
-- Use `app` for the viewer name and `name` for the avatar. Verify the session and protocol version, then read `modelId`, `visible` and `playback.playing` independently. A minimized window can still be playing.
-- Keep viewer authentication and local transport inside the viewer helper. Perform requests off the UI thread, time out stale requests and discard replies for a previous session or model. Keep private paths, credentials, model files and raw status payloads out of logs and screenshots.
-- Treat camera output as opt-in per model. Read `active`, `device`, `width`, `height`, `fps` and any `error` from the nested `camera` object. The top-level dimensions describe the viewer window. If camera control is unavailable, direct users to the viewer. Enable a Studio switch only after checking control support and the current model ID. Confirm output changes with fresh status. Do not carry output over to another model.
-- Show a camera indicator outside the page while output is confirmed active. Selecting **OBS Virtual Camera** in the Discord client is a separate user action. Studio cannot infer that anyone is watching from local output alone.
+## How Kiku moves the model
 
-## Verification
+In both voice modes, Kiku measures its own outgoing audio at playout. A smoothed volume level drives the mapped mouth input. In Cascade mode the dialogue model can also choose a silent gesture at the start of a reply. The allowed gestures are nod, smile, head tilt, surprise, head shake and blink. Studio applies the gesture when speech begins. Valid gesture tags are removed before speech synthesis and conversation history. A model can skip a gesture. Duplex uses only the audio signal.
 
-The native Rune and wgpu prototype was tested with scripted clicks for setup, selection, cancellation, launch, hidden and unavailable windows, camera state, Overview navigation and tint changes. The layout was checked at widths from 420 to 1320 pixels. Two settled frames with idle animations disabled were identical.
+The authenticated local drive endpoint sends a call flag, mouth level, gesture and elapsed time. The viewer receives no conversation text, raw speech, Discord IDs or bot tokens. The short control lease expires if Studio stops polling. Silence releases tracking to the viewer's idle animation. Camera and window controls are separate from the AI signal.
 
-Before shipping, test a real local viewer with an authorized model, a model conflict, a minimized window, a missing camera device, a model change during camera output and a lost connection. No live viewer, camera or Discord connection was exercised by this prototype.
+Studio uses one uniquely named local session and verifies the model identifier on each request. It requests a transparent frame only on pages that show the avatar, with one request in flight. Motion can continue on other pages and in the optional window. The renderer runs in the current user's desktop session and stops with Studio. There is no system-wide Windows service to install.
+
+## Troubleshooting and verification
+
+- **Viewer unavailable** — Check the linked installation, service API, Java runtime and model files. Start again after correcting the cause.
+- **Bot offline** — Start or update the bot to use voice control. The local preview and movement test work independently.
+- **No mouth input** — Check the model's mouth mapping. A model without supported inputs can still be displayed.
+- **Camera unavailable** — Check OBS Virtual Camera and close other senders before trying again.
+
+The Windows UI was exercised with a separate real renderer and authorized test exports. The integration checks used simulated voice levels and gestures, including a separate local test bridge. They covered embedded frames, close-up, the optional window, navigation and stopping the service. Camera commands were tested with a stand-in. No live Discord call or camera transmission was made from Studio. The screenshot above uses synthetic Studio data and contains no model artwork.

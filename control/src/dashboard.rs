@@ -140,6 +140,13 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
                 ),
         )
         .child(actions);
+    let body = if let Some(avatar) = s.waifu.miniature() {
+        row().w_full().center_y().flex_wrap()
+            .child(body.grow(1.0).min_w(210.0).w(210.0))
+            .child(pressable(avatar.key("waifu-mini").role("button").label("Open Kiku Waifu")
+                .focusable(true).radius(10.0)
+                .on_press(|st:&mut State| Destination::Page(Tab::Waifu).visit(st))))
+    } else {body};
     ribbon_banner(s, reduced, body)
 }
 
@@ -567,17 +574,21 @@ pub(super) fn overview(s: &State, reduced: bool, width: f32) -> El {
     } else {
         "Live status"
     };
-    let head = row()
+    let mut head = row()
         .w_full()
+        .flex_wrap()
         .center_y()
         .gap(8.0)
         .child(
             col()
                 .grow(1.0)
-                .min_w(0.0)
+                .min_w(150.0)
                 .child(page_title(Tab::Overview, "")),
         )
         .child(badge(subtitle, !s.offline && s.snap.error.is_empty()));
+    if s.waifu.linked() {
+        head = head.child(navigation::link(s,"overview-waifu",Destination::Page(Tab::Waifu)));
+    }
     let info = col()
         .w_full()
         .gap(16.0)

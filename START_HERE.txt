@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.7.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.8.0 - WINDOWS QUICK START
 ===============================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -7,6 +7,11 @@ KIKU-CONTROL.cmd   Open the desktop app after building it.
 
 If you used an older version, update your shortcuts to these files.
 Keep your .env, data and models folders private and in place.
+
+OPTIONAL AVATAR
+---------------
+Open Companion > Kiku Waifu in Studio. Link the trusted viewer.py, select
+a local .model3.json export and click Start service. See control/docs/KIKU_WAIFU.md.
 
 FIRST SETUP
 -----------

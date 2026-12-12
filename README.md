@@ -52,6 +52,10 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.8.0** · Restart the bot and rebuild Studio as in step 3. The
+[optional Kiku Waifu viewer](control/docs/KIKU_WAIFU.md) runs only after you
+choose a local model and start its service. Existing voice setups need no viewer.
+
 **Upgrading to v0.7.0** · Restart the bot, rebuild the desktop app as in step 3
 and reopen it. Voice moderation starts disabled on every server. Existing calls
 and models need no extra Discord permissions unless you enable live rules.
@@ -147,6 +151,22 @@ and sections. The two arrows beside the logo do the same thing.
 **Join user** connects to that person's channel. To pick a channel yourself,
 choose **Browse channels**. The **Refresh** button next to **Voice channels**
 updates the list. Drag the wave in the banner to move it and release to let it settle.
+
+### Kiku Waifu
+
+Open **Companion → Kiku Waifu** to link a trusted local viewer, choose a
+Live2D model and start it inside Studio. **Test movement** works offline.
+During calls, Kiku can drive mouth movement and choose gestures. Use
+**Open window** for a second view of the same model. Camera output starts off.
+
+[Viewer requirements, controls and privacy](control/docs/KIKU_WAIFU.md)
+
+<details>
+<summary>Avatar setup</summary>
+
+[![Kiku Waifu setup with the camera off](docs/media/kiku-waifu.png)](docs/media/kiku-waifu.png)
+
+</details>
 
 <details>
 <summary>Call controls and channels</summary>

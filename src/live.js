@@ -114,6 +114,7 @@ export class LiveCalls {
   clearCascadeOutput(){
     const output = this.lease.current?.output;
     if (!output) return false;
+    this.cascade?.avatar?.reset();
     const hadAudio = output.buffer.length > 0;
     try { output.clear(); return hadAudio; } catch { return false; }
   }
@@ -316,7 +317,9 @@ export class LiveCalls {
       // The cascade has no Haru input stream: ASR consumes the mic taps directly.
       if(!cascade)this.startClock(s);
       s.player=v.createAudioPlayer({behaviors:{maxMissedFrames:25}});s.player.on('error',()=>this.stop(s,'Discord playback failed.'));
-      s.playout=createVoicePlayout(s,()=>this.stop(s,'Kiku audio encoding failed.'));
+      s.playout=createVoicePlayout(s,()=>this.stop(s,'Kiku audio encoding failed.'), frame=>{
+        this.cascade?.avatar?.sample(frame.rms);
+      });
       s.playout.on('error',()=>this.stop(s,'Kiku playback stream failed.'));
       ensure(s.connection.subscribe(s.player),'Could not connect the Discord audio player.');
       s.player.play(v.createAudioResource(s.playout,{inputType:v.StreamType.Opus}));
@@ -465,6 +468,7 @@ export class LiveCalls {
   stop(s,reason){
     if(s.stopPromise)return s.stopPromise;
     s.closed=true;s.state='Disconnecting';
+    this.cascade?.avatar?.reset();
     s.setupAbort?.abort();
     if(s.brainVoiceStarted){s.brainVoiceStarted=false;try{this.notifyBrain?.({voiceBusy:false,callEnded:true});}catch{}}
     // Set promise before disposing event emitters to avoid recursive teardown.
