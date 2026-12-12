@@ -14,13 +14,17 @@
   <a href="README.ko.md">한국어</a>
 </p>
 
-**Kiku Discord Studio ejecuta un bot de voz en tu PC con Windows.** Habla con él en un canal de Discord, elige los modelos que le dan voz y consulta los recuerdos que tiene permiso para usar. Puedes añadir un avatar Live2D más adelante.
+**Habla con una IA local en un canal de voz de Discord.** Kiku Discord Studio reconoce tu voz, genera una respuesta y la lee en tu PC con Windows. Para la primera llamada puedes prescindir del avatar y la cámara.
 
-[![Versión](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest) [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#primeros-pasos) [![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#primeros-pasos) [![Licencia](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](../../LICENSE)
+**[Primeros pasos](#primeros-pasos)** · [Instalación y actualizaciones](../../docs/STUDIO.md#getting-started) · [Modelos y voces](../../VOICE-MODELS.md) · [Visita guiada](../../docs/STUDIO.md#desktop-tour) · [Versión](https://github.com/levox00/Kiku/releases/latest)
 
-**[Primeros pasos](#primeros-pasos)** · [Instalación y actualizaciones](../../docs/STUDIO.md#getting-started) · [Modelos y voces](../../VOICE-MODELS.md) · [Visita guiada](../../docs/STUDIO.md#desktop-tour) · [Preguntas](https://github.com/levox00/Kiku/discussions/categories/q-a)
+> **Primera llamada**
+>
+> Tras la configuración, entra en un canal de voz y escribe `/join`. Pregunta en inglés «What is two plus two?». Deberías oír la respuesta de Kiku en el canal. Usa `/leave` para desconectar.
 
-[![Brain con datos de ejemplo. Haz clic en una línea para abrir la persona o el recuerdo asociado.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+[![Vista general con datos de ejemplo, controles de llamada, tres etapas de voz y memoria de la GPU.](../../docs/media/kiku-overview.png)](../../docs/STUDIO.md#desktop-tour)
+
+*Vista general con datos de ejemplo, controles de llamada, tres etapas de voz y memoria de la GPU.*
 
 ## Primeros pasos
 
@@ -38,7 +42,14 @@ cargo build --locked --manifest-path control/Cargo.toml
 1. Crea un bot en el [portal de desarrolladores de Discord](https://discord.com/developers/applications) e invítalo con los ámbitos `bot` y `applications.commands`. Concédele **View Channel**, **Connect** y **Speak** en el canal de voz.
 2. Ejecuta `KIKU-CONTROL.cmd`. Pega el token en **Connect Discord** y pulsa **Save and connect**. Si el bot está en varios servidores, indica el **Server ID**. No compartas `.env`, ya que guarda el token en texto plano.
 3. Las instalaciones nuevas usan [Kiku Nerve](../../docs/STUDIO.md#kiku-nerve). Comprueba en **Models** que estén seleccionados Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B y VoxCPM2. La primera respuesta puede tardar mientras se cargan los modelos.
-4. Entra al canal, escribe `/join` y di una frase corta. Cuando Kiku responda, usa `/leave`. Para probar sin conexión, abre un WAV sin comprimir en **Test Center → Voice speed test**.
+4. Entra al canal, escribe `/join` y di una frase corta. Cuando Kiku responda, usa `/leave`.
+
+<details>
+<summary>Kiku entra al canal pero no habla</summary>
+
+Comprueba **Speak** en el canal y espera a que se carguen los modelos. Prueba un WAV corto sin comprimir en **Test Center → Voice speed test**. La [prueba sin conexión](../../control/docs/TEST_STUDIO.md) muestra tiempos sin reproducir audio.
+
+</details>
 
 ## Kiku Nerve
 
@@ -50,11 +61,23 @@ La versión nativa de Nemotron reconoce a una persona en inglés o alemán. Si u
 
 En [Brain](../../control/docs/LIVE_BRAIN.md), pasa el cursor sobre una persona para ver recuerdos asociados. Haz clic en una línea para ver sus extremos. Kiku solo recupera recuerdos autorizados para los presentes.
 
+<details>
+<summary>Grafo de recuerdos</summary>
+
+[![Brain con datos de ejemplo. Haz clic en una línea para abrir la persona o el recuerdo asociado.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+
+</details>
+
 ## Visita guiada
 
 Para añadir un avatar, vincula [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer/blob/main/docs/i18n/README.es.md) en **Companion → Kiku Waifu**. La vista de llamada se limita a esa pestaña y la cámara empieza apagada. [Prueba un movimiento](https://levox00.github.io/Kiku-Waifu/) o [diseña uno con Kiku Waifu](https://github.com/levox00/Kiku-Waifu/blob/main/docs/i18n/README.es.md).
 
+<details>
+<summary>Configurar el avatar</summary>
+
 [![Kiku Waifu · Visita guiada](../../docs/media/kiku-waifu.png)](../../control/docs/KIKU_WAIFU.md#call-view)
+
+</details>
 
 ### Integraciones de Discord
 

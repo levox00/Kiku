@@ -14,13 +14,17 @@
   <strong>한국어</strong>
 </p>
 
-**Kiku Discord Studio로 Windows PC에서 음성 봇을 실행하세요.** Discord 음성 채널에서 대화하고 목소리에 쓰일 모델을 선택하거나 사용이 허용된 기억을 살펴볼 수 있습니다. Live2D 아바타는 나중에 추가해도 됩니다.
+**Discord 음성 채널에서 로컬 AI와 대화하세요.** Kiku Discord Studio가 Windows PC에서 음성을 인식하고 답변을 만들어 읽어 줍니다. 첫 통화에 아바타나 카메라는 필요 없습니다.
 
-[![릴리스](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest) [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#시작하기) [![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#시작하기) [![라이선스](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](../../LICENSE)
+**[시작하기](#시작하기)** · [설치 및 업데이트](../../docs/STUDIO.md#getting-started) · [모델과 음성](../../VOICE-MODELS.md) · [화면 둘러보기](../../docs/STUDIO.md#desktop-tour) · [릴리스](https://github.com/levox00/Kiku/releases/latest)
 
-**[시작하기](#시작하기)** · [설치 및 업데이트](../../docs/STUDIO.md#getting-started) · [모델과 음성](../../VOICE-MODELS.md) · [화면 둘러보기](../../docs/STUDIO.md#desktop-tour) · [질문하기](https://github.com/levox00/Kiku/discussions/categories/q-a)
+> **첫 통화**
+>
+> 설정을 마치고 음성 채널에 들어가 `/join`을 입력하세요. 영어로 “What is two plus two?”라고 물으면 채널에서 Kiku의 답변이 들립니다. `/leave`로 종료하세요.
 
-[![예시 데이터가 표시된 Brain 화면. 연결선을 누르면 인물이나 관련 기억을 볼 수 있습니다.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+[![예시 데이터로 통화 제어, 음성 처리 세 단계와 GPU 메모리를 보여 주는 개요 화면.](../../docs/media/kiku-overview.png)](../../docs/STUDIO.md#desktop-tour)
+
+*예시 데이터로 통화 제어, 음성 처리 세 단계와 GPU 메모리를 보여 주는 개요 화면.*
 
 ## 시작하기
 
@@ -38,7 +42,14 @@ cargo build --locked --manifest-path control/Cargo.toml
 1. [Discord 개발자 포털](https://discord.com/developers/applications)에서 봇을 만들고 `bot`과 `applications.commands`를 선택해 초대하세요. 음성 채널에서 **View Channel**, **Connect**, **Speak** 권한을 주세요.
 2. `KIKU-CONTROL.cmd`를 실행하고 **Connect Discord**에 토큰을 붙여 넣은 뒤 **Save and connect**를 선택하세요. 봇이 여러 서버에 있다면 **Server ID**도 입력하세요. `.env`에는 토큰이 평문으로 저장되므로 공유하지 마세요.
 3. 새로 설치하면 [Kiku Nerve](../../docs/STUDIO.md#kiku-nerve)가 기본값입니다. **Models**에서 Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B, VoxCPM2가 선택됐는지 확인하세요. 처음에는 모델을 불러오느라 답변이 늦어질 수 있습니다.
-4. 음성 채널에 들어가 `/join`을 입력하고 짧게 말하세요. Kiku가 답하면 `/leave`로 종료하세요. 오프라인에서는 **Test Center → Voice speed test**에서 비압축 WAV 파일을 열어 확인할 수 있습니다.
+4. 음성 채널에 들어가 `/join`을 입력하고 짧게 말하세요. Kiku가 답하면 `/leave`로 종료하세요.
+
+<details>
+<summary>채널에 들어온 Kiku가 말하지 않을 때</summary>
+
+채널의 **Speak** 권한을 확인하고 모델이 모두 로드될 때까지 기다리세요. **Test Center → Voice speed test**에서 짧은 비압축 WAV를 사용해 보세요. [오프라인 테스트](../../control/docs/TEST_STUDIO.md)는 소리를 재생하지 않고 처리 시간만 표시합니다.
+
+</details>
 
 ## Kiku Nerve
 
@@ -50,11 +61,23 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 [Brain](../../control/docs/LIVE_BRAIN.md)에서 인물에 마우스를 올리면 연결된 기억이 보입니다. 선을 누르면 양쪽 항목이 표시됩니다. Kiku는 현재 참여자에게 공유가 허용된 기억만 불러옵니다.
 
+<details>
+<summary>기억 그래프</summary>
+
+[![예시 데이터가 표시된 Brain 화면. 연결선을 누르면 인물이나 관련 기억을 볼 수 있습니다.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+
+</details>
+
 ## 화면 둘러보기
 
 **Companion → Kiku Waifu**에서 [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer/blob/main/docs/i18n/README.ko.md)를 연결해 아바타를 추가하세요. 통화 미리보기는 이 탭 안에만 표시되며 카메라는 처음에 꺼져 있습니다. [동작 체험](https://levox00.github.io/Kiku-Waifu/) 또는 [Kiku Waifu로 동작 설계](https://github.com/levox00/Kiku-Waifu/blob/main/docs/i18n/README.ko.md).
 
+<details>
+<summary>아바타 설정</summary>
+
 [![Kiku Waifu · 화면 둘러보기](../../docs/media/kiku-waifu.png)](../../control/docs/KIKU_WAIFU.md#call-view)
+
+</details>
 
 ### Discord 연동
 

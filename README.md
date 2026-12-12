@@ -14,13 +14,17 @@
   <a href="docs/i18n/README.ko.md">한국어</a>
 </p>
 
-**Kiku Discord Studio runs a voice bot on your Windows PC.** Talk to it in a Discord channel, choose the models behind its voice and see which memories it can use with permission. You can add a Live2D avatar later.
+**Talk to a local AI in a Discord voice channel.** Kiku Discord Studio runs speech recognition, conversation and voice generation on your Windows PC. You can try your first call without an avatar or camera.
 
-[![Release](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest) [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#getting-started) [![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#getting-started) [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](LICENSE)
+**[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Release](https://github.com/levox00/Kiku/releases/latest)
 
-**[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Questions](https://github.com/levox00/Kiku/discussions/categories/q-a)
+> **First call**
+>
+> After setup, join a voice channel and type `/join`. Ask “What is two plus two?” You should hear Kiku answer in the channel. Type `/leave` to disconnect.
 
-[![Brain with sample data. Selecting a line opens the linked person or memory.](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
+[![Overview with sample data showing the call controls, three voice stages and GPU memory.](docs/media/kiku-overview.png)](docs/STUDIO.md#desktop-tour)
+
+*Overview with sample data showing the call controls, three voice stages and GPU memory.*
 
 ## Getting started
 
@@ -38,7 +42,14 @@ cargo build --locked --manifest-path control/Cargo.toml
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create a bot and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak** in the voice channel.
 2. Run `KIKU-CONTROL.cmd`. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
 3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). In **Models**, check the three stages – Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B and VoxCPM2. Allow extra time for the first reply while the models load.
-4. Join the voice channel, run `/join` and say a short sentence. After Kiku replies, use `/leave`. For an offline check, open **Test Center → Voice speed test** with an uncompressed WAV file.
+4. Join the voice channel, run `/join` and say a short sentence. After Kiku replies, use `/leave`.
+
+<details>
+<summary>Kiku joins but stays silent</summary>
+
+Check **Speak** in the channel and wait for the first model load. To isolate the voice pipeline, run **Test Center → Voice speed test** with a short uncompressed WAV. The [offline test](control/docs/TEST_STUDIO.md) reports timings without playing audio.
+
+</details>
 
 ## Kiku Nerve
 
@@ -52,11 +63,23 @@ Native Nemotron listens to one speaker in English or German. For several microph
 
 In [Brain](control/docs/LIVE_BRAIN.md), hover over a person to see related memories. A click on a line reveals both ends. Kiku only retrieves memories allowed for the current audience.
 
+<details>
+<summary>Memory graph</summary>
+
+[![Brain with sample data. Selecting a line opens the linked person or memory.](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
+
+</details>
+
 ## Desktop tour
 
 To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer) under **Companion → Kiku Waifu**. The call preview stays in that tab and the camera starts off. [Try a movement](https://levox00.github.io/Kiku-Waifu/) or [plan your own with Kiku Waifu](https://github.com/levox00/Kiku-Waifu).
 
+<details>
+<summary>Avatar setup</summary>
+
 [![Kiku Waifu · Desktop tour](docs/media/kiku-waifu.png)](control/docs/KIKU_WAIFU.md#call-view)
+
+</details>
 
 ### Discord integrations
 

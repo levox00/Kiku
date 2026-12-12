@@ -14,13 +14,17 @@
   <a href="README.ko.md">한국어</a>
 </p>
 
-**用 Kiku Discord Studio 在 Windows 电脑上运行语音机器人**。在 Discord 频道里和它聊天，自选语音模型，查看它获准使用的记忆。之后还可以添加 Live2D 虚拟形象。
+**在 Discord 语音频道里与本地 AI 对话。** Kiku Discord Studio 在你的 Windows 电脑上识别语音、生成并朗读回复。第一次通话无需虚拟形象或摄像头。
 
-[![版本](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest) [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#快速开始) [![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#快速开始) [![许可证](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](../../LICENSE)
+**[快速开始](#快速开始)** · [安装与升级](../../docs/STUDIO.md#getting-started) · [模型与声音](../../VOICE-MODELS.md) · [桌面应用导览](../../docs/STUDIO.md#desktop-tour) · [版本](https://github.com/levox00/Kiku/releases/latest)
 
-**[快速开始](#快速开始)** · [安装与升级](../../docs/STUDIO.md#getting-started) · [模型与声音](../../VOICE-MODELS.md) · [桌面应用导览](../../docs/STUDIO.md#desktop-tour) · [提问](https://github.com/levox00/Kiku/discussions/categories/q-a)
+> **首次通话**
+>
+> 设置完成后，加入语音频道并输入 `/join`。用英语问一句“What is two plus two?”，你应该能在频道里听到 Kiku 的回答。输入 `/leave` 结束通话。
 
-[![Brain 中的示例数据。点击连线可以查看人物或关联的记忆。](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+[![使用示例数据的概览页，显示通话控件、语音处理的三个阶段和显存用量。](../../docs/media/kiku-overview.png)](../../docs/STUDIO.md#desktop-tour)
+
+*使用示例数据的概览页，显示通话控件、语音处理的三个阶段和显存用量。*
 
 ## 快速开始
 
@@ -38,7 +42,14 @@ cargo build --locked --manifest-path control/Cargo.toml
 1. 在 [Discord 开发者门户](https://discord.com/developers/applications)创建机器人，邀请时选择 `bot` 和 `applications.commands`。在语音频道中授予 **View Channel**、**Connect** 和 **Speak** 权限。
 2. 运行 `KIKU-CONTROL.cmd`，在 **Connect Discord** 中粘贴令牌，选择 **Save and connect**。如果机器人加入了多个服务器，请填写 **Server ID**。令牌以明文保存在 `.env` 中，请勿分享该文件。
 3. 全新安装默认使用 [Kiku Nerve](../../docs/STUDIO.md#kiku-nerve)。在 **Models** 中确认三个阶段分别选用了 Nemotron 3.5 ASR Streaming 0.6B、Qwen3 0.6B 和 VoxCPM2。首次回复需要等待模型加载。
-4. 加入语音频道，输入 `/join`，说一句简短的话。等 Kiku 回复后输入 `/leave`。如需离线测试，在 **Test Center → Voice speed test** 中打开未压缩的 WAV 文件。
+4. 加入语音频道，输入 `/join`，说一句简短的话。等 Kiku 回复后输入 `/leave`。
+
+<details>
+<summary>机器人已进入频道却没有声音</summary>
+
+检查频道的 **Speak** 权限，等待模型加载完成。在 **Test Center → Voice speed test** 中打开一段未压缩的 WAV 音频。[离线测试](../../control/docs/TEST_STUDIO.md)只显示各阶段耗时，不会播放声音。
+
+</details>
 
 ## Kiku Nerve
 
@@ -50,11 +61,23 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 在 [Brain](../../control/docs/LIVE_BRAIN.md) 中将鼠标悬停在人物上可查看关联记忆。点击连线可查看两端。Kiku 只会检索当前听众有权获知的记忆。
 
+<details>
+<summary>记忆图谱</summary>
+
+[![Brain 中的示例数据。点击连线可以查看人物或关联的记忆。](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+
+</details>
+
 ## 桌面应用导览
 
 要添加虚拟形象，请在 **Companion → Kiku Waifu** 中关联 [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer/blob/main/docs/i18n/README.zh-CN.md)。通话预览只在该标签页内显示，摄像头默认关闭。[体验动作示例](https://levox00.github.io/Kiku-Waifu/)或[用 Kiku Waifu 设计动作](https://github.com/levox00/Kiku-Waifu/blob/main/docs/i18n/README.zh-CN.md)。
 
+<details>
+<summary>设置虚拟形象</summary>
+
 [![Kiku Waifu · 桌面应用导览](../../docs/media/kiku-waifu.png)](../../control/docs/KIKU_WAIFU.md#call-view)
+
+</details>
 
 ### Discord 集成
 

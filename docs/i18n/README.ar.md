@@ -16,26 +16,25 @@
 
 <div dir="rtl">
 
-**شغّل روبوتًا صوتيًا على حاسوبك بنظام Windows مع Kiku Discord Studio.** تحدّث إليه في قناة على Discord، واختر النماذج التي تولّد صوته، واطّلع على الذكريات التي يحق له استخدامها. يمكنك إضافة شخصية Live2D لاحقًا.
+**تحدّث إلى ذكاء اصطناعي محلي في قناة صوتية على Discord.** يتعرّف Kiku Discord Studio على كلامك ويولّد الرد وينطقه على جهازك بنظام Windows. يمكنك إجراء أول مكالمة دون شخصية افتراضية أو كاميرا.
 
-<p align="right" dir="ltr">
-  <a href="https://github.com/levox00/Kiku/releases/latest"><img alt="الإصدار" src="https://img.shields.io/github/v/release/levox00/Kiku?label=release&amp;color=387661"></a>
-  <a href="#البدء"><img alt="Windows" src="https://img.shields.io/badge/platform-Windows-555555"></a>
-  <a href="#البدء"><img alt="Node.js ≥ 22.13" src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555"></a>
-  <a href="../../LICENSE"><img alt="الترخيص" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555"></a>
-</p>
+**[البدء](#البدء)** · [الإعداد والتحديث](../../docs/STUDIO.md#getting-started) · [النماذج والأصوات](../../VOICE-MODELS.md) · [جولة في التطبيق](../../docs/STUDIO.md#desktop-tour) · [الإصدار](https://github.com/levox00/Kiku/releases/latest)
 
-**[البدء](#البدء)** · [الإعداد والتحديث](../../docs/STUDIO.md#getting-started) · [النماذج والأصوات](../../VOICE-MODELS.md) · [جولة في التطبيق](../../docs/STUDIO.md#desktop-tour) · [أسئلة](https://github.com/levox00/Kiku/discussions/categories/q-a)
+> **المكالمة الأولى**
+>
+> بعد الإعداد، ادخل قناة صوتية واكتب `/join`. اسأل بالإنجليزية «What is two plus two?» وستسمع ردّ Kiku في القناة. اكتب `/leave` لإنهاء المكالمة.
 
 </div>
 
 <div dir="ltr">
 
-[![رسم الذكريات في Brain ببيانات تجريبية. اضغط على خط لعرض الشخص أو الذكرى المرتبطة به.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+[![شاشة النظرة العامة ببيانات تجريبية تعرض أزرار المكالمة ومراحل الصوت الثلاث وذاكرة بطاقة الرسوميات.](../../docs/media/kiku-overview.png)](../../docs/STUDIO.md#desktop-tour)
 
 </div>
 
 <div dir="rtl">
+
+*شاشة النظرة العامة ببيانات تجريبية تعرض أزرار المكالمة ومراحل الصوت الثلاث وذاكرة بطاقة الرسوميات.*
 
 ## البدء
 
@@ -61,7 +60,14 @@ cargo build --locked --manifest-path control/Cargo.toml
 1. أنشئ روبوتًا في [بوابة مطوّري Discord](https://discord.com/developers/applications) وأضفه إلى الخادم بالنطاقين `bot` و`applications.commands`. امنحه صلاحيات **View Channel** و**Connect** و**Speak** في القناة الصوتية.
 2. شغّل `KIKU-CONTROL.cmd`. الصق رمز الروبوت في **Connect Discord** واختر **Save and connect**. إذا كان الروبوت في أكثر من خادم، فأدخل **Server ID**. لا تشارك ملف `.env` لأنه يحفظ الرمز كنص صريح.
 3. يستخدم التثبيت الجديد [Kiku Nerve](../../docs/STUDIO.md#kiku-nerve). تأكّد في **Models** من اختيار Nemotron 3.5 ASR Streaming 0.6B وQwen3 0.6B وVoxCPM2. قد يتأخر الردّ الأول ريثما تُحمّل النماذج.
-4. ادخل القناة الصوتية، واكتب `/join` ثم قل جملة قصيرة. بعد أن يردّ Kiku، اكتب `/leave`. للاختبار دون اتصال، افتح **Test Center → Voice speed test** واختر ملف WAV غير مضغوط.
+4. ادخل القناة الصوتية، واكتب `/join` ثم قل جملة قصيرة. بعد أن يردّ Kiku، اكتب `/leave`.
+
+<details>
+<summary>ينضم Kiku إلى القناة لكنه يظل صامتًا</summary>
+
+تحقّق من صلاحية **Speak** في القناة وانتظر تحميل النماذج. جرّب ملف WAV قصيرًا غير مضغوط في **Test Center → Voice speed test**. يعرض [الاختبار دون اتصال](../../control/docs/TEST_STUDIO.md) زمن كل مرحلة دون تشغيل الصوت.
+
+</details>
 
 ## إعداد Kiku Nerve
 
@@ -73,11 +79,23 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 في [Brain](../../control/docs/LIVE_BRAIN.md)، مرّر المؤشر فوق شخص لرؤية الذكريات المرتبطة به. اضغط على خط لعرض طرفيه. يسترجع Kiku الذكريات التي يُسمح بمشاركتها مع الحاضرين فقط.
 
+<details>
+<summary>خريطة الذكريات</summary>
+
+<div dir="ltr">
+
+[![رسم الذكريات في Brain ببيانات تجريبية. اضغط على خط لعرض الشخص أو الذكرى المرتبطة به.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+
+</div>
+
+</details>
+
 ## جولة في التطبيق
 
 لإضافة شخصية، اربط [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer/blob/main/docs/i18n/README.ar.md) من **Companion → Kiku Waifu**. تبقى معاينة المكالمة داخل علامة التبويب هذه وتكون الكاميرا متوقفة في البداية. [جرّب حركة](https://levox00.github.io/Kiku-Waifu/) أو [خطط لحركتك في Kiku Waifu](https://github.com/levox00/Kiku-Waifu/blob/main/docs/i18n/README.ar.md).
 
-</div>
+<details>
+<summary>إعداد الشخصية</summary>
 
 <div dir="ltr">
 
@@ -85,7 +103,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 </div>
 
-<div dir="rtl">
+</details>
 
 ### التكامل مع Discord
 

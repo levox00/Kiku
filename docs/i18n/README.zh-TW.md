@@ -14,13 +14,17 @@
   <a href="README.ko.md">한국어</a>
 </p>
 
-**用 Kiku Discord Studio 在 Windows 電腦上執行語音機器人**。在 Discord 頻道裡和它聊天，自行挑選語音模型，查看它獲准使用的記憶。之後也能加入 Live2D 虛擬角色。
+**在 Discord 語音頻道裡與本機 AI 對話。** Kiku Discord Studio 在你的 Windows 電腦上辨識語音、產生並朗讀回覆。首次通話不需要虛擬角色或攝影機。
 
-[![版本](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest) [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#快速入門) [![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#快速入門) [![授權條款](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](../../LICENSE)
+**[快速入門](#快速入門)** · [安裝與升級](../../docs/STUDIO.md#getting-started) · [模型與語音](../../VOICE-MODELS.md) · [桌面版導覽](../../docs/STUDIO.md#desktop-tour) · [版本](https://github.com/levox00/Kiku/releases/latest)
 
-**[快速入門](#快速入門)** · [安裝與升級](../../docs/STUDIO.md#getting-started) · [模型與語音](../../VOICE-MODELS.md) · [桌面版導覽](../../docs/STUDIO.md#desktop-tour) · [提問](https://github.com/levox00/Kiku/discussions/categories/q-a)
+> **首次通話**
+>
+> 設定完成後，加入語音頻道並輸入 `/join`。用英語問一句「What is two plus two?」，應該就能在頻道裡聽到 Kiku 的回答。輸入 `/leave` 結束通話。
 
-[![Brain 中的範例資料。按一下連線即可查看人物或相關記憶。](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+[![使用範例資料的總覽畫面，顯示通話控制項、語音處理的三個階段和顯示記憶體用量。](../../docs/media/kiku-overview.png)](../../docs/STUDIO.md#desktop-tour)
+
+*使用範例資料的總覽畫面，顯示通話控制項、語音處理的三個階段和顯示記憶體用量。*
 
 ## 快速入門
 
@@ -38,7 +42,14 @@ cargo build --locked --manifest-path control/Cargo.toml
 1. 在 [Discord 開發者入口網站](https://discord.com/developers/applications)建立機器人，邀請時勾選 `bot` 和 `applications.commands`。在語音頻道中授予 **View Channel**、**Connect** 和 **Speak** 權限。
 2. 執行 `KIKU-CONTROL.cmd`，在 **Connect Discord** 貼上權杖，選擇 **Save and connect**。若機器人加入了多個伺服器，請填寫 **Server ID**。權杖以明文儲存在 `.env`，請勿分享該檔案。
 3. 全新安裝預設採用 [Kiku Nerve](../../docs/STUDIO.md#kiku-nerve)。在 **Models** 確認三個階段分別選用 Nemotron 3.5 ASR Streaming 0.6B、Qwen3 0.6B 和 VoxCPM2。第一次回覆需要等待模型載入。
-4. 加入語音頻道，輸入 `/join` 並說一句簡短的話。等 Kiku 回覆後輸入 `/leave`。若要離線測試，請在 **Test Center → Voice speed test** 開啟未壓縮的 WAV 檔案。
+4. 加入語音頻道，輸入 `/join` 並說一句簡短的話。等 Kiku 回覆後輸入 `/leave`。
+
+<details>
+<summary>機器人已進入頻道卻沒有聲音</summary>
+
+確認頻道的 **Speak** 權限並等候模型載入。在 **Test Center → Voice speed test** 開啟一段未壓縮的 WAV 音訊。[離線測試](../../control/docs/TEST_STUDIO.md)只顯示各階段耗時，不會播放聲音。
+
+</details>
 
 ## Kiku Nerve
 
@@ -50,11 +61,23 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 在 [Brain](../../control/docs/LIVE_BRAIN.md) 中將滑鼠游標移到人物上即可查看相關記憶。按一下連線就能查看兩端。Kiku 只會擷取在場聽眾有權得知的記憶。
 
+<details>
+<summary>記憶圖譜</summary>
+
+[![Brain 中的範例資料。按一下連線即可查看人物或相關記憶。](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+
+</details>
+
 ## 桌面版導覽
 
 若要加入虛擬角色，請在 **Companion → Kiku Waifu** 連結 [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer/blob/main/docs/i18n/README.zh-TW.md)。通話預覽只會顯示在該分頁，攝影機預設關閉。[體驗動作範例](https://levox00.github.io/Kiku-Waifu/)或[用 Kiku Waifu 規劃動作](https://github.com/levox00/Kiku-Waifu/blob/main/docs/i18n/README.zh-TW.md)。
 
+<details>
+<summary>設定虛擬角色</summary>
+
 [![Kiku Waifu · 桌面版導覽](../../docs/media/kiku-waifu.png)](../../control/docs/KIKU_WAIFU.md#call-view)
+
+</details>
 
 ### Discord 整合
 

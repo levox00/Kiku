@@ -14,13 +14,17 @@
   <a href="README.ko.md">한국어</a>
 </p>
 
-**Kiku Discord Studio запускает голосового бота на вашем компьютере с Windows.** Поговорите с ним в канале Discord, выберите модели для голоса и посмотрите, какие воспоминания ему разрешено использовать. Позже можно добавить аватар Live2D.
+**Поговорите с локальным ИИ в голосовом канале Discord.** Kiku Discord Studio распознаёт речь, формирует и озвучивает ответ на вашем компьютере с Windows. Для первого звонка аватар и камера не нужны.
 
-[![Версия](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest) [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#начало-работы) [![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#начало-работы) [![Лицензия](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](../../LICENSE)
+**[Начало работы](#начало-работы)** · [Установка и обновление](../../docs/STUDIO.md#getting-started) · [Модели и голоса](../../VOICE-MODELS.md) · [Обзор приложения](../../docs/STUDIO.md#desktop-tour) · [Версия](https://github.com/levox00/Kiku/releases/latest)
 
-**[Начало работы](#начало-работы)** · [Установка и обновление](../../docs/STUDIO.md#getting-started) · [Модели и голоса](../../VOICE-MODELS.md) · [Обзор приложения](../../docs/STUDIO.md#desktop-tour) · [Задать вопрос](https://github.com/levox00/Kiku/discussions/categories/q-a)
+> **Первый звонок**
+>
+> После настройки войдите в голосовой канал и введите `/join`. Спросите по-английски «What is two plus two?». Вы должны услышать ответ Kiku в канале. Для отключения введите `/leave`.
 
-[![Граф Brain на примере тестовых данных. Нажмите на линию, чтобы открыть карточку человека или связанное воспоминание.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+[![Обзор с тестовыми данными, управлением звонком, тремя этапами обработки речи и памятью видеокарты.](../../docs/media/kiku-overview.png)](../../docs/STUDIO.md#desktop-tour)
+
+*Обзор с тестовыми данными, управлением звонком, тремя этапами обработки речи и памятью видеокарты.*
 
 ## Начало работы
 
@@ -38,7 +42,14 @@ cargo build --locked --manifest-path control/Cargo.toml
 1. Создайте бота на [портале разработчиков Discord](https://discord.com/developers/applications) и пригласите его с областями доступа `bot` и `applications.commands`. Дайте ему права **View Channel**, **Connect** и **Speak** в голосовом канале.
 2. Запустите `KIKU-CONTROL.cmd`, вставьте токен в **Connect Discord** и нажмите **Save and connect**. Если бот состоит на нескольких серверах, заполните **Server ID**. Не передавайте никому файл `.env`, в нём токен хранится открытым текстом.
 3. Новая установка использует [Kiku Nerve](../../docs/STUDIO.md#kiku-nerve). Проверьте, что в **Models** выбраны Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B и VoxCPM2. Первый ответ может занять больше времени из-за загрузки моделей.
-4. Зайдите в голосовой канал, введите `/join` и произнесите короткую фразу. После ответа Kiku введите `/leave`. Для проверки без сети откройте несжатый WAV в **Test Center → Voice speed test**.
+4. Зайдите в голосовой канал, введите `/join` и произнесите короткую фразу. После ответа Kiku введите `/leave`.
+
+<details>
+<summary>Kiku входит в канал, но молчит</summary>
+
+Проверьте право **Speak** в канале и дождитесь загрузки моделей. В **Test Center → Voice speed test** выберите короткий несжатый WAV. [Автономный тест](../../control/docs/TEST_STUDIO.md) показывает время обработки без воспроизведения звука.
+
+</details>
 
 ## Kiku Nerve
 
@@ -50,11 +61,23 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 В [Brain](../../control/docs/LIVE_BRAIN.md) наведите указатель на человека, чтобы увидеть связанные воспоминания. Нажмите на линию, чтобы увидеть оба конца связи. Kiku извлекает только те воспоминания, которыми разрешено делиться с присутствующими.
 
+<details>
+<summary>Граф воспоминаний</summary>
+
+[![Граф Brain на примере тестовых данных. Нажмите на линию, чтобы открыть карточку человека или связанное воспоминание.](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+
+</details>
+
 ## Обзор приложения
 
 Для аватара подключите [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer/blob/main/docs/i18n/README.ru.md) в **Companion → Kiku Waifu**. Во время звонка предпросмотр остаётся в этой вкладке. Камера по умолчанию выключена. [Попробуйте движение](https://levox00.github.io/Kiku-Waifu/) или [спланируйте своё в Kiku Waifu](https://github.com/levox00/Kiku-Waifu/blob/main/docs/i18n/README.ru.md).
 
+<details>
+<summary>Настройка аватара</summary>
+
 [![Kiku Waifu · Обзор приложения](../../docs/media/kiku-waifu.png)](../../control/docs/KIKU_WAIFU.md#call-view)
+
+</details>
 
 ### Интеграция с Discord
 
