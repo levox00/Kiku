@@ -4,6 +4,8 @@ See the [voice benchmark report](../../docs/BENCHMARKS.md) for replay results an
 
 Open **Test Center → Voice speed test** in the sidebar. The adjacent **Loaded models** view shows model-worker status and individual unload controls.
 
+Use the **Speech recognition**, **Conversation** and **Voice** dropdowns to choose compatible installed models. A check mark shows the selection for the test. A menu is disabled when it has no eligible models or a test is running.
+
 The local test studio runs the chosen speech recognizer against a WAV recording,
 passes its actual transcript to the selected conversation model, and sends that
 model's actual response to the selected voice. It consumes the generated PCM to

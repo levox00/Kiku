@@ -308,9 +308,10 @@ pub fn picker(s: &State) -> El {
                     false,
                     "tint-apply",
                 ))
-                .child(pressable(
-                    el().key("tint-reset")
-                        .h(32.0)
+                .child(crate::controls::button(
+                    s,
+                    "tint-reset",
+                    el().h(32.0)
                         .px(12.0)
                         .radius(7.0)
                         .center()

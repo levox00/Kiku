@@ -52,7 +52,8 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.5.0** · Rebuild the desktop app as in step 3 and reopen it.
+**Upgrading to v0.5.1** · Rebuild the desktop app as in step 3 and reopen it.
+The first build may take longer while Cargo optimizes the Rune interface library.
 If upgrading from before v0.4.0, restart the bot too to enable Discord portraits.
 
 **Upgrading from versions before v0.3.1** · Point existing bot shortcuts to `START.cmd` and
@@ -163,21 +164,26 @@ video. Right-clicking a name in the inspector opens the picker directly.
 
 [![Hovering over Alex in the inspector highlights linked memories on the lavender Brain graph](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
 
+### Runtime and voice test controls
+
+In **Settings → Runtime**, choose a dialog backend and GPU offload level.
+The highlight follows the pointer while a check mark shows the current
+selection. Use the arrow keys to browse, **Enter** to choose or **Esc** to
+cancel. Buttons and menus pick up your interface tint.
+
+[![Dialog backend menu with Auto selected and CUDA highlighted](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png)
+
+**Test Center → Voice speed test** uses the same menus for speech recognition,
+conversation and voice. This preview uses demo models.
+
+[![Test Center showing the conversation menu with Qwen3.5 4B selected and 2B highlighted](docs/media/kiku-test-center.png)](docs/media/kiku-test-center.png)
+
 <details>
 <summary>Earlier desktop previews and recorded offline test</summary>
 
 These captures show the previous interface. The navigation and colors have changed.
 
-[![Test Center showing one completed offline voice test](docs/media/kiku-test-center.png)](docs/media/kiku-test-center.png)
-
 [![Models page with Haru Q6_K selected and separate Moshiko and Salesforce download options](docs/media/kiku-models.png)](docs/media/kiku-models.png)
-
-<details>
-<summary>Dialog Runtime settings</summary>
-
-[![Dialog Runtime settings with the CPU preset selected](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png)
-
-</details>
 
 <details>
 <summary>Personality presets</summary>

@@ -9,7 +9,11 @@ mod brain;
 mod bridge;
 mod brain_ui;
 mod graph;
+mod controls;
+mod dropdown;
 mod mouse;
+use controls::{accent_button, pressable};
+use dropdown::Field;
 mod portraits;
 mod tint;
 
@@ -107,6 +111,7 @@ struct SettingRow {
     detail: String,
 }
 
+#[derive(Default)]
 struct ModelRow {
     id: String,
     label: String,
@@ -269,6 +274,7 @@ struct State {
     recommend: Option<Recommendation>,
     preferred_model: String,
     auto_downgrade: bool,
+    dropdown: Option<dropdown::Open>,
     dialog_backend: String,
     dialog_backend_notice: String,
     dialog_gpu_layers: u64,
@@ -383,6 +389,7 @@ impl Default for State {
             recommend: None,
             preferred_model: String::new(),
             auto_downgrade: false,
+            dropdown: None,
             dialog_backend: "auto".into(),
             dialog_backend_notice: String::new(),
             dialog_gpu_layers: 99,
@@ -853,26 +860,26 @@ fn sync_target_user(s: &mut State, now: f64) {
     }
 }
 
-fn step_button(label: &'static str, field: &'static str, delta: i64) -> El {
-    pressable(el().size(26.0, 26.0).radius(7.0).center().fill(raised()).border(1.0, line())
+fn step_button(s: &State, label: &'static str, field: &'static str, delta: i64) -> El {
+    controls::compact(s, &format!("step-{field}-{delta}"), false, el().size(28.0, 28.0).radius(8.0).center()
         .on_press(move |st: &mut State| set_power(st, field, delta))
         .child(text(label).font(type_::LABEL).color(ink())))
 }
 
-fn reserve_button(label: &'static str, delta: i64) -> El {
-    pressable(el().size(26.0, 26.0).radius(7.0).center().fill(raised()).border(1.0, line())
+fn reserve_button(s: &State, label: &'static str, delta: i64) -> El {
+    controls::compact(s, &format!("reserve-{delta}"), false, el().size(28.0, 28.0).radius(8.0).center()
         .on_press(move |st: &mut State| set_reserve(st, delta))
         .child(text(label).font(type_::LABEL).color(ink())))
 }
 
-fn stepper_row(title: &'static str, value: u32, field: &'static str) -> El {
+fn stepper_row(s: &State, title: &'static str, value: u32, field: &'static str) -> El {
     row().w_full().center().flex_wrap()
         .child(text(title).font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
         .child(el().grow(1.0).min_w(8.0))
         .child(row().center().gap(8.0)
-            .child(step_button("−", field, -1))
+            .child(step_button(s, "−", field, -1))
             .child(text(format!("{value} min")).font(type_::LABEL).color(muted()))
-            .child(step_button("+", field, 1)))
+            .child(step_button(s, "+", field, 1)))
 }
 fn refresh_settings(st: &mut State) {
     match bridge::get("/api/settings") {
@@ -913,15 +920,14 @@ fn tts_card(s: &State) -> El {
         .child(text("English voices · changes apply to the next sentence").font(type_::LABEL).color(muted()));
     if let Some(models) = s.tts_view["models"].as_array() {
         let edit_model = if s.tts_edit_model.is_empty() { s.tts_view["model"].as_str().unwrap_or("amy") } else { &s.tts_edit_model };
-        if s.tts_choose {
-            body = body.child(pressable(el().h(28.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
-                .on_press(|st: &mut State| st.tts_choose = false)
-                .child(text("Done").font(type_::LABEL).color(ink()))).key("voices-done"));
-        } else {
-            body = body.child(pressable(el().h(28.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
-                .on_press(|st: &mut State| st.tts_choose = true)
-                .child(text("Choose another voice model").font(type_::LABEL).color(ink()))).key("voices-choose"));
-        }
+        let key = if s.tts_choose { "voices-done" } else { "voices-choose" };
+        let label = if s.tts_choose { "Done" } else { "Choose another voice model" };
+        body = body.child(controls::button(s,key,row().h(32.0).px(11.0).gap(8.0).self_start().radius(8.0).center()
+            .expanded(s.tts_choose)
+            .on_press(|st: &mut State| st.tts_choose = !st.tts_choose)
+            .child(text(label).font(type_::LABEL).color(ink()))
+            .child(icon(&controls::CHEVRON,14.0).color(muted())
+                .rotate(if s.tts_choose { std::f32::consts::PI } else { 0.0 }).rotate_motion(motion::SNAPPY))));
         for model in models {
             if !s.tts_choose && model["id"].as_str() != Some(edit_model) { continue; }
             let id = model["id"].as_str().unwrap_or("").to_string();
@@ -936,14 +942,14 @@ fn tts_card(s: &State) -> El {
                     .child(text(detail).font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()));
             if s.tts_choose && (reference || model["prompt"].as_bool() == Some(true)) {
                 let edit_id = id.clone();
-                item = item.child(pressable(el().h(28.0).px(10.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                item = item.child(controls::button(s,&format!("tts-edit-{id}"),el().h(28.0).px(10.0).radius(7.0).center()
                     .on_press(move |st: &mut State| { st.tts_edit_model = edit_id.clone(); st.tts_choose = false; st.tts_notice.clear(); st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new(""); })
                     .child(text(if edit_model == id { "Editing presets" } else { "Voice presets" }).font(type_::LABEL).color(ink()))));
             }
             if selected { item = item.child(text("Active").font(type_::LABEL).color(ink())); }
             else if available {
                 let use_id = id.clone();
-                item = item.child(pressable(el().h(28.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                item = item.child(controls::button(s,&format!("tts-use-{id}"),el().h(28.0).px(12.0).radius(7.0).center()
                     .on_press(move |st: &mut State| { update_tts(st, serde_json::json!({"action":"model","id":use_id})); if st.tts_notice == "Voice selection saved." { st.tts_edit_model = use_id.clone(); st.tts_choose = false; } })
                     .child(text("Use").font(type_::LABEL).color(ink()))));
             } else if let Some(download_id) = model["downloadId"].as_str().map(str::to_string) {
@@ -951,12 +957,12 @@ fn tts_card(s: &State) -> El {
                 if installed {
                     item = item.child(text("Runtime unavailable · see setup").font(type_::LABEL).color(dim()));
                 } else {
-                    item = item.child(pressable(el().h(28.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                    item = item.child(controls::button(s,&format!("tts-download-{id}"),el().h(28.0).px(12.0).radius(7.0).center()
                         .on_press(move |st: &mut State| run_model_job(st, "download", &download_id))
                         .child(text("Download").font(type_::LABEL).color(ink()))));
                 }
             } else { item = item.child(text("Not installed").font(type_::LABEL).color(dim())); }
-            body = body.child(item);
+            body = body.child(item.key(format!("voice-item-{id}")).transition(page_transition(!s.animations)));
         }
         if let Some(model) = models.iter().find(|m| !s.tts_choose && m["id"].as_str() == Some(edit_model)) {
             let name = model["label"].as_str().unwrap_or("Voice");
@@ -975,7 +981,7 @@ fn tts_card(s: &State) -> El {
                         .child(text_input(&s.tts_transcript,type_::BODY).key("tts-transcript").label("Exact words in the recording").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_transcript)));
                 }
                 let target = edit_model.to_string();
-                body = body.child(pressable(el().key("tts-add-reference").h(30.0).px(12.0).self_start().radius(8.0).center().fill(raised()).border(1.0,line())
+                body = body.child(controls::button(s,"tts-add-reference",el().h(30.0).px(12.0).self_start().radius(8.0).center().fill(raised()).border(1.0,line())
                     .on_press_tx(move |_: &mut State, tx: &mut Tx| {
                         let target = target.clone();
                         let options = rune::FileDialogOptions { title:"Add reference audio".into(), ..Default::default() }.filter("WAV audio", &["wav"]).add_to_recent(false);
@@ -1018,7 +1024,7 @@ fn tts_card(s: &State) -> El {
                     .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
                         .child(text_input(&s.tts_transcript,type_::BODY).key("tts-prompt-text").label("Voice description").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_transcript)));
                 let target = edit_model.to_string();
-                body = body.child(pressable(el().key("tts-save-prompt").h(30.0).px(12.0).self_start().radius(8.0).center().fill(raised()).border(1.0,line())
+                body = body.child(controls::button(s,"tts-save-prompt",el().h(30.0).px(12.0).self_start().radius(8.0).center().fill(raised()).border(1.0,line())
                     .on_press(move |st: &mut State| {
                         update_tts(st,serde_json::json!({"action":"prompt-save","model":target,"name":st.tts_preset_name.text,"text":st.tts_transcript.text}));
                         if st.tts_notice == "Voice selection saved." { st.tts_transcript = TextEdit::new(""); st.tts_preset_name = TextEdit::new(""); }
@@ -1457,17 +1463,13 @@ fn poll_unload(st: &mut State, now: f64) -> bool {
     true
 }
 
-fn unload_button(s: &State) -> El {
+fn unload_button(s: &State, key: &'static str) -> El {
     let enabled = !s.model_switching && !s.unload_pending;
-    let mut button = el().h(28.0).px(10.0).radius(7.0).center()
+    let mut button = el().key(key).h(30.0).px(11.0).radius(8.0).center()
         .fill(if enabled { raised() } else { panel() })
         .border(1.0, line());
     if enabled {
-        button = button
-            .hover_fill(oklcha(0.98, 0.0, 0.0, 0.08))
-            .press_fill(oklcha(0.98, 0.0, 0.0, 0.12))
-            .motion(motion::SNAPPY)
-            .on_press(unload_model);
+        button = controls::button(s, key, button.on_press(unload_model));
     }
     button.child(text("Unload").font(type_::LABEL).color(if enabled { ink() } else { dim() }))
 }
@@ -1493,27 +1495,6 @@ fn toggle_auto_downgrade(st: &mut State) {
         }
         Err(e) => st.snap.error = e,
     }
-}
-
-// One consistent interaction feel: spring on every change, a faint white
-// wash on hover and a slightly stronger one while pressed.
-pub(crate) fn pressable(e: El) -> El {
-    e.motion(motion::SNAPPY)
-        .hover_fill(oklcha(0.98, 0.0, 0.0, 0.06))
-        .press_fill(oklcha(0.98, 0.0, 0.0, 0.10))
-}
-
-fn satin(idle: bool, spot: mouse::Spot) -> rune::ElementShader {
-    rune::ElementShader::new(rune::ShaderSpec::new(include_str!("satin.wgsl")))
-        .uniform_vec4(spot.uniform()).clock(idle)
-}
-
-fn accent_button(s: &State, e: El, idle: bool, key: &str) -> El {
-    let tint = s.tint.accent();
-    e.motion(motion::SNAPPY).fill(tint).shader(satin(idle, mouse::local(s, key)))
-        .hover_fill(tint.mix(base(), 0.12))
-        .press_fill(tint.mix(base(), 0.24))
-        .press_scale(if s.animations { 0.975 } else { 1.0 })
 }
 
 fn chip(label: &'static str, value: String, accent: bool) -> El {
@@ -1619,17 +1600,16 @@ fn status_strip(s: &State, width: f32) -> El {
         strip = strip.child(chip("MODEL", model, false).max_w(240.0));
     }
     if width >= 850.0 { strip = strip.child(chip("CALL", call, s.joined)); }
-    strip = strip.child(unload_button(s).key("status-unload"));
+    strip = strip.child(unload_button(s, "status-unload"));
     if s.joined {
-        strip = strip.child(pressable(el().key("status-leave").h(30.0).px(10.0).radius(8.0).center()
+        strip = strip.child(controls::button(s, "status-leave", el().h(30.0).px(10.0).radius(8.0).center()
             .fill(raised()).border(1.0, line()).on_press(leave_call)
             .child(text("Leave").font(type_::LABEL).color(ink()))));
     }
     if width >= 1050.0 {
-        strip = strip.child(pressable(el().h(30.0).px(12.0).radius(8.0).center()
-            .fill(raised())
-            .border(1.0, line())
+        strip = strip.child(controls::button(s, "status-refresh", row().h(30.0).px(11.0).gap(7.0).radius(8.0).center()
             .on_press(refresh_status)
+            .child(icon(&controls::REFRESH, 14.0).color(ink()))
             .child(text("Refresh").font(type_::LABEL).color(ink()))));
     }
     strip
@@ -1640,7 +1620,7 @@ fn status_notice(s: &State) -> El {
     row().w_full().px(12.0).py(7.0).center().gap(8.0).fill(panel())
         .child(col().grow(1.0).min_w(0.0).max_h(90.0).scroll(rune::ScrollSpec::default())
             .child(text(s.status_notice.clone()).font(type_::LABEL).color(ink()).w_full()))
-        .child(pressable(el().key("status-dismiss").h(24.0).px(8.0).radius(6.0).center().fill(raised()).border(1.0,line())
+        .child(controls::button(s, "status-dismiss", el().h(24.0).px(8.0).radius(6.0).center().fill(raised()).border(1.0,line())
             .on_press(|st: &mut State| st.status_notice.clear())
             .child(text("Dismiss").font(type_::LABEL).color(ink()))))
 }
@@ -1689,6 +1669,7 @@ fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32, idle: bool) -> El 
     let button = if active { accent_button(s, button, idle, &nav_key) } else { pressable(button).press_scale(if idle { 0.98 } else { 1.0 }) };
     button.on_press(move |st: &mut State| {
             st.tint.clear_preview();
+            st.dropdown = None;
             st.tab = tab;
             if tab == Tab::Voices { refresh_tts(st); }
             if tab == Tab::TestCenter { refresh_test_studio(st); refresh_resident(st); }
@@ -1776,16 +1757,20 @@ fn metric(name: &'static str, value: String) -> El {
 
 fn switch(s: &State, key: &'static str, on: bool, label: &'static str, press: impl Fn(&mut State) + 'static) -> El {
     let knob = el().key(format!("{key}-knob")).size(18.0, 18.0).radius(9.0)
-        .fill(if on { base() } else { muted() })
-        .absolute(if on { 18.0 } else { 2.0 }, 2.0)
-        .motion(motion::SNAPPY);
+        .gradient(if on { raised() } else { ink() }, if on { base() } else { dim() })
+        .shadow(1.0, 3.0, base().alpha(0.54))
+        .absolute(2.0, 2.0).offset(if on { 16.0 } else { 0.0 }, 0.0)
+        .offset_motion(motion::SNAPPY);
     el().key(key).role("switch").label(label).checked(on).focusable(true)
         .size(38.0, 22.0).radius(11.0)
         .fill(if on { s.tint.accent() } else { raised() })
         .border(1.0, line())
         .motion(motion::SNAPPY)
         .on_press(press)
-        .shader(satin(false, mouse::local(s, key)))
+        .cursor(rune::Cursor::Pointer)
+        .hover_border(s.tint.accent().alpha(0.66))
+        .press_scale(0.94)
+        .shader(controls::finish(s, key, if on { controls::Finish::Accent } else { controls::Finish::Graphite }, 11.0, false))
         .child(knob)
 }
 
@@ -1804,7 +1789,7 @@ fn meter(s: &State, ratio: f32) -> El {
         bar = bar.child(el().grow(1.0).h(10.0).radius(3.0)
             .fill(if on { s.tint.accent() } else { raised() }));
     }
-    bar.shader(satin(false, mouse::Spot::default()))
+    bar.key("vram-meter").shader(controls::finish(s, "vram-meter", controls::Finish::Accent, 3.0, false))
 }
 
 fn telemetry(label: &'static str, value: String) -> El {
@@ -1896,14 +1881,14 @@ fn voice_card(s: &State) -> El {
         .child(row().w_full().center().flex_wrap()
             .child(text(if s.joined { "In call" } else { "Not in a call" }).font(type_::LABEL).color(if s.joined { ink() } else { muted() }))
             .child(el().grow(1.0))
-            .child(pressable(el().h(32.0).px(15.0).radius(8.0).center()
-                .fill(if s.joined { raised() } else { ink() })
-                .gradient(
-                    if s.joined { raised() } else { ink() },
-                    if s.joined { panel() } else { oklch(0.80, 0.0, 0.0) },
-                )
-                .on_press(run_call_action)
-                .child(text(call_label(s)).font(type_::LABEL).color(if s.joined { ink() } else { base() }))))))
+            .child({
+                let button = row().key("voice-join").h(33.0).px(14.0).gap(7.0).radius(9.0).center()
+                    .on_press(run_call_action)
+                    .child(icon(&ICON_CALL, 15.0).color(if s.joined { ink() } else { base() }))
+                    .child(text(call_label(s)).font(type_::LABEL).color(if s.joined { ink() } else { base() }));
+                if s.joined { controls::button(s, "voice-join", button) }
+                else { accent_button(s, button, false, "voice-join") }
+            })))
 }
 
 /// Human label for a cascade role; unknown roles stay honest.
@@ -1983,13 +1968,15 @@ fn can_download(m: &ModelRow) -> bool {
         && !m.id.starts_with("embedding-")
 }
 
-fn model_action_button(label: &str, enabled: bool, action: impl Fn(&mut State) + 'static) -> El {
+fn model_action_button(s: &State, key: &str, label: &str, enabled: bool, action: impl Fn(&mut State) + 'static) -> El {
     let mut button = el().h(28.0).px(10.0).radius(7.0).center().border(1.0, line())
         .fill(if enabled { raised() } else { panel() })
         .label(label.to_string()).aria_disabled(!enabled)
         .child(text(label.to_string()).font(type_::LABEL).color(if enabled { ink() } else { dim() }));
-    if enabled { button = pressable(button.on_press(action)); }
-    button
+    if !enabled { return button.key(key); }
+    button = button.on_press(action);
+    if key == "test-run" { controls::button(s,key,button) }
+    else { controls::compact(s,key,false,button) }
 }
 
 fn download_fraction(job: &serde_json::Value) -> Option<f32> {
@@ -2126,7 +2113,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
             .label(format!("Download {}", m.label)).description("Download this model")
             .aria_disabled(!enabled)
             .child(icon(&ICON_DOWNLOAD, 16.0).color(if enabled { muted() } else { dim() }));
-        if enabled { action = pressable(action.hover_fill(raised()).on_press(move |st: &mut State| run_model_job(st, "download", &id))); }
+        if enabled { action = controls::compact(s, &format!("model-download-{}", m.id), false, action.on_press(move |st: &mut State| run_model_job(st, "download", &id))); }
         heading = heading.child(action);
     }
     let (state, hot) = model_status(m);
@@ -2147,28 +2134,28 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     let mut actions = row().w_full().center().gap(6.0).flex_wrap();
     let mut action_count = 0;
     if m.installed && m.support != "download-only" && use_label != "Selected" {
-        actions = actions.child(model_action_button(use_label,use_enabled,use_action).key(format!("model-use-{}", m.id)));
+        actions = actions.child(model_action_button(s, &format!("model-use-{}", m.id), use_label,use_enabled,use_action));
         action_count += 1;
     }
     if can_benchmark {
-        actions = actions.child(model_action_button("Speed test",true,move |st: &mut State| run_model_job(st,"benchmark",&id)).key(format!("model-speed-{}", m.id)));
+        actions = actions.child(model_action_button(s, &format!("model-speed-{}", m.id), "Speed test", true,move |st: &mut State| run_model_job(st,"benchmark",&id)));
         action_count += 1;
     }
     if is_tts {
         let voice_id = m.id.trim_start_matches("tts-").to_string();
         let supports_presets = s.tts_view["models"].as_array().is_some_and(|models| models.iter().any(|v| v["id"].as_str() == Some(&voice_id) && (v["reference"].as_bool() == Some(true) || v["prompt"].as_bool() == Some(true))));
         if supports_presets {
-            actions = actions.child(model_action_button("Voice presets",true,move |st: &mut State| {
+            actions = actions.child(model_action_button(s, &format!("model-voice-presets-{}", m.id), "Voice presets",true,move |st: &mut State| {
                 st.tts_edit_model = voice_id.clone(); st.tts_choose = false; st.tts_notice.clear();
                 st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new("");
                 refresh_tts(st); st.tab = Tab::Voices;
-            }).key(format!("model-voice-presets-{}", m.id)));
+            }));
             action_count += 1;
         }
     }
     if is_embedding && m.active {
         let id=m.id.clone();
-        actions=actions.child(model_action_button("Disable",!busy_job&&!s.joined,move |st| run_model_job(st,"disable",&id)));
+        actions=actions.child(model_action_button(s, &format!("model-disable-{}",m.id), "Disable",!busy_job&&!s.joined,move |st| run_model_job(st,"disable",&id)));
         action_count += 1;
     }
     let mut card = col().key(format!("{}-{}", if cascade {"cascade"} else {"model"}, m.id)).w_full().padding(11.0).gap(8.0).radius(9.0)
@@ -2257,10 +2244,9 @@ fn family_tile(s: &State, key: &str, title: &str, members: &[(&ModelRow, String)
             let active = model.id == selected.id;
             let family_id = key.to_string();
             let model_id = model.id.clone();
-            chips = chips.child(pressable(el().h(23.0).px(7.0).radius(6.0).center()
-                .fill(if active { raised() } else { panel() }).border(1.0, line())
+            chips = chips.child(controls::compact(s, &format!("variant-{model_id}"), active, el().h(24.0).px(7.0).radius(6.0).center()
                 .on_press(move |st: &mut State| { st.model_choices.insert(family_id.clone(), model_id.clone()); })
-                .child(text(label.clone()).font(micro_tok()).color(if active { ink() } else { dim() }))));
+                .child(text(label.clone()).font(micro_tok()).color(if active { base() } else { muted() }))));
         }
     }
     model_tile(s, selected, title, chips, cascade, pipeline)
@@ -2358,7 +2344,7 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
             .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())));
     group = group.child(model_grid(s, shown.iter().copied(), cascade, pipeline, columns));
     if families.len() > limit {
-        group = group.child(pressable(el().key(format!("model-more-{title}")).h(30.0).px(12.0).self_start().radius(7.0).center().fill(raised())
+        group = group.child(controls::button(s, &format!("model-more-{title}"), el().h(30.0).px(12.0).self_start().radius(7.0).center().fill(raised())
             .on_press(move |st: &mut State| { let n = st.model_group_limits.entry(more_key.clone()).or_insert(6); *n += 6; })
             .child(text(format!("Show more models ({})", families.len() - limit)).font(type_::LABEL).color(ink()))));
     }
@@ -2420,7 +2406,7 @@ fn models_card(s: &State, columns: usize) -> El {
         .child(row().w_full().center().gap(10.0).flex_wrap()
             .child(model_state_badge(s))
             .child(el().grow(1.0))
-            .child(unload_button(s)))
+            .child(unload_button(s, "models-unload")))
         .child(if s.model_action_notice.is_empty() { el().size(0.0, 0.0) } else {
             text(s.model_action_notice.clone()).font(type_::LABEL).color(ink()).w_full().max_lines(3).truncate()
         })
@@ -2531,7 +2517,7 @@ fn resident_card(s: &State) -> El {
                     .child(text(label).font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
                     .child(text(memory).font(type_::LABEL).color(muted()))
                     .child(if reason.is_empty() { el().size(0.0,0.0) } else { text(reason).font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate() }));
-            if !id.is_empty() { item = item.child(model_action_button("Unload",enabled,move |st: &mut State| unload_resident(st, &id))); }
+            if !id.is_empty() { item = item.child(model_action_button(s, &format!("unload-resident-{id}"), "Unload",enabled,move |st: &mut State| unload_resident(st, &id))); }
             body = body.child(item);
         }
     }
@@ -2554,10 +2540,18 @@ fn refresh_test_studio(st: &mut State) {
     }
 }
 
-fn test_selected<'a>(s: &'a State, role: usize) -> Option<&'a ModelRow> {
-    let key = match role { 0 => "asr", 1 => "dialog", _ => "tts" };
-    let eligible = |m: &&ModelRow| m.component && role_rank(&m.role) == role && m.installed && m.runtime_ready != Some(false) && matches!(m.support.as_str(), "supported" | "experimental");
-    let candidates: Vec<_> = s.models.iter().filter(eligible).collect();
+fn test_role_key(role: usize) -> &'static str {
+    match role { 0 => "asr", 1 => "dialog", _ => "tts" }
+}
+
+fn test_eligible(m: &ModelRow, role: usize) -> bool {
+    m.component && role_rank(&m.role) == role && m.installed && m.runtime_ready != Some(false)
+        && matches!(m.support.as_str(), "supported" | "experimental")
+}
+
+fn test_selected(s: &State, role: usize) -> Option<&ModelRow> {
+    let key = test_role_key(role);
+    let candidates: Vec<_> = s.models.iter().filter(|m| test_eligible(m, role)).collect();
     s.test_choices.get(key).and_then(|id| candidates.iter().find(|m| &m.id == id).copied())
         .or_else(|| candidates.iter().find(|m| m.active || m.loaded).copied())
         .or_else(|| candidates.first().copied())
@@ -2573,47 +2567,35 @@ fn test_studio_card(s: &State) -> El {
     let running = s.test_status["running"].as_bool() == Some(true);
     let mut body = col().w_full().gap(10.0)
         .child(text("Speech → transcription → reply → voice").font(type_::BODY).color(ink()))
-        .child(text("Local WAV test. Speech recognition includes cold startup.").font(type_::LABEL).color(muted()).w_full())
-        .child(text("Discord, recording, VAD and streaming overlap are not measured.").font(type_::LABEL).color(muted()).w_full())
-        .child(text("The chosen conversation model and voice become active.").font(type_::LABEL).color(muted()).w_full());
-    for (role, key, label) in [(0, "asr", "Speech recognition"), (1, "dialog", "Conversation"), (3, "tts", "Voice")] {
-        let selected = test_selected(s, role).map(|m| m.id.as_str());
-        let mut choices = row().w_full().gap(6.0).flex_wrap();
-        let mut count = 0;
-        for model in s.models.iter().filter(|m| m.component && role_rank(&m.role) == role && m.installed && m.runtime_ready != Some(false) && matches!(m.support.as_str(), "supported" | "experimental")) {
-            count += 1;
-            let id = model.id.clone();
-            let active = selected == Some(id.as_str());
-            let mut choice = el().h(28.0).px(9.0).radius(7.0).center().border(1.0, line())
-                .fill(if active { raised() } else { panel() })
-                .child(text(model.label.clone()).font(type_::LABEL).color(if active { ink() } else { dim() }));
-            if !running { choice = pressable(choice.on_press(move |st: &mut State| { st.test_choices.insert(key.into(), id.clone()); })); }
-            choices = choices.child(choice);
-        }
-        if count == 0 { choices = choices.child(text("No compatible installed model").font(type_::LABEL).color(dim())); }
-        body = body.child(text(label).font(type_::LABEL).color(muted())).child(choices);
-    }
+        .child(text("The test includes speech recognition startup. Discord, recording, VAD and streaming overlap are excluded.").font(type_::LABEL).color(muted()).w_full().max_lines(4))
+        .child(text("The chosen conversation model and voice become active.").font(type_::LABEL).color(muted()).w_full().max_lines(3));
+    body = body.child(row().w_full().gap(12.0).flex_wrap()
+        .child(dropdown::select(s, Field::Recognition))
+        .child(dropdown::select(s, Field::Conversation))
+        .child(dropdown::select(s, Field::Voice)));
     let wav_label = if s.test_wav_path.is_empty() { "Choose test WAV".to_string() } else { format!("Test WAV: {}", model_filename(&s.test_wav_path).unwrap_or_default()) };
-    let mut wav = el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0, line()).child(text(wav_label).font(type_::LABEL).color(ink()));
-    if !running { wav = pressable(wav.on_press_tx(|_: &mut State, tx: &mut Tx| {
+    let mut wav = row().h(33.0).max_w(260.0).px(12.0).gap(8.0).radius(8.0).center_y().fill(raised()).border(1.0, line())
+        .child(icon(&ICON_VOICE,16.0).color(muted()))
+        .child(text(wav_label).font(type_::LABEL).color(ink()).min_w(0.0).max_lines(1).truncate());
+    if !running { wav = controls::button(s,"test-wav",wav.on_press_tx(|_: &mut State, tx: &mut Tx| {
         let opts = rune::FileDialogOptions { title:"Choose speech test WAV".into(), ..Default::default() }.filter("WAV audio", &["wav"]).add_to_recent(false);
         tx.open_file(opts, |st: &mut State, result, _| match result { Ok(Some(path)) => { st.test_wav_path = path.to_string_lossy().to_string(); st.test_notice.clear(); }, Ok(None) => {}, Err(e) => st.test_notice = e.to_string() });
     })); }
-    body = body.child(row().w_full().center().gap(8.0).flex_wrap().child(wav)
+    body = body.child(row().w_full().center_y().gap(12.0).flex_wrap().child(wav)
         .child(text(if s.test_wav_path.is_empty() && s.test_status["defaultWavExists"].as_bool() == Some(true) { "Configured local test WAV is available" } else if s.test_wav_path.is_empty() { "Choose a WAV to test spoken input" } else { "Local file only" }).font(type_::LABEL).color(dim())));
     let ids = (test_selected(s, 0), test_selected(s, 1), test_selected(s, 3));
-    let enabled = !s.test_status.is_null() && !running && !s.joined && s.model_job["running"].as_bool() != Some(true) && ids.0.is_some() && ids.1.is_some() && ids.2.is_some();
+    let enabled = !s.brain_ui.dev && !s.test_status.is_null() && !running && !s.joined && s.model_job["running"].as_bool() != Some(true) && ids.0.is_some() && ids.1.is_some() && ids.2.is_some();
     if let (Some(asr), Some(dialog), Some(tts)) = ids {
         let (asr, dialog, tts) = (asr.id.clone(), dialog.id.clone(), tts.id.clone());
-        body = body.child(model_action_button(if running { "Testing…" } else { "Test full voice flow" }, enabled, move |st: &mut State| {
+        body = body.child(model_action_button(s, "test-run", if running { "Testing…" } else { "Test full voice flow" }, enabled, move |st: &mut State| {
             let mut req = serde_json::json!({"asrId":asr,"dialogId":dialog,"ttsId":tts});
             if !st.test_wav_path.is_empty() { req["wavPath"] = serde_json::json!(st.test_wav_path); }
             match bridge::post("/api/test-studio", &req) { Ok(v) => { st.test_status = v; st.test_notice.clear(); }, Err(e) => st.test_notice = e }
-        }).key("test-run").self_start());
+        }).self_start());
     }
     if s.test_status.is_null() { body = body.child(text("Restart the Kiku bot to enable the voice speed test.").font(type_::LABEL).color(muted())); }
     if s.joined { body = body.child(text("Leave the call to run the test.").font(type_::LABEL).color(muted())); }
-    if !s.test_notice.is_empty() { body = body.child(text(s.test_notice.clone()).font(type_::LABEL).color(ink()).w_full()); }
+    if !s.test_notice.is_empty() { body = body.child(text(s.test_notice.clone()).font(type_::LABEL).color(ink()).w_full().max_lines(5)); }
     let phase = s.test_status["phase"].as_str().unwrap_or("");
     if phase == "error" { body = body.child(text(s.test_status["error"].as_str().unwrap_or("Test failed.").to_string()).font(type_::LABEL).color(ink()).w_full()); }
     else if running { body = body.child(text(format!("Running: {phase}…")).font(type_::LABEL).color(muted())); }
@@ -2671,7 +2653,7 @@ fn overview_runtime(s: &State) -> El {
         .child(col().grow(1.0).min_w(0.0).gap(3.0)
             .child(text(count).font(type_::BODY).color(ink()))
             .child(text(status).font(type_::LABEL).color(muted())))
-        .child(pressable(el().key("overview-loaded-models").h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+        .child(controls::button(s, "overview-loaded-models", el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
             .on_press(|st: &mut State| { refresh_resident(st); st.test_center_view = TestCenterView::LoadedModels; st.tab = Tab::TestCenter; })
             .child(text("Manage models").font(type_::LABEL).color(ink())))))
 }
@@ -2680,10 +2662,9 @@ fn test_center_page(s: &State) -> El {
     let mut tabs = row().w_full().gap(6.0).flex_wrap();
     for (view, label) in [(TestCenterView::VoiceTest, "Voice speed test"), (TestCenterView::LoadedModels, "Loaded models")] {
         let active = s.test_center_view == view;
-        tabs = tabs.child(pressable(el().key(format!("test-center-{label}")).h(32.0).px(12.0).radius(8.0).center()
-            .fill(if active { raised() } else { panel() }).border(1.0, if active { rim() } else { line() })
+        tabs = tabs.child(controls::tab(s, &format!("test-center-{label}"), active, el().h(34.0).px(13.0).radius(9.0).center()
             .on_press(move |st: &mut State| { st.test_center_view = view; if view == TestCenterView::LoadedModels { refresh_resident(st); } else { refresh_test_studio(st); } })
-            .child(text(label).font(type_::LABEL).color(if active { ink() } else { muted() }))));
+            .child(text(label).font(type_::LABEL).color(if active { base() } else { ink() }))));
     }
     col().w_full().gap(18.0)
         .child(page_title("Test Center", "Voice performance and running models"))
@@ -2694,7 +2675,7 @@ fn test_center_page(s: &State) -> El {
 fn recommendations_section(s: &State) -> El {
     if s.recommendations_open {
         return col().w_full().gap(8.0)
-            .child(pressable(el().key("recommendations-toggle").h(30.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
+            .child(controls::button(s,"recommendations-toggle",el().h(30.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
                 .on_press(|st: &mut State| st.recommendations_open = false)
                 .child(text("Hide recommendations").font(type_::LABEL).color(ink()))))
             .child(recommend_card(s));
@@ -2703,7 +2684,7 @@ fn recommendations_section(s: &State) -> El {
         .child(col().grow(1.0).min_w(0.0).gap(2.0)
             .child(text("Recommended setup").font(type_::BODY).color(ink()))
             .child(text("Suggested for this PC and your selected models").font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()))
-        .child(pressable(el().key("recommendations-toggle").h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+        .child(controls::button(s,"recommendations-toggle",el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
             .on_press(|st: &mut State| { st.recommendations_open = true; refresh_recommend(st); })
             .child(text("Show").font(type_::LABEL).color(ink()))))
 }
@@ -2837,7 +2818,7 @@ fn call_page(s: &State) -> El {
         }
     }
     // Always visible; the rule switches with the real call state.
-    let call_button = pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
+    let call_button = controls::button(s, "call-action", el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
         .on_press(run_call_action)
         .child(text(call_label(s)).font(type_::LABEL).color(ink())));
     // In a call the card shows the live session; otherwise how to start one.
@@ -3094,14 +3075,18 @@ fn listening_card(s: &State) -> El {
 fn settings_page(s: &State, reduced: bool) -> El {
     use SettingsSection::*;
     let mut tabs = row().w_full().flex_wrap().gap(6.0);
-    for (section, label) in [(Appearance, "Appearance"), (Connection, "Connection"), (Voice, "Voice"), (Runtime, "Runtime")] {
+    for (section, label, glyph) in [
+        (Appearance, "Appearance", &ICON_SETTINGS), (Connection, "Connection", &ICON_DUPLEX),
+        (Voice, "Voice", &ICON_VOICE), (Runtime, "Runtime", &controls::CPU),
+    ] {
         let active = section == s.settings_section;
-        tabs = tabs.child(pressable(el().key(format!("settings-{label}")).label(label).role("button")
-            .h(34.0).px(15.0).center().radius(9.0)
-            .gradient(if active { raised() } else { card_top() }, if active { card_top() } else { panel() })
-            .border(1.0, if active { s.tint.accent().alpha(0.52) } else { line() })
-            .on_press(move |st: &mut State| st.settings_section = section)
-            .child(text(label).font(type_::BODY).color(if active { s.tint.accent() } else { muted() }))));
+        let fg = if active { base() } else { ink() };
+        let tab = row().label(label).role("button").checked(active)
+            .h(35.0).px(13.0).gap(8.0).center().radius(9.0)
+            .on_press(move |st: &mut State| { st.tint.clear_preview(); st.settings_section = section; })
+            .child(icon(glyph, 16.0).color(fg))
+            .child(text(label).font(rune::TextStyle::new(13.0, 570.0)).color(fg));
+        tabs = tabs.child(controls::tab(s, &format!("settings-{label}"), active, tab));
     }
     let body = match s.settings_section {
         Appearance => appearance_settings(s, reduced),
@@ -3130,7 +3115,7 @@ fn appearance_settings(s: &State, reduced: bool) -> El {
 }
 
 fn connection_settings(s: &State) -> El {
-    let refresh = pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
+    let refresh = controls::button(s, "refresh-all", el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
         .on_press(|st: &mut State| { refresh_status(st); refresh_models(st); refresh_settings(st); refresh_events(st); refresh_identity(st); refresh_personality(st); refresh_power(st); refresh_tts(st); })
         .child(text("Refresh everything").font(type_::LABEL).color(ink())));
     let connection = col().w_full().gap(10.0)
@@ -3181,7 +3166,7 @@ fn voice_settings(s: &State) -> El {
             .child(switch(s, "asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
         .child(card(s, "VOICE PRESETS", row().w_full().center().gap(12.0)
             .child(text("Manage named reference recordings and voice descriptions.").font(type_::LABEL).color(muted()).grow(1.0))
-            .child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+            .child(controls::button(s, "open-voices", el().h(30.0).px(12.0).radius(7.0).center()
                 .on_press(|st: &mut State| { st.tab = Tab::Voices; refresh_tts(st); })
                 .child(text("Open voices").font(type_::LABEL).color(ink()))))))
 }
@@ -3189,7 +3174,7 @@ fn voice_settings(s: &State) -> El {
 fn runtime_settings(s: &State) -> El {
     let mut list = col().w_full().gap(6.0);
     if s.settings.is_empty() {
-        list = list.child(text("No runtime settings reported. Start the bot, then press Refresh.").font(type_::BODY).color(muted()));
+        list = list.child(text("No runtime settings reported. Start the bot, then press Refresh.").font(type_::BODY).color(muted()).w_full().max_lines(3));
     } else {
         for r in &s.settings {
             let row_el = row().w_full().center().padding(11.0).radius(9.0).fill(panel())
@@ -3203,31 +3188,21 @@ fn runtime_settings(s: &State) -> El {
         }
     }
     let power_card = col().w_full().gap(12.0)
-        .child(stepper_row("Unload the model when idle", s.idle_unload, "idleUnloadMinutes"))
-        .child(stepper_row("Leave the call after inactivity", s.call_idle, "callIdleMinutes"))
-        .child(text(format!("Model loaded: {}. Call idle: {}s. 0 minutes disables a limit; the model is unloaded and VRAM released as soon as the call ends by timeout.", if s.model_loaded { "yes" } else { "no" }, s.call_idle_ms / 1000)).font(type_::LABEL).color(dim()));
+        .child(stepper_row(s, "Unload the model when idle", s.idle_unload, "idleUnloadMinutes"))
+        .child(stepper_row(s, "Leave the call after inactivity", s.call_idle, "callIdleMinutes"))
+        .child(text(format!("Model loaded: {}. Call idle: {}s. 0 minutes disables a limit; the model is unloaded and VRAM released as soon as the call ends by timeout.", if s.model_loaded { "yes" } else { "no" }, s.call_idle_ms / 1000)).font(type_::LABEL).color(dim()).w_full().max_lines(6));
     let cpu_dialog = s.dialog_backend == "cpu";
-    let runtime_card = col().w_full().gap(10.0)
-        .child(text("Dialog model backend").font(type_::BODY).color(ink()))
-        .child(text("Select the llama.cpp runtime for the dialog model. Unload dialog and Brain models and leave the call before switching. ASR and voice synthesis use their own runtimes.").font(type_::LABEL).color(dim()).w_full())
-        .child(row().gap(8.0).flex_wrap()
-            .child(model_action_button(if s.dialog_backend == "auto" { "Auto · selected" } else { "Auto" }, true, |st| set_dialog_backend(st,"auto")))
-            .child(model_action_button(if cpu_dialog { "CPU · selected" } else { "CPU" }, true, |st| set_dialog_backend(st,"cpu")).key("dialog-backend-cpu"))
-            .child(model_action_button(if s.dialog_backend == "cuda" { "CUDA · selected" } else { "CUDA" }, true, |st| set_dialog_backend(st,"cuda")))
-            .child(model_action_button(if s.dialog_backend == "vulkan" { "Vulkan · selected" } else { "Vulkan" }, true, |st| set_dialog_backend(st,"vulkan"))))
-        .child(if cpu_dialog {
-            col().w_full().child(text("CPU only · 2 generation threads · 4 prompt threads").font(type_::LABEL).color(dim()).w_full())
-        } else {
-            col().w_full().gap(10.0)
-            .child(text("Dialog GPU offload").font(type_::BODY).color(ink()))
-            .child(row().gap(8.0).flex_wrap()
-                .child(model_action_button(if s.dialog_gpu_layers == 99 { "Full · selected" } else { "Full" }, true, |st| set_dialog_gpu_layers(st, 99)).key("dialog-gpu-offload-99"))
-                .child(model_action_button(if s.dialog_gpu_layers == 12 { "12 layers · selected" } else { "12 layers" }, true, |st| set_dialog_gpu_layers(st, 12)).key("dialog-gpu-offload-12"))
-                .child(model_action_button(if s.dialog_gpu_layers == 22 { "22 layers · selected" } else { "22 layers" }, true, |st| set_dialog_gpu_layers(st, 22)).key("dialog-gpu-offload-22"))
-                .child(model_action_button(if s.dialog_gpu_layers == 26 { "26 layers · selected" } else { "26 layers" }, true, |st| set_dialog_gpu_layers(st, 26)).key("dialog-gpu-offload-26")))
-            .child(text("A layer limit places the remaining dialog layers on the CPU.").font(type_::LABEL).color(dim()).w_full())
-        })
-        .child(text(if s.dialog_backend_notice.is_empty() { "The selected runtime must be installed and detect its device.".to_string() } else { s.dialog_backend_notice.clone() }).font(type_::LABEL).color(muted()));
+    let mut selectors = row().w_full().gap(16.0).flex_wrap()
+        .child(dropdown::select(s, Field::Backend));
+    if !cpu_dialog {
+        selectors = selectors.child(dropdown::select(s, Field::Layers));
+    }
+    let runtime_card = col().w_full().gap(12.0)
+        .child(selectors)
+        .child(text(if cpu_dialog { "CPU only · 2 generation threads · 4 prompt threads" }
+            else { "Layers outside the GPU limit run on the CPU." }).font(type_::LABEL).color(muted()).w_full().max_lines(3))
+        .child(text("Leave the call and unload the dialog and Brain models before switching. Speech recognition and voice synthesis use their own runtimes.").font(type_::LABEL).color(dim()).w_full().max_lines(5))
+        .child(text(if s.dialog_backend_notice.is_empty() { "The selected runtime must be installed and detect its device.".to_string() } else { s.dialog_backend_notice.clone() }).font(type_::LABEL).color(muted()).w_full().max_lines(5));
     let headroom = col().w_full().gap(12.0)
         .child(row().w_full().center().flex_wrap()
             .child(col().gap(2.0).grow(1.0).min_w(0.0)
@@ -3238,10 +3213,10 @@ fn runtime_settings(s: &State) -> El {
             .child(text("Reserve VRAM for other apps").font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
             .child(el().grow(1.0).min_w(8.0))
             .child(row().center().gap(8.0)
-                .child(reserve_button("−", -512))
+                .child(reserve_button(s, "−", -512))
                 .child(text(format!("{} MB", s.vram_reserve)).font(type_::LABEL).color(muted()))
-                .child(reserve_button("+", 512))))
-        .child(text(format!("Keeps {} MB free before a model is considered too large. 0 disables the reserve.", s.vram_reserve)).font(type_::LABEL).color(dim()));
+                .child(reserve_button(s, "+", 512))))
+        .child(text(format!("Keeps {} MB free before a model is considered too large. 0 disables the reserve.", s.vram_reserve)).font(type_::LABEL).color(dim()).w_full().max_lines(3));
     col().w_full().gap(16.0)
         .child(card(s, "DIALOG RUNTIME", runtime_card))
         .child(card(s, "GPU HEADROOM", headroom))
@@ -3249,14 +3224,14 @@ fn runtime_settings(s: &State) -> El {
         .child(card(s, "RUNTIME SETTINGS", list))
 }
 
-fn mood_stepper(field: &'static str, value: u32) -> El {
+fn mood_stepper(s: &State, field: &'static str, value: u32) -> El {
     row().center().gap(6.0)
         .child(text(field).font(type_::LABEL).color(dim()))
-        .child(pressable(el().size(22.0, 22.0).radius(6.0).center().fill(raised()).border(1.0, line())
+        .child(controls::compact(s, &format!("mood-{field}--5"), false, el().size(24.0, 24.0).radius(7.0).center()
             .on_press(move |st: &mut State| adjust_mood(st, field, -5))
             .child(text("−").font(type_::LABEL).color(ink()))))
         .child(text(format!("{value}")).font(type_::LABEL).color(ink()))
-        .child(pressable(el().size(22.0, 22.0).radius(6.0).center().fill(raised()).border(1.0, line())
+        .child(controls::compact(s, &format!("mood-{field}-5"), false, el().size(24.0, 24.0).radius(7.0).center()
             .on_press(move |st: &mut State| adjust_mood(st, field, 5))
             .child(text("+").font(type_::LABEL).color(ink()))))
 }
@@ -3272,16 +3247,15 @@ fn personality_page(s: &State, compact: bool) -> El {
         .child(row().w_full().center().gap(10.0).flex_wrap()
             .child(text("One name for the sidebar, the Brain self node and every introduction.").font(type_::LABEL).color(dim()).min_w(0.0).max_lines(2).truncate())
             .child(el().grow(1.0).min_w(8.0))
-            .child(pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
+            .child(controls::button(s, "save-name", el().h(30.0).px(12.0).radius(8.0).center()
                 .on_press(save_identity_name)
                 .child(text("Save name").font(type_::LABEL).color(ink())))));
     let mut modes = row().w_full().gap(6.0).flex_wrap();
     for mode in ["manual", "adaptive", "hybrid"] {
         let active = form.mode == mode;
-        modes = modes.child(pressable(el().h(28.0).px(12.0).radius(7.0).center()
-            .fill(if active { raised() } else { panel() }).border(1.0, line())
+        modes = modes.child(controls::tab(s, &format!("persona-{mode}"), active, el().h(30.0).px(12.0).radius(8.0).center()
             .on_press(move |st: &mut State| set_personality_mode(st, mode))
-            .child(text(mode).font(type_::LABEL).color(if active { ink() } else { muted() }))));
+            .child(text(mode).font(type_::LABEL).color(if active { base() } else { ink() }))));
     }
     let mut presets = col().w_full().gap(4.0);
     if form.presets.is_empty() {
@@ -3325,8 +3299,8 @@ fn personality_page(s: &State, compact: bool) -> El {
                 .child(text(if form.mood_label.is_empty() { "mood".to_string() } else { form.mood_label.clone() }).font(type_::BODY).color(ink()))
                 .child(text(if form.mood_note.is_empty() { "no note".to_string() } else { form.mood_note.clone() }).font(type_::LABEL).color(dim())))
             .child(el().grow(1.0))
-            .child(mood_stepper("energy", form.mood_energy))
-            .child(mood_stepper("warmth", form.mood_warmth)))
+            .child(mood_stepper(s, "energy", form.mood_energy))
+            .child(mood_stepper(s, "warmth", form.mood_warmth)))
         .child(el().w_full().h(1.0).fill(line()))
         .child(row().w_full().center()
             .child(text("Bond").font(type_::LABEL).color(dim()))
@@ -3361,9 +3335,9 @@ fn personality_page(s: &State, compact: bool) -> El {
         .child(text(notice).font(type_::LABEL).color(if form.error.is_empty() { muted() } else { ink() }))
         .child(el().grow(1.0));
     if form.dirty {
-        save = save.child(pressable(el().h(30.0).px(14.0).radius(8.0).center().fill(ink()).gradient(ink(), oklch(0.80, 0.0, 0.0))
+        save = save.child(accent_button(s, el().key("save-persona").h(30.0).px(14.0).radius(8.0).center()
             .on_press(save_personality)
-            .child(text("Save").font(type_::LABEL).color(base()))));
+            .child(text("Save").font(type_::LABEL).color(base())), false, "save-persona"));
     } else {
         save = save.child(text("No unsaved changes").font(type_::LABEL).color(dim()));
     }
@@ -3429,7 +3403,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let compact = width < 860.0;
     let idle = if s.tab == Tab::Brain { brain_ui::idle_enabled(s, cx.system_reduced_motion()) }
         else { s.animations && !cx.system_reduced_motion() };
-    col().w_full().h_full().fill(base())
+    cx.reduced_motion(!s.animations || cx.system_reduced_motion());
+    let root = col().w_full().h_full().fill(base())
+        .on_key_preview(dropdown::keyboard)
         .on_any_press(move |st: &mut State, button, ev, tx| {
             if idle && button == rune::PointerButton::Primary {
                 st.light.press([ev.window_x, ev.window_y]);
@@ -3460,7 +3436,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(row().w_full().grow(1.0).min_h(0.0)
                 .child(sidebar(s, compact, width < 670.0, height, idle))
                 .child(content(s, compact, cx))))
-        .child(model_info_tooltip(s))
+        .child(model_info_tooltip(s));
+    dropdown::overlay(s, root, idle)
 }
 
 // One pull at startup so the first frame already shows the bot's real state;
@@ -3469,7 +3446,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "studio")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "studio" | "test-preview")
     }) {
         s.brain_ui.dev = true;
         return s;
@@ -3518,6 +3495,7 @@ fn load_studio(s: &mut State) {
 // request per second in rotation (status, events, power, models) keeps the
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    dropdown::validate(s);
     let mut changed = s.animations && s.light.step(now);
     if s.brain_ui.dev {
         if changed { tx.wake_after(std::time::Duration::from_millis(16)); }
@@ -3655,6 +3633,28 @@ fn seed_brain(s: &mut State) {
     s.tab = Tab::Brain;
 
 }
+// Exercise the installed-model selectors without a bridge, recordings or model files.
+fn seed_test_center(s: &mut State) {
+    s.brain_ui.dev = true;
+    s.tab = Tab::TestCenter;
+    s.test_center_view = TestCenterView::VoiceTest;
+    s.test_status = serde_json::json!({"running":false});
+    s.test_notice = "Demo models · voice testing is disabled in this preview.".into();
+    for (role, labels) in [
+        ("asr", &["Whisper Small", "Whisper Base"][..]),
+        ("dialog", &["Qwen3.5 4B", "Qwen3.5 2B", "Qwen3.5 0.8B"][..]),
+        ("tts", &["Piper", "Chatterbox"][..]),
+    ] {
+        for (i, label) in labels.iter().enumerate() {
+            s.models.push(ModelRow {
+                id:format!("demo-{role}-{i}"), label:label.to_string(), role:role.into(),
+                component:true, active:i==0, installed:true, support:"supported".into(),
+                ..Default::default()
+            });
+        }
+    }
+}
+
 // HARU_WINDOW=800x480 lets a resize be checked headlessly.
 fn window_size() -> (f32, f32) {
     let raw = std::env::var("HARU_WINDOW").unwrap_or_default();
@@ -3685,6 +3685,7 @@ fn main() {
             ("brain-details", |s| { seed_brain(s); s.brain_ui.inspector_open = true; }),
             ("studio", |s| { seed_brain(s); s.tab = Tab::Overview; }),
             ("appearance", |s| { seed_brain(s); s.tab = Tab::Settings; }),
+            ("test-preview", seed_test_center),
             ("brain-person", |s| {
                 seed_brain(s);
                 s.brain_ui.level = brain_ui::FocusLevel::Person("person:Alex".to_string());
@@ -3809,7 +3810,7 @@ mod status_tests {
         assert!(rt.presented("tint-field").is_some());
         assert!(rt.presented("target-user").is_none());
         for (i, (key, control)) in [
-            ("settings-Runtime", "dialog-backend-cpu"),
+            ("settings-Runtime", "dialog-backend"),
             ("settings-Voice", "asr-sidecar"),
             ("settings-Connection", "listen-all"),
             ("settings-Appearance", "animations"),

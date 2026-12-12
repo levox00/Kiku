@@ -880,9 +880,9 @@ fn toolbar(s: &State, compact: bool) -> El {
     }
     bar.child(el().grow(1.0).min_w(0.0))
         .child(search_field(s, compact))
-        .child(tool_button(&ICON_FILTER, "Filter", ui.panel == Some(Panel::Filter), |st| toggle_panel(st, Panel::Filter)))
-        .child(tool_button(&ICON_SLIDERS, "Graph controls", ui.panel == Some(Panel::Controls), |st| toggle_panel(st, Panel::Controls)))
-        .child(tool_button(&ICON_PANEL, "Inspector", ui.inspector_open, |st| {
+        .child(tool_button(s, &ICON_FILTER, "Filter", ui.panel == Some(Panel::Filter), |st| toggle_panel(st, Panel::Filter)))
+        .child(tool_button(s, &ICON_SLIDERS, "Graph controls", ui.panel == Some(Panel::Controls), |st| toggle_panel(st, Panel::Controls)))
+        .child(tool_button(s, &ICON_PANEL, "Inspector", ui.inspector_open, |st| {
             st.brain_ui.link = None;
             st.brain_ui.inspector_open = !st.brain_ui.inspector_open;
             st.brain_ui.panel = None;
@@ -913,13 +913,11 @@ fn search_field(s: &State, compact: bool) -> El {
             .on_edit(|st: &mut State| &mut st.brain_ui.search))
 }
 
-fn tool_button(icon_ref: &'static Icon, tip: &'static str, active: bool, press: impl Fn(&mut State) + 'static) -> El {
-    pressable(el().key(tip).size(32.0, 32.0).radius(8.0).center()
-        .role("button").label(tip)
-        .fill(if active { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
-        .border(1.0, if active { line() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
+fn tool_button(s: &State, icon_ref: &'static Icon, tip: &'static str, active: bool, press: impl Fn(&mut State) + 'static) -> El {
+    crate::controls::compact(s, tip, active, el().size(32.0, 32.0).radius(8.0).center()
+        .role("button").label(tip).help(tip)
         .on_press(press)
-        .child(icon(icon_ref, 17.0).color(if active { ink() } else { muted() })))
+        .child(icon(icon_ref, 17.0).color(if active { base() } else { ink() })))
 }
 
 // ---------------------------------------------------------------------------
@@ -1805,8 +1803,8 @@ fn zoom_controls(s: &State, view: [f32; 2]) -> El {
             .child(text(format!("{:.0}%", zoom * 100.0)).font(type_::LABEL).color(ink())))
         .child(button("+", 1.25))
         .child(el().size(1.0, 18.0).fill(line()))
-        .child(tool_button(&ICON_FIT, "Fit graph", false, |st| st.brain_ui.view.fit(st.brain_ui.canvas)))
-        .child(tool_button(&ICON_TARGET, "Center AI", false, |st| st.brain_ui.view.center_self(st.brain_ui.canvas)))
+        .child(tool_button(s, &ICON_FIT, "Fit graph", false, |st| st.brain_ui.view.fit(st.brain_ui.canvas)))
+        .child(tool_button(s, &ICON_TARGET, "Center AI", false, |st| st.brain_ui.view.center_self(st.brain_ui.canvas)))
 }
 
 fn empty_state(s: &State, view: [f32; 2]) -> El {
@@ -2004,6 +2002,7 @@ fn context_menu(s: &State, view: [f32; 2]) -> El {
             .child(menu_item("Replay layout", true, |st: &mut State| st.brain_ui.view.settle_now()));
     }
     col().key("node-context").absolute(x,y).w(w).h(h).radius(8.0)
+        .transition(crate::controls::popover(idle_enabled(s, s.brain_ui.system_reduced_motion)))
         .fill(oklch(0.15, 0.0, 0.0)).gradient(card_top(), card_bottom())
         .border(1.0, line()).shadow(12.0, 30.0, oklcha(0.0, 0.0, 0.0, 0.6))
         .clip_rounded(8.0)
@@ -2015,7 +2014,7 @@ fn menu_item(label: &str, enabled: bool, press: impl Fn(&mut State) + 'static) -
     let mut item = el().key(label).w_full().h(24.0).px(8.0).radius(5.0).center_y()
         .hover_fill(oklcha(0.98, 0.0, 0.0, 0.06));
     if enabled {
-        item = item.on_press(move |st: &mut State| { st.brain_ui.context = None; press(st); });
+        item = pressable(item.on_press(move |st: &mut State| { st.brain_ui.context = None; press(st); })).press_scale(0.985);
     }
     item.child(text(label).font(micro()).color(if enabled { muted() } else { dim() }))
 }
@@ -2059,10 +2058,9 @@ fn controls_panel(s: &State, view: [f32; 2]) -> El {
     let mut tab_row = row().w_full().gap(3.0).flex_wrap();
     for (i, label) in tabs.iter().enumerate() {
         let active = s.brain_ui.panel_tab == i;
-        tab_row = tab_row.child(pressable(el().key(*label).h(20.0).px(6.0).radius(5.0).center()
-            .fill(if active { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
+        tab_row = tab_row.child(crate::controls::compact(s, label, active, el().h(24.0).px(6.0).radius(6.0).center()
             .on_press(move |st: &mut State| st.brain_ui.panel_tab = i)
-            .child(text(*label).font(micro()).color(if active { ink() } else { dim() }))));
+            .child(text(*label).font(micro()).color(if active { base() } else { ink() }))));
     }
     let body = match s.brain_ui.panel_tab {
         0 => layout_tab(s),
@@ -2072,7 +2070,8 @@ fn controls_panel(s: &State, view: [f32; 2]) -> El {
         _ => animation_tab(s),
     };
     panel_shell(s, view, "GRAPH CONTROLS", col().w_full().gap(8.0).child(tab_row)
-        .child(body.key(format!("graph-controls-{}", s.brain_ui.panel_tab))))
+        .child(body.key(format!("graph-controls-{}", s.brain_ui.panel_tab))
+            .transition(crate::page_transition(!idle_enabled(s, s.brain_ui.system_reduced_motion)))))
 }
 
 fn layout_tab(s: &State) -> El {
@@ -2089,7 +2088,7 @@ fn layout_tab(s: &State) -> El {
         for (mode, label) in chunk {
             let active = s.brain_ui.view.layout == *mode;
             let mode = *mode;
-            line = line.child(chip(label, active, move |st: &mut State| {
+            line = line.child(chip(s, label, active, move |st: &mut State| {
                 st.brain_ui.view.layout = mode;
                 st.brain_ui.view.reheat(0.9);
             }));
@@ -2100,19 +2099,19 @@ fn layout_tab(s: &State) -> El {
         .child(section_label("LAYOUT"))
         .child(chips)
         .child(row().w_full().gap(4.0)
-            .child(chip("Replay", false, |st: &mut State| st.brain_ui.view.settle_now()))
-            .child(chip("Resume", false, |st: &mut State| st.brain_ui.view.reheat(1.0))))
+            .child(chip(s, "Replay", false, |st: &mut State| st.brain_ui.view.settle_now()))
+            .child(chip(s, "Resume", false, |st: &mut State| st.brain_ui.view.reheat(1.0))))
         .child(section_label("CAMERA"))
         .child(row().w_full().gap(4.0)
-            .child(chip("Fit", false, |st: &mut State| {
+            .child(chip(s, "Fit", false, |st: &mut State| {
                 let view = st.brain_ui.canvas;
                 st.brain_ui.view.fit(view);
             }))
-            .child(chip("Center", false, |st: &mut State| {
+            .child(chip(s, "Center", false, |st: &mut State| {
                 let view = st.brain_ui.canvas;
                 st.brain_ui.view.center_self(view);
             }))
-            .child(chip("Reset", false, |st: &mut State| {
+            .child(chip(s, "Reset", false, |st: &mut State| {
                 let view = st.brain_ui.canvas;
                 st.brain_ui.view.reset_camera(view);
             })))
@@ -2123,17 +2122,17 @@ fn display_tab(s: &State) -> El {
     col().w_full().gap(6.0)
         .child(slider("Node size", d.node_scale, 0.5, 1.8, |st, v| st.brain_ui.view.display.node_scale = v))
         .child(slider("Edge thickness", d.edge_width, 0.4, 2.4, |st, v| st.brain_ui.view.display.edge_width = v))
-        .child(toggle("Labels", d.labels, |st| st.brain_ui.view.display.labels = !st.brain_ui.view.display.labels))
-        .child(toggle("Profile pictures and AI mark", d.avatars, |st| st.brain_ui.view.display.avatars = !st.brain_ui.view.display.avatars))
-        .child(toggle("Grid", d.grid, |st| st.brain_ui.view.display.grid = !st.brain_ui.view.display.grid))
-        .child(toggle("Relationships", d.relationships, |st| st.brain_ui.view.display.relationships = !st.brain_ui.view.display.relationships))
-        .child(toggle("Orphan nodes", d.orphans, |st| st.brain_ui.view.display.orphans = !st.brain_ui.view.display.orphans))
+        .child(toggle(s, "Labels", d.labels, |st| st.brain_ui.view.display.labels = !st.brain_ui.view.display.labels))
+        .child(toggle(s, "Profile pictures and AI mark", d.avatars, |st| st.brain_ui.view.display.avatars = !st.brain_ui.view.display.avatars))
+        .child(toggle(s, "Grid", d.grid, |st| st.brain_ui.view.display.grid = !st.brain_ui.view.display.grid))
+        .child(toggle(s, "Relationships", d.relationships, |st| st.brain_ui.view.display.relationships = !st.brain_ui.view.display.relationships))
+        .child(toggle(s, "Orphan nodes", d.orphans, |st| st.brain_ui.view.display.orphans = !st.brain_ui.view.display.orphans))
 }
 
 fn physics_tab(s: &State) -> El {
     let p = &s.brain_ui.view.physics;
     col().w_full().gap(6.0)
-        .child(toggle("Simulation", p.enabled, |st| st.brain_ui.view.physics.enabled = !st.brain_ui.view.physics.enabled))
+        .child(toggle(s, "Simulation", p.enabled, |st| st.brain_ui.view.physics.enabled = !st.brain_ui.view.physics.enabled))
         .child(slider("Repulsion", p.repulsion, 0.2, 2.2, |st, v| {
             st.brain_ui.view.physics.repulsion = v;
             st.brain_ui.view.reheat(0.5);
@@ -2160,7 +2159,7 @@ fn physics_tab(s: &State) -> El {
 fn live_tab(s: &State) -> El {
     let ui = &s.brain_ui;
     col().w_full().gap(6.0)
-        .child(toggle("Pause visualization", ui.paused, |st| {
+        .child(toggle(s, "Pause visualization", ui.paused, |st| {
             st.brain_ui.paused = !st.brain_ui.paused;
             if st.brain_ui.paused {
                 st.brain_ui.view.halt();
@@ -2168,11 +2167,11 @@ fn live_tab(s: &State) -> El {
                 st.brain_ui.view.reheat(0.5);
             }
         }))
-        .child(toggle("Animate new nodes", ui.animate_new, |st| st.brain_ui.animate_new = !st.brain_ui.animate_new))
-        .child(toggle("Animate new edges", ui.animate_edges, |st| st.brain_ui.animate_edges = !st.brain_ui.animate_edges))
-        .child(toggle("Highlight retrieval", ui.highlight_retrieval, |st| st.brain_ui.highlight_retrieval = !st.brain_ui.highlight_retrieval))
-        .child(toggle("Follow selected", ui.follow_selected, |st| st.brain_ui.follow_selected = !st.brain_ui.follow_selected))
-        .child(toggle("Follow new memories", ui.follow_new, |st| st.brain_ui.follow_new = !st.brain_ui.follow_new))
+        .child(toggle(s, "Animate new nodes", ui.animate_new, |st| st.brain_ui.animate_new = !st.brain_ui.animate_new))
+        .child(toggle(s, "Animate new edges", ui.animate_edges, |st| st.brain_ui.animate_edges = !st.brain_ui.animate_edges))
+        .child(toggle(s, "Highlight retrieval", ui.highlight_retrieval, |st| st.brain_ui.highlight_retrieval = !st.brain_ui.highlight_retrieval))
+        .child(toggle(s, "Follow selected", ui.follow_selected, |st| st.brain_ui.follow_selected = !st.brain_ui.follow_selected))
+        .child(toggle(s, "Follow new memories", ui.follow_new, |st| st.brain_ui.follow_new = !st.brain_ui.follow_new))
         .child(text("Pausing stops only this visualization - never the AI's memory.").font(micro()).color(dim()).w_full())
 }
 
@@ -2181,13 +2180,13 @@ fn animation_tab(s: &State) -> El {
     let mut fps = row().w_full().gap(4.0);
     for (limit, label) in [(60u32, "60 fps"), (30, "30 fps"), (0, "Unlimited")] {
         let active = ui.fps_limit == limit;
-        fps = fps.child(chip(label, active, move |st: &mut State| st.brain_ui.fps_limit = limit));
+        fps = fps.child(chip(s, label, active, move |st: &mut State| st.brain_ui.fps_limit = limit));
     }
     col().w_full().gap(6.0)
         .child(slider("Animation speed", ui.speed, 0.3, 2.0, |st, v| st.brain_ui.speed = v))
         .child(slider("Motion intensity", ui.intensity, 0.0, 1.6, |st, v| st.brain_ui.intensity = v))
-        .child(toggle("Connection glints", ui.connection_glints, |st| st.brain_ui.connection_glints = !st.brain_ui.connection_glints))
-        .child(toggle("Reduced motion", ui.reduced_motion, |st| {
+        .child(toggle(s, "Connection glints", ui.connection_glints, |st| st.brain_ui.connection_glints = !st.brain_ui.connection_glints))
+        .child(toggle(s, "Reduced motion", ui.reduced_motion, |st| {
             st.brain_ui.reduced_motion = !st.brain_ui.reduced_motion;
             if st.brain_ui.reduced_motion {
                 for node in &mut st.brain_ui.view.nodes {
@@ -2215,7 +2214,7 @@ fn filter_panel(s: &State, view: [f32; 2]) -> El {
         for (kind, count) in chunk {
             let on = engine.filter.kind_on(*kind);
             let kind = *kind;
-            line = line.child(chip(&format!("{} {}", kind.label(), count), on, move |st: &mut State| {
+            line = line.child(chip(s, &format!("{} {}", kind.label(), count), on, move |st: &mut State| {
                 st.brain_ui.view.filter.toggle_kind(kind);
             }));
         }
@@ -2232,7 +2231,7 @@ fn filter_panel(s: &State, view: [f32; 2]) -> El {
         for (kind, count) in chunk {
             let on = engine.filter.edge_on(kind);
             let key = kind.clone();
-            line = line.child(chip(&format!("{} {}", kind, count), on, move |st: &mut State| {
+            line = line.child(chip(s, &format!("{} {}", kind, count), on, move |st: &mut State| {
                 let hidden = &mut st.brain_ui.view.filter.hidden_edges;
                 if !hidden.remove(&key) { hidden.insert(key.clone()); }
             }));
@@ -2247,7 +2246,7 @@ fn filter_panel(s: &State, view: [f32; 2]) -> El {
             (Some(since), w) if w > 0 => now.saturating_sub(since).abs_diff(w) < 3600 * 1000,
             _ => false,
         };
-        dates = dates.child(chip(label, active, move |st: &mut State| {
+        dates = dates.child(chip(s, label, active, move |st: &mut State| {
             st.brain_ui.view.filter.since = if window == 0 { None } else { Some(now_ms().saturating_sub(window)) };
         }));
     }
@@ -2259,15 +2258,15 @@ fn filter_panel(s: &State, view: [f32; 2]) -> El {
         .child(section_label("UPDATED"))
         .child(dates)
         .child(row().w_full().gap(4.0)
-            .child(chip("Reset filters", false, |st: &mut State| {
+            .child(chip(s, "Reset filters", false, |st: &mut State| {
                 st.brain_ui.view.filter = graph::Filter::default();
                 st.brain_ui.search = TextEdit::new("");
             }))
-            .child(chip("Clear search", false, |st: &mut State| {
+            .child(chip(s, "Clear search", false, |st: &mut State| {
                 st.brain_ui.view.filter.text.clear();
                 st.brain_ui.search = TextEdit::new("");
             }))
-            .child(chip("Resync", false, |st: &mut State| {
+            .child(chip(s, "Resync", false, |st: &mut State| {
                 st.brain.request_resync();
                 st.brain_ui.force_snapshot = true;
             }))))
@@ -2279,21 +2278,22 @@ fn section_label(label: &str) -> El {
     text(label).font(micro()).color(dim()).w_full()
 }
 
-fn chip(label: &str, active: bool, press: impl Fn(&mut State) + 'static) -> El {
-    pressable(el().key(label).h(22.0).px(8.0).radius(5.0).center()
-        .fill(if active { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
-        .border(1.0, if active { line() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
+fn chip(s: &State, label: &str, active: bool, press: impl Fn(&mut State) + 'static) -> El {
+    crate::controls::compact(s, label, active, el().h(24.0).px(8.0).radius(6.0).center()
         .on_press(press)
-        .child(text(label.to_string()).font(micro()).color(if active { ink() } else { muted() })))
+        .child(text(label.to_string()).font(micro()).color(if active { base() } else { muted() })))
 }
 
-fn toggle(label: &str, on: bool, press: impl Fn(&mut State) + 'static) -> El {
+fn toggle(s: &State, label: &str, on: bool, press: impl Fn(&mut State) + 'static) -> El {
     row().w_full().h(22.0).center()
         .child(text(label.to_string()).font(micro()).color(if on { muted() } else { dim() }))
         .child(el().grow(1.0))
-        .child(pressable(el().key(label.to_owned()).w(30.0).h(17.0).radius(9.0).fill(if on { oklcha(0.92, 0.0, 0.0, 0.85) } else { oklch(0.27, 0.0, 0.0) })
-            .on_press(press)
-            .child(el().absolute(if on { 15.0 } else { 2.0 }, 2.0).size(13.0, 13.0).radius(7.0).fill(if on { base() } else { muted() }))))
+        .child(crate::controls::compact(s, label, on,
+            el().role("switch").label(label.to_owned()).checked(on)
+                .w(30.0).h(17.0).radius(9.0).on_press(press)
+                .child(el().absolute(2.0, 2.0).offset(if on { 13.0 } else { 0.0 }, 0.0)
+                    .offset_motion(rune::tok::motion::SNAPPY)
+                    .size(13.0, 13.0).radius(7.0).fill(if on { base() } else { muted() }))))
 }
 
 fn slider(label: &str, value: f32, min: f32, max: f32, set: impl Fn(&mut State, f32) + 'static) -> El {
@@ -2353,10 +2353,9 @@ fn inspector_panel(s: &State, idle: bool) -> El {
     let mut tab_row = row().w_full().px(12.0).py(7.0).gap(3.0).flex_wrap();
     for (i, label) in tabs.iter().enumerate() {
         let active = i == tab;
-        tab_row = tab_row.child(pressable(el().key(*label).h(20.0).px(6.0).radius(5.0).center()
-            .fill(if active { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
+        tab_row = tab_row.child(crate::controls::compact(s, label, active, el().h(24.0).px(6.0).radius(6.0).center()
             .on_press(move |st: &mut State| st.brain_ui.inspector_tab = i)
-            .child(text(*label).font(micro()).color(if active { ink() } else { dim() }))));
+            .child(text(*label).font(micro()).color(if active { base() } else { ink() }))));
     }
     col().w_full().h_full().min_h(0.0)
         .fill(panel()).border(1.0, line())
@@ -2859,7 +2858,7 @@ fn activity_drawer(s: &State) -> El {
         chips = chips.child(pressable(el().key(*label).h(19.0).px(6.0).radius(4.0).center()
             .fill(if active { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
             .on_press(move |st: &mut State| { st.brain_ui.activity_filter = i; st.brain_ui.activity_rev = u64::MAX; })
-            .child(text(*label).font(micro()).color(if active { ink() } else { dim() }))));
+            .child(text(*label).font(micro()).color(if active { base() } else { ink() }))));
     }
     let count = s.brain_ui.activity.len();
     col().key("activity-drawer").w_full().h_full().min_h(0.0)

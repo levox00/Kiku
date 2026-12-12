@@ -1,6 +1,6 @@
 # Kiku desktop interface
 
-The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL shaders draw the background, navigation highlight, graph markers and color picker. Open it with `KIKU-CONTROL.cmd` after building the controller.
+The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL shaders draw the background, navigation highlight, buttons, menus, graph markers and color picker. Open it with `KIKU-CONTROL.cmd` after building the controller.
 
 ## Appearance
 
@@ -30,6 +30,24 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 | Connection | Bridge information, refresh, target user and listening permissions |
 | Voice | Active voice, full-duplex memory transcription and voice presets |
 | Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
+
+### Buttons and dropdowns
+
+Buttons have a brushed surface with a narrow edge highlight. The reflection follows the pointer and the button dips when pressed. The compact controls in Brain share their toolbar texture and add reflections near the pointer. The tint carries through to tabs, switches and menus.
+
+Open **Settings → Runtime** or **Test Center → Voice speed test** to try the dropdowns. The arrow turns as the list opens. A check mark stays beside the current choice as the highlight moves between rows. Long menus scroll and can open above the field when space is tight.
+
+| Key | Action |
+| --- | --- |
+| Enter or Space | Open the focused menu or select the highlighted option |
+| Up or Down | Open the menu or move one row |
+| Home or End | Move to the first or last item in the open list |
+| Esc | Cancel and return focus to the field |
+| Tab | Close the menu and continue to the next control |
+
+Clicking outside dismisses the menu without changing the selection. Disable **Idle animations** in Appearance to stop the moving reflections.
+
+[![Lavender GPU offload menu with Full selected and 22 layers highlighted](../../docs/media/kiku-dropdown.png)](../../docs/media/kiku-dropdown.png)
 
 ## Layout
 
@@ -69,7 +87,15 @@ Kiku crops the center to a square and saves a 128 × 128 PNG in `%LOCALAPPDATA%\
 
 Reflections follow curved links and rotate around portraits. Hovered connections take priority over idle links. These highlights are decorative. **Graph controls → Animation** includes **Connection glints**, speed, intensity and reduced motion. Pause, reduced motion and disabling **Settings → Appearance → Idle animations** stop the idle effects.
 
+## Frame timing
+
+The Windows launcher uses Cargo's dev build. Kiku sets `opt-level = 1` for Rune in that profile to speed up layout and drawing. The first build after the update recompiles Rune.
+
+In a local Windows capture at 1320×840, a 20.5-second script opened both runtime menus, changed the tint and navigated to the Brain controls. The median CPU time per frame went from 14.8 ms to 8.0 ms with the optimization. Of 1,229 frames after startup, 304 took longer than 16.7 ms before the change and 10 did in the final capture. This measures a scripted render on one machine. It does not measure live call performance.
+
 ## Preview checks
+
+The Runtime and Test Center screenshots use the isolated `appearance` and `test-preview` scenes. Runtime changes in these scenes stay in memory and the test preview runs no models. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
 
 The screenshots come from the Windows debug build with synthetic data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. The picture menu was captured separately using the isolated bridge to exercise the Discord person actions.
 
