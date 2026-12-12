@@ -3,9 +3,9 @@ use crate::{State, dim, ink, line, muted, panel, pressable, raised};
 use rune::{Color, Drag, El, Phase, TextEdit, Tx, col, el, row, text, text_input, tok::type_};
 use std::path::PathBuf;
 
-const MINT: &str = "#81DFCE";
+const WHITE: &str = "#FFFFFF";
 const PRESETS: [&str; 7] = [
-    MINT, "#89BBFF", "#BCA4FF", "#F5A3CC", "#FF9D82", "#F2C97C", "#E1E5ED",
+    WHITE, "#81DFCE", "#89BBFF", "#BCA4FF", "#F5A3CC", "#FF9D82", "#F2C97C",
 ];
 
 pub struct Tint {
@@ -16,12 +16,18 @@ pub struct Tint {
 
 impl Default for Tint {
     fn default() -> Self {
-        Self::parse(MINT).unwrap()
+        Self::parse(WHITE).unwrap()
     }
 }
 
-fn preference() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Kiku").join("tint.txt"))
+fn preference(name: &str) -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Kiku").join(name))
+}
+
+fn write_preference(name: &str, value: &str) -> Option<()> {
+    let path = preference(name)?;
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    std::fs::write(path, value).ok()
 }
 
 impl Tint {
@@ -52,7 +58,7 @@ impl Tint {
     }
 
     pub fn load() -> Self {
-        preference()
+        preference("tint.txt")
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|value| Self::parse(&value))
             .unwrap_or_default()
@@ -81,6 +87,10 @@ impl Tint {
         )
     }
 
+    pub fn monochrome(&self) -> bool {
+        self.hsv[1] == 0.0
+    }
+
     pub fn shader_rgb(&self) -> [f32; 3] {
         let c = self.accent();
         [c.r, c.g, c.b].map(rune::color::srgb_encode)
@@ -93,14 +103,26 @@ impl Tint {
     }
 }
 
+pub fn load_motion() -> bool {
+    preference("motion.txt")
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_none_or(|value| value.trim() != "off")
+}
+
+pub fn toggle_motion(st: &mut State) {
+    st.animations = !st.animations;
+    if st.brain_ui.dev {
+        return;
+    }
+    let value = if st.animations { "on" } else { "off" };
+    st.motion_save_failed = write_preference("motion.txt", value).is_none();
+}
+
 fn save(st: &mut State) {
     if st.brain_ui.dev {
         return;
     }
-    let saved = preference().and_then(|path| {
-        std::fs::create_dir_all(path.parent()?).ok()?;
-        std::fs::write(path, st.tint.hex()).ok()
-    });
+    let saved = write_preference("tint.txt", &st.tint.hex());
     st.tint.error = if saved.is_none() {
         "Could not save this tint."
     } else {
@@ -245,13 +267,13 @@ pub fn picker(s: &State) -> El {
                                 }),
                         ),
                 )
-                .child(pressable(
+                .child(crate::accent_button(
+                    s,
                     el().key("tint-apply")
                         .h(32.0)
                         .px(13.0)
                         .radius(7.0)
                         .center()
-                        .fill(tint.accent())
                         .on_press(|st: &mut State| choose(st, &st.tint.input.text.clone()))
                         .child(text("Apply").font(type_::LABEL).color(panel())),
                 ))
@@ -262,7 +284,7 @@ pub fn picker(s: &State) -> El {
                         .radius(7.0)
                         .center()
                         .fill(raised())
-                        .on_press(|st: &mut State| choose(st, MINT))
+                        .on_press(|st: &mut State| choose(st, WHITE))
                         .child(text("Reset").font(type_::LABEL).color(ink())),
                 )),
         )
@@ -325,12 +347,12 @@ mod tests {
                     assert_eq!(rt.state.tint.input.text, rt.state.tint.hex());
                 }
                 2 => assert_eq!(rt.state.tint.hex(), "#BCA4FF"),
-                _ => assert_eq!(rt.state.tint.hex(), MINT),
+                _ => assert_eq!(rt.state.tint.hex(), WHITE),
             }
         }
         choose(&mut rt.state, "oops");
         assert!(!rt.state.tint.error.is_empty());
-        assert_eq!(rt.state.tint.hex(), MINT);
+        assert_eq!(rt.state.tint.hex(), WHITE);
     }
 
     #[test]

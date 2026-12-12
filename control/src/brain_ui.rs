@@ -803,13 +803,21 @@ pub fn workspace(s: &State, cx: &mut Cx<State>, compact: bool) -> El {
     ]);
     let mut body = row().w_full().grow(1.0).min_h(0.0)
         .child(graph_area(s, view, s.brain_ui.inspector_open && !docked, system_reduced));
-    if docked { body = body.child(inspector_dock(s, dock_w)); }
-    col().key("brain-workspace").grow(1.0).min_w(0.0).h_full().min_h(0.0).fill(panel())
+    if docked { body = body.child(inspector_dock(s, dock_w).key("brain-inspector-dock")
+        .transition(inspector_transition(s, system_reduced))); }
+    col().key("brain-workspace").transition(crate::page_transition(system_reduced || s.brain_ui.reduced_motion))
+        .transition_motion(rune::Curve::tween(0.18, rune::Easing::EASE_OUT), rune::Curve::tween(0.12, rune::Easing::EASE_IN))
+        .grow(1.0).min_w(0.0).h_full().min_h(0.0).fill(panel())
         .child(toolbar(s, compact))
         .child(el().w_full().h(1.0).fill(line()))
         .child(body)
         .child(el().w_full().h(1.0).fill(line()))
         .child(activity_bar(s, compact))
+}
+
+fn inspector_transition(s: &State, reduced: bool) -> rune::Transition {
+    if reduced || s.brain_ui.reduced_motion { rune::Transition::none() }
+    else { rune::Transition::offset(16.0, 0.0).combined(rune::Transition::opacity()) }
 }
 
 fn inspector_width(s: &State, workspace_w: f32, docked: bool) -> f32 {
@@ -886,6 +894,7 @@ fn tool_button(icon_ref: &'static Icon, tip: &'static str, active: bool, press: 
 // ---------------------------------------------------------------------------
 
 struct NodeDraw {
+    ai: bool,
     root: bool,
     pos: [f32; 2],
     radius: f32,
@@ -902,6 +911,18 @@ struct NodeDraw {
 
 const NEUTRAL_NODE_COLOR: [f32; 3] = [0.56, 0.60, 0.62];
 const SELF_NODE_COLOR: [f32; 3] = [0.72, 0.69, 0.62];
+
+fn owner_tint(tint: [f32; 3], owner: [f32; 3]) -> [f32; 3] {
+    if tint[0] == tint[1] && tint[1] == tint[2] {
+        let [r, g, b] = owner;
+        return [0.26 + 0.22 * r + 0.61 * g + 0.17 * b; 3];
+    }
+    std::array::from_fn(|k| (owner[k] * 0.87 + tint[k] * 0.26 + 0.08).min(1.0))
+}
+
+fn review_color(s: &State) -> rune::Color {
+    if s.tint.monochrome() { ink() } else { oklch(0.84, 0.115, 77.0) }
+}
 
 /// Stable muted hue from the person's ID, not their layout or display name.
 fn person_color(id: &str) -> [f32; 3] {
@@ -1022,20 +1043,24 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             .unwrap_or(0.0);
         let pos = screen;
         let alpha = engine.node_alpha(i) * (1.0 - 0.25 * hover_presence * (1.0 - node.hot));
+        let ai = node.kind == NodeKind::SelfNode;
+        let review = node.status == "review" || node.kind == NodeKind::Candidate;
         draw_nodes.push(NodeDraw {
+            ai,
             pos,
             radius: engine.radius_at(i, camera.zoom),
             root: matches!(node.kind, NodeKind::SelfNode | NodeKind::Person),
-            tint: if node.kind == NodeKind::SelfNode { tint } else {
-                let owner = s.brain_ui.node_colors.get(&node.id).copied().unwrap_or(NEUTRAL_NODE_COLOR);
-                std::array::from_fn(|k| (owner[k] * 0.87 + tint[k] * 0.26 + 0.08).min(1.0))
+            tint: if ai { tint } else if review {
+                if s.tint.monochrome() { [1.0; 3] } else { [1.0, 0.76, 0.43] }
+            } else {
+                owner_tint(tint, s.brain_ui.node_colors.get(&node.id).copied().unwrap_or(NEUTRAL_NODE_COLOR))
             },
             alpha,
             hot: node.hot,
             pulse: node.pulse,
             selected: engine.selected.as_deref() == Some(node.id.as_str()),
             pinned: engine.pinned.contains(&node.id),
-            review: node.status == "review" || node.kind == NodeKind::Candidate,
+            review,
             proximity,
         });
     }
@@ -1109,13 +1134,13 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
         })
         .on_escape(|st: &mut State, _tx: &mut Tx| escape(st));
     let motion = s.animations && !s.brain_ui.paused && !s.brain_ui.reduced_motion && !system_reduced_motion;
-    area = area.child(brain_background(pointer, motion, tint));
+    area = area.child(crate::ribbon_layer(tint, pointer, motion, false).key("brain-background"));
     if engine.display.grid {
         area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera)));
     }
     area = area
         .child(el().absolute(0.0, 0.0).w_full().h_full().shape_with(shape))
-        .child(node_layer(&draw_nodes, intensity))
+        .child(node_layer(&draw_nodes, intensity, motion))
         .child(if engine.display.avatars { monogram_layer(s, view) } else { zero() })
         .child(label_layer(s, view, &labels))
         .child(hover_tip(s, view))
@@ -1137,7 +1162,8 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     }
     if overlay {
         let w = (view[0] - 16.0).clamp(200.0, INSPECTOR_DEFAULT);
-        area = area.child(el().absolute(view[0] - w - 8.0, 8.0).w(w).h((view[1] - 16.0).max(1.0))
+        area = area.child(el().key("brain-inspector-overlay").transition(inspector_transition(s, system_reduced_motion))
+            .absolute(view[0] - w - 8.0, 8.0).w(w).h((view[1] - 16.0).max(1.0))
             .radius(12.0).border(1.0, rim()).clip_rounded(12.0).child(inspector_panel(s)));
     }
     area.child(drawer_layer(s, view)).child(panel_layer(s, view)).child(context_menu(s, view))
@@ -1303,41 +1329,9 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let b = length((fract(g * 0.5 + 0.5) - 0.5) * 2.0 / max(fwidth(g), vec2<f32>(0.0001)));
     let dot = mix(1.0 - smoothstep(0.35, 1.05, a), 1.0 - smoothstep(0.35, 1.05, b), fract(power));
     let alpha = dot * 0.145;
-    return vec4<f32>(vec3<f32>(0.66, 0.74, 0.86) * alpha, alpha);
+    return vec4<f32>(vec3<f32>(0.78) * alpha, alpha);
 }
 "#;
-
-// A continuous silk-like field: no decorative points and no tiled cells. The
-// pointer bends the field itself, while reduced motion keeps a static canvas.
-pub(crate) const BRAIN_BACKGROUND_WGSL: &str = r#"
-@fragment
-fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
-    let size = max(u_rune.size, vec2<f32>(1.0));
-    let aspect = size.x / size.y;
-    var p = (in.uv - vec2<f32>(0.5)) * vec2<f32>(aspect, 1.0);
-    let mouse = (vec2<f32>(rune_param(0), rune_param(1)) / size - vec2<f32>(0.5)) * vec2<f32>(aspect, 1.0);
-    let delta = p - mouse;
-    let influence = exp(-dot(delta, delta) * 10.0) * rune_param(2);
-    p = p - delta * influence * 0.36;
-    let t = u_rune.time * rune_param(3) * 0.12;
-    let flow = p.y * 6.0 + p.x * 2.7 + sin(p.x * 2.8 - t) * 0.65 + sin(p.y * 3.0 + t * 0.6) * 0.32;
-    let folds = pow(0.5 + 0.5 * cos(flow), 5.0);
-    let fine = pow(0.5 + 0.5 * cos(flow * 2.2 + sin(p.x * 1.7 + t) * 0.8), 18.0);
-    let light = 0.048 + folds * 0.015 + fine * 0.006 + influence * 0.014;
-    let wash = vec3<f32>(rune_param(4), rune_param(5), rune_param(6));
-    let center = exp(-dot(p, p) * 5.2);
-    return vec4<f32>(vec3<f32>(light * 0.82, light, light * 1.32) + wash * center * 0.043, 1.0);
-}
-"#;
-
-fn brain_background(pointer: Option<[f32; 2]>, motion: bool, tint: [f32; 3]) -> El {
-    let p = pointer.unwrap_or([0.0, 0.0]);
-    let shader = rune::ElementShader::new(rune::ShaderSpec::new(BRAIN_BACKGROUND_WGSL))
-        .uniform_vec4([p[0], p[1], if pointer.is_some() && motion { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }])
-        .uniform_vec4([tint[0], tint[1], tint[2], 0.0]);
-    let shader = if motion { shader.with_clock() } else { shader };
-    el().key("brain-background").absolute(0.0, 0.0).w_full().h_full().shader(shader)
-}
 
 // Analytic contours stay crisp at fractional zoom. Review nodes have hollow centres.
 const NODE_WGSL: &str = r#"
@@ -1352,27 +1346,35 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let d = length(p) - radius;
     let aa = max(fwidth(d) * 0.65, 0.4);
     let mask = 1.0 - smoothstep(-aa, aa, d);
-    var tint = vec3<f32>(rune_param(4), rune_param(5), rune_param(6));
+    let tint = vec3<f32>(rune_param(4), rune_param(5), rune_param(6));
     let review = (code & 16u) != 0u;
-    if review { tint = vec3<f32>(1.0, 0.76, 0.43); }
+    let ai = (code & 8u) != 0u;
     let y = p.y / max(radius, 1.0);
     let rim = smoothstep(-2.0, -0.5, d);
     var color = tint * (0.90 - y * 0.10 + hot * 0.13);
     if root > 0.0 {
-        color = mix(vec3<f32>(0.048, 0.064, 0.085) + tint * (0.18 - y * 0.065 + hot * 0.12), tint, rim);
+        color = mix(vec3<f32>(0.05) + tint * (0.18 - y * 0.065 + hot * 0.12), tint, rim);
     }
-    if review { color = mix(vec3<f32>(0.13, 0.10, 0.08), tint, smoothstep(-2.6, -1.3, d)); }
+    if review { color = mix(vec3<f32>(0.09), tint, smoothstep(-2.6, -1.3, d)); }
     if (code & 32u) != 0u {
         color = mix(color, vec3<f32>(1.0), 1.0 - smoothstep(0.8, 1.9, length(p - vec2<f32>(0.55, -0.55) * radius)));
     }
     let ring = 1.0 - smoothstep(0.2, 1.05, abs(d - 4.0));
-    let outer = ring * max(selected, 0.37 * root + hot * 0.45) + exp(-max(d, 0.0) * 0.32) * (root * 0.18 + hot * 0.13);
+    var outer = ring * max(selected, 0.37 * root + hot * 0.45) + exp(-max(d, 0.0) * 0.32) * (root * 0.18 + hot * 0.13);
+    if ai {
+        let t = u_rune.time * 0.85;
+        let axis = vec2<f32>(cos(t), sin(t));
+        let alignment = abs(dot(p / max(length(p), 0.01), axis));
+        let orbit = 1.0 - smoothstep(0.25, 1.15, abs(d - 7.5));
+        outer += orbit * (0.07 + 0.93 * pow(alignment, 5.0));
+        color = tint * (0.91 - 0.07 * y + 0.06 * cos(dot(p, axis) * 0.11 + t));
+    }
     let alpha = mix(min(outer, 1.0), 1.0, mask) * rune_param(1);
     return vec4<f32>(mix(tint, color, mask) * alpha, alpha);
 }
 "#;
 
-fn node_layer(nodes: &[NodeDraw], intensity: f32) -> El {
+fn node_layer(nodes: &[NodeDraw], intensity: f32, motion: bool) -> El {
     let mut layer = el().absolute(0.0, 0.0).w_full().h_full();
     for node in nodes {
         if node.alpha <= 0.01 { continue; }
@@ -1387,7 +1389,8 @@ fn node_layer(nodes: &[NodeDraw], intensity: f32) -> El {
                 .fill(rune::Color { r, g, b, a: node.alpha }));
             continue;
         }
-        let code = if node.review { 16.0 } else { 0.0 }
+        let code = if node.ai { 8.0 } else { 0.0 }
+            + if node.review { 16.0 } else { 0.0 }
             + if node.pinned { 32.0 } else { 0.0 }
             + if node.selected { 64.0 } else { 0.0 };
         let r = node.radius.max(1.3);
@@ -1395,6 +1398,7 @@ fn node_layer(nodes: &[NodeDraw], intensity: f32) -> El {
         let shader = rune::ElementShader::new(rune::ShaderSpec::new(NODE_WGSL))
             .uniform_vec4([r, node.alpha, code, (node.hot + node.proximity * 0.25 + node.pulse * 0.3) * intensity])
             .uniform_vec4([node.tint[0], node.tint[1], node.tint[2], if node.root { 1.0 } else { 0.0 }]);
+        let shader = if node.ai && motion { shader.with_clock() } else { shader };
         layer = layer.child(el().absolute(node.pos[0] - side * 0.5, node.pos[1] - side * 0.5)
             .size(side, side).shader(shader));
     }
@@ -1585,7 +1589,7 @@ fn monogram_layer(s: &State, view: [f32; 2]) -> El {
             el().key(format!("mono-{}", node.id))
                 .absolute(at[0] - width * 0.5, at[1] - height * 0.5 + cap_shift(size))
                 .w(width).h(height).center()
-                .child(if is_ai { icon(&crate::ICON_KIKU, width).color(s.tint.accent().alpha(alpha)) }
+                .child(if is_ai { icon(&crate::ICON_KIKU, width).color(panel().alpha(alpha)) }
                     else { text(initial).font(TextStyle::new(size, 600.0)).color(ink().alpha(alpha)) }),
         );
     }
@@ -1855,10 +1859,11 @@ fn panel_layer(s: &State, view: [f32; 2]) -> El {
     }
 }
 
-fn panel_shell(_s: &State, view: [f32; 2], title: &'static str, body: El) -> El {
+fn panel_shell(s: &State, view: [f32; 2], title: &'static str, body: El) -> El {
     let w = (view[0] - 16.0).clamp(220.0, 348.0);
     let h = (view[1] - 24.0).clamp(120.0, 335.0);
-    col().key("brain-panel").transition(rune::Transition::opacity()).absolute((view[0] - w - 8.0).max(8.0), 8.0).w(w).h(h)
+    col().key("brain-panel").transition(crate::page_transition(s.brain_ui.system_reduced_motion || s.brain_ui.reduced_motion))
+        .absolute((view[0] - w - 8.0).max(8.0), 8.0).w(w).h(h)
         .radius(10.0)
         .fill(oklch(0.145, 0.0, 0.0))
         .gradient(card_top(), card_bottom())
@@ -2215,7 +2220,7 @@ fn inspector_overview(s: &State) -> El {
     let detail = &s.brain_ui.detail;
     let mut body = col().w_full().gap(8.0);
     if node.status == "review" || node.kind == NodeKind::Candidate {
-        body = body.child(text("In review").font(type_::LABEL).color(oklch(0.84, 0.115, 77.0)));
+        body = body.child(text("In review").font(type_::LABEL).color(review_color(s)));
     }
     if node.pinned { body = body.child(section_label("PINNED")); }
     if !s.brain_ui.detail_error.is_empty() {
@@ -2310,7 +2315,7 @@ fn overview_summary(s: &State) -> El {
             let id = node.id.clone();
             let label = display_name(&node.label, node.kind);
             let initial = label.chars().next().unwrap_or('?').to_uppercase().to_string();
-            let [r, g, b] = person_color(&id).map(rune::color::srgb_decode);
+            let [r, g, b] = owner_tint(s.tint.shader_rgb(), person_color(&id)).map(rune::color::srgb_decode);
             let color = rune::Color { r, g, b, a: 1.0 }.mix(ink(), 0.18);
             list = list.child(pressable(row().key(format!("browse-{id}")).w_full().h(44.0).px(6.0).gap(10.0).center_y().radius(8.0)
                 .on_press(move |st: &mut State| open_person(st, &id))
@@ -2565,7 +2570,7 @@ fn activity_bar(s: &State, compact: bool) -> El {
         .child(icon(&crate::ICON_BRAIN, 16.0).color(s.tint.accent()))
         .child(text(summary).font(micro()).color(muted()));
     if !compact && review > 0 {
-        bar = bar.child(el().size(8.0, 8.0).radius(4.0).border(1.6, oklch(0.84, 0.115, 77.0)))
+        bar = bar.child(el().size(8.0, 8.0).radius(4.0).border(1.6, review_color(s)))
             .child(text(format!("{review} in review")).font(micro()).color(muted()));
     }
     if compact && !ui.dev { bar = bar.child(text(live_state(s).label()).font(micro()).color(dim())); }
@@ -2596,7 +2601,8 @@ fn drawer_layer(s: &State, view: [f32; 2]) -> El {
         return zero();
     }
     let height = drawer_height(view);
-    el().key("activity-drawer-layer").transition(rune::Transition::opacity()).absolute(6.0, (view[1] - height - 6.0).max(6.0))
+    el().key("activity-drawer-layer").transition(crate::page_transition(s.brain_ui.system_reduced_motion || s.brain_ui.reduced_motion))
+        .absolute(6.0, (view[1] - height - 6.0).max(6.0))
         .w((view[0] - 12.0).max(120.0)).h(height)
         .child(activity_drawer(s))
 }
@@ -2674,6 +2680,19 @@ static ICON_CHEVRON_DOWN: Icon = Icon { name: "chevron-down", view: 16.0, body: 
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
+
+    #[test]
+    fn default_graph_is_monochrome_including_people_and_review() {
+        let s = State::default();
+        assert!(s.tint.shader_rgb().iter().all(|v| (v - 1.0).abs() <= f32::EPSILON));
+        for owner in [person_color("person:a"), NEUTRAL_NODE_COLOR, SELF_NODE_COLOR] {
+            let [r, g, b] = owner_tint(s.tint.shader_rgb(), owner);
+            assert_eq!(r, g);
+            assert_eq!(r, b);
+        }
+        let review = review_color(&s);
+        assert!((review.r - review.g).abs() < 0.00001 && (review.g - review.b).abs() < 0.00001);
+    }
 
     #[test]
     fn colors_follow_connected_owners_and_keep_shared_or_unrelated_nodes_neutral() {

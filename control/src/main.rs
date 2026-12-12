@@ -17,18 +17,27 @@ use rune::{AppSpec, Curve, Cx, Easing, El, Icon, LoopSpec, PointerEvent, TextEdi
 use std::collections::HashMap;
 
 
-// Graphite surfaces with a cool accent shared by navigation and the graph.
-pub(crate) fn base() -> rune::Color { oklch(0.155, 0.012, 260.0) }
-pub(crate) fn panel() -> rune::Color { oklch(0.185, 0.012, 260.0) }
-pub(crate) fn card_top() -> rune::Color { oklch(0.235, 0.016, 260.0) }
-pub(crate) fn card_bottom() -> rune::Color { oklch(0.205, 0.014, 260.0) }
-pub(crate) fn raised() -> rune::Color { oklch(0.275, 0.018, 260.0) }
-pub(crate) fn line() -> rune::Color { oklcha(0.89, 0.02, 250.0, 0.13) }
-pub(crate) fn rim() -> rune::Color { oklcha(0.95, 0.02, 250.0, 0.17) }
-pub(crate) fn rim_low() -> rune::Color { oklcha(0.95, 0.02, 250.0, 0.06) }
-pub(crate) fn ink() -> rune::Color { oklch(0.975, 0.005, 250.0) }
-pub(crate) fn muted() -> rune::Color { oklch(0.78, 0.018, 250.0) }
-pub(crate) fn dim() -> rune::Color { oklch(0.655, 0.022, 250.0) }
+// Neutral surfaces keep the selected accent independent of the window chrome.
+pub(crate) fn base() -> rune::Color { oklch(0.13, 0.0, 0.0) }
+pub(crate) fn panel() -> rune::Color { oklch(0.17, 0.0, 0.0) }
+pub(crate) fn card_top() -> rune::Color { oklch(0.22, 0.0, 0.0) }
+pub(crate) fn card_bottom() -> rune::Color { oklch(0.185, 0.0, 0.0) }
+pub(crate) fn raised() -> rune::Color { oklch(0.265, 0.0, 0.0) }
+pub(crate) fn line() -> rune::Color { oklcha(0.89, 0.0, 0.0, 0.13) }
+pub(crate) fn rim() -> rune::Color { oklcha(0.95, 0.0, 0.0, 0.17) }
+pub(crate) fn rim_low() -> rune::Color { oklcha(0.95, 0.0, 0.0, 0.06) }
+pub(crate) fn ink() -> rune::Color { oklch(0.975, 0.0, 0.0) }
+pub(crate) fn muted() -> rune::Color { oklch(0.79, 0.0, 0.0) }
+pub(crate) fn dim() -> rune::Color { oklch(0.675, 0.0, 0.0) }
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SettingsSection {
+    #[default]
+    Appearance,
+    Connection,
+    Voice,
+    Runtime,
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {
@@ -215,6 +224,7 @@ struct State {
     resident_models: serde_json::Value,
     resident_notice: String,
     test_center_view: TestCenterView,
+    settings_section: SettingsSection,
     recommendations_open: bool,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
@@ -228,6 +238,7 @@ struct State {
     asr_sidecar: bool,
     tint: tint::Tint,
     animations: bool,
+    motion_save_failed: bool,
     pointer: [f32; 2],
     pointer_target: [f32; 2],
     pointer_active: bool,
@@ -331,6 +342,7 @@ impl Default for State {
             resident_models: serde_json::Value::Null,
             resident_notice: String::new(),
             test_center_view: TestCenterView::default(),
+            settings_section: SettingsSection::default(),
             recommendations_open: false,
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
@@ -344,6 +356,7 @@ impl Default for State {
             asr_sidecar: false,
             tint: tint::Tint::default(),
             animations: true,
+            motion_save_failed: false,
             pointer: [0.5, 0.45],
             pointer_target: [0.5, 0.45],
             pointer_active: false,
@@ -406,15 +419,19 @@ impl Default for State {
 }
 
 // Use the same flowing GPU field as the Brain canvas throughout the app.
+fn ribbon_layer(tint: [f32; 3], pointer: Option<[f32; 2]>, motion: bool, banner: bool) -> El {
+    let [x, y] = pointer.unwrap_or_default();
+    let [r, g, b] = tint;
+    let shader = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("ribbons.wgsl")))
+        .uniform_vec4([x, y, if pointer.is_some() && motion { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }])
+        .uniform_vec4([r, g, b, if banner { 1.0 } else { 0.0 }])
+        .clock(motion);
+    el().absolute(0.0, 0.0).w_full().h_full().shader(shader)
+}
+
 fn backdrop(s: &State, reduced_motion: bool, size: [f32; 2]) -> El {
-    let motion = s.animations && !reduced_motion;
-    let [r, g, b] = s.tint.shader_rgb();
-    let shader = rune::ElementShader::new(rune::ShaderSpec::new(brain_ui::BRAIN_BACKGROUND_WGSL))
-        .uniform_vec4([s.pointer[0] * size[0], s.pointer[1] * size[1],
-            if s.pointer_active && motion { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }])
-        .uniform_vec4([r, g, b, 0.0]);
-    let shader = if motion { shader.with_clock() } else { shader };
-    el().key("global-background").absolute(0.0, 0.0).w_full().h_full().shader(shader)
+    let pointer = s.pointer_active.then_some([s.pointer[0] * size[0], s.pointer[1] * size[1]]);
+    ribbon_layer(s.tint.shader_rgb(), pointer, s.animations && !reduced_motion, false).key("global-background")
 }
 
 // Pointer moves are tracked on the root column (the backdrop sits underneath
@@ -670,6 +687,11 @@ fn notices(v: &serde_json::Value) -> Vec<String> {
     v["notices"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
+fn open_connection(st: &mut State) {
+    st.settings_section = SettingsSection::Connection;
+    st.tab = Tab::Settings;
+}
+
 // Join the call of the Discord user typed into Settings; without an id the
 // Settings page opens so one can be entered.
 fn join_user(st: &mut State) {
@@ -677,7 +699,7 @@ fn join_user(st: &mut State) {
     if id.is_empty() {
         // Settings only when there is no call to act on.
         if !st.joined {
-            st.tab = Tab::Settings;
+            open_connection(st);
         }
         return;
     }
@@ -1484,6 +1506,13 @@ pub(crate) fn pressable(e: El) -> El {
         .press_fill(oklcha(0.98, 0.0, 0.0, 0.10))
 }
 
+fn accent_button(s: &State, e: El) -> El {
+    let tint = s.tint.accent();
+    e.motion(motion::SNAPPY).fill(tint)
+        .hover_fill(tint.mix(base(), 0.12))
+        .press_fill(tint.mix(base(), 0.24))
+}
+
 fn chip(label: &'static str, value: String, accent: bool) -> El {
     col().gap(2.0)
         .child(text(label).font(type_::LABEL).color(dim()))
@@ -1542,7 +1571,7 @@ fn stack_vram_presentation(s: &State) -> (String, String, rune::Color) {
                 else { ("fits", oklch(0.78, 0.11, 150.0)) };
             let text = format!("Stack ~{projected:.1}/{total_gb:.1} GB · {label}");
             let description = format!("{architecture} estimate: {used_gb:.1} GB currently used plus {additional_gb:.1} GB for selected models not loaded. Reserve: {reserve_gb:.1} GB. This is not a guarantee or installation check.");
-            (text, description, color)
+            (text, description, if s.tint.monochrome() { ink() } else { color })
         }
     }
 }
@@ -1636,27 +1665,33 @@ fn tab_icon(tab: Tab) -> &'static Icon {
     }
 }
 
-fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32) -> El {
+fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32, idle: bool) -> El {
     let active = s.tab == tab;
     let mut body = row().w_full().h_full().center().gap(11.0);
     if !rail { body = body.px(12.0).justify_start(); }
-    body = body.child(icon(tab_icon(tab), 18.0).color(if active { s.tint.accent() } else { muted() }));
+    let foreground = if active { base() } else { muted() };
+    body = body.child(icon(tab_icon(tab), 18.0).color(foreground));
     if !rail {
-        body = body.child(text(tab.label()).font(rune::TextStyle::new(13.0, 530.0))
-            .color(if active { ink() } else { muted() }));
+        body = body.child(text(tab.label()).font(rune::TextStyle::new(13.0, if active { 650.0 } else { 530.0 }))
+            .color(foreground));
     }
-    pressable(el().key(tab.label()).role("button").label(tab.label()).w_full().h(row_height).radius(9.0)
-        .fill(if active { panel().mix(s.tint.accent(), 0.042) } else { panel() })
-        .border(1.0, s.tint.accent().alpha(if active { 0.22 } else { 0.0 }))
-        .on_press(move |st: &mut State| {
+    let mut button = el().key(tab.label()).role("button").label(tab.label()).w_full().h(row_height)
+        .radius(9.0).fill(panel());
+    if active {
+        let sheen = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("satin.wgsl"))).clock(idle);
+        button = button.clip_rounded(9.0)
+            .child(el().absolute(0.0, 0.0).w_full().h_full().shader(sheen));
+    }
+    let button = if active { accent_button(s, button) } else { pressable(button) };
+    button.on_press(move |st: &mut State| {
             st.tab = tab;
             if tab == Tab::Voices { refresh_tts(st); }
             if tab == Tab::TestCenter { refresh_test_studio(st); refresh_resident(st); }
         })
-        .child(body))
+        .child(body)
 }
 
-fn sidebar(s: &State, compact: bool, rail: bool, height: f32) -> El {
+fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El {
     let short = height < 670.0;
     let minimal = height < 490.0;
     let row_height = if minimal { 27.0 } else if short { 31.0 } else { 37.0 };
@@ -1669,7 +1704,7 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32) -> El {
     for (caption, tabs) in groups {
         items = items.child(if rail || minimal { el().w_full().h(1.0).my(if minimal { 2.0 } else { 5.0 }).fill(line()) }
             else { text(caption).font(rune::TextStyle::new(10.0, 650.0)).color(dim()).px(12.0).pt(if short { 6.0 } else { 15.0 }).pb(if short { 2.0 } else { 5.0 }) });
-        for tab in tabs { items = items.child(nav_item(*tab, s, rail, row_height)); }
+        for tab in tabs { items = items.child(nav_item(*tab, s, rail, row_height, idle)); }
     }
     let name = if s.identity_name.is_empty() { "Kiku" } else { &s.identity_name };
     let mut identity = row().w_full().center().gap(10.0)
@@ -1825,7 +1860,7 @@ fn call_hint(s: &State) -> &'static str {
     match call_action(s) {
         CallAction::Leave => "Connected - leave to free the channel.",
         CallAction::JoinUser => "Uses the target user's current voice channel.",
-        CallAction::OpenSettings => "Set a Discord user ID in Settings to join directly.",
+        CallAction::OpenSettings => "Set a Discord user ID in Settings → Connection to join directly.",
     }
 }
 
@@ -1833,7 +1868,7 @@ fn run_call_action(st: &mut State) {
     match call_action(st) {
         CallAction::Leave => leave_call(st),
         CallAction::JoinUser => join_user(st),
-        CallAction::OpenSettings => st.tab = Tab::Settings,
+        CallAction::OpenSettings => open_connection(st),
     }
 }
 
@@ -2722,9 +2757,25 @@ fn cascade_card(s: &State) -> El {
     card("CASCADE STACK", body.child(text("ASR → dialog → TTS · memory and embeddings separately").font(type_::LABEL).color(dim())))
 }
 
-fn overview(s: &State) -> El {
+fn ribbon_banner(s: &State, reduced: bool, content: El) -> El {
+    let idle = s.animations && !reduced;
+    el().w_full().radius(15.0).clip_rounded(15.0).border(1.0, rim())
+        .child(ribbon_layer(s.tint.shader_rgb(), None, idle, true))
+        .child(content)
+}
+
+fn overview(s: &State, reduced: bool) -> El {
+    let subtitle = if s.brain_ui.dev { "Demo workspace" }
+        else if s.snap.error.is_empty() { "Live companion status" }
+        else { "Bridge offline. Start Kiku to reconnect." };
+    let heading = col().w_full().padding(22.0).gap(16.0)
+        .child(page_title("Overview", subtitle))
+        .child(accent_button(s, row().key("open-brain").h(33.0).w(122.0).radius(9.0).gap(8.0).center()
+            .on_press(|st: &mut State| st.tab = Tab::Brain)
+            .child(icon(&ICON_BRAIN, 17.0).color(base()))
+            .child(text("Open Brain").font(type_::LABEL).color(base()))));
     col().w_full().gap(18.0)
-        .child(page_title("Overview", if s.snap.error.is_empty() { "Live state of the companion" } else { "Bridge offline. Start Kiku to reconnect automatically." }))
+        .child(ribbon_banner(s, reduced, heading))
         .child(row().w_full().gap(18.0).flex_wrap()
             // Below a readable card width the two stack; above it they share
             // the row. 196 is the narrowest content column the app can have.
@@ -2748,7 +2799,7 @@ fn notices_card(s: &State) -> El {
 fn call_page(s: &State) -> El {
     let mut servers = col().w_full().gap(10.0);
     if s.servers.is_empty() {
-        servers = servers.child(text("No servers loaded. Press Refresh on Settings.").font(type_::BODY).color(muted()));
+        servers = servers.child(text("No servers loaded. Use Refresh everything in Settings → Connection.").font(type_::BODY).color(muted()));
     } else {
         for g in &s.servers {
             let mut channels = col().w_full().gap(6.0);
@@ -3025,7 +3076,102 @@ fn listening_card(s: &State) -> El {
     }
     card("LISTENING", body)
 }
-fn settings_page(s: &State) -> El {
+fn settings_page(s: &State, reduced: bool) -> El {
+    use SettingsSection::*;
+    let mut tabs = row().w_full().flex_wrap().gap(6.0);
+    for (section, label) in [(Appearance, "Appearance"), (Connection, "Connection"), (Voice, "Voice"), (Runtime, "Runtime")] {
+        let active = section == s.settings_section;
+        tabs = tabs.child(pressable(el().key(format!("settings-{label}")).label(label).role("button")
+            .h(34.0).px(15.0).center().radius(9.0)
+            .fill(if active { raised() } else { panel() })
+            .border(1.0, if active { s.tint.accent().alpha(0.52) } else { line() })
+            .on_press(move |st: &mut State| st.settings_section = section)
+            .child(text(label).font(type_::BODY).color(if active { s.tint.accent() } else { muted() }))));
+    }
+    let body = match s.settings_section {
+        Appearance => appearance_settings(s, reduced),
+        Connection => connection_settings(s),
+        Voice => voice_settings(s),
+        Runtime => runtime_settings(s),
+    };
+    col().w_full().gap(18.0)
+        .child(text("Settings").font(rune::TextStyle::new(24.0, 650.0)).color(ink()))
+        .child(tabs)
+        .child(body.key(format!("settings-body-{}", s.settings_section as u8))
+            .transition(page_transition(reduced))
+            .transition_motion(Curve::tween(0.21, Easing::EASE_OUT), Curve::tween(0.10, Easing::EASE_IN)))
+}
+
+fn appearance_settings(s: &State, reduced: bool) -> El {
+    let motion = col().w_full().padding(22.0).gap(10.0)
+        .child(text("Idle animations").font(rune::TextStyle::new(20.0, 620.0)).color(ink()))
+        .child(row().center_y().gap(10.0)
+            .child(switch(s, "animations", s.animations, "Idle animations", tint::toggle_motion))
+            .child(text(if s.motion_save_failed { "Could not save setting" } else if reduced { "System motion reduced" } else if s.animations { "On" } else { "Off" })
+                .font(type_::BODY).color(muted())));
+    col().w_full().gap(18.0)
+        .child(ribbon_banner(s, reduced, motion))
+        .child(card("COLOR", tint::picker(s)))
+}
+
+fn connection_settings(s: &State) -> El {
+    let refresh = pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
+        .on_press(|st: &mut State| { refresh_status(st); refresh_models(st); refresh_settings(st); refresh_events(st); refresh_identity(st); refresh_personality(st); refresh_power(st); refresh_tts(st); })
+        .child(text("Refresh everything").font(type_::LABEL).color(ink())));
+    let connection = col().w_full().gap(10.0)
+        .child(metric("Bridge", if s.brain_ui.dev { "Demo".into() } else { bridge::endpoint_url() }))
+        .child(metric("Token file", if s.brain_ui.dev { "Unavailable in demo".into() } else { bridge::token_path() }))
+        .child(metric("Last update", if s.brain_ui.dev { "Demo".into() } else if s.snap.error.is_empty() { "reachable".to_string() } else { s.snap.error.clone() }))
+        .child(row().w_full().center().child(el().grow(1.0)).child(refresh));
+    let target = col().w_full().gap(10.0)
+        .child(metric("User ID", if s.target_user.text.trim().is_empty() { "not set".to_string() } else { s.target_user.text.clone() }))
+        .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0, line()).center_y()
+            .child(text_input(&s.target_user, type_::BODY).key("target-user").label("Discord user ID").color(ink())
+                .w_full().single_line()
+                .on_edit(|st: &mut State| {
+                    st.target_touched = true;
+                    &mut st.target_user
+                })))
+        .child(row().w_full().center()
+            .child(text(if !s.target_hint.is_empty() {
+                s.target_hint.clone()
+            } else if s.target_saved.is_empty() {
+                "no saved id".to_string()
+            } else {
+                format!("saved id: {}", s.target_saved)
+            }).font(type_::LABEL).color(dim()))
+            .child(el().grow(1.0)))
+        .child(text("The Join button uses this user's current voice channel. If they are not in one, the Call page lists every server and channel.").font(type_::LABEL).color(dim()));
+    col().w_full().gap(16.0)
+        .child(card("CONNECTION", connection))
+        .child(card("TARGET USER", target))
+        .child(listening_card(s))
+}
+
+fn voice_settings(s: &State) -> El {
+    let voice = if s.voice_configured {
+        format!("{} – ready for calls", s.voice_name)
+    } else {
+        "No voice set yet. Open Voices to choose one.".to_string()
+    };
+    let voice_card = col().w_full().gap(10.0)
+        .child(metric("Active voice", voice))
+        .child(text("Choose a voice before joining a call from Overview.").font(type_::BODY).color(muted()));
+    col().w_full().gap(16.0)
+        .child(card("VOICE", voice_card))
+        .child(card("FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
+            .child(col().grow(1.0).min_w(0.0).gap(3.0)
+                .child(text("Transcription for the shared Brain").font(type_::BODY).color(ink()).w_full())
+                .child(text("Enables local speech recognition for the shared Brain in duplex calls. Automatic memory still requires each person's memory setting; reconnect after changing it.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
+            .child(switch(s, "asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
+        .child(card("VOICE PRESETS", row().w_full().center().gap(12.0)
+            .child(text("Manage named reference recordings and voice descriptions.").font(type_::LABEL).color(muted()).grow(1.0))
+            .child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
+                .on_press(|st: &mut State| { st.tab = Tab::Voices; refresh_tts(st); })
+                .child(text("Open voices").font(type_::LABEL).color(ink()))))))
+}
+
+fn runtime_settings(s: &State) -> El {
     let mut list = col().w_full().gap(6.0);
     if s.settings.is_empty() {
         list = list.child(text("No runtime settings reported. Start the bot, then press Refresh.").font(type_::BODY).color(muted()));
@@ -3041,22 +3187,6 @@ fn settings_page(s: &State) -> El {
             list = list.child(row_el);
         }
     }
-    let voice = if s.voice_configured {
-        format!("{} – ready for calls", s.voice_name)
-    } else {
-        "No voice set yet. Upload one in Discord Studio → Voice.".to_string()
-    };
-    let refresh = pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(raised()).border(1.0, line())
-        .on_press(|st: &mut State| { refresh_status(st); refresh_models(st); refresh_settings(st); refresh_events(st); refresh_identity(st); refresh_personality(st); refresh_power(st); refresh_tts(st); })
-        .child(text("Refresh everything").font(type_::LABEL).color(ink())));
-    let connection = col().w_full().gap(10.0)
-        .child(metric("Bridge", bridge::endpoint_url()))
-        .child(metric("Token file", bridge::token_path()))
-        .child(metric("Last update", if s.snap.error.is_empty() { "reachable".to_string() } else { s.snap.error.clone() }))
-        .child(row().w_full().center().child(el().grow(1.0)).child(refresh));
-    let voice_card = col().w_full().gap(10.0)
-        .child(metric("Active voice", voice))
-        .child(text("The call button on Overview follows this: without a voice it asks you to set one up.").font(type_::BODY).color(muted()));
     let power_card = col().w_full().gap(12.0)
         .child(stepper_row("Unload the model when idle", s.idle_unload, "idleUnloadMinutes"))
         .child(stepper_row("Leave the call after inactivity", s.call_idle, "callIdleMinutes"))
@@ -3097,54 +3227,11 @@ fn settings_page(s: &State) -> El {
                 .child(text(format!("{} MB", s.vram_reserve)).font(type_::LABEL).color(muted()))
                 .child(reserve_button("+", 512))))
         .child(text(format!("Keeps {} MB free before a model is considered too large. 0 disables the reserve.", s.vram_reserve)).font(type_::LABEL).color(dim()));
-    let target = col().w_full().gap(10.0)
-        .child(metric("User ID", if s.target_user.text.trim().is_empty() { "not set".to_string() } else { s.target_user.text.clone() }))
-        .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0, line()).center_y()
-            .child(text_input(&s.target_user, type_::BODY).key("target-user").label("Discord user ID").color(ink())
-                .w_full().single_line()
-                .on_edit(|st: &mut State| {
-                    st.target_touched = true;
-                    &mut st.target_user
-                })))
-        .child(row().w_full().center()
-            .child(text(if !s.target_hint.is_empty() {
-                s.target_hint.clone()
-            } else if s.target_saved.is_empty() {
-                "no saved id".to_string()
-            } else {
-                format!("saved id: {}", s.target_saved)
-            }).font(type_::LABEL).color(dim()))
-            .child(el().grow(1.0)))
-        .child(text("The Join button uses this user's current voice channel. If they are not in one, the Call page lists every server and channel.").font(type_::LABEL).color(dim()));
-    let animations = row().w_full().center().flex_wrap()
-        .child(col().gap(2.0).grow(1.0).min_w(0.0)
-            .child(text("Idle animations").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
-            .child(text("Allow gentle background motion.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
-        .child(switch(s, "animations", s.animations, "Idle animations", |st: &mut State| st.animations = !st.animations));
-    col().w_full().gap(18.0)
-        .child(page_title("Settings", "Appearance, voice and runtime preferences"))
-        .child(card("APPEARANCE", col().w_full().gap(20.0)
-            .child(tint::picker(s))
-            .child(el().w_full().h(1.0).fill(line()))
-            .child(animations)))
-        .child(card("FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
-            .child(col().grow(1.0).min_w(0.0).gap(3.0)
-                .child(text("Transcription for the shared Brain").font(type_::BODY).color(ink()).w_full())
-                .child(text("Enables local speech recognition for the shared Brain in duplex calls. Automatic memory still requires each person's memory setting; reconnect after changing it.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
-            .child(switch(s, "asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
-        .child(card("VOICE PRESETS", row().w_full().center().gap(12.0)
-            .child(text("Manage named reference recordings and voice descriptions.").font(type_::LABEL).color(muted()).grow(1.0))
-            .child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
-                .on_press(|st: &mut State| { st.tab = Tab::Voices; refresh_tts(st); })
-                .child(text("Open voices").font(type_::LABEL).color(ink()))))))
-        .child(card("CONNECTION", connection))
-        .child(card("TARGET USER", target))
-        .child(listening_card(s))
-        .child(card("VOICE", voice_card))
-        .child(card("RUNTIME SETTINGS", list))
-        .child(card("IDLE & POWER", power_card))
+    col().w_full().gap(16.0)
         .child(card("DIALOG RUNTIME", runtime_card))
         .child(card("GPU HEADROOM", headroom))
+        .child(card("IDLE & POWER", power_card))
+        .child(card("RUNTIME SETTINGS", list))
 }
 
 fn mood_stepper(field: &'static str, value: u32) -> El {
@@ -3276,10 +3363,14 @@ fn personality_page(s: &State, compact: bool) -> El {
         .child(save)
 }
 
+fn page_transition(reduced: bool) -> Transition {
+    if reduced { Transition::none() } else { Transition::offset(0.0, 8.0).combined(Transition::opacity()) }
+}
+
 fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     let columns = model_grid_columns(cx.window_size().0, compact);
     let page = match s.tab {
-        Tab::Overview => overview(s),
+        Tab::Overview => overview(s, cx.system_reduced_motion()),
         Tab::Call => call_page(s),
         Tab::Models => col().w_full().gap(18.0)
             .child(page_title("Models", "Every local model, swappable at runtime"))
@@ -3291,7 +3382,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
             .child(tts_card(s)),
         Tab::Brain => return brain_ui::workspace(s, cx, compact),
         Tab::Personality => personality_page(s, compact),
-        Tab::Settings => settings_page(s),
+        Tab::Settings => settings_page(s, cx.system_reduced_motion()),
         Tab::Logs => logs_page(s),
     };
     // Pages cross-fade on navigation instead of snapping. min_w(0) is the
@@ -3301,7 +3392,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     col().grow(1.0).min_w(0.0).h_full().padding(26.0).gap(18.0)
         .scroll(rune::ScrollSpec::default())
         .key(s.tab.label())
-        .transition(Transition::opacity())
+        .transition(page_transition(cx.system_reduced_motion()))
         .transition_motion(Curve::tween(0.18, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_IN))
         .child(page)
 }
@@ -3336,7 +3427,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(download_rail(s))
             .child(status_notice(s))
             .child(row().w_full().grow(1.0).min_h(0.0)
-                .child(sidebar(s, compact, width < 670.0, height))
+                .child(sidebar(s, compact, width < 670.0, height, s.animations && !cx.system_reduced_motion()
+                    && (s.tab != Tab::Brain || !(s.brain_ui.reduced_motion || s.brain_ui.paused))))
                 .child(content(s, compact, cx))))
         .child(model_info_tooltip(s))
 }
@@ -3347,12 +3439,13 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "studio")
     }) {
         s.brain_ui.dev = true;
         return s;
     }
     s.tint = tint::Tint::load();
+    s.animations = tint::load_motion();
     // HARU_POINTER=x,y pins the eased pointer for headless snapshot checks.
     if let Ok(pos) = std::env::var("HARU_POINTER") {
         let mut it = pos.split(',');
@@ -3560,6 +3653,7 @@ fn main() {
             ("brain-activity", |s| { s.tab = Tab::Brain; s.brain_ui.drawer = true; }),
             ("brain-rich", seed_brain),
             ("brain-details", |s| { seed_brain(s); s.brain_ui.inspector_open = true; }),
+            ("studio", |s| { seed_brain(s); s.tab = Tab::Overview; }),
             ("appearance", |s| { seed_brain(s); s.tab = Tab::Settings; }),
             ("brain-person", |s| {
                 seed_brain(s);
@@ -3673,6 +3767,33 @@ mod status_tests {
         assert!(rec.models.is_empty());
         assert_eq!(rec.reason, "Not enough VRAM");
         assert_eq!(rec.vram_mb, Some(123));
+    }
+
+    #[test]
+    fn settings_navigation_and_join_shortcut_reach_their_controls() {
+        let mut s = State::default();
+        s.brain_ui.dev = true;
+        s.tab = Tab::Settings;
+        let mut rt = rune::Runtime::new(s, view, (1100.0, 900.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("tint-field").is_some());
+        assert!(rt.presented("target-user").is_none());
+        for (i, (key, control)) in [
+            ("settings-Runtime", "dialog-backend-cpu"),
+            ("settings-Voice", "asr-sidecar"),
+            ("settings-Connection", "listen-all"),
+            ("settings-Appearance", "animations"),
+        ].iter().enumerate() {
+            let [x, y, w, h] = rt.presented(key).unwrap().0;
+            rt.pointer_down(x + w * 0.5, y + h * 0.5);
+            rt.pointer_up(x + w * 0.5, y + h * 0.5);
+            rt.frame(i as f64 + 0.1);
+            rt.frame(i as f64 + 0.8);
+            assert!(rt.presented(control).is_some(), "{control}");
+        }
+        rt.update(|st, _| join_user(st));
+        rt.frame(4.0);
+        assert!(rt.presented("target-user").is_some());
     }
 
     #[test]
