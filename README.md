@@ -52,6 +52,10 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.10.2** · Close Studio, rebuild it as in step 3 and reopen
+it. The sidebar now groups **Call** and **Moderation** under **Discord**.
+Your rules, points and friendships carry over. No migration is needed.
+
 **Upgrading from v0.10.0 to v0.10.1** · Close Studio, rebuild it as in step 3
 and reopen it. The new Kiku Waifu backdrop uses your existing appearance
 settings. You can leave the bot running.
@@ -233,7 +237,7 @@ video. Right-clicking a name in the inspector opens the picker directly.
 
 ### Voice moderation
 
-In **Settings → Moderation**, choose a server and switch **Funny** and
+Open **Discord → Moderation** in the Studio sidebar. Choose a server and switch **Funny** and
 **Serious** on independently. Both start off. For jokes only, enable Funny.
 It matches an entire spoken phrase such as “Kiku Abflug”. Serious looks for
 whole words anywhere in a speech segment and takes priority when both match.
@@ -274,7 +278,7 @@ call and click **Refresh** to see the last match. Preview uses separate test
 points. Quotes and recognition errors can trigger a rule. The dialogue model
 cannot choose a target or action.
 
-[![Demo server with Funny for friends, a one-point voice chat warning, a two-point timeout and separate moderation and friendship totals](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
+[![Moderation selected under Discord in the sidebar with a one-point warning, a two-point timeout and separate moderation and friendship totals](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
 
 For live actions, give the bot only the corresponding Discord permissions
 and put its role above the members it may moderate. **Move Members** covers

@@ -48,7 +48,6 @@ enum SettingsSection {
     Appearance,
     Connection,
     Voice,
-    Moderation,
     Runtime,
 }
 
@@ -57,6 +56,7 @@ enum Tab {
     #[default]
     Overview,
     Call,
+    Moderation,
     Models,
     TestCenter,
     Voices,
@@ -72,6 +72,7 @@ impl Tab {
         match self {
             Tab::Overview => "Overview",
             Tab::Call => "Call",
+            Tab::Moderation => "Moderation",
             Tab::Models => "Models",
             Tab::TestCenter => "Test Center",
             Tab::Voices => "Voices",
@@ -1660,6 +1661,7 @@ fn tab_icon(tab: Tab) -> &'static Icon {
     match tab {
         Tab::Overview => &ICON_OVERVIEW,
         Tab::Call => &navigation::PHONE,
+        Tab::Moderation => &moderation::SHIELD,
         Tab::Models => &ICON_MODELS,
         Tab::TestCenter => &ICON_TEST_CENTER,
         Tab::Voices => &ICON_VOICE,
@@ -1676,14 +1678,20 @@ fn sidebar_width(compact: bool, rail: bool) -> f32 {
 }
 
 fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El {
-    // Keep Settings and Logs reachable after adding the avatar page.
-    let short = height < 708.0;
-    let minimal = height < 600.0;
-    let row_height = if minimal { 27.0 } else if short { 31.0 } else { 37.0 };
+    // Fit all five groups above the pinned shortcut at common window sizes.
+    let short = height < 830.0;
+    let minimal = height < 660.0;
+    let row_height = if minimal { 27.0 } else if height < 710.0 { 31.0 } else if short { 34.0 } else { 37.0 };
     let mut items = col().w_full().gap(if short { 1.0 } else { 3.0 });
-    for &(caption, tabs) in navigation::GROUPS {
-        items = items.child(if rail || minimal { el().w_full().h(1.0).my(if minimal { 2.0 } else { 5.0 }).fill(line()) }
-            else { text(caption).font(rune::TextStyle::new(10.0, 650.0)).color(dim()).px(12.0).pt(if short { 6.0 } else { 15.0 }).pb(if short { 2.0 } else { 5.0 }) });
+    for (index, &(caption, tabs)) in navigation::GROUPS.iter().enumerate() {
+        if rail || minimal {
+            if index > 0 {
+                items = items.child(el().w_full().h(1.0).my(if minimal { 1.0 } else { 5.0 }).fill(line()));
+            }
+        } else {
+            items = items.child(text(caption).font(rune::TextStyle::new(10.0, 650.0)).color(dim())
+                .px(12.0).pt(if short { 6.0 } else { 15.0 }).pb(if short { 2.0 } else { 5.0 }));
+        }
         for tab in tabs { items = items.child(nav_item(*tab, s, rail, row_height, idle)); }
     }
     let name = if s.identity_name.is_empty() { "Kiku" } else { &s.identity_name };
@@ -1712,7 +1720,7 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
         .child(surface(s, Surface::Navigation, idle, "navigation-texture"))
         .child(if height < 560.0 { el().size(0.0, 0.0) } else { identity })
         .child(col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(items))
-        .child(pressable(el().key("resident-nav").role("button").label("Loaded models").focusable(true).focus_ring(1.0,1.0,s.tint.accent())
+        .child(pressable(el().key("resident-nav").role("button").label("Loaded models").focusable(true).press_on_return().focus_ring(1.0,1.0,s.tint.accent())
             .on_hover_change(move |st:&mut State,inside,_| if rail { navigation::hint(st,"resident-nav",inside) })
             .w_full().h(if rail || minimal { 38.0 } else { 60.0 }).radius(10.0).center().fill(card_bottom().alpha(0.45)).border(1.0, line())
             .on_press(|st: &mut State| Destination::Tests(TestCenterView::LoadedModels).visit(st))
@@ -2947,12 +2955,11 @@ fn listening_card(s: &State) -> El {
 }
 fn settings_page(s: &State, reduced: bool) -> El {
     use SettingsSection::*;
-    let sections = [Appearance, Connection, Voice, Moderation, Runtime].map(Destination::Settings);
+    let sections = [Appearance, Connection, Voice, Runtime].map(Destination::Settings);
     let body = match s.settings_section {
         Appearance => appearance_settings(s, reduced),
         Connection => connection_settings(s),
         Voice => voice_settings(s),
-        Moderation => moderation::page(s),
         Runtime => runtime_settings(s),
     };
     navigation::section_page(s,&sections,body,reduced)
@@ -3016,7 +3023,7 @@ fn voice_settings(s: &State) -> El {
         .child(card(s, "FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
             .child(col().grow(1.0).min_w(0.0).gap(3.0)
                 .child(text("Transcription for the shared Brain and voice rules").font(type_::BODY).color(ink()).w_full())
-                .child(text("Enables local speech recognition in duplex calls. Automatic memory and moderation have separate settings. Reconnect after changing this.").font(type_::LABEL).color(dim()).w_full().max_lines(4).truncate()))
+                .child(text("Enables local speech recognition in duplex calls. Manage voice rules under Discord → Moderation. Reconnect after changing transcription.").font(type_::LABEL).color(dim()).w_full().max_lines(4).truncate()))
             .child(switch(s, "asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
         .child(card(s, "VOICE PRESETS", row().w_full().center().gap(12.0)
             .child(text("Manage named reference recordings and voice descriptions.").font(type_::LABEL).color(muted()).grow(1.0))
@@ -3216,6 +3223,9 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     let page = match s.tab {
         Tab::Overview => dashboard::overview(s, cx.system_reduced_motion(),cx.window_size().0),
         Tab::Call => call_page(s,cx.system_reduced_motion()),
+        Tab::Moderation => col().w_full().gap(18.0)
+            .child(page_title(Tab::Moderation, ""))
+            .child(moderation::page(s)),
         Tab::Models => col().w_full().gap(18.0)
             .child(page_title(Tab::Models, "Browse, download and select models for each part of the voice pipeline."))
             .child(recommendations_section(s))
@@ -3727,10 +3737,10 @@ mod status_tests {
         rt.frame(0.0);
         assert!(rt.presented("tint-field").is_some());
         assert!(rt.presented("target-user").is_none());
+        assert!(rt.presented("settings-Moderation").is_none());
         for (i, (key, control)) in [
             ("settings-Runtime", "dialog-backend"),
             ("settings-Voice", "asr-sidecar"),
-            ("settings-Moderation", "moderation-refresh"),
             ("settings-Connection", "listen-all"),
             ("settings-Appearance", "animations"),
         ].iter().enumerate() {

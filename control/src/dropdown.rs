@@ -146,11 +146,7 @@ impl Field {
 
     fn available(self, s: &State) -> bool {
         match self {
-            Self::Moderation(choice) => {
-                s.tab == Tab::Settings
-                    && s.settings_section == SettingsSection::Moderation
-                    && !choice.items(s).is_empty()
-            }
+            Self::Moderation(choice) => s.tab == Tab::Moderation && !choice.items(s).is_empty(),
             Self::Backend | Self::Layers => {
                 s.tab == Tab::Settings
                     && s.settings_section == SettingsSection::Runtime

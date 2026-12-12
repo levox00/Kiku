@@ -813,13 +813,18 @@ fn rule_card(s: &State, draft: &Draft, kind: Kind) -> El {
         }))
         .child(actions);
     if rule.action == "move" {
-        body = body.child(row().w_full().child(Choice::Channel(kind).select(s)));
+        body = body.child(
+            row()
+                .key(format!("{key}-destination"))
+                .w_full()
+                .child(Choice::Channel(kind).select(s)),
+        );
     }
     if kind == Kind::Serious {
         if rule.action == "warn"
             || (rule.action == "points" && draft.steps.iter().any(|step| step.action == "warn"))
         {
-            body = body.child(warning(draft));
+            body = body.child(warning(draft).key("moderation-warning-template"));
         }
         body = body.child(hint(
             "Serious applies at every friendship level, even when banter is off.",
@@ -1259,19 +1264,21 @@ pub(super) fn page(s: &State) -> El {
                 .child(rule_card(s, draft, Kind::Serious)),
         );
     if draft.rules[1].action == "points" {
-        page = page.child(points_card(s, draft));
+        page = page.child(points_card(s, draft).key("moderation-steps"));
     }
     if ["mute", "deafen"]
         .iter()
         .any(|a| draft.rules[0].action == *a || draft.uses(a))
     {
-        page = page.child(hint(
-            "Server mute and deafen stay in effect until a moderator clears them in Discord.",
-        ));
+        page = page.child(
+            hint("Server mute and deafen stay in effect until a moderator clears them in Discord.")
+                .key("moderation-voice-note"),
+        );
     }
     if draft.dirty {
         page = page.child(
             row()
+                .key("moderation-unsaved")
                 .w_full()
                 .gap(10.0)
                 .center_y()
@@ -1302,8 +1309,7 @@ pub(super) fn page(s: &State) -> El {
 
 pub(super) fn seed(st: &mut State) {
     st.brain_ui.dev = true;
-    st.tab = Tab::Settings;
-    st.settings_section = SettingsSection::Moderation;
+    st.tab = Tab::Moderation;
     st.moderation.update(&json!({"servers":[{
         "id":"demo","name":"Demo server",
         "points":[{"key":"sample","name":"Robin","points":1}],
@@ -1405,6 +1411,29 @@ mod tests {
         rt.pointer_up(x + w * 0.5, y + h * 0.5);
         rt.frame(time);
         rt.frame(time + 0.3);
+    }
+
+    #[test]
+    fn returning_to_moderation_keeps_the_draft_and_cancels_pending_confirmation() {
+        let mut s = State::default();
+        seed(&mut s);
+        s.animations = false;
+        s.moderation.edit().preview = false;
+        s.moderation.edit().rules[1].action = "ban".into();
+        let mut rt = Runtime::new(s, view, (1100.0, 900.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        click(&mut rt, "moderation-save", 0.1);
+        assert!(rt.presented("cancel-live").is_some());
+        click(&mut rt, "Call", 0.6);
+        assert!(rt.state.tab == Tab::Call);
+        click(&mut rt, "history-back", 1.1);
+        assert!(rt.state.tab == Tab::Moderation);
+        assert!(rt.presented("cancel-live").is_none());
+        let draft = &rt.state.moderation.current().unwrap().draft;
+        assert!(draft.dirty && !draft.preview);
+        assert_eq!(draft.rules[1].action, "ban");
+        click(&mut rt, "serious-action", 1.6);
+        assert!(rt.presented("serious-action-points").is_some());
     }
 
     #[test]

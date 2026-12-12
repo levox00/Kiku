@@ -38,7 +38,7 @@ export class VoiceModeration {
       for (const [guildId, settings] of Object.entries(saved)) {
         if (!snowflake.test(guildId)) continue;
         try { this.rules.set(guildId, validate(settings)); }
-        catch { log('[Moderation] Invalid server rules disabled. Check Settings.'); }
+        catch { log('[Moderation] Invalid server rules disabled. Check Discord → Moderation in Studio.'); }
       }
     } catch (error) {
       if (error.code !== 'ENOENT') log('[Moderation] Settings unreadable. Voice moderation is off.');

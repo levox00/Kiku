@@ -42,7 +42,7 @@ Wenn Platz fehlt, bewahre Symbol, Reihenfolge und zugängliche Beschriftung.
 | Sprachverarbeitung | Mikrofon für **Speech recognition**, Sprechblase für **Conversation**, Lautsprecher für **Voice**. | In **Overview**, **Models** und **Test Center** bleiben Zuordnung und Reihenfolge der drei Stufen gleich. |
 | Modelle | **Models** bezeichnet die Bibliothek, **Loaded models** die geladenen Modelle. Der Status steht direkt beim Modell. | **Installed**, **Selected** und **Loaded** zeigen, ob ein Modell installiert, ausgewählt oder bereits in den Speicher geladen ist. Das Öffnen einer Liste verändert die Auswahl nicht. |
 | Brain | Name und Profilbild identifizieren dieselbe Person im Graphen und im Inspektor. Hohle Markierungen kennzeichnen Einträge zur Prüfung. | Beim Wechsel zwischen Person, Verbindung und Erinnerung bleibt der Bezug sichtbar. **Full brain** führt zur Übersicht zurück. |
-| Moderation | Der gewählte Server, **Preview only** und **Save rules** bilden einen erkennbaren Zusammenhang. | Vor dem Speichern ist klar, für welchen Server die Änderung gilt und ob Discord-Aktionen ausgeführt werden können. |
+| Moderation | Das Schild kennzeichnet **Moderation** unter **Discord** in der Seitenleiste und im Seitentitel. Der gewählte Server, **Preview only** und **Save rules** stehen zusammen. | Vor dem Speichern ist klar, für welchen Server die Änderung gilt und ob Discord-Aktionen ausgeführt werden können. |
 
 ### Beispiel für den Wechsel zwischen zwei Seiten
 

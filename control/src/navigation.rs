@@ -45,7 +45,8 @@ static BACK: Icon = Icon {
 };
 
 pub(super) const GROUPS: &[(&str, &[Tab])] = &[
-    ("WORKSPACE", &[Tab::Overview, Tab::Call]),
+    ("WORKSPACE", &[Tab::Overview]),
+    ("DISCORD", &[Tab::Call, Tab::Moderation]),
     ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Waifu]),
     ("TOOLS", &[Tab::Models, Tab::TestCenter]),
     ("APP", &[Tab::Settings, Tab::Logs]),
@@ -83,7 +84,6 @@ impl Destination {
             Settings(SettingsSection::Appearance) => "Appearance",
             Settings(SettingsSection::Connection) => "Connection",
             Settings(SettingsSection::Voice) => "Voice",
-            Settings(SettingsSection::Moderation) => "Moderation",
             Settings(SettingsSection::Runtime) => "Runtime",
             Tests(TestCenterView::VoiceTest) => "Voice speed test",
             Tests(TestCenterView::LoadedModels) => "Loaded models",
@@ -96,7 +96,6 @@ impl Destination {
             Settings(SettingsSection::Appearance) => &PALETTE,
             Settings(SettingsSection::Connection) => &ICON_DUPLEX,
             Settings(SettingsSection::Voice) => &ICON_VOICE,
-            Settings(SettingsSection::Moderation) => &moderation::SHIELD,
             Settings(SettingsSection::Runtime) => &controls::CPU,
             Tests(TestCenterView::VoiceTest) => &ICON_TEST_CENTER,
             Tests(TestCenterView::LoadedModels) => &SERVERS,
@@ -112,6 +111,7 @@ impl Destination {
         match self {
             Settings(section) => s.settings_section = section,
             Tests(view) => s.test_center_view = view,
+            Page(Tab::Moderation) => moderation::refresh(s),
             _ => {}
         }
         if s.brain_ui.dev {
@@ -119,7 +119,6 @@ impl Destination {
         }
         match self {
             Page(Tab::Voices) => refresh_tts(s),
-            Settings(SettingsSection::Moderation) => moderation::refresh(s),
             Tests(TestCenterView::LoadedModels) => refresh_resident(s),
             Tests(TestCenterView::VoiceTest) => refresh_test_studio(s),
             _ => {}
@@ -441,6 +440,7 @@ pub(super) fn nav_item(tab: Tab, s: &State, rail: bool, height: f32, idle: bool)
             .label(key)
             .checked(active)
             .focusable(true)
+            .press_on_return()
             .w_full()
             .h(height)
             .radius(9.0),
@@ -523,6 +523,79 @@ mod tests {
         assert!(rt.presented("test-dialog").is_some());
         assert!(!rt.state.joined && rt.state.test_status["running"] == false);
     }
+    #[test]
+    fn moderation_is_a_discord_page_and_keeps_settings_history_separate() {
+        let mut rt = workspace((1100., 720.));
+        click(&mut rt, "Settings", 0.1);
+        click(&mut rt, "settings-Voice", 0.6);
+        assert!(rt.presented("settings-Moderation").is_none());
+        click(&mut rt, "Moderation", 1.1);
+        assert!(rt.state.tab == Tab::Moderation);
+        assert!(rt.presented("moderation-refresh").is_some());
+        assert!(rt.presented("settings-Voice").is_none());
+        assert_eq!(Page(Tab::Moderation).glyph().name, moderation::SHIELD.name);
+        alt(&mut rt, Key::Left, 1.6);
+        assert!(rt.state.tab == Tab::Settings && rt.presented("asr-sidecar").is_some());
+        alt(&mut rt, Key::Right, 2.1);
+        assert!(rt.state.tab == Tab::Moderation && !rt.state.joined);
+        click(&mut rt, "Settings", 2.6);
+        assert!(rt.presented("asr-sidecar").is_some());
+    }
+
+    #[test]
+    fn moderation_opens_from_the_keyboard_with_tint_and_motion_off() {
+        let mut rt = workspace((1100., 720.));
+        click(&mut rt, "Settings", 0.1);
+        click(&mut rt, "tint-#BCA4FF", 0.6);
+        rt.update(|s, tx| {
+            s.animations = false;
+            tx.focus("Moderation", true);
+        });
+        rt.frame(1.1);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Default::default(),
+        });
+        rt.frame(1.2);
+        assert!(rt.state.tab == Tab::Moderation);
+        assert!(rt.presented("moderation-refresh").is_some());
+        alt(&mut rt, Key::Left, 1.5);
+        assert!(rt.presented("tint-field").is_some());
+    }
+
+    #[test]
+    fn discord_and_app_pages_fit_above_the_pinned_shortcut() {
+        // On a narrow Windows frame the 32 px title bar sits above the app.
+        for size in [
+            (420., 448.),
+            (700., 500.),
+            (860., 670.),
+            (1100., 720.),
+            (1280., 800.),
+            (1320., 840.),
+        ] {
+            let mut rt = workspace(size);
+            let bottom = rt.presented("resident-nav").unwrap().0[1];
+            let mut previous = 0.0;
+            for key in ["Overview", "Call", "Moderation", "Settings", "Logs"] {
+                let [_, y, _, h] = rt
+                    .presented(key)
+                    .unwrap_or_else(|| panic!("missing {key} at {size:?}"))
+                    .0;
+                assert!(
+                    y >= previous && y + h <= bottom - 4.0,
+                    "{key} at {size:?} spans {y}..{} above {bottom}",
+                    y + h
+                );
+                previous = y + h;
+            }
+            click(&mut rt, "Logs", 0.1);
+            assert!(rt.state.tab == Tab::Logs);
+            click(&mut rt, "Moderation", 0.6);
+            assert!(rt.state.tab == Tab::Moderation);
+        }
+    }
+
     #[test]
     fn call_banner_is_stable_and_setup_focuses_the_target_editor() {
         let mut rt = workspace((1100., 720.));

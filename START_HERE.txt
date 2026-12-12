@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.10.1 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.10.2 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -39,7 +39,7 @@ START AND CHOOSE MODELS
    download missing model weights. See VOICE-MODELS.md for details.
 3. Set up a compatible voice. Use only recordings you have permission to
    use. Join a voice channel, run /join and use /leave to disconnect.
-4. Open Settings > Moderation and choose a server. Funny and Serious start
+4. Open Discord > Moderation in Studio's sidebar. Choose a server. Both rules start
    off. For jokes only, turn on Funny and leave Serious off. For escalating
    warnings, enable Serious and select Points. The first match pings the
    speaker in the voice channel chat. The second triggers a five-minute
