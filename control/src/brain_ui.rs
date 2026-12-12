@@ -803,7 +803,7 @@ pub fn workspace(s: &State, cx: &mut Cx<State>, compact: bool) -> El {
     ]);
     let mut body = row().w_full().grow(1.0).min_h(0.0)
         .child(graph_area(s, view, s.brain_ui.inspector_open && !docked, system_reduced));
-    if docked { body = body.child(inspector_dock(s, dock_w).key("brain-inspector-dock")
+    if docked { body = body.child(inspector_dock(s, dock_w, idle_enabled(s, system_reduced)).key("brain-inspector-dock")
         .transition(inspector_transition(s, system_reduced))); }
     col().key("brain-workspace").transition(crate::page_transition(system_reduced || s.brain_ui.reduced_motion))
         .transition_motion(rune::Curve::tween(0.18, rune::Easing::EASE_OUT), rune::Curve::tween(0.12, rune::Easing::EASE_IN))
@@ -813,6 +813,10 @@ pub fn workspace(s: &State, cx: &mut Cx<State>, compact: bool) -> El {
         .child(body)
         .child(el().w_full().h(1.0).fill(line()))
         .child(activity_bar(s, compact))
+}
+
+pub(crate) fn idle_enabled(s: &State, system_reduced: bool) -> bool {
+    s.animations && !s.brain_ui.paused && !s.brain_ui.reduced_motion && !system_reduced
 }
 
 fn inspector_transition(s: &State, reduced: bool) -> rune::Transition {
@@ -839,6 +843,7 @@ fn toolbar(s: &State, compact: bool) -> El {
     let accent = s.tint.accent();
     let mut bar = row().w_full().h(TOOLBAR_H).px(if compact { 9.0 } else { 20.0 })
         .center_y().gap(if compact { 4.0 } else { 9.0 })
+        .child(crate::panel_surface(s, 0.0))
         .child(text("Brain").font(TextStyle::new(if compact { 17.0 } else { 21.0 }, 650.0)).color(ink()));
     if !compact || ui.dev {
         bar = bar.child(row().h(22.0).px(8.0).radius(11.0).center().gap(6.0)
@@ -1133,7 +1138,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             }
         })
         .on_escape(|st: &mut State, _tx: &mut Tx| escape(st));
-    let motion = s.animations && !s.brain_ui.paused && !s.brain_ui.reduced_motion && !system_reduced_motion;
+    let motion = idle_enabled(s, system_reduced_motion);
     area = area.child(crate::ribbon_layer(tint, pointer, motion, false).key("brain-background"));
     if engine.display.grid {
         area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera)));
@@ -1164,7 +1169,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
         let w = (view[0] - 16.0).clamp(200.0, INSPECTOR_DEFAULT);
         area = area.child(el().key("brain-inspector-overlay").transition(inspector_transition(s, system_reduced_motion))
             .absolute(view[0] - w - 8.0, 8.0).w(w).h((view[1] - 16.0).max(1.0))
-            .radius(12.0).border(1.0, rim()).clip_rounded(12.0).child(inspector_panel(s)));
+            .radius(12.0).border(1.0, rim()).clip_rounded(12.0).child(inspector_panel(s, motion)));
     }
     area.child(drawer_layer(s, view)).child(panel_layer(s, view)).child(context_menu(s, view))
 }
@@ -1870,6 +1875,7 @@ fn panel_shell(s: &State, view: [f32; 2], title: &'static str, body: El) -> El {
         .border(1.0, line())
         .shadow(14.0, 34.0, oklcha(0.0, 0.0, 0.0, 0.6))
         .clip_rounded(10.0)
+        .child(crate::panel_surface(s, 10.0))
         .child(row().w_full().h(38.0).px(12.0).center().gap(6.0)
             .child(text(title).font(micro()).color(ink()))
             .child(el().grow(1.0))
@@ -2144,7 +2150,7 @@ fn slider(label: &str, value: f32, min: f32, max: f32, set: impl Fn(&mut State, 
 // Inspector
 // ---------------------------------------------------------------------------
 
-fn inspector_dock(s: &State, width: f32) -> El {
+fn inspector_dock(s: &State, width: f32, idle: bool) -> El {
     row().h_full().min_h(0.0)
         .child(el().w(5.0).h_full().hover_fill(oklcha(0.98, 0.0, 0.0, 0.05))
             .on_drag(|st: &mut State, d: &mut Drag, _tx: &mut Tx| {
@@ -2156,10 +2162,10 @@ fn inspector_dock(s: &State, width: f32) -> El {
                     st.brain_ui.inspector_w = (start - d.dx).clamp(240.0, 460.0);
                 }
             }))
-        .child(el().w(width).h_full().min_h(0.0).child(inspector_panel(s)))
+        .child(el().w(width).h_full().min_h(0.0).child(inspector_panel(s, idle)))
 }
 
-fn inspector_panel(s: &State) -> El {
+fn inspector_panel(s: &State, idle: bool) -> El {
     let selected = s.brain_ui.view.selected.as_ref().and_then(|id| s.brain_ui.view.node(id));
     let (title, kind_line) = match selected {
         Some(node) => (node.label.clone(), format!("{} · {}", node.kind.label(), node.id)),
@@ -2184,6 +2190,7 @@ fn inspector_panel(s: &State) -> El {
     }
     col().w_full().h_full().min_h(0.0)
         .fill(panel()).border(1.0, line())
+        .child(crate::surface(s, crate::Surface::Inspector, idle).key("inspector-texture"))
         .child(row().w_full().px(16.0).py(14.0).center_y().gap(6.0)
             .child(col().gap(3.0).grow(1.0).min_w(0.0)
                 .child(text(title).font(TextStyle::new(16.0, 620.0)).color(ink()).w_full().max_lines(1).truncate())
@@ -2567,6 +2574,7 @@ fn activity_bar(s: &State, compact: bool) -> El {
     let review = engine.nodes.iter().filter(|n| n.status == "review" || n.kind == NodeKind::Candidate).count();
     let mut bar = row().w_full().h(ACTIVITY_H).px(if compact { 10.0 } else { 20.0 }).center_y().gap(10.0)
         .fill(panel())
+        .child(crate::panel_surface(s, 0.0))
         .child(icon(&crate::ICON_BRAIN, 16.0).color(s.tint.accent()))
         .child(text(summary).font(micro()).color(muted()));
     if !compact && review > 0 {
@@ -2626,6 +2634,7 @@ fn activity_drawer(s: &State) -> El {
         .border(1.0, line())
         .shadow(10.0, 28.0, oklcha(0.0, 0.0, 0.0, 0.55))
         .linear_gradient(std::f32::consts::PI, [(0.0, oklch(0.135, 0.0, 0.0)), (1.0, panel())])
+        .child(crate::panel_surface(s, 9.0))
         .child(row().w_full().h(28.0).px(10.0).center().gap(8.0)
             .child(el().grow(1.0).min_w(0.0).scroll_x().child(chips))
             .child(pressable(el().size(18.0, 18.0).radius(4.0).center()

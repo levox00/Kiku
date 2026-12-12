@@ -276,6 +276,7 @@ pub fn picker(s: &State) -> El {
                         .center()
                         .on_press(|st: &mut State| choose(st, &st.tint.input.text.clone()))
                         .child(text("Apply").font(type_::LABEL).color(panel())),
+                    false,
                 ))
                 .child(pressable(
                     el().key("tint-reset")

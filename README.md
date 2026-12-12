@@ -131,8 +131,9 @@ Use **Open Brain** to explore the graph.
 
 In **Settings → Appearance**, pick a swatch, drag the hue strip and color
 field, or enter a six-digit hex value and press Enter. **Reset** restores
-black and white. Switch off **Idle animations** to keep the background,
-navigation highlight and AI ring still. Kiku saves both preferences locally.
+black and white. The sidebars and cards pick up the selected tint. Switch
+off **Idle animations** to freeze the reflections, background and AI ring
+while keeping the surface texture. Kiku saves both preferences locally.
 
 [![Appearance settings with idle animations enabled and white selected in the custom tint picker](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
 

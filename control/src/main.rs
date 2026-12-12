@@ -419,6 +419,31 @@ impl Default for State {
 }
 
 // Use the same flowing GPU field as the Brain canvas throughout the app.
+#[derive(Clone, Copy)]
+enum Surface {
+    Panel(f32),
+    Navigation,
+    Inspector,
+}
+
+fn surface(s: &State, style: Surface, idle: bool) -> El {
+    let (radius, side) = match style {
+        Surface::Panel(radius) => (radius, 0.0),
+        Surface::Navigation => (0.0, 1.0),
+        Surface::Inspector => (0.0, -1.0),
+    };
+    let [r, g, b] = s.tint.shader_rgb();
+    let shader = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("surface.wgsl")))
+        .uniform_vec4([r, g, b, radius])
+        .uniform_vec4([side, 0.0, 0.0, 0.0])
+        .clock(idle);
+    el().absolute(0.0, 0.0).w_full().h_full().shader(shader)
+}
+
+fn panel_surface(s: &State, radius: f32) -> El {
+    surface(s, Surface::Panel(radius), false)
+}
+
 fn ribbon_layer(tint: [f32; 3], pointer: Option<[f32; 2]>, motion: bool, banner: bool) -> El {
     let [x, y] = pointer.unwrap_or_default();
     let [r, g, b] = tint;
@@ -1049,7 +1074,7 @@ fn tts_card(s: &State) -> El {
         }
     } else { body = body.child(text("Restart the bot to connect the TTS controls.").font(type_::LABEL).color(dim())); }
     if !s.tts_notice.is_empty() { body = body.child(text(s.tts_notice.clone()).font(type_::LABEL).color(muted()).w_full().max_lines(3).truncate()); }
-    card("CASCADE VOICE",body)
+    card(s, "CASCADE VOICE",body)
 }
 // The polling fallback feeds the same reducer as the SSE stream, so both
 // paths produce identical state and overlapping events are deduplicated by seq.
@@ -1506,9 +1531,13 @@ pub(crate) fn pressable(e: El) -> El {
         .press_fill(oklcha(0.98, 0.0, 0.0, 0.10))
 }
 
-fn accent_button(s: &State, e: El) -> El {
+fn satin(idle: bool) -> rune::ElementShader {
+    rune::ElementShader::new(rune::ShaderSpec::new(include_str!("satin.wgsl"))).clock(idle)
+}
+
+fn accent_button(s: &State, e: El, idle: bool) -> El {
     let tint = s.tint.accent();
-    e.motion(motion::SNAPPY).fill(tint)
+    e.motion(motion::SNAPPY).fill(tint).shader(satin(idle))
         .hover_fill(tint.mix(base(), 0.12))
         .press_fill(tint.mix(base(), 0.24))
 }
@@ -1605,6 +1634,7 @@ fn status_strip(s: &State, width: f32) -> El {
     let mut strip = row().w_full().h(58.0).px(if narrow { 10.0 } else { 22.0 }).center().gap(if narrow { 8.0 } else { 16.0 })
         .fill(panel())
         .border_gradient(1.0, rim(), rim_low())
+        .child(panel_surface(s, 0.0))
         .child(row().center().gap(8.0)
             .child(icon(&ICON_KIKU, 32.0).color(s.tint.accent()))
             .child(text("Kiku").font(rune::TextStyle::new(19.0, 680.0)).color(ink()))
@@ -1675,14 +1705,9 @@ fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32, idle: bool) -> El 
         body = body.child(text(tab.label()).font(rune::TextStyle::new(13.0, if active { 650.0 } else { 530.0 }))
             .color(foreground));
     }
-    let mut button = el().key(tab.label()).role("button").label(tab.label()).w_full().h(row_height)
-        .radius(9.0).fill(panel());
-    if active {
-        let sheen = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("satin.wgsl"))).clock(idle);
-        button = button.clip_rounded(9.0)
-            .child(el().absolute(0.0, 0.0).w_full().h_full().shader(sheen));
-    }
-    let button = if active { accent_button(s, button) } else { pressable(button) };
+    let button = el().key(tab.label()).role("button").label(tab.label()).w_full().h(row_height)
+        .radius(9.0);
+    let button = if active { accent_button(s, button, idle) } else { pressable(button) };
     button.on_press(move |st: &mut State| {
             st.tab = tab;
             if tab == Tab::Voices { refresh_tts(st); }
@@ -1725,15 +1750,16 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
     col().w(if rail { 60.0 } else if compact { 172.0 } else { 208.0 })
         .h_full().min_h(0.0).py(if short { 9.0 } else { 16.0 }).px(if rail { 9.0 } else { 12.0 }).gap(if minimal { 4.0 } else { 10.0 })
         .fill(panel()).border(1.0, line())
+        .child(surface(s, Surface::Navigation, idle).key("navigation-texture"))
         .child(if height < 560.0 { el().size(0.0, 0.0) } else { identity })
         .child(col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(items))
         .child(pressable(el().key("resident-nav").role("button").label("Manage loaded models")
-            .w_full().h(if rail || minimal { 38.0 } else { 60.0 }).radius(10.0).center().fill(card_bottom()).border(1.0, line())
+            .w_full().h(if rail || minimal { 38.0 } else { 60.0 }).radius(10.0).center().fill(card_bottom().alpha(0.45)).border(1.0, line())
             .on_press(|st: &mut State| { refresh_resident(st); st.test_center_view = TestCenterView::LoadedModels; st.tab = Tab::TestCenter; })
             .child(status)))
 }
 
-fn card(title: impl Into<String>, body: El) -> El {
+fn card(s: &State, title: impl Into<String>, body: El) -> El {
     col().w_full().radius(14.0)
         .fill(panel())
         .gradient(card_top(), card_bottom())
@@ -1744,6 +1770,7 @@ fn card(title: impl Into<String>, body: El) -> El {
         .border_gradient(1.0, rim(), rim_low())
         .shadow(8.0, 24.0, oklcha(0.0, 0.0, 0.0, 0.45))
         .padding(18.0).gap(12.0)
+        .child(panel_surface(s, 14.0))
         .child(text(title.into()).font(rune::TextStyle::new(11.0, 640.0)).color(muted()))
         .child(body)
 }
@@ -1777,6 +1804,7 @@ fn switch(s: &State, key: &'static str, on: bool, label: &'static str, press: im
         .border(1.0, line())
         .motion(motion::SNAPPY)
         .on_press(press)
+        .shader(satin(false))
         .child(knob)
 }
 
@@ -1795,7 +1823,7 @@ fn meter(s: &State, ratio: f32) -> El {
         bar = bar.child(el().grow(1.0).h(10.0).radius(3.0)
             .fill(if on { s.tint.accent() } else { raised() }));
     }
-    bar
+    bar.shader(satin(false))
 }
 
 fn telemetry(label: &'static str, value: String) -> El {
@@ -1807,13 +1835,13 @@ fn telemetry(label: &'static str, value: String) -> El {
 fn vram_card(s: &State) -> El {
     let ratio = if s.vram_total_gb > 0.0 { (s.vram_used_gb / s.vram_total_gb).clamp(0.0, 1.0) } else { 0.0 };
     if !s.gpu_reading_valid {
-        return card("SYSTEM", col().w_full().gap(12.0)
+        return card(s, "SYSTEM", col().w_full().gap(12.0)
             .child(text("GPU telemetry unavailable").font(type_::BODY).color(muted()))
             .child(meter(s, 0.0))
             .child(telemetry("MODEL", model_text(s)))
             .child(model_state_badge(s)));
     }
-    card("SYSTEM", col().w_full().gap(14.0)
+    card(s, "SYSTEM", col().w_full().gap(14.0)
         .child(row().center().gap(8.0).flex_wrap()
             .child(text(format!("{:.1}", s.vram_used_gb)).font(type_::TITLE).color(ink()))
             .child(text(format!("GB of {:.1} GB VRAM", s.vram_total_gb)).font(type_::BODY).color(muted()).min_w(0.0))
@@ -1873,7 +1901,7 @@ fn run_call_action(st: &mut State) {
 }
 
 fn voice_card(s: &State) -> El {
-    card("VOICE ARCHITECTURE", col().w_full().gap(12.0)
+    card(s, "VOICE ARCHITECTURE", col().w_full().gap(12.0)
         .child(row().w_full().center().flex_wrap()
             .child(text(if s.duplex { "Semi-full-duplex" } else { "3-layer cascade" }).font(type_::BODY).color(ink()))
             .child(el().grow(1.0).min_w(8.0))
@@ -2164,6 +2192,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     }
     let mut card = col().key(format!("{}-{}", if cascade {"cascade"} else {"model"}, m.id)).w_full().padding(11.0).gap(8.0).radius(9.0)
         .fill(panel()).border(1.0, if m.active || m.loaded { rim() } else { line() })
+        .child(panel_surface(s, 9.0))
         .child(heading).child(variants).child(status_line);
     if m.support != "download-only" {
         card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
@@ -2406,7 +2435,7 @@ fn models_list(s: &State, columns: usize) -> El {
 }
 
 fn models_card(s: &State, columns: usize) -> El {
-    card("MODELS", col().w_full().gap(12.0)
+    card(s, "MODELS", col().w_full().gap(12.0)
         .child(row().w_full().center().gap(10.0).flex_wrap()
             .child(model_state_badge(s))
             .child(el().grow(1.0))
@@ -2477,7 +2506,7 @@ fn resident_memory(model: &serde_json::Value) -> String {
 fn resident_card(s: &State) -> El {
     let value = &s.resident_models;
     if value.is_null() {
-        return card("LOADED MODELS", col().w_full().gap(4.0)
+        return card(s, "LOADED MODELS", col().w_full().gap(4.0)
             .child(text("Live model status is unavailable.").font(type_::LABEL).color(muted()))
             .child(text("Check the bot connection or restart it after updating.").font(type_::LABEL).color(dim()))).key("loaded-models-card").transition(Transition::none());
     }
@@ -2531,7 +2560,7 @@ fn resident_card(s: &State) -> El {
         body = body.child(text(value["unloadJob"]["error"].as_str().unwrap_or("Unload failed.").to_string()).font(type_::LABEL).color(ink()).w_full().max_lines(3).truncate());
     }
     if !s.resident_notice.is_empty() { body = body.child(text(s.resident_notice.clone()).font(type_::LABEL).color(ink()).w_full().max_lines(3).truncate()); }
-    card("LOADED MODELS", body).key("loaded-models-card").transition(Transition::none())
+    card(s, "LOADED MODELS", body).key("loaded-models-card").transition(Transition::none())
 }
 
 fn refresh_test_studio(st: &mut State) {
@@ -2632,7 +2661,7 @@ fn test_studio_card(s: &State) -> El {
                 .child(test_stat("First voice frame", value("transcriptToFirstTtsMs")))
                 .child(test_stat("Bot output queue", value("transcriptToFirstPlayoutMs"))));
     }
-    card("VOICE SPEED TEST", body).key("voice-speed-card").transition(Transition::none())
+    card(s, "VOICE SPEED TEST", body).key("voice-speed-card").transition(Transition::none())
 }
 
 fn readable_lines(value: &str, width: usize) -> Vec<String> {
@@ -2657,7 +2686,7 @@ fn overview_runtime(s: &State) -> El {
         "standby" => "Not all models loaded", "ready" | "configured" => "Configured",
         _ => "Open Test Center for details",
     };
-    card("MODEL STATUS", row().w_full().center().gap(12.0).flex_wrap()
+    card(s, "MODEL STATUS", row().w_full().center().gap(12.0).flex_wrap()
         .child(col().grow(1.0).min_w(0.0).gap(3.0)
             .child(text(count).font(type_::BODY).color(ink()))
             .child(text(status).font(type_::LABEL).color(muted())))
@@ -2736,7 +2765,7 @@ fn recommend_card(s: &State) -> El {
         Some(rec) if !rec.reason.is_empty() => body = body.child(text(rec.reason.clone()).font(type_::BODY).color(muted())),
         _ => body = body.child(text("No recommendation from the bot yet.").font(type_::BODY).color(muted())),
     }
-    card("RECOMMENDED FOR YOUR PC", body)
+    card(s, "RECOMMENDED FOR YOUR PC", body)
 }
 
 /// Compact "what runs the voice right now" card for the Overview page.
@@ -2754,7 +2783,7 @@ fn cascade_card(s: &State) -> El {
             .child(text(model_vram_label(m)).font(micro_tok()).color(dim()))
             .child(text(state).font(micro_tok()).color(if hot { ink() } else { dim() })));
     }
-    card("CASCADE STACK", body.child(text("ASR → dialog → TTS · memory and embeddings separately").font(type_::LABEL).color(dim())))
+    card(s, "CASCADE STACK", body.child(text("ASR → dialog → TTS · memory and embeddings separately").font(type_::LABEL).color(dim())))
 }
 
 fn ribbon_banner(s: &State, reduced: bool, content: El) -> El {
@@ -2773,7 +2802,7 @@ fn overview(s: &State, reduced: bool) -> El {
         .child(accent_button(s, row().key("open-brain").h(33.0).w(122.0).radius(9.0).gap(8.0).center()
             .on_press(|st: &mut State| st.tab = Tab::Brain)
             .child(icon(&ICON_BRAIN, 17.0).color(base()))
-            .child(text("Open Brain").font(type_::LABEL).color(base()))));
+            .child(text("Open Brain").font(type_::LABEL).color(base())), false));
     col().w_full().gap(18.0)
         .child(ribbon_banner(s, reduced, heading))
         .child(row().w_full().gap(18.0).flex_wrap()
@@ -2793,7 +2822,7 @@ fn notices_card(s: &State) -> El {
     for n in &s.notices {
         list = list.child(text(n.clone()).font(type_::BODY).color(muted()));
     }
-    card("LAST RESULT", list)
+    card(s, "LAST RESULT", list)
 }
 
 fn call_page(s: &State) -> El {
@@ -2818,7 +2847,7 @@ fn call_page(s: &State) -> El {
                         .on_press(move |st: &mut State| join_channel(st, &gid, &cid))
                         .child(text("Join").font(type_::LABEL).color(ink())))));
             }
-            servers = servers.child(card(format!("{} · {} members", g.name, g.members), channels));
+            servers = servers.child(card(s, format!("{} · {} members", g.name, g.members), channels));
         }
     }
     // Always visible; the rule switches with the real call state.
@@ -2845,7 +2874,7 @@ fn call_page(s: &State) -> El {
     col().w_full().gap(18.0)
         .child(page_title("Call", "Join the configured user or pick a server channel"))
         .child(notices_card(s))
-        .child(card("SESSION", session))
+        .child(card(s, "SESSION", session))
         .child(servers)
 }
 
@@ -2857,7 +2886,7 @@ fn logs_page(s: &State) -> El {
     };
     col().w_full().gap(18.0)
         .child(page_title("Logs", "data/run.log from the bot"))
-        .child(card("BOT LOG", col().w_full().gap(12.0)
+        .child(card(s, "BOT LOG", col().w_full().gap(12.0)
             .child(row().w_full().center()
                 .child(text(format!("{} lines", s.snap.log.len())).font(type_::LABEL).color(dim()))
                 .child(el().grow(1.0))
@@ -3074,7 +3103,7 @@ fn listening_card(s: &State) -> El {
     if !s.listen_hint.is_empty() {
         body = body.child(text(s.listen_hint.clone()).font(type_::LABEL).color(dim()));
     }
-    card("LISTENING", body)
+    card(s, "LISTENING", body)
 }
 fn settings_page(s: &State, reduced: bool) -> El {
     use SettingsSection::*;
@@ -3083,7 +3112,7 @@ fn settings_page(s: &State, reduced: bool) -> El {
         let active = section == s.settings_section;
         tabs = tabs.child(pressable(el().key(format!("settings-{label}")).label(label).role("button")
             .h(34.0).px(15.0).center().radius(9.0)
-            .fill(if active { raised() } else { panel() })
+            .gradient(if active { raised() } else { card_top() }, if active { card_top() } else { panel() })
             .border(1.0, if active { s.tint.accent().alpha(0.52) } else { line() })
             .on_press(move |st: &mut State| st.settings_section = section)
             .child(text(label).font(type_::BODY).color(if active { s.tint.accent() } else { muted() }))));
@@ -3111,7 +3140,7 @@ fn appearance_settings(s: &State, reduced: bool) -> El {
                 .font(type_::BODY).color(muted())));
     col().w_full().gap(18.0)
         .child(ribbon_banner(s, reduced, motion))
-        .child(card("COLOR", tint::picker(s)))
+        .child(card(s, "COLOR", tint::picker(s)))
 }
 
 fn connection_settings(s: &State) -> El {
@@ -3143,8 +3172,8 @@ fn connection_settings(s: &State) -> El {
             .child(el().grow(1.0)))
         .child(text("The Join button uses this user's current voice channel. If they are not in one, the Call page lists every server and channel.").font(type_::LABEL).color(dim()));
     col().w_full().gap(16.0)
-        .child(card("CONNECTION", connection))
-        .child(card("TARGET USER", target))
+        .child(card(s, "CONNECTION", connection))
+        .child(card(s, "TARGET USER", target))
         .child(listening_card(s))
 }
 
@@ -3158,13 +3187,13 @@ fn voice_settings(s: &State) -> El {
         .child(metric("Active voice", voice))
         .child(text("Choose a voice before joining a call from Overview.").font(type_::BODY).color(muted()));
     col().w_full().gap(16.0)
-        .child(card("VOICE", voice_card))
-        .child(card("FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
+        .child(card(s, "VOICE", voice_card))
+        .child(card(s, "FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
             .child(col().grow(1.0).min_w(0.0).gap(3.0)
                 .child(text("Transcription for the shared Brain").font(type_::BODY).color(ink()).w_full())
                 .child(text("Enables local speech recognition for the shared Brain in duplex calls. Automatic memory still requires each person's memory setting; reconnect after changing it.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
             .child(switch(s, "asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
-        .child(card("VOICE PRESETS", row().w_full().center().gap(12.0)
+        .child(card(s, "VOICE PRESETS", row().w_full().center().gap(12.0)
             .child(text("Manage named reference recordings and voice descriptions.").font(type_::LABEL).color(muted()).grow(1.0))
             .child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
                 .on_press(|st: &mut State| { st.tab = Tab::Voices; refresh_tts(st); })
@@ -3228,10 +3257,10 @@ fn runtime_settings(s: &State) -> El {
                 .child(reserve_button("+", 512))))
         .child(text(format!("Keeps {} MB free before a model is considered too large. 0 disables the reserve.", s.vram_reserve)).font(type_::LABEL).color(dim()));
     col().w_full().gap(16.0)
-        .child(card("DIALOG RUNTIME", runtime_card))
-        .child(card("GPU HEADROOM", headroom))
-        .child(card("IDLE & POWER", power_card))
-        .child(card("RUNTIME SETTINGS", list))
+        .child(card(s, "DIALOG RUNTIME", runtime_card))
+        .child(card(s, "GPU HEADROOM", headroom))
+        .child(card(s, "IDLE & POWER", power_card))
+        .child(card(s, "RUNTIME SETTINGS", list))
 }
 
 fn mood_stepper(field: &'static str, value: u32) -> El {
@@ -3354,12 +3383,12 @@ fn personality_page(s: &State, compact: bool) -> El {
     }
     col().w_full().gap(18.0)
         .child(page_title("Personality", "The AI's own identity, character layers and learned state"))
-        .child(card("IDENTITY", identity))
-        .child(card("CORE", core))
-        .child(card("TRAITS · STABLE LAYER", grid))
-        .child(card("MOOD & BOND", mood))
-        .child(card("LEARNED · ADAPTIVE LAYER", learned))
-        .child(card("HISTORY", history))
+        .child(card(s, "IDENTITY", identity))
+        .child(card(s, "CORE", core))
+        .child(card(s, "TRAITS · STABLE LAYER", grid))
+        .child(card(s, "MOOD & BOND", mood))
+        .child(card(s, "LEARNED · ADAPTIVE LAYER", learned))
+        .child(card(s, "HISTORY", history))
         .child(save)
 }
 
@@ -3412,6 +3441,8 @@ fn model_info_tooltip(s: &State) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
     let compact = width < 860.0;
+    let idle = if s.tab == Tab::Brain { brain_ui::idle_enabled(s, cx.system_reduced_motion()) }
+        else { s.animations && !cx.system_reduced_motion() };
     col().w_full().h_full().fill(base())
         // Pointer tracking lives on the root: the foreground covers the backdrop.
         .on_pointer_move_local(|st: &mut State, ev: PointerEvent, tx: &mut Tx| {
@@ -3427,8 +3458,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(download_rail(s))
             .child(status_notice(s))
             .child(row().w_full().grow(1.0).min_h(0.0)
-                .child(sidebar(s, compact, width < 670.0, height, s.animations && !cx.system_reduced_motion()
-                    && (s.tab != Tab::Brain || !(s.brain_ui.reduced_motion || s.brain_ui.paused))))
+                .child(sidebar(s, compact, width < 670.0, height, idle))
                 .child(content(s, compact, cx))))
         .child(model_info_tooltip(s))
 }

@@ -10,7 +10,9 @@ Kiku stores the chosen color in `%LOCALAPPDATA%\Kiku\tint.txt` for the current W
 
 The tint affects the logo, navigation, switches, VRAM meter, background, AI node and graph links. White and gray tints keep the graph monochrome. A colored tint gives each person and their linked memories a shared hue. Items in review use hollow markers, white in monochrome and amber in color.
 
-**Idle animations** controls the flowing lines, pointer response, navigation reflection and rotating AI ring. The setting is saved in `%LOCALAPPDATA%\Kiku\motion.txt`. Windows reduced motion also stops these effects. In Brain, **Reduced motion** and pause stop the decorative movement independently. The ring is decorative and does not indicate new activity.
+Sidebars, cards and toolbars share a fine-grained WGSL texture. The navigation and inspector reflect light along opposite edges. The picker swatches still show the exact colors.
+
+**Idle animations** controls the flowing lines, pointer response, sidebar reflections, navigation highlight and rotating AI ring. Turning it off leaves the surface texture in place. The setting is saved in `%LOCALAPPDATA%\Kiku\motion.txt`. Windows reduced motion also stops these effects. In Brain, **Reduced motion** and pause stop the decorative movement independently. The ring is decorative and does not indicate new activity.
 
 ## Settings
 
