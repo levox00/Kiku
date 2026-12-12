@@ -96,6 +96,20 @@ function fixture(t,{snapshot=snap(),sessionWait,previewBusy=()=>false,autoHandsh
   return {calls,client,ch,mic,microphones,conn,player,i,received,get child(){return child;},get sessionArgs(){return sessionArgs;},get joinOpts(){return joinOpts;}};
 }
 test('simulated join streams mic and silence to Haru, streams Haru audio back, and leaves',async t=>{const f=fixture(t);const s=await f.calls.start(f.i);assert.equal(s.state,'Listening and speaking');assert.equal(f.joinOpts.selfDeaf,false);assert.equal(f.sessionArgs.card.name,'Miku');assert.equal(f.sessionArgs.voice.name,'Voice');assert.equal(f.player.resource.options.inputType,'opus');f.mic.write(upsample(mono(1111)));f.mic.write(upsample(mono(2222)));f.child.stdout.write(mono(3333,480*9));await delay(100);assert.ok(f.received.some(b=>b.readInt16LE()===1111));assert.ok(f.received.some(b=>b.readInt16LE()===2222));assert.ok(f.received.some(b=>b.equals(SILENCE)));const packet=f.player.resource.stream.read();assert.equal(packet.readInt16LE(),3333);await f.calls.stop(s,'test');assert.equal(f.conn.destroyed,true);assert.equal(f.player.stopped,true);assert.equal(f.calls.busy,false);const count=f.received.length;await delay(50);assert.equal(f.received.length,count);});
+test('voice rule notices appear before subscribing, after joining and in call status only with transcription',async t=>{
+  const asr={enabled:true};
+  const f=fixture(t,{asr});
+  f.calls.moderation={notice:id=>id==='10'?'Voice moderation is in preview.':''};
+  const notices=[];
+  await f.calls.handle({...f.i,editReply:async response=>notices.push(v2text(response))});
+  assert.equal(notices.length,2);
+  for(const notice of notices)assert.match(notice,/Voice moderation is in preview/);
+  await f.calls.handle({...f.i,commandName:'callstatus'});
+  assert.match(v2text(f.i.response),/Voice moderation is in preview/);
+  asr.enabled=false;
+  await f.calls.handle({...f.i,commandName:'callstatus'});
+  assert.doesNotMatch(v2text(f.i.response),/Voice moderation/);
+});
 test('another participant joins: stop immediately and release lease',async t=>{const f=fixture(t);const s=await f.calls.start(f.i);f.client.emit('voiceStateUpdate',{channelId:null},{guild:{id:'10'},id:'21',channelId:'30'});await s.stopPromise;assert.equal(f.calls.busy,false);assert.equal(f.conn.destroyed,true);});
 test('voice upload missing or preview busy rejects join without starting a bridge',async t=>{const f=fixture(t,{snapshot:{...snap(),voice:null}});await assert.rejects(f.calls.start(f.i),/No active voice/);assert.equal(f.calls.busy,false);assert.equal(f.child,undefined);const g=fixture(t,{previewBusy:()=>true});await assert.rejects(g.calls.start(g.i),/busy/);assert.equal(g.child,undefined);});
 test('parameter-free join sends notice before subscribing, duplicate join is harmless, owner-bound leave',async t=>{const f=fixture(t);const messages=[];await f.calls.handle({...f.i,editReply:async v=>{if(!messages.length)assert.equal(f.microphones.size,0);messages.push(v2text(v));}});assert.match(messages[0],/microphone is processed live/);assert.match(messages[1],/connected/);const s=f.calls.lease.current;assert.equal(s.limit,undefined);await f.calls.handle(f.i);assert.match(v2text(f.i.response),/already talking/);assert.equal(f.calls.lease.current,s);await f.calls.handle({...f.i,commandName:'leave',user:{id:'21'},editReply:async v=>{assert.match(v2text(v),/Only the caller/);}});assert.equal(f.calls.lease.current,s);await f.calls.handle({...f.i,commandName:'leave'});assert.equal(f.calls.busy,false);});

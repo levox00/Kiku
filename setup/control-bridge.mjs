@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MAX_BODY = 64 * 1024;
-const PRIVATE_GETS = new Set(['/api/personality', '/api/members', '/api/log', '/api/live-timing', '/api/servers']);
+const PRIVATE_GETS = new Set(['/api/personality', '/api/members', '/api/log', '/api/live-timing', '/api/servers', '/api/moderation']);
 const privateGet = path => path.startsWith('/api/brain/') || PRIVATE_GETS.has(path);
 // A route returns STREAM after taking over the response itself (SSE, ...).
 export const STREAM = Symbol('stream');

@@ -8,6 +8,10 @@ For speech.cpp, ASR segment offsets are mapped to locally observed packet-arriva
 
 Each attached speaker stream gets a fresh random identifier, so its per-stream transcript sequence does not reuse an external ID after reconnecting or restarting.
 
+Optional [voice moderation](UI.md#voice-moderation) inspects each finalized segment before any dialogue continuation merge. It ignores draft candidates. Discord operations run asynchronously and recheck the speaker's stream, microphone, listening policy and current session. Enabling rules does not enable transcription or memory.
+
+An isolated Windows run used synthetic Piper audio (Thorsten and Lessac), 24 kHz mono frames, speech.cpp 0.12.0 with CPU Parakeet v3 Q8_0 and Silero v6.2, and a simulated server in preview. “Kiku, Abflug!” matched Funny, “Hey, you idiot!” matched Serious and “Das ist ein Test” matched neither. Parakeet transcribed “Guten Flug” as “Guten Schlug”, so that custom phrase missed. No live Discord connection or moderation action was used.
+
 The following sections preserve the original research and may describe older code or paths.
 
 ## Experimental continuation profile

@@ -1,4 +1,4 @@
-//! A single anchored listbox for the runtime and installed test models.
+//! A shared anchored listbox for settings and installed test models.
 //! Keep focus on the trigger. Only an explicit choice changes the setting.
 use super::*;
 use controls::{AUTO, CHECK, CHEVRON, CPU, Finish, GPU};
@@ -14,6 +14,7 @@ const LAYERS: [u64; 4] = [99, 12, 22, 26];
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum Field {
+    Moderation(moderation::Choice),
     Backend,
     Layers,
     Recognition,
@@ -35,6 +36,7 @@ struct Item {
 impl Field {
     fn key(self) -> &'static str {
         match self {
+            Self::Moderation(choice) => choice.key(),
             Self::Backend => "dialog-backend",
             Self::Layers => "dialog-gpu-offload",
             Self::Recognition => "test-asr",
@@ -45,6 +47,7 @@ impl Field {
 
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Moderation(choice) => choice.label(),
             Self::Backend => "Dialog model backend",
             Self::Layers => "GPU offload",
             Self::Recognition => "Speech recognition",
@@ -64,6 +67,7 @@ impl Field {
 
     pub(super) fn glyph(self, id: &str) -> &'static Icon {
         match self {
+            Self::Moderation(_) => &moderation::SHIELD,
             Self::Backend if id == "cpu" => &CPU,
             Self::Backend if id == "auto" => &AUTO,
             Self::Backend => &GPU,
@@ -76,6 +80,15 @@ impl Field {
 
     fn items(self, s: &State) -> Vec<Item> {
         match self {
+            Self::Moderation(choice) => choice
+                .items(s)
+                .into_iter()
+                .map(|(id, title)| Item {
+                    id,
+                    title,
+                    detail: String::new(),
+                })
+                .collect(),
             Self::Backend => BACKENDS
                 .into_iter()
                 .map(|(id, title, detail)| Item {
@@ -122,6 +135,7 @@ impl Field {
 
     fn selection(self, s: &State) -> String {
         match self {
+            Self::Moderation(choice) => choice.selection(s),
             Self::Backend => s.dialog_backend.clone(),
             Self::Layers => s.dialog_gpu_layers.to_string(),
             _ => test_selected(s, self.model_role().unwrap())
@@ -132,6 +146,11 @@ impl Field {
 
     fn available(self, s: &State) -> bool {
         match self {
+            Self::Moderation(choice) => {
+                s.tab == Tab::Settings
+                    && s.settings_section == SettingsSection::Moderation
+                    && !choice.items(s).is_empty()
+            }
             Self::Backend | Self::Layers => {
                 s.tab == Tab::Settings
                     && s.settings_section == SettingsSection::Runtime
@@ -184,6 +203,7 @@ fn choose(s: &mut State, id: &str, tx: &mut Tx, keyboard: bool) {
         return;
     }
     match field {
+        Field::Moderation(choice) => choice.choose(s, id),
         Field::Backend => {
             if let Some((backend, _, _)) = BACKENDS.into_iter().find(|(name, _, _)| *name == id) {
                 if s.brain_ui.dev {

@@ -83,6 +83,7 @@ impl Destination {
             Settings(SettingsSection::Appearance) => "Appearance",
             Settings(SettingsSection::Connection) => "Connection",
             Settings(SettingsSection::Voice) => "Voice",
+            Settings(SettingsSection::Moderation) => "Moderation",
             Settings(SettingsSection::Runtime) => "Runtime",
             Tests(TestCenterView::VoiceTest) => "Voice speed test",
             Tests(TestCenterView::LoadedModels) => "Loaded models",
@@ -95,6 +96,7 @@ impl Destination {
             Settings(SettingsSection::Appearance) => &PALETTE,
             Settings(SettingsSection::Connection) => &ICON_DUPLEX,
             Settings(SettingsSection::Voice) => &ICON_VOICE,
+            Settings(SettingsSection::Moderation) => &moderation::SHIELD,
             Settings(SettingsSection::Runtime) => &controls::CPU,
             Tests(TestCenterView::VoiceTest) => &ICON_TEST_CENTER,
             Tests(TestCenterView::LoadedModels) => &SERVERS,
@@ -117,6 +119,7 @@ impl Destination {
         }
         match self {
             Page(Tab::Voices) => refresh_tts(s),
+            Settings(SettingsSection::Moderation) => moderation::refresh(s),
             Tests(TestCenterView::LoadedModels) => refresh_resident(s),
             Tests(TestCenterView::VoiceTest) => refresh_test_studio(s),
             _ => {}
@@ -288,7 +291,7 @@ pub(super) fn section_page(s: &State, choices: &[Destination], body: El, reduced
 }
 
 // All sections share a baseline. Only the current section has an underline.
-// Wrap whole tabs on the rail, where four labels do not fit in one row.
+// Wrap whole tabs on the rail when the labels do not fit in one row.
 fn sections(s: &State, choices: &[Destination]) -> El {
     let current = Destination::page(s, s.tab);
     let mut group = row().w_full().gap(6.0).flex_wrap();

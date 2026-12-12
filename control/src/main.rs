@@ -14,6 +14,7 @@ mod navigation;
 mod dashboard;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
+mod moderation;
 mod mouse;
 use controls::{accent_button, pressable};
 use dropdown::Field;
@@ -45,6 +46,7 @@ enum SettingsSection {
     Appearance,
     Connection,
     Voice,
+    Moderation,
     Runtime,
 }
 
@@ -236,6 +238,7 @@ struct State {
     resident_notice: String,
     test_center_view: TestCenterView,
     settings_section: SettingsSection,
+    moderation: moderation::Moderation,
     recommendations_open: bool,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
@@ -354,6 +357,7 @@ impl Default for State {
             resident_notice: String::new(),
             test_center_view: TestCenterView::default(),
             settings_section: SettingsSection::default(),
+            moderation: moderation::Moderation::default(),
             recommendations_open: false,
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
@@ -2930,11 +2934,12 @@ fn listening_card(s: &State) -> El {
 }
 fn settings_page(s: &State, reduced: bool) -> El {
     use SettingsSection::*;
-    let sections = [Appearance, Connection, Voice, Runtime].map(Destination::Settings);
+    let sections = [Appearance, Connection, Voice, Moderation, Runtime].map(Destination::Settings);
     let body = match s.settings_section {
         Appearance => appearance_settings(s, reduced),
         Connection => connection_settings(s),
         Voice => voice_settings(s),
+        Moderation => moderation::page(s),
         Runtime => runtime_settings(s),
     };
     navigation::section_page(s,&sections,body,reduced)
@@ -2996,8 +3001,8 @@ fn voice_settings(s: &State) -> El {
         .child(card(s, "VOICE", voice_card))
         .child(card(s, "FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
             .child(col().grow(1.0).min_w(0.0).gap(3.0)
-                .child(text("Transcription for the shared Brain").font(type_::BODY).color(ink()).w_full())
-                .child(text("Enables local speech recognition for the shared Brain in duplex calls. Automatic memory still requires each person's memory setting; reconnect after changing it.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
+                .child(text("Transcription for the shared Brain and voice rules").font(type_::BODY).color(ink()).w_full())
+                .child(text("Enables local speech recognition in duplex calls. Automatic memory and moderation have separate settings. Reconnect after changing this.").font(type_::LABEL).color(dim()).w_full().max_lines(4).truncate()))
             .child(switch(s, "asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
         .child(card(s, "VOICE PRESETS", row().w_full().center().gap(12.0)
             .child(text("Manage named reference recordings and voice descriptions.").font(type_::LABEL).color(muted()).grow(1.0))
@@ -3281,7 +3286,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "studio" | "test-preview" | "workspace-preview")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "studio" | "test-preview" | "workspace-preview")
     }) {
         s.brain_ui.dev = true;
         return s;
@@ -3548,6 +3553,7 @@ fn main() {
             ("brain-details", |s| { seed_brain(s); s.brain_ui.inspector_open = true; }),
             ("studio", |s| { seed_brain(s); s.tab = Tab::Overview; }),
             ("appearance", |s| { seed_brain(s); s.tab = Tab::Settings; }),
+            ("moderation", moderation::seed),
             ("test-preview", seed_test_center),
             ("workspace-preview", seed_workspace),
             ("brain-person", |s| {
@@ -3676,6 +3682,7 @@ mod status_tests {
         for (i, (key, control)) in [
             ("settings-Runtime", "dialog-backend"),
             ("settings-Voice", "asr-sidecar"),
+            ("settings-Moderation", "moderation-refresh"),
             ("settings-Connection", "listen-all"),
             ("settings-Appearance", "animations"),
         ].iter().enumerate() {
@@ -3687,7 +3694,7 @@ mod status_tests {
             assert!(rt.presented(control).is_some(), "{control}");
         }
         rt.update(|st, _| join_user(st));
-        rt.frame(4.0);
+        rt.frame(5.0);
         assert!(rt.presented("target-user").is_some());
     }
 

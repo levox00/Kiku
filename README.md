@@ -52,9 +52,9 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.6.0** · Rebuild the desktop app as in step 3 and reopen it.
-The first build may take longer while Cargo optimizes the Rune interface library.
-If upgrading from before v0.4.0, restart the bot too to enable Discord portraits.
+**Upgrading to v0.7.0** · Restart the bot, rebuild the desktop app as in step 3
+and reopen it. Voice moderation starts disabled on every server. Existing calls
+and models need no extra Discord permissions unless you enable live rules.
 
 **Upgrading from versions before v0.3.1** · Point existing bot shortcuts to `START.cmd` and
 desktop shortcuts to `KIKU-CONTROL.cmd`. Keep your existing `.env`,
@@ -182,6 +182,26 @@ video. Right-clicking a name in the inspector opens the picker directly.
 [More about the interface](control/docs/UI.md)
 
 [![Hovering over Alex in the inspector highlights linked memories on the lavender Brain graph](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
+
+### Voice moderation
+
+Open **Settings → Moderation**, select a server and choose actions for the
+two rules. **Funny** matches a complete spoken phrase such as “Kiku Abflug”.
+**Serious** looks for a sequence of whole words such as “du Idiot” anywhere
+in a speech segment and takes priority. Each rule can move the speaker to
+a chosen voice channel, disconnect, server mute or server deafen them.
+
+Leave **Preview only** on, click **Save rules**, try a phrase in a transcribed
+call and click **Refresh** to see the last match. Quotes and recognition
+errors can trigger a rule. The dialogue model cannot choose a target or action.
+
+[![Moderation settings for a demo server with Funny set to move the speaker to Quiet room and Serious set to server mute, both in preview](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
+
+For live actions, give the bot only the corresponding Discord permissions
+and put its role above the members it may moderate. **Move Members** covers
+moving and disconnecting. **Mute Members** and **Deafen Members** set server
+flags that a moderator must clear in Discord. Turn off **Preview only** and
+save again. [Access checks, cooldowns and limitations](control/docs/UI.md#voice-moderation)
 
 ### Runtime and voice test controls
 

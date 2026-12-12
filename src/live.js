@@ -33,8 +33,8 @@ export class LiveLease {
   release(s){if(this.current===s)this.current=null;}
 }
 export class LiveCalls {
-  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,onConsent=null,notifyBrain=null,log=console.log}){
-    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,onConsent,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
+  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,onConsent=null,notifyBrain=null,log=console.log}){
+    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,onConsent,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
     this.onVoiceState=(old,next)=>{const s=this.lease.current;if(!s||s.closed||next.guild.id!==s.guildId)return;
       if(next.id===s.owner&&(next.channelId!==s.channelId||next.serverMute)){this.stop(s,'Caller left or was server-muted.');return;}
       if(next.id===this.client.user.id){
@@ -57,6 +57,24 @@ export class LiveCalls {
     this.client.on('voiceStateUpdate',this.onVoiceState);
   }
   get busy(){return !!this.lease.current;}
+  // Only ASR finals enter this path. Never wait for Discord before dialogue,
+  // and never use generated text, memory, or a spoken name to pick a target.
+  onTranscript(segment){
+    const session=this.lease.current;
+    if(this.moderation && session && segment.text && segment.streamId){
+      const {userId,streamId,text}=segment;
+      const mic=session.mics.get(userId);
+      const isCurrent=()=>!!mic && this.lease.current===session && !session.closed && !session.setupPending
+        && session.mics.get(userId)===mic && this.asr.enabled && this.canListen(userId)
+        && this.asr.speakers.get(userId)?.streamId===streamId;
+      this.moderation.onFinal({session,userId,text,isCurrent})
+        .catch(()=>this.log('[Moderation] Rule check failed.'));
+    }
+    return this.cascade?.onTranscript(segment);
+  }
+  moderationNotice(guildId){
+    return this.cascadeActive||this.asr?.enabled ? this.moderation?.notice(guildId)??'' : '';
+  }
   // Cascade is the default architecture; Haru S2S remains behind duplex=true.
   // During a call the session's own pipeline wins over a later setting change.
   get cascadeActive(){
@@ -131,7 +149,17 @@ export class LiveCalls {
     try{
       if(i.commandName==='join')await notify(await this.join(i,notify));
       else if(i.commandName==='leave')await notify(await this.leave(i));
-      else{const x=this.status(i.guildId,i.user.id);await i.editReply({...render({title:'Live call',description:x.voiceChannel,fields:[{name:'Conversation',value:x.conversation},{name:'In call',value:x.inCall?'Yes':'No'},{name:'Can join',value:x.canJoin?'Yes':'No'},{name:'Pipeline',value:x.pipeline==='cascade'?'3-layer cascade (ASR -> brain -> TTS)':'Semi-full-duplex (Haru speech model)'},{name:'Microphone',value:this.cascadeActive||this.asr?.enabled?'Transcribed locally; conversation memory is saved only when enabled. No audio recording is saved.':'Processed live; no recording or transcript is saved'}]}),flags:IS_COMPONENTS_V2});}
+      else{
+        const x=this.status(i.guildId,i.user.id);
+        const notice=this.moderationNotice(i.guildId);
+        await i.editReply({...render({title:'Live call',description:x.voiceChannel,fields:[
+          {name:'Conversation',value:x.conversation},{name:'In call',value:x.inCall?'Yes':'No'},
+          {name:'Can join',value:x.canJoin?'Yes':'No'},
+          {name:'Pipeline',value:x.pipeline==='cascade'?'3-layer cascade (ASR -> brain -> TTS)':'Semi-full-duplex (Haru speech model)'},
+          {name:'Microphone',value:this.cascadeActive||this.asr?.enabled?'Transcribed locally; conversation memory is saved only when enabled. No audio recording is saved.':'Processed live; no recording or transcript is saved'},
+          ...(notice?[{name:'Voice moderation',value:notice}]:[]),
+        ]}),flags:IS_COMPONENTS_V2});
+      }
     }catch(e){if(!(e instanceof UserError))this.log('[Live] Operation failed:',e?.name??'Error',e?.rawError?JSON.stringify(e.rawError).slice(0,400):(e?.message??''));await notify(e instanceof UserError?e.message:'Could not start or control the live conversation. Try /callstatus, or check the local Kiku console.').catch(()=>{});}
     return true;
   }
@@ -149,6 +177,8 @@ export class LiveCalls {
   async join(i,notify){
     ensure(!this.closing&&!i.user.bot,'Kiku is unavailable.');
     const ch=this.channelFor(i);ensure(ch?.members?.has(i.user.id),'Join a voice channel where Kiku can connect and speak.');
+    const notice=this.moderationNotice(i.guildId);
+    const moderation=notice?' '+notice:'';
     if(this.staleSession(i)){await this.stop(this.lease.current,'Stale live session cleaned up.');}
     let current=this.lease.current;
     if(current){
@@ -163,20 +193,20 @@ export class LiveCalls {
     if(current){
       if(current.owner===i.user.id||current.mics.has(i.user.id))return current.setupPending?'Kiku is connecting.':'You are already talking to Kiku. Use /leave to stop.';
       ensure(current.group&&!current.setupPending,'Kiku is connecting or in a private call. Try /join again shortly.');
-      await notify('Joining the conversation. '+this.privacyNotice()+' Everyone in the call can hear Kiku.');
+      await notify('Joining the conversation. '+this.privacyNotice()+moderation+' Everyone in the call can hear Kiku.');
       const again=this.channelFor(i);
       ensure(this.lease.current===current&&!current.closed&&again?.id===current.channelId&&again.members.has(i.user.id),'The call changed. Use /join again.');
       if(!current.mics.has(i.user.id))this.attachMic(current,i.user.id);
-      return 'Kiku can hear you now. Use /leave to stop sharing your microphone.';
+      return 'Kiku can hear you now. Use /leave to stop sharing your microphone.'+moderation;
     }
     const group=!soloChannel(ch,i.user.id,this.client.user.id);
-    await notify('Connecting Kiku. '+this.privacyNotice()+(group?' Everyone in the call can hear Kiku. Other people can use /join to participate.':''));
+    await notify('Connecting Kiku. '+this.privacyNotice()+moderation+(group?' Everyone in the call can hear Kiku. Other people can use /join to participate.':''));
     const again=this.channelFor(i);
     ensure(again?.id===ch.id&&again.members.has(i.user.id)&&(group||soloChannel(again,i.user.id,this.client.user.id)),'Your voice channel changed. Use /join again.');
     const started=await this.start(i,{group});
     const me=i.guild?.voiceStates?.cache?.get(this.client.user.id);
     const warn=[me?.serverMute?'Kiku is server-muted, so it cannot speak until you unmute it (right-click the bot in the member list).':'' ,me?.serverDeaf?'Kiku is server-deafened, so it cannot hear you until you undeafen it.':''].filter(Boolean).join(' ');
-    return 'Kiku is connected. Just talk naturally! Use /leave to disconnect.'+(group?' Other participants can use /join to let Kiku hear them.':'')+(warn?' '+warn:'')+(started?.degradedNote?' '+started.degradedNote:'');
+    return 'Kiku is connected. Just talk naturally! Use /leave to disconnect.'+moderation+(group?' Other participants can use /join to let Kiku hear them.':'')+(warn?' '+warn:'')+(started?.degradedNote?' '+started.degradedNote:'');
   }  async leave(i){
     const s=this.lease.current;if(!s)return 'Kiku is not in a call.';
     if(s.guildId===i.guildId&&s.owner!==i.user.id&&s.mics.has(i.user.id)){

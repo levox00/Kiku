@@ -29,7 +29,29 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 | Appearance | Idle animations and interface tint |
 | Connection | Bridge information, refresh, target user and listening permissions |
 | Voice | Active voice, full-duplex memory transcription and voice presets |
+| Moderation | Per-server voice rules, destinations, preview and cooldown |
 | Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
+
+### Voice moderation
+
+1. Start the bot and choose a Discord server under **Settings → Moderation**. Both actions start at **Off**. Enter up to 12 comma-separated phrases per rule, with 2–64 characters each. Select a destination on the same server for **Move to channel**.
+2. Keep **Preview only** on and click **Save rules**. Test a phrase in a call and use **Refresh** beside **Save rules** to see the latest result. Preview checks phrase matches without contacting Discord for permissions. The moderation log shows the category, action and outcome without the speaker ID or spoken words.
+3. Check permissions, tell participants which rules apply, then turn off **Preview only** and save. Changes apply to new transcript results, including during calls. Switching servers keeps unsaved edits separate. Saving affects only the selected server. To stop live actions, enable preview and save again.
+
+[![A synthetic voice moderation preview with two configured rules and a 60-second cooldown](../../docs/media/kiku-moderation.png)](../../docs/media/kiku-moderation.png)
+
+**Funny** requires a whole speech segment, for example “Kiku, Abflug!” matches “Kiku Abflug”. **Serious** accepts a sequence of whole words inside a segment. “Hey, you idiot!” matches “you idiot”, while “you idiots” does not. Serious wins if both match. Matching ignores case, spacing and punctuation. It cannot infer intent, distinguish quotations or join words split across segments. Start with specific phrases.
+
+Only the current speaker's finalized transcript can trigger an action. Kiku checks the attached microphone and the listening policy in **Settings → Connection**. Cascade already transcribes speech. For speech-to-speech, enable transcription in **Settings → Voice** and reconnect. Automatic memory is independent. The bot reports configured rules during Discord `/join` and `/callstatus` when transcription is enabled. Desktop joins do not send a Discord notice.
+
+| Action | Additional bot permission | Effect |
+| --- | --- | --- |
+| Move to channel | Move Members in both channels | Moves the speaker to a different regular voice channel with space. Both the bot and speaker need View Channel and Connect there. |
+| Disconnect | Move Members | Removes the speaker from voice. They can rejoin. |
+| Server mute | Mute Members | Prevents speaking until cleared in Discord. |
+| Server deafen | Deafen Members | Prevents hearing until cleared in Discord. |
+
+Kiku skips bots, the server owner, configured operators, administrators, members with moderation or management permissions and members whose highest role equals or outranks Kiku's. Each live attempt starts a cooldown shared between both rules for that speaker on that server, including failed attempts. It defaults to 60 seconds. Changing servers or speakers does not carry over that cooldown. Moving, disconnecting or server-muting the person who started the call ends Kiku's session. A guest who is moved, disconnected or server-muted must return and use `/join` again after the restriction is cleared.
 
 ### Buttons and dropdowns
 
@@ -114,6 +136,8 @@ In a local Windows capture of v0.5.1 at 1320×840, a 20.5-second script opened b
 
 ## Preview checks
 
+The `moderation` scene uses synthetic rules and channels. An isolated Windows run saved and reloaded a move and a server mute in preview through the authenticated local bridge. Rust tests exercised both rules and scrolling to Save at widths of 420, 710 and 1100 pixels. Discord.js tests used simulated member lookups and REST writes for all four actions. No live Discord moderation was performed.
+
 The Overview, Call, Models and Test Center screenshots use the isolated `workspace-preview` scene with simulated channels, GPU readings and model states. The Runtime screenshots use `appearance`. No live call, voice test or model switch was performed for these captures. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
 
 The screenshots come from the Windows debug build with synthetic data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. The picture menu was captured separately using the isolated bridge to exercise the Discord person actions.
@@ -128,10 +152,11 @@ Run these commands from the project root to capture the default tint.
 cargo build --locked --manifest-path control/Cargo.toml
 $env:HARU_WINDOW = "1320x840"
 .\control\target\debug\haru-control.exe --scene brain-rich --scale 1 --snap control/target/brain.png
+.\control\target\debug\haru-control.exe --scene moderation --scale 1 --snap control/target/moderation.png
 $env:HARU_WINDOW = "1280x800"
 .\control\target\debug\haru-control.exe --scene workspace-preview --scale 1 --snap control/target/overview.png
 $env:HARU_WINDOW = "1280x720"
 .\control\target\debug\haru-control.exe --scene appearance --scale 1 --snap control/target/appearance.png
 ```
 
-These preview scenes skip live initialization and preference writes. Isolated checks covered all four settings sections, the inspector and graph layout at seven sizes from 420×400 to 1400×900. The Appearance captures at two and four seconds matched with idle motion off and differed with it on. An offline restart in a separate local profile restored the tint and motion setting. No live Discord call or production memory session was used. The debug renderer exceeded the 16.7 ms frame budget during some transitions.
+These preview scenes skip live initialization and preference writes. Earlier isolated checks covered Appearance, Connection, Voice, Runtime, the inspector and graph layout at seven sizes from 420×400 to 1400×900. The Appearance captures at two and four seconds matched with idle motion off and differed with it on. An offline restart in a separate local profile restored the tint and motion setting. No live Discord call or production memory session was used. The debug renderer exceeded the 16.7 ms frame budget during some transitions.

@@ -23,6 +23,8 @@
 | POST | `/api/models/unload` | Begin unloading the app's managed models (bearer token) | [x] |
 | GET | `/api/models/unload/status` | Read progress and any unload warnings | [x] |
 | GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
+| GET | `/api/moderation` | Servers, voice channels, saved rules and latest match per server (bearer token) | [x] |
+| POST | `/api/moderation` | Replace one server's voice rules (bearer token) | [x] |
 | GET | `/api/settings` | Runtime settings (descriptors + current values) | [x] |
 | GET | `/api/power` | Idle unload / call idle minutes, call idle time, model loaded | [x] |
 | POST | `/api/power` | Set idle unload / call idle minutes (0–240, bearer token) | [x] |
@@ -42,6 +44,36 @@ process identity still matches; unregistered servers are reported, not killed.
 Other applications can continue using GPU memory. Reload a speech model from
 Models to resume an S2S call; the cascade needs its model servers restarted and
 a new call after unload.
+
+## Voice moderation
+
+Both methods return `{ok, servers}`. Each available server has `id`, `name`,
+`voiceChannels` (ID and name only), `settings` and a redacted `lastResult`.
+Send the selected server's ID as `guildId` and the complete `settings` object.
+The example below enables only a preview of the Funny rule.
+
+```json
+{
+  "guildId": "111111111111111111",
+  "settings": {
+    "funny": { "action": "move", "channelId": "222222222222222222", "phrases": ["Kiku Abflug"] },
+    "serious": { "action": "off", "channelId": "", "phrases": [] },
+    "previewOnly": true,
+    "cooldownSeconds": 60
+  }
+}
+```
+
+Actions are `off`, `move`, `disconnect`, `mute` and `deafen`. Move requires
+a regular voice channel in the selected server. The host checks availability
+and permissions again when acting. Supported cooldowns are 10, 30, 60, 120
+and 300 seconds. Each enabled rule requires 1–12 phrases, each containing
+at least two letters or digits and at most 64 characters. Commas separate
+phrases in the UI and cannot be part of a phrase.
+
+The host replaces `moderation.json` in the studio data directory before activating
+the new rules. A failed save keeps the previous settings active. Results and
+cooldowns stay in memory. The endpoint accepts no direct moderation commands.
 
 ## Brain portraits
 
