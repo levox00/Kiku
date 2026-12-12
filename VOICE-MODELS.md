@@ -40,6 +40,8 @@ Im Cascade-Modus richtet sich der Ton je Antwort nach dem Freundschaftsstatus de
 
 Haru und PersonaPlex übernehmen den Ton beim Start eines Einzelgesprächs. Nach einer Änderung in `/personality bond` ist dafür ein neuer Duplex-Anruf nötig. In Duplex-Gruppen bleibt persönliches Necken aus. Der Wortlaut hängt vom Modell ab. Die Prüfung vor einer Funny-Aktion greift sofort und läuft unabhängig vom Sprachmodell. Discord-Aktionen benötigen in beiden Modi eine aktive Transkription.
 
+Unter **Settings → Moderation** kannst du Funny und Serious einzeln einschalten. **Serious → Points** zählt Treffer erst im fertigen Transkript und speichert Strafpunkte pro Person und Server. Zitate und Fehler der Spracherkennung können ebenfalls einen Treffer auslösen. Probiere die Regeln mit **Preview only** aus. Dabei zählt Kiku getrennte Testpunkte. [Regeln, Rechte und Grenzen](control/docs/UI.md#voice-moderation)
+
 Nicht alle weiteren in der Wunschliste genannten Modelle besitzen bereits Adapter. Modelle ohne integrierte Runtime werden nicht als lauffähig ausgegeben. Vorhandene Gewichte bleiben erhalten. Downloads verwenden feste Revisionen und prüfen für große Dateien die veröffentlichte SHA-256-Prüfsumme.
 
 ### Moshiko 7B

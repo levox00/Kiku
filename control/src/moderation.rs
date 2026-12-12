@@ -3,12 +3,38 @@ use super::*;
 use serde_json::{Value, json};
 
 const API: &str = "/api/moderation";
-const ACTIONS: [(&str, &str); 5] = [
-    ("off", "Off"),
+const VOICE: [(&str, &str); 4] = [
     ("move", "Move to channel"),
     ("disconnect", "Disconnect"),
     ("mute", "Server mute"),
     ("deafen", "Server deafen"),
+];
+const SERIOUS: [(&str, &str); 4] = [
+    ("warn", "Warn in voice chat"),
+    ("timeout", "Timeout"),
+    ("kick", "Kick from server"),
+    ("ban", "Ban from server"),
+];
+const WARNING: &str = "Bitte bleib respektvoll. Verwarnpunkte: {points}.";
+// Rune's shared switches and keyboard listboxes use static keys.
+macro_rules! step_keys {
+    ($n:literal) => {
+        [
+            concat!("step-", $n, "-enabled"),
+            concat!("step-", $n, "-action"),
+            concat!("step-", $n, "-channel"),
+        ]
+    };
+}
+const STEP_KEYS: [[&str; 3]; 8] = [
+    step_keys!(0),
+    step_keys!(1),
+    step_keys!(2),
+    step_keys!(3),
+    step_keys!(4),
+    step_keys!(5),
+    step_keys!(6),
+    step_keys!(7),
 ];
 const MIN_BONDS: [(&str, &str); 4] = [
     ("anyone", "Anyone"),
@@ -28,6 +54,19 @@ pub(super) struct Moderation {
     servers: Vec<Server>,
     selected: usize,
     notice: String,
+    pending: Option<Confirmation>,
+    points_notice: String,
+}
+
+enum Confirmation {
+    Save(Value),
+    Reset(String),
+}
+
+struct Total {
+    key: String,
+    name: String,
+    points: u64,
 }
 
 struct Server {
@@ -35,6 +74,7 @@ struct Server {
     name: String,
     channels: Vec<(String, String)>,
     bonds: Vec<Bond>,
+    totals: Vec<Total>,
     last_result: String,
     draft: Draft,
 }
@@ -48,12 +88,21 @@ struct Bond {
     banter: bool,
 }
 
+fn member_name(value: &Value) -> String {
+    let name = value["name"].as_str().unwrap_or_default().trim();
+    let has_id = name
+        .split(|c: char| !c.is_ascii_digit())
+        .any(|part| part.len() >= 17);
+    if name.is_empty() || has_id {
+        "Member"
+    } else {
+        name
+    }
+    .to_owned()
+}
+
 impl Bond {
     fn parse(value: &Value) -> Self {
-        let name = value["name"].as_str().unwrap_or_default().trim();
-        let has_id = name
-            .split(|c: char| !c.is_ascii_digit())
-            .any(|part| part.len() >= 17);
         let sessions = value["sessions"].as_u64().unwrap_or_default();
         let seconds = value["seconds"].as_u64().unwrap_or_default();
         let time = match seconds {
@@ -63,12 +112,7 @@ impl Bond {
         };
         let unit = if sessions == 1 { "session" } else { "sessions" };
         Self {
-            name: if name.is_empty() || has_id {
-                "Member"
-            } else {
-                name
-            }
-            .to_owned(),
+            name: member_name(value),
             level: match value["level"].as_str() {
                 Some("close friend") => "Close friend",
                 Some("friend") => "Friend",
@@ -90,17 +134,94 @@ struct Draft {
     funny_min_bond: String,
     preview: bool,
     cooldown: u64,
+    warning: TextEdit,
+    timeout: TextEdit,
+    reset_minutes: TextEdit,
+    reset_after_last: bool,
+    steps: Vec<Step>,
     dirty: bool,
 }
 
+struct Step {
+    enabled: bool,
+    points: TextEdit,
+    action: String,
+    channel: String,
+    timeout: TextEdit,
+}
+
+fn number_input(value: &Value, fallback: u64) -> TextEdit {
+    TextEdit::new(value.as_u64().unwrap_or(fallback).to_string())
+}
+
+fn number(input: &TextEdit, label: &str, min: u64, max: u64) -> Result<u64, String> {
+    input
+        .text
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|n| (min..=max).contains(n))
+        .ok_or_else(|| format!("{label} must be a whole number from {min} to {max}."))
+}
+
+impl Step {
+    fn parse(value: &Value) -> Self {
+        Self {
+            enabled: value["enabled"].as_bool().unwrap_or(true),
+            points: number_input(&value["points"], 1),
+            action: value["action"].as_str().unwrap_or("warn").into(),
+            channel: value["channelId"].as_str().unwrap_or_default().into(),
+            timeout: number_input(&value["timeoutMinutes"], 5),
+        }
+    }
+}
+
+impl Draft {
+    fn add_step(&mut self) {
+        if self.steps.len() >= STEP_KEYS.len() {
+            return;
+        }
+        let taken: Vec<_> = self
+            .steps
+            .iter()
+            .filter_map(|s| number(&s.points, "Points", 1, 1000).ok())
+            .collect();
+        let next = taken.iter().max().copied().unwrap_or_default() + 1;
+        let points = (next..=1000)
+            .chain(1..next)
+            .find(|n| !taken.contains(n))
+            .unwrap();
+        self.steps.push(Step::parse(&json!({"points":points})));
+    }
+
+    fn uses(&self, action: &str) -> bool {
+        self.rules[1].action == action
+            || (self.rules[1].action == "points"
+                && self.steps.iter().any(|s| s.enabled && s.action == action))
+    }
+
+    fn destructive(&self) -> Option<&'static str> {
+        if self.preview || !self.rules[1].enabled {
+            return None;
+        }
+        match (self.uses("kick"), self.uses("ban")) {
+            (true, true) => Some("kick or ban"),
+            (true, false) => Some("kick"),
+            (false, true) => Some("ban"),
+            _ => None,
+        }
+    }
+}
+
 struct Rule {
+    enabled: bool,
     action: String,
     channel: String,
     phrases: TextEdit,
 }
 
 impl Rule {
-    fn parse(rule: &Value) -> Self {
+    fn parse(rule: &Value, default_action: &str) -> Self {
         let phrases = rule["phrases"]
             .as_array()
             .into_iter()
@@ -108,8 +229,10 @@ impl Rule {
             .filter_map(Value::as_str)
             .collect::<Vec<_>>()
             .join(", ");
+        let action = rule["action"].as_str().filter(|s| *s != "off");
         Self {
-            action: rule["action"].as_str().unwrap_or("off").into(),
+            enabled: action.is_some() && rule["enabled"].as_bool().unwrap_or(true),
+            action: action.unwrap_or(default_action).into(),
             channel: rule["channelId"].as_str().unwrap_or_default().into(),
             phrases: TextEdit::new(phrases),
         }
@@ -119,11 +242,12 @@ impl Rule {
         let phrases: Vec<_> = self
             .phrases
             .text
-            .split(',')
+            .split([',', '\n'])
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .collect();
         json!({
+            "enabled": self.enabled,
             "action": self.action,
             "phrases": phrases,
             "channelId": if self.action == "move" { self.channel.as_str() } else { "" },
@@ -133,17 +257,56 @@ impl Rule {
 
 impl Server {
     fn payload(&self) -> Result<Value, String> {
-        for rule in &self.draft.rules {
-            if rule.action == "move" && !self.channels.iter().any(|(id, _)| id == &rule.channel) {
-                return Err("Choose a destination for each move action.".into());
-            }
+        let d = &self.draft;
+        let active = d.rules[1].enabled && d.rules[1].action == "points";
+        let missing = |id: &str| !self.channels.iter().any(|(key, _)| key == id);
+        if d.rules
+            .iter()
+            .any(|r| r.enabled && r.action == "move" && missing(&r.channel))
+            || (active
+                && d.steps
+                    .iter()
+                    .any(|s| s.enabled && s.action == "move" && missing(&s.channel)))
+        {
+            return Err("Choose a destination for each active move action.".into());
         }
+        let mut serious = d.rules[1].payload();
+        let mut levels = Vec::new();
+        let mut used = std::collections::HashSet::new();
+        let timeout = |action: &str, input: &TextEdit| {
+            let minutes = number(input, "Timeout in minutes", 1, 40320);
+            if action == "timeout" {
+                minutes
+            } else {
+                Ok(minutes.unwrap_or(5))
+            }
+        };
+        for step in &d.steps {
+            let points = number(&step.points, "Points", 1, 1000)?;
+            if !used.insert(points) {
+                return Err("Each step needs a different point threshold.".into());
+            }
+            levels.push(
+                json!({"enabled":step.enabled,"points":points,"action":step.action,
+                "channelId": if step.action=="move" {step.channel.as_str()} else {""},
+                "timeoutMinutes":timeout(&step.action, &step.timeout)?}),
+            );
+        }
+        let warning = d.warning.text.trim();
+        if !(1..=300).contains(&warning.chars().count()) {
+            return Err("Enter a warning of 1–300 characters.".into());
+        }
+        serious["steps"] = levels.into();
+        serious["warning"] = warning.into();
+        serious["timeoutMinutes"] = timeout(&d.rules[1].action, &d.timeout)?.into();
+        serious["resetMinutes"] = number(&d.reset_minutes, "Reset in minutes", 0, 525600)?.into();
+        serious["resetAfterLast"] = d.reset_after_last.into();
         Ok(json!({"guildId": self.id, "settings": {
             "previewOnly": self.draft.preview,
             "cooldownSeconds": self.draft.cooldown,
             "funnyMinBond": self.draft.funny_min_bond,
             "funny": self.draft.rules[0].payload(),
-            "serious": self.draft.rules[1].payload(),
+            "serious": serious,
         }}))
     }
 }
@@ -155,6 +318,7 @@ impl Moderation {
 
     fn edit(&mut self) -> &mut Draft {
         self.notice.clear();
+        self.pending = None;
         let draft = &mut self.servers[self.selected].draft;
         draft.dirty = true;
         draft
@@ -163,6 +327,8 @@ impl Moderation {
     // Both GET and POST return the server list, which can change order. Never
     // attach a draft to a different server or overwrite another server's edits.
     fn update(&mut self, data: &Value, saved: Option<&str>) {
+        self.pending = None;
+        self.points_notice.clear();
         let selected = self.current().map(|server| server.id.clone());
         let mut drafts: HashMap<_, _> = self
             .servers
@@ -177,6 +343,7 @@ impl Moderation {
             .filter_map(|s| {
                 let id = s["id"].as_str()?;
                 let settings = &s["settings"];
+                let serious = &settings["serious"];
                 Some(Server {
                     id: id.into(),
                     name: s["name"].as_str()?.into(),
@@ -195,12 +362,37 @@ impl Moderation {
                         .take(50)
                         .map(Bond::parse)
                         .collect(),
+                    totals: s["points"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| {
+                            Some(Total {
+                                key: p["key"].as_str()?.into(),
+                                name: member_name(p),
+                                points: p["points"].as_u64()?,
+                            })
+                        })
+                        .collect(),
                     last_result: s["lastResult"].as_str().unwrap_or_default().into(),
                     draft: drafts.remove(id).unwrap_or_else(|| Draft {
                         rules: [
-                            Rule::parse(&settings["funny"]),
-                            Rule::parse(&settings["serious"]),
+                            Rule::parse(&settings["funny"], "disconnect"),
+                            Rule::parse(serious, "points"),
                         ],
+                        steps: match serious["steps"].as_array().filter(|a| !a.is_empty()) {
+                            Some(rows) => {
+                                rows.iter().take(STEP_KEYS.len()).map(Step::parse).collect()
+                            }
+                            None => vec![
+                                Step::parse(&json!({"points":1,"action":"warn"})),
+                                Step::parse(&json!({"points":2,"action":"timeout"})),
+                            ],
+                        },
+                        warning: TextEdit::new(serious["warning"].as_str().unwrap_or(WARNING)),
+                        timeout: number_input(&serious["timeoutMinutes"], 5),
+                        reset_minutes: number_input(&serious["resetMinutes"], 1440),
+                        reset_after_last: serious["resetAfterLast"].as_bool().unwrap_or(true),
                         funny_min_bond: settings["funnyMinBond"]
                             .as_str()
                             .filter(|value| MIN_BONDS.iter().any(|(id, _)| id == value))
@@ -227,6 +419,7 @@ impl Moderation {
 }
 
 pub(super) fn refresh(st: &mut State) {
+    st.moderation.pending = None;
     if st.brain_ui.dev {
         return;
     }
@@ -236,19 +429,71 @@ pub(super) fn refresh(st: &mut State) {
     }
 }
 
-fn save(st: &mut State) {
+impl Moderation {
+    // A previous confirmation must never authorize a different server or draft.
+    fn save_request(&mut self, confirmed: bool) -> Result<Option<Value>, String> {
+        let pending = self.pending.take();
+        let Some(server) = self.current() else {
+            return Ok(None);
+        };
+        let mut body = server.payload()?;
+        if server.draft.destructive().is_some() {
+            if !confirmed
+                || !matches!(pending,Some(Confirmation::Save(previous)) if previous == body)
+            {
+                self.pending = Some(Confirmation::Save(body));
+                return Ok(None);
+            }
+            body["confirmDestructive"] = true.into();
+        } else if confirmed {
+            return Ok(None);
+        }
+        Ok(Some(body))
+    }
+}
+
+fn save(st: &mut State, confirmed: bool) {
     let panel = &mut st.moderation;
+    let request = panel.save_request(confirmed).and_then(|body| {
+        let Some(body) = body else { return Ok(None) };
+        if st.brain_ui.dev {
+            return Err("Demo only. No changes were saved.".into());
+        }
+        bridge::post(API, &body)
+            .map(Some)
+            .map_err(|e| format!("Rules not saved. {e}"))
+    });
+    match request {
+        Ok(Some(data)) => {
+            let id = panel.current().map(|g| g.id.clone());
+            panel.update(&data, id.as_deref());
+        }
+        Ok(None) => panel.notice.clear(),
+        Err(message) => panel.notice = message,
+    }
+}
+
+fn reset_points(st: &mut State) {
+    let panel = &mut st.moderation;
+    let Some(Confirmation::Reset(key)) = panel.pending.take() else {
+        return;
+    };
     let Some(server) = panel.current() else {
         return;
     };
-    let id = server.id.clone();
-    if st.brain_ui.dev {
-        panel.notice = "Demo only. No changes were saved.".into();
+    if !server.totals.iter().any(|total| total.key == key) {
         return;
     }
-    match server.payload().and_then(|body| bridge::post(API, &body)) {
-        Ok(data) => panel.update(&data, Some(&id)),
-        Err(error) => panel.notice = format!("Rules not saved. {error}"),
+    if st.brain_ui.dev {
+        panel.points_notice = "Demo only. No points were reset.".into();
+        return;
+    }
+    match bridge::post(API, &json!({"guildId":server.id,"resetPoints":key})) {
+        Ok(data) => {
+            panel.update(&data, None);
+            panel.points_notice = "Points reset for this speaker.".into();
+        }
+        Err(e) => panel.points_notice = format!("Could not reset points. {e}"),
     }
 }
 
@@ -265,6 +510,8 @@ pub(super) enum Choice {
     MinBond,
     Action(Kind),
     Channel(Kind),
+    StepAction(usize),
+    StepChannel(usize),
 }
 
 impl Choice {
@@ -277,6 +524,8 @@ impl Choice {
             Self::Action(Kind::Serious) => "serious-action",
             Self::Channel(Kind::Funny) => "funny-channel",
             Self::Channel(Kind::Serious) => "serious-channel",
+            Self::StepAction(i) => STEP_KEYS[i][1],
+            Self::StepChannel(i) => STEP_KEYS[i][2],
         }
     }
 
@@ -287,7 +536,8 @@ impl Choice {
             Self::MinBond => "Who can trigger Funny",
             Self::Action(Kind::Funny) => "Funny action",
             Self::Action(Kind::Serious) => "Serious action",
-            Self::Channel(_) => "Destination channel",
+            Self::Channel(_) | Self::StepChannel(_) => "Destination channel",
+            Self::StepAction(_) => "Action",
         }
     }
 
@@ -302,15 +552,43 @@ impl Choice {
                 .iter()
                 .map(|g| (g.id.clone(), g.name.clone()))
                 .collect(),
-            Self::Cooldown => [10, 30, 60, 120, 300]
-                .map(|n| (n.to_string(), format!("{n} seconds")))
+            Self::Cooldown => [0, 10, 30, 60, 120, 300]
+                .map(|n| {
+                    (
+                        n.to_string(),
+                        if n == 0 {
+                            "Off".into()
+                        } else {
+                            format!("{n} seconds")
+                        },
+                    )
+                })
                 .into(),
             Self::MinBond => MIN_BONDS.map(|(id, name)| (id.into(), name.into())).into(),
-            Self::Action(_) => ACTIONS.map(|(id, name)| (id.into(), name.into())).into(),
+            Self::Action(Kind::Funny) => VOICE.map(|(id, name)| (id.into(), name.into())).into(),
+            Self::StepAction(i) if i >= server.draft.steps.len() => Vec::new(),
+            Self::Action(Kind::Serious) | Self::StepAction(_) => {
+                let points = matches!(self, Self::Action(_)).then_some(("points", "Points"));
+                points
+                    .into_iter()
+                    .chain(SERIOUS)
+                    .chain(VOICE)
+                    .map(|(id, label)| (id.into(), label.into()))
+                    .collect()
+            }
             Self::Channel(kind) if server.draft.rules[kind as usize].action == "move" => {
                 server.channels.clone()
             }
-            Self::Channel(_) => Vec::new(),
+            Self::StepChannel(i)
+                if server
+                    .draft
+                    .steps
+                    .get(i)
+                    .is_some_and(|step| step.action == "move") =>
+            {
+                server.channels.clone()
+            }
+            Self::Channel(_) | Self::StepChannel(_) => Vec::new(),
         }
     }
 
@@ -323,8 +601,13 @@ impl Choice {
             Self::Cooldown => server.draft.cooldown.to_string(),
             Self::MinBond => server.draft.funny_min_bond.clone(),
             Self::Action(kind) => server.draft.rules[kind as usize].action.clone(),
-            Self::Channel(kind) => {
-                let id = &server.draft.rules[kind as usize].channel;
+            Self::StepAction(i) => server.draft.steps[i].action.clone(),
+            Self::Channel(_) | Self::StepChannel(_) => {
+                let id = match self {
+                    Self::Channel(kind) => &server.draft.rules[kind as usize].channel,
+                    Self::StepChannel(i) => &server.draft.steps[i].channel,
+                    _ => unreachable!(),
+                };
                 if server.channels.is_empty() {
                     "No voice channels".into()
                 } else if server.channels.iter().any(|(key, _)| key == id) {
@@ -344,6 +627,8 @@ impl Choice {
         match self {
             Self::Server => {
                 panel.selected = index;
+                panel.pending = None;
+                panel.points_notice.clear();
                 panel.notice.clear();
             }
             Self::Cooldown => {
@@ -354,6 +639,8 @@ impl Choice {
             Self::MinBond => panel.edit().funny_min_bond = id.into(),
             Self::Action(kind) => panel.edit().rules[kind as usize].action = id.into(),
             Self::Channel(kind) => panel.edit().rules[kind as usize].channel = id.into(),
+            Self::StepAction(i) => panel.edit().steps[i].action = id.into(),
+            Self::StepChannel(i) => panel.edit().steps[i].channel = id.into(),
         }
     }
 
@@ -370,19 +657,113 @@ fn hint(message: impl Into<String>) -> El {
         .max_lines(6)
 }
 
+fn button(s: &State, key: &str, label: &'static str, press: impl Fn(&mut State) + 'static) -> El {
+    controls::button(
+        s,
+        key,
+        row()
+            .h(34.0)
+            .px(12.0)
+            .radius(8.0)
+            .center()
+            .role("button")
+            .label(label)
+            .focusable(true)
+            .on_press(press)
+            .child(text(label).font(type_::LABEL).color(ink())),
+    )
+}
+
+fn field(
+    edit: &TextEdit,
+    key: &str,
+    label: &'static str,
+    multiline: bool,
+    lens: impl Fn(&mut Draft) -> &mut TextEdit + 'static,
+) -> El {
+    let input = text_input(edit, type_::BODY)
+        .key(key)
+        .label(label)
+        .color(ink())
+        .w_full()
+        .on_edit(move |st: &mut State| lens(st.moderation.edit()));
+    let frame = el()
+        .w_full()
+        .px(10.0)
+        .radius(9.0)
+        .fill(panel())
+        .border(1.0, line());
+    if multiline {
+        frame.py(10.0).min_h(40.0).child(input)
+    } else {
+        frame.h(42.0).center_y().child(input.single_line())
+    }
+}
+
+fn number_field(
+    edit: &TextEdit,
+    key: &str,
+    label: &'static str,
+    lens: impl Fn(&mut Draft) -> &mut TextEdit + 'static,
+) -> El {
+    col()
+        .gap(8.0)
+        .child(text(label).font(type_::LABEL).color(muted()))
+        .child(field(edit, key, label, false, lens))
+}
+
+fn toggle(
+    s: &State,
+    key: &'static str,
+    label: &'static str,
+    on: bool,
+    press: impl Fn(&mut State) + 'static,
+) -> El {
+    row()
+        .center_y()
+        .gap(8.0)
+        .child(
+            text(if on { "On" } else { "Off" })
+                .font(type_::LABEL)
+                .color(if on { ink() } else { muted() })
+                .w(24.0),
+        )
+        .child(switch(s, key, on, label, press))
+}
+
+fn warning(draft: &Draft) -> El {
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(hint(
+            "Warning · Kiku pings the speaker in voice chat. Use {points} for their total.",
+        ))
+        .child(field(
+            &draft.warning,
+            "serious-warning",
+            "Warning message",
+            true,
+            |d| &mut d.warning,
+        ))
+}
+
 fn rule_card(s: &State, draft: &Draft, kind: Kind) -> El {
-    let (title, key, label, description) = match kind {
+    let (title, key, label, enable_key, switch_label, description) = match kind {
         Kind::Funny => (
             "FUNNY",
             "funny-phrases",
             "Funny phrases",
-            "The entire utterance must match a phrase.",
+            "funny-enabled",
+            "Enable Funny",
+            "The entire utterance must match. Up to 12 phrases.",
         ),
         Kind::Serious => (
             "SERIOUS",
             "serious-phrases",
             "Serious phrases",
-            "Matches whole words anywhere. Takes priority.",
+            "serious-enabled",
+            "Enable Serious",
+            "Matches whole words anywhere. Up to 50 phrases. Takes priority.",
         ),
     };
     let rule = &draft.rules[kind as usize];
@@ -393,41 +774,247 @@ fn rule_card(s: &State, draft: &Draft, kind: Kind) -> El {
         .child(Choice::Action(kind).select(s));
     if kind == Kind::Funny {
         actions = actions.child(Choice::MinBond.select(s));
+    } else if rule.action == "timeout" {
+        actions = actions.child(
+            number_field(&draft.timeout, "serious-timeout", "Timeout (min)", |d| {
+                &mut d.timeout
+            })
+            .min_w(135.0)
+            .grow(1.0),
+        );
     }
-    let mut body = col()
-        .w_full()
+    let mut body = card_frame(s, title)
         .gap(10.0)
-        .child(hint(description))
         .child(
-            el().w_full()
-                .h(38.0)
-                .px(10.0)
-                .radius(9.0)
-                .fill(panel())
-                .border(1.0, line())
+            row()
+                .w_full()
+                .gap(8.0)
                 .center_y()
                 .child(
-                    text_input(&rule.phrases, type_::BODY)
-                        .key(key)
-                        .label(label)
-                        .color(ink())
-                        .w_full()
-                        .single_line()
-                        .on_edit(move |st: &mut State| {
-                            &mut st.moderation.edit().rules[kind as usize].phrases
-                        }),
-                ),
+                    text(title)
+                        .font(rune::TextStyle::new(11.0, 640.0))
+                        .color(muted()),
+                )
+                .child(el().grow(1.0))
+                .child(toggle(
+                    s,
+                    enable_key,
+                    switch_label,
+                    rule.enabled,
+                    move |st| {
+                        let r = &mut st.moderation.edit().rules[kind as usize];
+                        r.enabled = !r.enabled;
+                    },
+                )),
         )
+        .child(hint(description))
+        .child(field(&rule.phrases, key, label, true, move |d| {
+            &mut d.rules[kind as usize].phrases
+        }))
         .child(actions);
     if rule.action == "move" {
-        body = body.child(Choice::Channel(kind).select(s));
+        body = body.child(row().w_full().child(Choice::Channel(kind).select(s)));
     }
     if kind == Kind::Serious {
+        if rule.action == "warn"
+            || (rule.action == "points" && draft.steps.iter().any(|step| step.action == "warn"))
+        {
+            body = body.child(warning(draft));
+        }
         body = body.child(hint(
-            "The same rule applies at every friendship level, even when banter is off.",
+            "Serious applies at every friendship level, even when banter is off.",
         ));
     }
-    col().min_w(258.0).grow(1.0).child(card(s, title, body))
+    col().min_w(258.0).grow(1.0).child(body)
+}
+
+fn step_row(s: &State, d: &Draft, i: usize) -> El {
+    let step = &d.steps[i];
+    let mut line = row()
+        .w_full()
+        .center_y()
+        .flex_wrap()
+        .gap(12.0)
+        .child(
+            row()
+                .center_y()
+                .gap(12.0)
+                .child(toggle(
+                    s,
+                    STEP_KEYS[i][0],
+                    "Enable step",
+                    step.enabled,
+                    move |st| {
+                        let step = &mut st.moderation.edit().steps[i];
+                        step.enabled = !step.enabled;
+                    },
+                ))
+                .child(
+                    number_field(
+                        &step.points,
+                        &format!("step-{i}-points"),
+                        "Points",
+                        move |d| &mut d.steps[i].points,
+                    )
+                    .w(94.0),
+                ),
+        )
+        .child(Choice::StepAction(i).select(s));
+    line = match step.action.as_str() {
+        "move" => line.child(Choice::StepChannel(i).select(s)),
+        "timeout" => line.child(
+            number_field(
+                &step.timeout,
+                &format!("step-{i}-minutes"),
+                "Timeout (min)",
+                move |d| &mut d.steps[i].timeout,
+            )
+            .grow(1.0)
+            .min_w(135.0),
+        ),
+        "warn" => line.child(
+            col()
+                .grow(1.0)
+                .min_w(135.0)
+                .child(hint("Uses the warning above.")),
+        ),
+        _ => line,
+    };
+    if d.steps.len() > 1 {
+        line = line.child(
+            button(s, &format!("remove-step-{i}"), "Remove", move |st| {
+                let d = st.moderation.edit();
+                if i < d.steps.len() && d.steps.len() > 1 {
+                    d.steps.remove(i);
+                }
+            })
+            .label(format!("Remove step {}", i + 1)),
+        );
+    }
+    line
+}
+
+fn points_card(s: &State, d: &Draft) -> El {
+    let mut body=col().w_full().gap(11.0)
+        .child(hint("Each non-overlapping match adds one point, even in the same utterance. Only the highest step reached applies."))
+        .child(hint("The cooldown limits repeats of the same step. Points still count and higher steps can trigger immediately."));
+    for i in 0..d.steps.len() {
+        body = body
+            .child(el().w_full().h(1.0).fill(line()))
+            .child(step_row(s, d, i));
+    }
+    let add = if d.steps.len() < STEP_KEYS.len() {
+        button(s, "add-step", "Add step", |st| {
+            st.moderation.edit().add_step()
+        })
+    } else {
+        text("8 steps maximum").font(type_::LABEL).color(muted())
+    };
+    let reset = row()
+        .w_full()
+        .center_y()
+        .flex_wrap()
+        .gap(14.0)
+        .child(add)
+        .child(
+            number_field(
+                &d.reset_minutes,
+                "points-reset-minutes",
+                "Minutes since last match · 0 = never",
+                |d| &mut d.reset_minutes,
+            )
+            .grow(1.0)
+            .min_w(210.0),
+        )
+        .child(
+            row()
+                .gap(12.0)
+                .center_y()
+                .grow(1.0)
+                .min_w(210.0)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(hint("Reset after the highest enabled step")),
+                )
+                .child(toggle(
+                    s,
+                    "points-reset-after-last",
+                    "Reset after the highest enabled step",
+                    d.reset_after_last,
+                    |st| {
+                        let d = st.moderation.edit();
+                        d.reset_after_last = !d.reset_after_last;
+                    },
+                )),
+        );
+    card(
+        s,
+        "SERIOUS · POINTS",
+        body.child(el().w_full().h(1.0).fill(line())).child(reset),
+    )
+}
+
+fn totals_card(s: &State, server: &Server) -> El {
+    let mut body=col().w_full().gap(9.0).child(hint("Live totals for this server. A reset takes effect immediately, even when you are previewing rules."));
+    if !s.moderation.points_notice.is_empty() {
+        body = body.child(hint(&s.moderation.points_notice));
+    }
+    if server.totals.is_empty() {
+        body = body.child(hint("No active points."));
+    }
+    for (i, total) in server.totals.iter().enumerate() {
+        let key = total.key.clone();
+        let pending =
+            matches!(&s.moderation.pending,Some(Confirmation::Reset(active)) if active==&key);
+        let mut item = row()
+            .w_full()
+            .flex_wrap()
+            .center_y()
+            .gap(12.0)
+            .child(
+                text(total.name.clone())
+                    .font(type_::BODY)
+                    .color(ink())
+                    .grow(1.0)
+                    .min_w(90.0)
+                    .max_lines(1)
+                    .truncate(),
+            )
+            .child(
+                text(if total.points == 1 {
+                    "1 point".into()
+                } else {
+                    format!("{} points", total.points)
+                })
+                .font(type_::LABEL)
+                .color(muted()),
+            );
+        if pending {
+            item = item
+                .child(button(
+                    s,
+                    "points-reset-confirm",
+                    "Confirm reset",
+                    reset_points,
+                ))
+                .child(button(s, "points-reset-cancel", "Cancel", |st| {
+                    st.moderation.pending = None
+                }))
+                .on_escape(|st: &mut State, _| st.moderation.pending = None);
+        } else {
+            item = item.child(
+                button(s, &format!("points-reset-{i}"), "Reset points", move |st| {
+                    st.moderation.points_notice.clear();
+                    st.moderation.pending = Some(Confirmation::Reset(key.clone()));
+                })
+                .label(format!("Reset points for {}", total.name)),
+            );
+        }
+        body = body.child(item);
+    }
+    card(s, "ACTIVE POINTS", body)
 }
 
 fn friendships(s: &State, members: &[Bond]) -> El {
@@ -552,16 +1139,16 @@ pub(super) fn page(s: &State) -> El {
                 .gap(3.0)
                 .child(text("Preview only").font(type_::BODY).color(ink()))
                 .child(hint(if draft.preview {
-                    "Use Refresh to see the last match. Preview leaves Discord unchanged."
+                    "Preview uses separate points and leaves Discord unchanged. Refresh to see the last match."
                 } else {
                     "Live actions affect only the speaker. Quotes and recognition errors can also match."
                 })),
         )
-        .child(switch(
+        .child(toggle(
             s,
             "moderation-preview",
-            draft.preview,
             "Preview only",
+            draft.preview,
             |st| {
                 let draft = st.moderation.edit();
                 draft.preview = !draft.preview;
@@ -578,7 +1165,13 @@ pub(super) fn page(s: &State) -> El {
             .role("button")
             .focusable(true)
             .label("Save rules")
-            .on_press(save)
+            .on_press_tx(|st: &mut State, tx| {
+                save(st, false);
+                if matches!(st.moderation.pending, Some(Confirmation::Save(_))) {
+                    tx.scroll_into_view("confirm-live");
+                    tx.focus("cancel-live", true);
+                }
+            })
             .child(text("Save rules").font(type_::LABEL).color(base())),
         false,
         "moderation-save",
@@ -592,31 +1185,70 @@ pub(super) fn page(s: &State) -> El {
     } else {
         &server.last_result
     };
-    let mut page = col().w_full().gap(14.0);
-    if s.duplex && !s.asr_sidecar {
-        page = page.child(hint(
-            "Voice rules need transcription. For speech-to-speech, enable transcription in Settings → Voice.",
-        ));
-    }
-    page = page
-        .child(card(
-            s,
-            "VOICE MODERATION",
-            col()
+    let mut settings = col()
+        .w_full()
+        .gap(12.0)
+        .child(
+            row()
                 .w_full()
-                .gap(12.0)
-                .child(
-                    row()
-                        .w_full()
-                        .gap(14.0)
-                        .flex_wrap()
-                        .child(Choice::Server.select(s))
-                        .child(Choice::Cooldown.select(s)),
-                )
-                .child(preview),
-        ))
+                .gap(14.0)
+                .flex_wrap()
+                .child(Choice::Server.select(s))
+                .child(Choice::Cooldown.select(s)),
+        )
+        .child(preview)
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .flex_wrap()
+                .child(col().grow(1.0).min_w(158.0).child(hint(status)))
+                .child(refresh_button)
+                .child(save_button),
+        );
+    if matches!(m.pending, Some(Confirmation::Save(_)))
+        && let Some(action) = draft.destructive()
+    {
+        let warning = format!(
+            "Allow Kiku to {action} members automatically on {}? Quotes and speech recognition errors can trigger this. Saving these rules enables live actions.",
+            server.name
+        );
+        let confirmation = col()
+            .w_full()
+            .gap(10.0)
+            .padding(12.0)
+            .fill(panel())
+            .border(1.0, rim())
+            .radius(9.0)
+            .on_escape(|st: &mut State, _| st.moderation.pending = None)
+            .child(hint(warning))
+            .child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(10.0)
+                    .child(button(
+                        s,
+                        "confirm-live",
+                        "Confirm and save live rules",
+                        |st| save(st, true),
+                    ))
+                    .child(button(s, "cancel-live", "Cancel", |st| {
+                        st.moderation.pending = None
+                    })),
+            );
+        settings = settings.child(confirmation);
+    }
+    if s.duplex && !s.asr_sidecar {
+        settings = settings.child(hint("Voice rules need transcription. For speech-to-speech, enable transcription in Settings → Voice."));
+    }
+    let mut page = col()
+        .w_full()
+        .gap(14.0)
+        .child(card(s, "VOICE MODERATION", settings))
         .child(hint(
-            "Separate up to 12 phrases with commas. Use 2–64 characters per phrase.",
+            "Separate phrases with commas or line breaks. Use 2–64 characters per phrase.",
         ))
         .child(
             row()
@@ -626,26 +1258,46 @@ pub(super) fn page(s: &State) -> El {
                 .child(rule_card(s, draft, Kind::Funny))
                 .child(rule_card(s, draft, Kind::Serious)),
         );
-    if draft
-        .rules
+    if draft.rules[1].action == "points" {
+        page = page.child(points_card(s, draft));
+    }
+    if ["mute", "deafen"]
         .iter()
-        .any(|r| matches!(r.action.as_str(), "mute" | "deafen"))
+        .any(|a| draft.rules[0].action == *a || draft.uses(a))
     {
         page = page.child(hint(
             "Server mute and deafen stay in effect until a moderator clears them in Discord.",
         ));
     }
-    page.child(
-        row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .flex_wrap()
-            .child(col().grow(1.0).min_w(158.0).child(hint(status)))
-            .child(refresh_button)
-            .child(save_button),
-    )
-    .child(friendships(s, &server.bonds))
+    if draft.dirty {
+        page = page.child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .center_y()
+                .flex_wrap()
+                .child(col().grow(1.0).min_w(130.0).child(hint("Unsaved changes")))
+                .child(controls::button(
+                    s,
+                    "moderation-review",
+                    row()
+                        .role("button")
+                        .label("Review and save")
+                        .focusable(true)
+                        .h(34.0)
+                        .px(12.0)
+                        .radius(8.0)
+                        .center()
+                        .on_press_tx(|_: &mut State, tx| {
+                            tx.scroll_into_view("moderation-save");
+                            tx.focus("moderation-save", true);
+                        })
+                        .child(text("Review and save").font(type_::LABEL).color(ink())),
+                )),
+        );
+    }
+    page.child(totals_card(s, server))
+        .child(friendships(s, &server.bonds))
 }
 
 pub(super) fn seed(st: &mut State) {
@@ -654,6 +1306,7 @@ pub(super) fn seed(st: &mut State) {
     st.settings_section = SettingsSection::Moderation;
     st.moderation.update(&json!({"servers":[{
         "id":"demo","name":"Demo server",
+        "points":[{"key":"sample","name":"Robin","points":1}],
         "voiceChannels":[{"id":"lounge","name":"Lounge"},{"id":"quiet","name":"Quiet room"}],
         "bonds":[
             {"name":"Mika","score":74.5,"level":"close friend","sessions":16,"seconds":15660,"banter":true},
@@ -662,8 +1315,8 @@ pub(super) fn seed(st: &mut State) {
         ],
         "settings":{
             "previewOnly":true,"cooldownSeconds":60,"funnyMinBond":"friend",
-            "funny":{"action":"move","channelId":"quiet","phrases":["Kiku Abflug","Kiku eject me"]},
-            "serious":{"action":"mute","channelId":"","phrases":["du Idiot","you idiot"]}
+            "funny":{"enabled":true,"action":"move","channelId":"quiet","phrases":["Kiku Abflug","Kiku eject me"]},
+            "serious":{"enabled":true,"action":"points","channelId":"","phrases":["du Idiot","you idiot"]}
         }
     }]}), None);
 }
@@ -683,6 +1336,7 @@ mod tests {
         assert_eq!(Choice::MinBond.selection(&s), "friend");
         Choice::MinBond.choose(&mut s, "close");
         Choice::Action(Kind::Funny).choose(&mut s, "move");
+        s.moderation.edit().rules[0].enabled = true;
         let channel = Choice::Channel(Kind::Funny);
         channel.choose(&mut s, "unknown");
         assert!(s.moderation.current().unwrap().payload().is_err());
@@ -695,7 +1349,9 @@ mod tests {
         assert_eq!(body["settings"]["previewOnly"], true);
         assert_eq!(body["settings"]["funnyMinBond"], "friend");
         assert_eq!(body["settings"]["cooldownSeconds"], 120);
-        assert_eq!(body["settings"]["funny"]["action"], "off");
+        assert_eq!(body["settings"]["funny"]["action"], "disconnect");
+        assert_eq!(body["settings"]["funny"]["enabled"], false);
+        assert_eq!(body["settings"]["serious"]["enabled"], false);
         assert_eq!(body["settings"]["funny"]["channelId"], "");
         s.moderation.update(&json!({"servers":[b, a]}), Some("b"));
         assert_eq!(Choice::Server.selection(&s), "b");
@@ -705,7 +1361,7 @@ mod tests {
         assert_eq!(
             body["settings"]["funny"],
             json!({
-                "action":"move", "channelId":"lounge", "phrases":["Abflug", "eject me"]
+                "enabled":true, "action":"move", "channelId":"lounge", "phrases":["Abflug", "eject me"]
             })
         );
         assert_eq!(body["settings"]["cooldownSeconds"], 60);
@@ -756,17 +1412,17 @@ mod tests {
         let mut s = State::default();
         seed(&mut s);
         s.animations = false;
-        let mut rt = Runtime::new(s, view, (1320.0, 1000.0), rune::Env::new(true, 1.0));
+        let mut rt = Runtime::new(s, view, (1380.0, 1650.0), rune::Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.presented("banter-off-1").is_some());
         assert!(rt.presented("banter-off-0").is_none());
         let [_, y, _, h] = rt.presented("bond-2").unwrap().0;
-        assert!(y + h <= 1000.0);
+        assert!(y + h <= 1650.0);
         click(&mut rt, "funny-min-bond", 0.1);
         click(&mut rt, "funny-min-bond-close", 0.6);
         let body = rt.state.moderation.current().unwrap().payload().unwrap();
         assert_eq!(body["settings"]["funnyMinBond"], "close");
-        assert_eq!(body["settings"]["serious"]["action"], "mute");
+        assert_eq!(body["settings"]["serious"]["action"], "points");
     }
 
     #[test]
@@ -787,9 +1443,13 @@ mod tests {
         assert_eq!(body["settings"]["previewOnly"], false);
         assert_eq!(body["settings"]["serious"]["channelId"], "lounge");
         assert_eq!(body["settings"]["funny"]["channelId"], "quiet");
-        click(&mut rt, "funny-action", 2.6);
-        click(&mut rt, "funny-action-off", 3.1);
-        assert!(rt.presented("funny-channel").is_none());
+        click(&mut rt, "funny-enabled", 2.6);
+        click(&mut rt, "serious-enabled", 3.1);
+        let body = rt.state.moderation.current().unwrap().payload().unwrap();
+        assert_eq!(body["settings"]["funny"]["enabled"], false);
+        assert_eq!(body["settings"]["serious"]["enabled"], false);
+        assert_eq!(body["settings"]["funny"]["channelId"], "quiet");
+        assert_eq!(body["settings"]["serious"]["channelId"], "lounge");
         click(&mut rt, "moderation-save", 3.6);
         assert!(rt.state.moderation.notice.starts_with("Demo only"));
     }
@@ -807,12 +1467,24 @@ mod tests {
                 "moderation-server",
                 "moderation-cooldown",
                 "moderation-preview",
+                "funny-enabled",
+                "serious-enabled",
                 "funny-phrases",
                 "funny-action",
                 "funny-min-bond",
                 "funny-channel",
                 "serious-phrases",
                 "serious-action",
+                "serious-warning",
+                "step-0-enabled",
+                "step-0-points",
+                "step-0-action",
+                "step-1-minutes",
+                "remove-step-0",
+                "add-step",
+                "points-reset-minutes",
+                "points-reset-after-last",
+                "points-reset-0",
                 "bond-0",
                 "banter-off-1",
                 "bond-2",
@@ -835,5 +1507,186 @@ mod tests {
             click(&mut rt, "moderation-save", time);
             assert!(rt.state.moderation.notice.starts_with("Demo only"));
         }
+    }
+
+    #[test]
+    fn legacy_rules_get_toggles_and_a_default_escalation() {
+        let mut s = State::default();
+        s.moderation.update(
+            &json!({"servers":[{"name":"Demo","id":"demo","settings":{
+                "funny":{"action":"deafen","phrases":["quiet"]},
+                "serious":{"action":"off","phrases":["go away"]}
+            }}]}),
+            None,
+        );
+        let body = s.moderation.current().unwrap().payload().unwrap();
+        assert_eq!(body["settings"]["funny"]["enabled"], true);
+        let serious = &body["settings"]["serious"];
+        assert_eq!(serious["action"], "points");
+        assert_eq!(serious["enabled"], false);
+        assert_eq!(serious["steps"][0]["action"], "warn");
+        assert_eq!(serious["steps"][1]["action"], "timeout");
+        assert_eq!(serious["steps"][1]["timeoutMinutes"], 5);
+        assert_eq!(serious["resetMinutes"], 1440);
+        assert_eq!(serious["resetAfterLast"], true);
+        assert_eq!(serious["warning"], WARNING);
+        assert!(
+            !Choice::Action(Kind::Funny)
+                .items(&s)
+                .iter()
+                .any(|(id, _)| id == "ban" || id == "kick")
+        );
+        assert!(
+            !Choice::StepAction(0)
+                .items(&s)
+                .iter()
+                .any(|(id, _)| id == "points")
+        );
+    }
+
+    #[test]
+    fn thresholds_durations_and_expiry_are_validated_and_zero_cooldown_is_allowed() {
+        let mut s = State::default();
+        seed(&mut s);
+        Choice::Cooldown.choose(&mut s, "0");
+        let draft = s.moderation.edit();
+        draft.steps[1].points = TextEdit::new("1");
+        assert!(s.moderation.current().unwrap().payload().is_err());
+        s.moderation.edit().steps[1].points = TextEdit::new("1001");
+        assert!(s.moderation.current().unwrap().payload().is_err());
+        s.moderation.edit().steps[1].points = TextEdit::new("1000");
+        s.moderation.edit().steps[1].timeout = TextEdit::new("40321");
+        assert!(s.moderation.current().unwrap().payload().is_err());
+        s.moderation.edit().steps[1].timeout = TextEdit::new("40320");
+        s.moderation.edit().reset_minutes = TextEdit::new("525601");
+        assert!(s.moderation.current().unwrap().payload().is_err());
+        let draft = s.moderation.edit();
+        draft.reset_minutes = TextEdit::new("0");
+        draft.warning = TextEdit::new("Please stop. {points}");
+        draft.rules[1].phrases = TextEdit::new(
+            (1..=50)
+                .map(|i| format!("word {i}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        for _ in 0..10 {
+            draft.add_step();
+        }
+        let body = s.moderation.current().unwrap().payload().unwrap();
+        assert_eq!(body["settings"]["cooldownSeconds"], 0);
+        let serious = &body["settings"]["serious"];
+        assert_eq!(serious["warning"], "Please stop. {points}");
+        assert_eq!(serious["resetMinutes"], 0);
+        assert_eq!(serious["steps"][1]["timeoutMinutes"], 40320);
+        assert_eq!(serious["steps"].as_array().unwrap().len(), 8);
+        assert_eq!(serious["phrases"].as_array().unwrap().len(), 50);
+    }
+
+    #[test]
+    fn only_a_fresh_confirmation_can_authorize_destructive_live_rules() {
+        let mut s = State::default();
+        seed(&mut s);
+        Choice::StepAction(1).choose(&mut s, "ban");
+        let m = &mut s.moderation;
+        assert!(
+            m.save_request(false)
+                .unwrap()
+                .unwrap()
+                .get("confirmDestructive")
+                .is_none()
+        );
+        m.edit().preview = false;
+        assert!(m.save_request(false).unwrap().is_none());
+        m.edit().cooldown = 120;
+        assert!(m.save_request(true).unwrap().is_none());
+        assert_eq!(
+            m.save_request(true).unwrap().unwrap()["confirmDestructive"],
+            true
+        );
+        m.edit().steps[1].enabled = false;
+        assert!(
+            m.save_request(false)
+                .unwrap()
+                .unwrap()
+                .get("confirmDestructive")
+                .is_none()
+        );
+        m.edit().rules[1].action = "kick".into();
+        assert!(m.save_request(false).unwrap().is_none());
+        m.edit().rules[1].enabled = false;
+        assert!(
+            m.save_request(false)
+                .unwrap()
+                .unwrap()
+                .get("confirmDestructive")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn editor_adds_moves_disables_removes_and_confirms_a_speaker_reset() {
+        let mut s = State::default();
+        seed(&mut s);
+        s.animations = false;
+        let mut rt = Runtime::new(s, view, (1380., 1550.), rune::Env::new(true, 1.0));
+        rt.frame(0.);
+        let [_, y, _, h] = rt.presented("points-reset-minutes").unwrap().0;
+        assert!(y + h < 1200.0, "step controls end at {}", y + h);
+        for (i, key) in [
+            "add-step",
+            "step-2-action",
+            "step-2-action-move",
+            "step-2-channel",
+            "step-2-channel-quiet",
+            "step-1-enabled",
+            "points-reset-after-last",
+        ]
+        .iter()
+        .enumerate()
+        {
+            click(&mut rt, key, 0.1 + 0.5 * i as f64);
+        }
+        let body = rt.state.moderation.current().unwrap().payload().unwrap();
+        let serious = &body["settings"]["serious"];
+        assert_eq!(serious["steps"][2]["points"], 3);
+        assert_eq!(serious["steps"][2]["channelId"], "quiet");
+        assert_eq!(serious["steps"][1]["enabled"], false);
+        assert_eq!(serious["resetAfterLast"], false);
+        click(&mut rt, "remove-step-2", 4.0);
+        assert_eq!(rt.state.moderation.current().unwrap().draft.steps.len(), 2);
+        click(&mut rt, "points-reset-0", 4.5);
+        click(&mut rt, "points-reset-cancel", 5.0);
+        assert!(rt.state.moderation.pending.is_none());
+        click(&mut rt, "points-reset-0", 5.5);
+        click(&mut rt, "points-reset-confirm", 6.0);
+        assert!(rt.state.moderation.points_notice.starts_with("Demo only"));
+        assert!(rt.state.moderation.current().unwrap().draft.dirty);
+    }
+
+    #[test]
+    fn cancelling_live_bans_leaves_the_draft_intact_and_does_not_confirm_later_saves() {
+        let mut s = State::default();
+        seed(&mut s);
+        s.animations = false;
+        Choice::Action(Kind::Serious).choose(&mut s, "ban");
+        let mut rt = Runtime::new(s, view, (1100., 850.), rune::Env::new(true, 1.0));
+        rt.frame(0.);
+        click(&mut rt, "moderation-preview", 0.1);
+        click(&mut rt, "moderation-save", 0.6);
+        assert!(rt.presented("confirm-live").is_some());
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        });
+        rt.frame(1.0);
+        assert!(rt.state.moderation.pending.is_none());
+        assert_eq!(Choice::Action(Kind::Serious).selection(&rt.state), "ban");
+        click(&mut rt, "moderation-save", 1.3);
+        click(&mut rt, "cancel-live", 1.8);
+        assert!(rt.state.moderation.pending.is_none());
+        click(&mut rt, "moderation-save", 2.3);
+        click(&mut rt, "confirm-live", 2.8);
+        assert!(rt.state.moderation.notice.starts_with("Demo only"));
+        assert!(rt.state.moderation.pending.is_none());
     }
 }

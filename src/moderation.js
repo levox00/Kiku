@@ -3,11 +3,9 @@ import { join } from 'node:path';
 import { ChannelType } from 'discord.js';
 import { applyVoiceAction } from './voice-actions.js';
 import { FRIENDSHIP_LEVELS } from './brain.js';
+import { activeActions, defaults, escalation, match, validate } from './moderation-rules.js';
 
 const snowflake = /^\d{17,20}$/;
-const categories = ['serious', 'funny'];
-const actions = ['off', 'move', 'disconnect', 'mute', 'deafen'];
-const cooldowns = [10, 30, 60, 120, 300];
 const outcomes = new Map([
   ['preview', 'Preview only'],
   ['banter-off', 'Skipped · Banter off'],
@@ -16,67 +14,14 @@ const outcomes = new Map([
   ['applied', 'Applied'],
   ['protected', 'Skipped a protected member'],
   ['inactive', 'Call or permissions changed'],
-  ['missing-permission', 'Check channel permissions'],
+  ['missing-permission', 'Check Discord permissions and role order'],
   ['invalid-destination', 'Choose a different, available voice channel'],
   ['already-set', 'Already set'],
   ['discord-error', 'Discord request failed'],
+  ['score-error', 'Could not read points'],
+  ['save-error', 'Could not save points · Check Discord before retrying'],
+  ['cooldown', 'Point recorded · Repeated action on cooldown'],
 ]);
-
-function defaults() {
-  return {
-    funny: { action: 'off', channelId: '', phrases: ['Kiku Abflug', 'Kiku eject me'] },
-    serious: { action: 'off', channelId: '', phrases: ['du Idiot', 'you idiot'] },
-    funnyMinBond: 'friend', previewOnly: true, cooldownSeconds: 60,
-  };
-}
-
-// Only literal words are matched. A speaker cannot supply a target, a command
-// or a regular expression. Keep accents and normalize ASR punctuation.
-const words = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
-
-function validate(input, guild) {
-  if (typeof input?.previewOnly !== 'boolean' || !cooldowns.includes(input.cooldownSeconds)) {
-    throw new Error('Choose a preview mode and a supported cooldown.');
-  }
-  // Existing rules gain the same conservative minimum as new rules.
-  const { funnyMinBond = 'friend' } = input;
-  if (typeof funnyMinBond !== 'string' || !Object.hasOwn(FRIENDSHIP_LEVELS, funnyMinBond)) {
-    throw new Error('Choose a minimum friendship level for Funny.');
-  }
-  const settings = { funnyMinBond, previewOnly: input.previewOnly, cooldownSeconds: input.cooldownSeconds };
-  for (const category of categories) {
-    const rule = input[category];
-    if (!actions.includes(rule?.action)) throw new Error('Choose a valid voice action.');
-    if (!Array.isArray(rule.phrases) || rule.phrases.length > 12 ||
-        (rule.action !== 'off' && !rule.phrases.length)) {
-      throw new Error('Enter 1–12 phrases for each enabled action.');
-    }
-    const phrases = rule.phrases.map(value => {
-      if (typeof value !== 'string' || value.includes(',') || [...value.trim()].length > 64 ||
-          (words(value).match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 2) {
-        throw new Error('Use 2–64 characters per phrase, including at least two letters or digits.');
-      }
-      return value.trim();
-    });
-    const channelId = rule.action === 'move' ? rule.channelId : '';
-    if (rule.action === 'move' && (typeof channelId !== 'string' || !snowflake.test(channelId) ||
-        (guild && guild.channels.cache.get(channelId)?.type !== ChannelType.GuildVoice))) {
-      throw new Error('Choose a voice channel on this server.');
-    }
-    settings[category] = { action: rule.action, channelId, phrases };
-  }
-  return settings;
-}
-
-function match(settings, text) {
-  const said = words(text);
-  for (const category of categories) {
-    const rule = settings[category];
-    if (rule.action === 'off') continue;
-    if (rule.phrases.some(phrase => category === 'funny'
-      ? said === words(phrase) : ` ${said} `.includes(` ${words(phrase)} `))) return category;
-  }
-}
 
 export class VoiceModeration {
   constructor({ dataDir, client, operators, store, apply = applyVoiceAction, log = console.log, now = Date.now }) {
@@ -85,7 +30,9 @@ export class VoiceModeration {
     this.rules = new Map();
     this.lastResult = new Map();
     this.cooldowns = new Map();
-    this.pending = new Set();
+    this.pending = new Map();
+    this.previewScores = new Map();
+    this.seen = new WeakMap();
     try {
       const saved = JSON.parse(readFileSync(this.file, 'utf8'));
       for (const [guildId, settings] of Object.entries(saved)) {
@@ -106,33 +53,54 @@ export class VoiceModeration {
       if (!guild?.available || typeof guildId !== 'string' || !snowflake.test(guildId)) {
         throw new Error('Choose an available server.');
       }
-      const settings = validate(body.settings, guild);
-      const next = new Map(this.rules).set(guildId, settings);
-      try {
-        writeFileSync(this.file + '.tmp', JSON.stringify(Object.fromEntries(next), null, 2), { mode: 0o600 });
-        renameSync(this.file + '.tmp', this.file);
-      } catch {
-        throw new Error('Could not save the voice moderation settings.');
+      if (Object.hasOwn(body, 'resetPoints')) {
+        if (body.settings !== undefined || !this.store?.resetModerationScore(guildId, body.resetPoints)) {
+          throw new Error('Could not reset these points. Refresh and try again.');
+        }
+        this.lastResult.set(guildId, 'Serious · Points cleared');
+      } else {
+        const settings = validate(body.settings, guild);
+        if (!settings.previewOnly && activeActions(settings).some(a => a === 'kick' || a === 'ban')
+            && body.confirmDestructive !== true) {
+          throw new Error('Confirm that Kiku may kick or ban a speaker on this server.');
+        }
+        const next = new Map(this.rules).set(guildId, settings);
+        try {
+          writeFileSync(this.file + '.tmp', JSON.stringify(Object.fromEntries(next), null, 2), { mode: 0o600 });
+          // Extending or disabling expiry must never bring back an old strike.
+          const prior = this.rules.get(guildId)?.serious.resetMinutes;
+          const interval = settings.serious.resetMinutes;
+          if (prior && (!interval || interval > prior)) {
+            this.store.discardExpiredModerationScores(guildId, prior, this.now());
+          }
+          renameSync(this.file + '.tmp', this.file);
+        } catch {
+          throw new Error('Could not save the voice moderation settings.');
+        }
+        this.rules = next;
+        this.previewScores.delete(guildId);
+        this.lastResult.delete(guildId);
       }
-      this.rules = next;
-      this.lastResult.delete(guildId);
     } else if (method !== 'GET') throw new Error('Use GET or POST.');
 
-    return { ok: true, servers: [...guilds.values()].filter(g => g.available).map(g => ({
-      id: g.id, name: g.name,
-      voiceChannels: [...g.channels.cache.values()].filter(c => c.type === ChannelType.GuildVoice)
-        .map(c => ({ id: c.id, name: c.name })),
-      settings: this.rules.get(g.id) ?? defaults(),
-      bonds: this.store?.friendships(g.id) ?? [],
-      lastResult: this.lastResult.get(g.id) ?? '',
-    })) };
+    return { ok: true, servers: [...guilds.values()].filter(g => g.available).map(g => {
+      const settings = this.rules.get(g.id) ?? defaults();
+      return {
+        id: g.id, name: g.name,
+        voiceChannels: [...g.channels.cache.values()].filter(c => c.type === ChannelType.GuildVoice)
+          .map(c => ({ id: c.id, name: c.name })),
+        settings, bonds: this.store?.friendships?.(g.id) ?? [],
+        points: this.store?.moderationScores?.(g.id, settings.serious.resetMinutes, this.now()) ?? [],
+        lastResult: this.lastResult.get(g.id) ?? '',
+      };
+    }) };
   }
 
   // The model receives a tone cue only. It cannot change a rule, grant
   // friendship or decide whether to run a Discord action.
   seriousTone(guildId, text) {
     const rules = this.rules.get(guildId);
-    return !!rules && !rules.previewOnly && !!text && match(rules, text) === 'serious';
+    return !!rules && !rules.previewOnly && !!text && match(rules, text)?.category === 'serious';
   }
 
   funnyBlock(guildId, userId, settings) {
@@ -147,44 +115,122 @@ export class VoiceModeration {
 
   notice(guildId) {
     const rules = this.rules.get(guildId);
-    if (!rules || categories.every(c => rules[c].action === 'off')) return '';
+    if (!rules) return '';
+    const actions = activeActions(rules);
+    if (!actions.length) return '';
     if (rules.previewOnly) return 'Voice moderation is in preview. Matches are logged without your words or user ID.';
-    const active = [...new Set(categories.map(c => rules[c].action).filter(a => a !== 'off'))];
-    return `Voice moderation is on. Kiku may ${active.join(' or ')} you when your speech matches a rule.`;
+    const scored = rules.serious.enabled && rules.serious.action === 'points';
+    const list = actions.map(a => a === 'warn' ? 'ping and warn' : a === 'timeout' ? 'time out' : a);
+    return 'Voice moderation is on.' + (scored ? ' Kiku tracks moderation points on this server.' : '')
+      + ` Kiku may ${list.join(' or ')} you when your speech matches a rule.`;
   }
 
-  async onFinal({ session, userId, text, isCurrent }) {
+  // Accept a final only once per stream, including when a worker repeats an item.
+  // Never use the spoken text as the key: saying the same thing twice is valid.
+  duplicate(session, userId, eventId) {
+    if (!eventId) return false;
+    let ids = this.seen.get(session);
+    if (!ids) this.seen.set(session, ids = new Set());
+    const id = `${userId}:${eventId}`;
+    if (ids.has(id)) return true;
+    ids.add(id);
+    if (ids.size > 256) ids.delete(ids.values().next().value);
+    return false;
+  }
+
+  async onFinal({ session, userId, text, isCurrent, eventId }) {
     const { guildId } = session;
     const settings = this.rules.get(guildId);
     if (!settings || !text || !isCurrent()) return;
-    const category = match(settings, text);
-    if (!category) return;
-    const { action, channelId } = settings[category];
+    const hit = match(settings, text);
+    if (!hit || this.duplicate(session, userId, eventId)) return;
+    const { category, hits } = hit;
     const key = `${guildId}:${userId}`;
     const now = this.now();
-    for (const [id, until] of this.cooldowns) if (until <= now) this.cooldowns.delete(id);
-    // Reserve before any Discord I/O so duplicate finals cannot race. Preview
-    // never contacts Discord, including role lookups, or consumes a live cooldown.
+    const rule = settings[category];
+    const current = () => this.rules.get(guildId) === settings && this.now() - now < 10000 && isCurrent();
+    const report = (action, result, score = '') => {
+      const summary = [category === 'funny' ? 'Funny' : 'Serious', score, action,
+        outcomes.get(result) ?? 'Skipped'].filter(Boolean).join(' · ');
+      if (this.rules.get(guildId) === settings) this.lastResult.set(guildId, summary);
+      this.log(`[Moderation] ${summary}`);
+    };
     const blocked = () => category === 'funny' ? this.funnyBlock(guildId, userId, settings) : null;
-    let result = blocked();
-    if (!result && settings.previewOnly) result = 'preview';
-    if (!result) {
-      if (this.pending.has(key) || this.cooldowns.has(key)) return;
-      this.pending.add(key);
-      this.cooldowns.set(key, now + settings.cooldownSeconds * 1000);
-      try {
-        result = await this.apply({
-          client: this.client, operators: this.operators, session, userId, category, action, channelId,
-          isCurrent: () => this.rules.get(guildId) === settings && this.now() - now < 10000 && isCurrent() && !blocked(),
-        });
-      } catch {
-        result = 'discord-error';
-      } finally {
-        this.pending.delete(key);
-      }
+    const block = blocked();
+    if (block) return report(rule.action, block);
+    if (settings.previewOnly) {
+      if (rule.action !== 'points') return report(rule.action, 'preview');
+      return this.preview(guildId, userId, rule, hits, now, report);
     }
-    const summary = `${category === 'funny' ? 'Funny' : 'Serious'} · ${action} · ${outcomes.get(result) ?? 'Skipped'}`;
-    if (this.rules.get(guildId) === settings) this.lastResult.set(guildId, summary);
-    this.log(`[Moderation] ${summary}`);
+
+    for (const [id, until] of this.cooldowns) if (until <= now) this.cooldowns.delete(id);
+    const previous = this.pending.get(key);
+    if (rule.action !== 'points' && (previous || this.cooldowns.has(key))) return;
+    // Serialize a speaker's finals across Discord I/O. A second insult can
+    // escalate immediately even while the warning is still being delivered.
+    const run = async () => {
+      if (previous) await previous;
+      if (!current()) return;
+      const perform = async (choice, points, valid = current) => {
+        try {
+          return await this.apply({
+            client: this.client, operators: this.operators, session, userId, category, points,
+            action: choice.action, channelId: choice.channelId, timeoutMinutes: choice.timeoutMinutes,
+            warning: rule.warning, isCurrent: () => valid() && !blocked(),
+          });
+        } catch { return 'discord-error'; }
+      };
+      if (rule.action === 'points') {
+        return this.score({ guildId, userId, key, settings, hits, now, current, perform, report });
+      }
+      this.cooldowns.set(key, now + settings.cooldownSeconds * 1000);
+      report(rule.action, await perform(rule, hits));
+    };
+    const work = run();
+    this.pending.set(key, work);
+    try { await work; }
+    finally { if (this.pending.get(key) === work) this.pending.delete(key); }
   }
+
+  preview(guildId, userId, rule, hits, now, report) {
+    let scores = this.previewScores.get(guildId);
+    if (!scores) this.previewScores.set(guildId, scores = new Map());
+    const prev = scores.get(userId);
+    const expired = prev && rule.resetMinutes && now - prev.at >= rule.resetMinutes * 60000;
+    const { points, step, reset } = escalation(rule, expired ? 0 : prev?.points ?? 0, hits);
+    if (reset) scores.delete(userId);
+    else scores.set(userId, { points, at: now });
+    report(step?.action ?? 'count', 'preview', pointLabel(points, reset));
+  }
+
+  async score({ guildId, userId, key, settings, hits, now, current, perform, report }) {
+    const rule = settings.serious;
+    const read = () => this.store.moderationScore(guildId, userId, rule.resetMinutes, now);
+    let before;
+    try { before = read(); }
+    catch { return report('points', 'score-error'); }
+    const { points, step, reset } = escalation(rule, before, hits);
+    const repeatKey = step && `${key}:step:${step.points}:${step.action}`;
+    const cooling = step && (this.cooldowns.get(repeatKey) ?? 0) > now;
+    // Even counting without a Discord write requires current mic, role and
+    // immunity checks. A manual reset during member lookup cancels this final.
+    const action = step && !cooling ? step : { action: 'count' };
+    const result = await perform(action, points, () => current() && read() === before);
+    if (result !== 'applied' && result !== 'already-set') return report(action.action, result);
+    if (this.rules.get(guildId) !== settings) return;
+    try {
+      if (read() !== before) return;
+      this.store.setModerationScore(guildId, userId, reset && !cooling ? 0 : points, now);
+    } catch { return report(action.action, 'save-error'); }
+    if (step && !cooling) {
+      const until = now + settings.cooldownSeconds * 1000;
+      this.cooldowns.set(repeatKey, until);
+      this.cooldowns.set(key, until);
+    }
+    report(step?.action ?? 'count', cooling ? 'cooldown' : result, pointLabel(points, reset && !cooling));
+  }
+}
+
+function pointLabel(points, reset) {
+  return `${points} ${points === 1 ? 'point' : 'points'}${reset ? ' → 0' : ''}`;
 }

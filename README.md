@@ -52,6 +52,11 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.10.0** · Keep your data directory, restart the bot and
+rebuild Studio as in step 3. Existing voice rules keep their actions and
+enabled state. Select **Points** under **Serious action** to try escalation.
+No new Discord permissions are required unless you use new actions.
+
 **Upgrading to v0.9.1** · Close Studio, rebuild it as in step 3 and reopen it.
 If you are upgrading from before v0.9.0, restart the bot as well. A connected
 call now shows the large avatar only inside **Kiku Waifu**. If you are working
@@ -222,11 +227,27 @@ video. Right-clicking a name in the inspector opens the picker directly.
 
 ### Voice moderation
 
-Open **Settings → Moderation**, select a server and choose actions for the
-two rules. **Funny** matches a complete spoken phrase such as “Kiku Abflug”.
-**Serious** looks for a sequence of whole words such as “du Idiot” anywhere
-in a speech segment and takes priority. Each rule can move the speaker to
-a chosen voice channel, disconnect, server mute or server deafen them.
+In **Settings → Moderation**, choose a server and switch **Funny** and
+**Serious** on independently. Both start off. For jokes only, enable Funny.
+It matches an entire spoken phrase such as “Kiku Abflug”. Serious looks for
+whole words anywhere in a speech segment and takes priority when both match.
+Both rules can move the speaker to a chosen voice channel, disconnect them,
+server mute them or server deafen them.
+
+For insults, enter specific phrases under **Serious**. Pick a fixed action
+or choose **Points**. The starter rules work as follows.
+
+| Points | Action | Discord permission |
+| --- | --- | --- |
+| 1 | Ping the speaker with a warning in the current voice channel's text chat | Send Messages |
+| 2 | Time out the speaker for five minutes, then reset their points | Moderate Members |
+
+Change the warning, timeout, point thresholds and expiry, or add up to eight
+steps. Each non-overlapping match adds one point. Two hits in one utterance
+trigger only the higher step. Live points persist per member on this server.
+They expire after 24 hours without a match by default. **Active points** lets
+you reset a member's total. Kick and ban are available only in Serious and
+require explicit confirmation when saving live rules.
 
 **Who can trigger Funny** sets the minimum friendship level. Choose Anyone,
 Acquaintances (10+), Friends (30+, default) or Close friends (60+).
@@ -243,10 +264,11 @@ to avoid teasing. On a Serious match, Kiku can sound more familiar with friends.
 The same moderation rule applies to everyone.
 
 Leave **Preview only** on, click **Save rules**, try a phrase in a transcribed
-call and click **Refresh** to see the last match. Quotes and recognition
-errors can trigger a rule. The dialogue model cannot choose a target or action.
+call and click **Refresh** to see the last match. Preview uses separate test
+points. Quotes and recognition errors can trigger a rule. The dialogue model
+cannot choose a target or action.
 
-[![Demo server with Funny limited to friends and three speakers’ account-wide friendship scores, including one with banter off](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
+[![Demo server with Funny for friends, a one-point voice chat warning, a two-point timeout and separate moderation and friendship totals](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
 
 For live actions, give the bot only the corresponding Discord permissions
 and put its role above the members it may moderate. **Move Members** covers

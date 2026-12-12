@@ -8,7 +8,9 @@ For speech.cpp, ASR segment offsets are mapped to locally observed packet-arriva
 
 Each attached speaker stream gets a fresh random identifier, so its per-stream transcript sequence does not reuse an external ID after reconnecting or restarting.
 
-Optional [voice moderation](UI.md#voice-moderation) inspects each finalized segment before any dialogue continuation merge. It ignores draft candidates. Discord operations run asynchronously and recheck the speaker's stream, microphone, listening policy and current session. Enabling rules does not enable transcription or memory.
+Optional [voice moderation](UI.md#voice-moderation) inspects finalized segments before any dialogue continuation merge. It ignores drafts and partials. Repeated deliveries with the same worker item ID, stream and speaker count once within the last 256 matched items in the call. Workers without item IDs provide no way to distinguish a redelivery from a new utterance. Two separate occurrences in a single segment can earn two points. Only the highest newly reached action runs.
+
+Kiku processes a speaker's live points in order, even while a warning is being sent. Each lookup rechecks the speaker's stream, microphone, listening policy and current session. Enabling rules does not enable transcription or memory.
 
 An isolated Windows run used synthetic Piper audio (Thorsten and Lessac), 24 kHz mono frames, speech.cpp 0.12.0 with CPU Parakeet v3 Q8_0 and Silero v6.2, and a simulated server in preview. “Kiku, Abflug!” matched Funny, “Hey, you idiot!” matched Serious and “Das ist ein Test” matched neither. Parakeet transcribed “Guten Flug” as “Guten Schlug”, so that custom phrase missed. No live Discord connection or moderation action was used.
 

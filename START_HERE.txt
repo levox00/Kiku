@@ -1,5 +1,5 @@
-KIKU DISCORD STUDIO 0.9.1 - WINDOWS QUICK START
-===============================================
+KIKU DISCORD STUDIO 0.10.0 - WINDOWS QUICK START
+================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
 START.cmd          Start the bot for any model and quantization.
@@ -39,11 +39,14 @@ START AND CHOOSE MODELS
    download missing model weights. See VOICE-MODELS.md for details.
 3. Set up a compatible voice. Use only recordings you have permission to
    use. Join a voice channel, run /join and use /leave to disconnect.
-4. Optional voice rules are off by default. In Settings > Moderation,
-   select a server, set an action and save with Preview only on first.
-   Funny now requires 30 friendship points by default, even for existing
-   rules. Choose Anyone to remove the minimum. Serious applies at all levels.
-   Check README.md for Discord permissions before enabling live actions.
+4. Open Settings > Moderation and choose a server. Funny and Serious start
+   off. For jokes only, turn on Funny and leave Serious off. For escalating
+   warnings, enable Serious and select Points. The first match pings the
+   speaker in the voice channel chat. The second triggers a five-minute
+   timeout. Edit the phrases, steps and duration to suit your server.
+   Keep Preview only on, save, try a phrase in a transcribed call and click
+   Refresh. Review permissions and recognition errors before going live.
+   See control/docs/UI.md for details. Old rules keep their saved actions.
 5. Active time in calls builds one friendship per Discord account across
    servers on this installation. Older scores combine automatically.
    Use /personality bond on the configured command server to check your

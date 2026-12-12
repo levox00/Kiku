@@ -30,8 +30,8 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | POST | `/api/models/unload` | Begin unloading the app's managed models (bearer token) | [x] |
 | GET | `/api/models/unload/status` | Read progress and any unload warnings | [x] |
 | GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
-| GET | `/api/moderation` | Servers, voice channels, saved rules, friendships and latest match per server (bearer token) | [x] |
-| POST | `/api/moderation` | Replace one server's voice rules (bearer token) | [x] |
+| GET | `/api/moderation` | Servers, voice channels, rules, friendships, active points and latest match per server (bearer token) | [x] |
+| POST | `/api/moderation` | Replace one server's rules or clear one member's points (bearer token) | [x] |
 | GET | `/api/settings` | Runtime settings (descriptors + current values) | [x] |
 | GET | `/api/power` | Idle unload / call idle minutes, call idle time, model loaded | [x] |
 | POST | `/api/power` | Set idle unload / call idle minutes (0–240, bearer token) | [x] |
@@ -55,21 +55,36 @@ a new call after unload.
 ## Voice moderation
 
 Both methods return `{ok, servers}`. Each available server has `id`, `name`,
-`voiceChannels` (ID and name only), `settings`, `bonds` and a redacted `lastResult`.
+`voiceChannels` (ID and name only), `settings`, `bonds`, `points` and a redacted `lastResult`.
 The read-only `bonds` array covers up to 50 recent speakers on that server.
 The server determines membership, order and `name`. Each speaker's `score`,
 `level`, `sessions`, `seconds` and `banter` follow their Discord account
 across servers sharing this Studio database. The response excludes speaker
 IDs and transcripts. Treat names, totals and preferences as private.
-Send the selected server's ID as `guildId` and the complete `settings` object.
-The example below enables only a preview of the Funny rule.
+
+`points` lists up to 100 recently active, unexpired totals on this server.
+Each item has a local display `name`, an integer `points` and an opaque `key`.
+To clear one live total, POST `{"guildId":"111111111111111111","resetPoints":"<key>"}`
+without `settings`. This also works while previewing. The key stops working
+after a reset. Clearing points leaves Discord restrictions and friendships intact.
+
+To replace one server's rules, send its ID and the complete `settings` object.
+This example previews a speaker warning followed by a five-minute timeout.
 
 ```json
 {
   "guildId": "111111111111111111",
   "settings": {
-    "funny": { "action": "move", "channelId": "222222222222222222", "phrases": ["Kiku Abflug"] },
-    "serious": { "action": "off", "channelId": "", "phrases": [] },
+    "funny": { "enabled": false, "action": "disconnect", "channelId": "", "phrases": ["Kiku Abflug"] },
+    "serious": {
+      "enabled": true, "action": "points", "channelId": "", "phrases": ["du Idiot", "you idiot"],
+      "warning": "Please be respectful. Points {points}.", "timeoutMinutes": 5,
+      "resetMinutes": 1440, "resetAfterLast": true,
+      "steps": [
+        { "enabled": true, "points": 1, "action": "warn", "channelId": "", "timeoutMinutes": 5 },
+        { "enabled": true, "points": 2, "action": "timeout", "channelId": "", "timeoutMinutes": 5 }
+      ]
+    },
     "funnyMinBond": "friend",
     "previewOnly": true,
     "cooldownSeconds": 60
@@ -77,12 +92,23 @@ The example below enables only a preview of the Funny rule.
 }
 ```
 
-Actions are `off`, `move`, `disconnect`, `mute` and `deafen`. Move requires
-a regular voice channel in the selected server. The host checks availability
-and permissions again when acting. Supported cooldowns are 10, 30, 60, 120
-and 300 seconds. Each enabled rule requires 1–12 phrases, each containing
-at least two letters or digits and at most 64 characters. Commas separate
-phrases in the UI and cannot be part of a phrase.
+Use `enabled` to switch either rule off while preserving its configuration.
+Legacy `off` rules stay disabled. Existing `move`, `disconnect`, `mute` and
+`deafen` rules without an explicit switch stay enabled. Move requires a regular
+voice channel on the selected server. The host checks the speaker, channel
+and permissions again when acting. Supported cooldowns are 0, 10, 30, 60, 120
+and 300 seconds. Enabled rules require 1–12 phrases for Funny or 1–50 for Serious.
+Each phrase needs at least two letters or digits and at most 64 characters.
+Commas separate phrases in the UI and cannot be part of a phrase.
+
+Serious also supports `warn`, `timeout`, `kick`, `ban` or `points`.
+Every save with a live kick or ban requires top-level `confirmDestructive: true`.
+Use 1–8 steps with distinct integer thresholds from 1 to 1000 and a fixed action
+per step. Enable at least one step when using points. The host sorts by threshold.
+Set `timeoutMinutes` to 1–40320 and `resetMinutes` to 0–525600 (0 disables expiry).
+Warnings accept 1–300 characters. The host replaces `{points}` with the total
+or the current phrase count for a fixed warning. Only the speaker can be pinged.
+See [Voice moderation](UI.md#voice-moderation) for how matches and cooldowns work.
 
 `funnyMinBond` accepts `anyone` (0), `acquaintance` (10), `friend` (30) or
 `close` (60). An omitted field defaults to `friend` on load and save.
@@ -91,8 +117,9 @@ action and again after the Discord lookup. A blocked match consumes no
 cooldown if skipped before the lookup. Serious bypasses the friendship check.
 
 The host replaces `moderation.json` in the studio data directory before activating
-the new rules. A failed save keeps the previous settings active. Results and
-cooldowns stay in memory. The endpoint accepts no direct moderation commands.
+the new rules. A failed save keeps the previous settings active. Live points
+are stored locally in SQLite by server and member. Results, cooldowns and
+preview scores stay in memory. The endpoint cannot directly run a Discord action.
 
 ## Brain portraits
 

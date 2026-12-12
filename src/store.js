@@ -47,6 +47,22 @@ export function scope(guild,user){ensure(/^\d{1,20}$/.test(guild??'') && /^\d{1,
 const accountOf = s => /^\d{1,20}:(\d{1,20})$/.exec(s)?.[1];
 const changesBond = patch => Object.hasOwn(patch,'bond') || Object.hasOwn(patch,'banter');
 
+function speakerName(value, userId) {
+  const label = typeof value === 'string' ? value.trim() : '';
+  return !label || label === userId || label === 'User ' + userId || /\d{17,}/.test(label)
+    ? 'Unknown speaker' : label;
+}
+
+function checkDiscordId(value) {
+  ensure(typeof value === 'string' && /^\d{1,20}$/.test(value), 'Invalid Discord ID.');
+}
+const unsigned = value => Number.isSafeInteger(value) && value >= 0;
+function moderationCutoff(resetMinutes, nowMs) {
+  ensure(unsigned(nowMs), 'Invalid moderation timestamp.');
+  ensure(unsigned(resetMinutes) && Number.isSafeInteger(resetMinutes * 60000), 'Invalid moderation reset interval.');
+  return resetMinutes === 0 ? -1 : nowMs - resetMinutes * 60000;
+}
+
 function mergeBonds(a,b) {
   // Align older balances to the newest call. Decay since that call is still
   // applied once on read, the same as for a brand new account.
@@ -70,7 +86,13 @@ export class Store {
   CREATE TABLE IF NOT EXISTS observations (scope TEXT NOT NULL, fingerprint TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(scope,fingerprint));
   CREATE TABLE IF NOT EXISTS brain_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, at INTEGER NOT NULL, scope TEXT, payload TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS brain_event_scope ON brain_event(scope,seq);
-  CREATE TABLE IF NOT EXISTS account_bonds (user_id TEXT PRIMARY KEY, bond TEXT NOT NULL, banter INTEGER NOT NULL);`);
+  CREATE TABLE IF NOT EXISTS account_bonds (user_id TEXT PRIMARY KEY, bond TEXT NOT NULL, banter INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS moderation_scores (
+    guild_id TEXT NOT NULL, user_id TEXT NOT NULL, reset_key TEXT NOT NULL UNIQUE,
+    points INTEGER NOT NULL CHECK(points BETWEEN 1 AND 1000000), last_hit INTEGER NOT NULL,
+    PRIMARY KEY(guild_id,user_id)
+  );
+  CREATE INDEX IF NOT EXISTS moderation_recent ON moderation_scores(guild_id,last_hit DESC,user_id);`);
     try { this.tx(()=>this.#migrateBonds()); }
     catch(error) { this.db.close(); throw error; }
   }
@@ -301,6 +323,54 @@ export class Store {
     // memory is off, but only keep a transcript excerpt when it is on.
     if(userId)this.notePerson(s,{userId,name,transcript:p.autoMemory?text:null});
     if(!p.autoMemory)return {state:'disabled',saved:0,pending:0};const found=extractMemories(text);let saved=0,pending=0;for(const m of found){const r=this.offerMemory(s,m,{important:(m.importance??3)>=5});if(r.state==='saved')saved++;else if(r.state==='pending')pending++;}return {state:'captured',saved,pending};}
+  // Points belong to one member on one server, outside preferences and
+  // personal backups. Viewing or previewing a rule never rewrites its totals.
+  moderationScore(guildId, userId, resetMinutes, nowMs = now()) {
+    checkDiscordId(guildId);
+    checkDiscordId(userId);
+    const cutoff = moderationCutoff(resetMinutes, nowMs);
+    return this.db.prepare(`SELECT points FROM moderation_scores
+      WHERE guild_id=? AND user_id=? AND last_hit>?`).get(guildId, userId, cutoff)?.points ?? 0;
+  }
+  discardExpiredModerationScores(guildId, resetMinutes, nowMs = now()) {
+    checkDiscordId(guildId);
+    const cutoff = moderationCutoff(resetMinutes, nowMs);
+    this.db.prepare('DELETE FROM moderation_scores WHERE guild_id=? AND last_hit<=?').run(guildId, cutoff);
+  }
+  setModerationScore(guildId, userId, points, nowMs = now()) {
+    checkDiscordId(guildId);
+    checkDiscordId(userId);
+    ensure(unsigned(nowMs), 'Invalid moderation timestamp.');
+    ensure(unsigned(points), 'Invalid moderation points.');
+    if (points === 0) {
+      this.db.prepare('DELETE FROM moderation_scores WHERE guild_id=? AND user_id=?').run(guildId, userId);
+      return 0;
+    }
+    const total = Math.min(points, 1000000);
+    this.db.prepare(`INSERT INTO moderation_scores(guild_id,user_id,reset_key,points,last_hit)
+      VALUES (?,?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET
+      points=excluded.points,last_hit=excluded.last_hit`).run(guildId, userId, randomUUID(), total, nowMs);
+    return total;
+  }
+  moderationScores(guildId, resetMinutes, nowMs = now()) {
+    checkDiscordId(guildId);
+    const cutoff = moderationCutoff(resetMinutes, nowMs);
+    const rows = this.db.prepare(`
+      SELECT s.reset_key AS key, s.user_id, s.points,
+        (SELECT json_extract(body,'$.name') FROM items
+         WHERE scope=s.guild_id || ':' || s.user_id AND kind='person' AND json_valid(body)
+           AND json_extract(body,'$.userId')=s.user_id
+         ORDER BY updated DESC LIMIT 1) AS name
+      FROM moderation_scores s WHERE s.guild_id=? AND s.last_hit>?
+      ORDER BY s.last_hit DESC, s.user_id LIMIT 100
+    `).all(guildId, cutoff);
+    return rows.map(row => ({key:row.key, name:speakerName(row.name, row.user_id), points:row.points}));
+  }
+  resetModerationScore(guildId, key) {
+    checkDiscordId(guildId);
+    if (typeof key !== 'string' || key.length !== 36) return false;
+    return this.db.prepare('DELETE FROM moderation_scores WHERE guild_id=? AND reset_key=?').run(guildId, key).changes === 1;
+  }
   friendship(guildId,userId) {
     const p = this.prefs(scope(guildId,userId));
     return {score: bondAfterIdle(p.bond).familiarity, banter: p.banter !== false};
@@ -333,10 +403,7 @@ export class Store {
     `).all(pattern, prefix, pattern, prefix.length + 20, prefix.length + 1, prefix.length + 1);
     return rows.map(row => {
       const {familiarity: score, sessions, seconds} = bondAfterIdle(row.bond?parse(row.bond):null, at);
-      const uid = row.scope.slice(prefix.length);
-      const label = typeof row.name === 'string' ? row.name.trim() : '';
-      const name = !label || label === uid || label === 'User ' + uid || /\d{17,}/.test(label)
-        ? 'Unknown speaker' : label;
+      const name = speakerName(row.name, row.scope.slice(prefix.length));
       return {name, score, level: familiarityLabel(score), sessions, seconds, banter: row.banter !== 0};
     });
   }

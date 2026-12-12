@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { ChannelType } from 'discord.js';
 import { startControlBridge } from '../setup/control-bridge.mjs';
 import { VoiceModeration } from '../src/moderation.js';
+import { defaults } from '../src/moderation-rules.js';
 import { Store } from '../src/store.js';
 import { LiveCalls } from '../src/live.js';
 import { AsrHub } from '../src/asr.js';
@@ -15,14 +16,18 @@ const guildId = '111111111111111111', otherGuild = '222222222222222222';
 const channelId = '333333333333333333', otherRoom = '444444444444444444';
 const userId = '555555555555555555';
 const rules = () => ({
-  funny: { action: 'move', channelId, phrases: ['Kiku Abflug', 'Kiku eject me'] },
-  serious: { action: 'mute', channelId: '', phrases: ['du Idiot', 'you idiot'] },
+  funny: { enabled: true, action: 'move', channelId, phrases: ['Kiku Abflug', 'Kiku eject me'] },
+  serious: { ...defaults().serious, enabled: true, action: 'mute' },
   funnyMinBond: 'friend', cooldownSeconds: 30, previewOnly: false,
 });
 
-function fixture(t, options = {}) {
+function fixture(t, { persist = false, ...options } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'kiku-rules-'));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 }));
+  const store = persist ? new Store(dataDir) : { friendship: () => ({ score: 30, banter: true }), friendships: () => [] };
+  t.after(() => {
+    store.close?.();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  });
   const client = new EventEmitter();
   client.guilds = { cache: new Map() };
   for (const [id, room] of [[guildId, channelId], [otherGuild, otherRoom]]) {
@@ -35,14 +40,220 @@ function fixture(t, options = {}) {
   let time = 0;
   const load = () => new VoiceModeration({
     client, dataDir, log: line => logs.push(line), now: () => time,
-    store: { friendship: () => ({ score: 30, banter: true }), friendships: () => [] },
+    store,
     apply: async request => { calls.push(request); return 'applied'; }, ...options,
   });
   const mod = load();
   const save = (settings, id = guildId) => mod.control({ method: 'POST', body: { guildId: id, settings } });
   const speak = (text, args = {}) => mod.onFinal({ text, session: { guildId }, userId, isCurrent: () => true, ...args });
-  return { client, dataDir, load, mod, logs, calls, save, speak, advance: ms => { time += ms; } };
+  const state = () => mod.control({ method:'GET' }).servers[0];
+  return { client, dataDir, load, mod, store, state, logs, calls, save, speak, advance: ms => { time += ms; } };
 }
+
+const pointsRule = (overrides = {}) => ({
+  ...defaults(), previewOnly:false,
+  serious:{ ...defaults().serious, enabled:true, phrases:['Idiot','Du Idiot','Dummkopf'], ...overrides },
+});
+const level = (points,action,options = {}) => ({enabled:true,points,action,timeoutMinutes:5,channelId:'',...options});
+
+test('switches disable either rule without losing its configuration, including old servers set to off', async t => {
+  const f=fixture(t);
+  const old={...rules(),funny:{action:'off',phrases:[]},serious:{action:'off',phrases:[]}};
+  writeFileSync(join(f.dataDir,'moderation.json'), JSON.stringify({[guildId]:old}));
+  const reloaded=f.load();
+  assert.equal(reloaded.notice(guildId),'');
+  assert.equal(reloaded.control({method:'GET'}).servers[0].settings.serious.enabled,false);
+  const r=rules();
+  r.serious.enabled=false;
+  f.save(r);
+  assert.equal(f.mod.seriousTone(guildId,'du Idiot'),false);
+  assert.doesNotMatch(f.mod.notice(guildId),/mute/);
+  await f.speak('du Idiot');
+  await f.speak('Kiku Abflug');
+  assert.deepEqual(f.calls.map(x=>x.action),['move']);
+  assert.deepEqual(f.load().control({method:'GET'}).servers[0].settings.serious,r.serious);
+  r.funny.enabled=false;
+  r.serious.enabled=true;
+  f.save(r);
+  f.advance(30000);
+  await f.speak('Kiku Abflug');
+  await f.speak('du Idiot');
+  assert.deepEqual(f.calls.map(x=>x.action),['move','mute']);
+});
+
+test('preview simulates its own escalation, never affects live totals and starts fresh after Save', async t => {
+  const f=fixture(t,{persist:true});
+  const config=pointsRule();
+  f.save(config);
+  await f.speak('du Idiot');
+  const before=f.state().points;
+  assert.equal(before[0].points,1);
+  f.save({...config,previewOnly:true});
+  await f.speak('Idiot');
+  assert.match(f.state().lastResult,/1 point · warn · Preview/);
+  await f.speak('Dummkopf');
+  assert.match(f.state().lastResult,/2 points → 0 · timeout · Preview/);
+  await f.speak('Idiot');
+  assert.deepEqual(f.state().points,before);
+  f.save({...config,previewOnly:true});
+  await f.speak('Idiot');
+  assert.match(f.state().lastResult,/1 point · warn · Preview/);
+  assert.equal(f.calls.length,1);
+  f.save(config);
+  await f.speak('Idiot');
+  assert.equal(f.calls[1].action,'timeout');
+  assert.deepEqual(f.state().points,[]);
+  assert.doesNotMatch(f.logs.join(' '),/Idiot|Dummkopf|555555555555555555/);
+});
+
+test('counts distinct whole-word occurrences once, including repeats in one final, with highest threshold only', async t=>{
+  const f=fixture(t,{persist:true});
+  const config=pointsRule({
+    phrases:['Idiot','du','DU IDIOT','Du Idiot','Dummkopf'],
+    steps:[level(4,'mute'),level(3,'deafen',{enabled:false}),level(1,'warn'),level(2,'timeout',{timeoutMinutes:17})],
+    resetAfterLast:false,
+  });
+  f.save(config);
+  assert.deepEqual(f.state().settings.serious.steps.map(x=>x.points),[1,2,3,4]);
+  await f.speak('Idioten');
+  assert.equal(f.calls.length,0);
+  await f.speak('Du, IDIOT! Idiot. Dummkopf.');
+  assert.deepEqual(f.calls.map(x=>[x.points,x.action,x.timeoutMinutes]),[[3,'timeout',17]]);
+  assert.equal(f.state().points[0].points,3);
+  await f.speak('Idiot');
+  assert.equal(f.calls[1].action,'mute');
+  await f.speak('Idiot');
+  assert.equal(f.calls[2].action,'count');
+  assert.equal(f.state().points[0].points,5);
+  f.advance(60000);
+  await f.speak('Idiot');
+  assert.equal(f.calls[3].action,'mute');
+});
+
+test('custom gaps, destinations, disabled steps, zero cooldown and expiry survive reloading rules', async t=>{
+  const f=fixture(t,{persist:true});
+  const settings={...pointsRule({
+    resetMinutes:2,resetAfterLast:false,
+    steps:[level(1,'warn',{enabled:false}),level(2,'move',{channelId}),level(4,'disconnect')],
+  }),cooldownSeconds:0};
+  f.save(settings);
+  assert.deepEqual(f.load().control({method:'GET'}).servers[0].settings,settings);
+  for(let i=0;i<5;i++)await f.speak('Du Idiot!');
+  assert.deepEqual(f.calls.map(x=>x.action),['count','move','count','disconnect','disconnect']);
+  assert.equal(f.calls[1].channelId,channelId);
+  assert.equal(f.state().points[0].points,5);
+  f.advance(120000);
+  assert.deepEqual(f.state().points,[]);
+  await f.speak('Idiot');
+  assert.equal(f.state().points[0].points,1);
+});
+
+test('extending or disabling expiry never revives old points or clears another server', async t => {
+  for (const resetMinutes of [0, 60]) {
+    const f = fixture(t, { persist: true });
+    f.save(pointsRule({ resetMinutes: 1 }));
+    await f.speak('Idiot');
+    f.store.setModerationScore(otherGuild, userId, 3, 0);
+    f.advance(30000);
+    await f.speak('Idiot', { userId: '77' });
+    f.advance(30000);
+    f.save(pointsRule({ resetMinutes }));
+    assert.equal(f.store.moderationScore(guildId, userId, 0), 0);
+    assert.equal(f.store.moderationScore(guildId, '77', 0), 1);
+    assert.equal(f.store.moderationScore(otherGuild, userId, 0), 3);
+    await f.speak('Idiot');
+    assert.equal(f.calls.at(-1).action, 'warn');
+  }
+});
+
+test('pending warnings serialize escalation and a duplicate ASR final never counts twice', async t=>{
+  const seen=[];
+  let release;
+  const wait = new Promise(resolve=>{release=resolve;});
+  const f=fixture(t,{persist:true,apply:async req=>{
+    seen.push([req.userId,req.action,req.points]);
+    if(req.action==='warn' && req.userId===userId)await wait;
+    return 'applied';
+  }});
+  f.save(pointsRule());
+  const session={guildId};
+  const say = (eventId,id=userId) => f.speak('Idiot',{session,eventId,userId:id});
+  const first=say('one');
+  await say('one');
+  const second=say('two');
+  await say('one','77');
+  assert.deepEqual(seen,[[userId,'warn',1],['77','warn',1]]);
+  release();
+  await Promise.all([first,second]);
+  assert.deepEqual(seen.at(-1),[userId,'timeout',2]);
+  assert.equal(f.store.moderationScore(guildId,userId,0),0);
+  assert.equal(f.store.moderationScore(guildId,'77',0),1);
+});
+
+test('manual resets belong to one server and invalidate pending escalations, including after reload', async t=>{
+  let held,release;
+  const wait=new Promise(resolve=>{release=resolve;});
+  const f=fixture(t,{persist:true,apply:async req=>{
+    if(req.action==='timeout'){held=req;await wait;}
+    return req.isCurrent()?'applied':'inactive';
+  }});
+  f.save(pointsRule({resetAfterLast:false}));
+  await f.speak('Idiot');
+  const {key}=f.load().control({method:'GET'}).servers[0].points[0];
+  const pending=f.speak('Idiot');
+  const reset = (id,extra={})=>f.mod.control({method:'POST',body:{guildId:id,resetPoints:key,...extra}});
+  assert.equal(held.isCurrent(),true);
+  assert.throws(()=>reset(otherGuild),/reset/);
+  assert.throws(()=>reset(guildId,{settings:rules()}),/reset/);
+  assert.deepEqual(reset(guildId).servers[0].points,[]);
+  assert.equal(held.isCurrent(),false);
+  release();
+  await pending;
+  assert.deepEqual(f.state().points,[]);
+  assert.throws(()=>reset(guildId),/reset/);
+});
+
+test('protected speakers, stale sessions and failed Discord requests never advance the ladder', async t=>{
+  for(const result of ['protected','inactive','missing-permission','discord-error']){
+    const f=fixture(t,{persist:true,apply:async()=>result});
+    f.save(pointsRule());
+    await f.speak('Idiot');
+    assert.deepEqual(f.state().points,[]);
+  }
+});
+
+test('kick and ban need explicit confirmation on each live save, never in preview or for a disabled step', async t=>{
+  for(const action of ['kick','ban']){
+    const f=fixture(t,{persist:true});
+    for(const settings of [pointsRule({action}),pointsRule({steps:[level(1,action)]})]){
+      f.save({...settings,previewOnly:true});
+      assert.throws(()=>f.save(settings),/Confirm/);
+      assert.equal(f.state().settings.previewOnly,true);
+      f.mod.control({method:'POST',body:{guildId,settings,confirmDestructive:true}});
+      assert.match(f.load().notice(guildId),new RegExp(action));
+      await f.speak('Idiot');
+      assert.equal(f.calls.at(-1).action,action);
+      assert.throws(()=>f.save(settings),/Confirm/);
+    }
+    f.save(pointsRule({steps:[level(1,'warn'),level(2,action,{enabled:false})]}));
+    assert.doesNotMatch(f.mod.notice(guildId),new RegExp(action));
+  }
+});
+
+test('rejects malformed, ambiguous or unavailable active escalation rules before saving',t=>{
+  const f=fixture(t);
+  for(const patch of [
+    {enabled:'yes'}, {action:'off'}, {action:'count'}, {action:'unknown'}, {warning:' '}, {warning:'x'.repeat(301)},
+    {timeoutMinutes:0},{timeoutMinutes:40321},{resetAfterLast:1},{resetMinutes:-1},{resetMinutes:525601},
+    {steps:[]},{steps:null},{steps:[null]}, {steps:Array.from({length:9},(_,i)=>level(i+1,'mute'))},
+    {steps:[level(1,'warn'),level(1,'mute')]}, {steps:[level(1,'warn',{enabled:false})]},
+    {steps:[level(0,'mute')]}, {steps:[level(1.5,'mute')]}, {steps:[level(1001,'mute')]},
+    {steps:[level(1,'points')]},{steps:[level(1,'timeout',{timeoutMinutes:'10'})]},
+    {steps:[level(1,'timeout',{timeoutMinutes:null})]},
+    {steps:[level(1,'move',{channelId:otherRoom})]},{phrases:Array(51).fill('example')},
+  ])assert.throws(()=>f.save(pointsRule(patch)));
+  assert.equal(f.mod.notice(guildId),'');
+});
 
 test('authenticated control saves only one server, keeps defaults disabled and restores on restart', async t => {
   const f = fixture(t);
@@ -57,8 +268,10 @@ test('authenticated control saves only one server, keeps defaults disabled and r
   assert.equal((await fetch(url, post)).status, 401);
   const { servers } = await (await fetch(url, { headers })).json();
   assert.equal(servers[0].settings.previewOnly, true);
-  assert.equal(servers[0].settings.funny.action, 'off');
-  assert.equal(servers[0].settings.serious.action, 'off');
+  assert.equal(servers[0].settings.funny.enabled, false);
+  assert.equal(servers[0].settings.serious.enabled, false);
+  assert.equal(servers[0].settings.serious.action, 'points');
+  assert.deepEqual(servers[0].settings.serious.steps.map(s => [s.points, s.action]), [[1,'warn'],[2,'timeout']]);
   assert.deepEqual(servers[0].voiceChannels, [{ id: channelId, name: 'Lounge' }]);
   assert.equal(f.mod.notice(guildId), '');
   await f.speak('Kiku Abflug');
@@ -71,11 +284,39 @@ test('authenticated control saves only one server, keeps defaults disabled and r
   assert.equal(f.mod.notice(otherGuild), '');
 });
 
+test('the private Studio endpoint saves a ladder and only accepts a reset for the selected server', async t => {
+  const f = fixture(t, { persist: true });
+  const bridge = startControlBridge({ dataDir: f.dataDir, port: 0, log: () => {},
+    handlers: { '/api/moderation': args => f.mod.control(args) } });
+  if (!bridge.server.listening) await once(bridge.server, 'listening');
+  t.after(() => bridge.close());
+  const url = `http://127.0.0.1:${bridge.port}/api/moderation`;
+  const headers = { Authorization: 'Bearer ' + readFileSync(bridge.tokenFile, 'utf8') };
+  const post = (body, auth = true) => fetch(url, {
+    method: 'POST', headers: auth ? headers : {}, body: JSON.stringify(body),
+  });
+  const settings = pointsRule({ warning: 'Bitte bleib höflich. {points} ⚠️' });
+  const saved = await (await post({ guildId, settings })).json();
+  assert.deepEqual(saved.servers[0].settings, settings);
+  await f.speak('Idiot');
+  const response = await (await fetch(url, { headers })).json();
+  const [{ key, points }] = response.servers[0].points;
+  assert.equal(points, 1);
+  assert.equal(response.servers[1].points.length, 0);
+  assert.equal(JSON.stringify(response).includes(userId), false);
+  assert.equal((await post({ guildId, resetPoints: key }, false)).status, 401);
+  assert.equal((await post({ guildId: otherGuild, resetPoints: key })).ok, false);
+  assert.equal(f.state().points[0].points, 1);
+  const cleared = await (await post({ guildId, resetPoints: key })).json();
+  assert.deepEqual(cleared.servers[0].points, []);
+  assert.deepEqual(f.load().control({ method: 'GET' }).servers[0].settings, settings);
+});
+
 test('bad settings, unsupported channels and write failures never activate new rules', t => {
   const f = fixture(t);
   f.save(rules());
   for (const patch of [
-    { previewOnly: 0 }, { cooldownSeconds: 0 }, { cooldownSeconds: '60' }, { serious: null },
+    { previewOnly: 0 }, { cooldownSeconds: -1 }, { cooldownSeconds: '60' }, { serious: null },
     { funnyMinBond: 'stranger' }, { funnyMinBond: ['friend'] }, { funnyMinBond: 'toString' },
     ...[{ action: 'kick' }, { channelId: '' }, { channelId: otherRoom }, { channelId: '666666666666666666' },
       { phrases: ['x'] }, { phrases: [',,'] }, { phrases: ['!!!'] }, { phrases: ['a'.repeat(65)] },
@@ -133,6 +374,8 @@ test('existing rules default to friends and every Funny threshold is inclusive',
   const f = fixture(t, { store: { friendship: () => member, friendships: () => [] } });
   const legacy = rules();
   delete legacy.funnyMinBond;
+  delete legacy.funny.enabled;
+  legacy.serious = { action:'mute', channelId:'', phrases:['du Idiot','you idiot'] };
   writeFileSync(join(f.dataDir, 'moderation.json'), JSON.stringify({ [guildId]: legacy }));
   assert.deepEqual(f.load().control({ method: 'GET' }).servers[0].settings, rules());
   for (const [level, min] of [['anyone', 0], ['acquaintance', 10], ['friend', 30], ['close', 60]]) {
@@ -328,6 +571,28 @@ test('mic stream, listening permission, session and policy must remain current t
     if (reason === 'settings') f.save({ ...rules(), previewOnly: true });
     if (reason === 'timeout') f.advance(11000);
     assert.equal(request.isCurrent(), false, reason);
+    live.lease.release(session);
+    await live.shutdown();
+  }
+});
+
+test('ASR item IDs deduplicate deliveries without dropping a repeated insult in a new segment', async t => {
+  const f = fixture(t, { persist: true });
+  f.save(pointsRule());
+  const asr = new AsrHub({ enabled: () => true, onFinal: segment => live.onTranscript(segment) });
+  const live = new LiveCalls({ client: f.client, asr, moderation: f.mod });
+  const session = live.lease.begin(guildId, userId, 'source');
+  session.mics.set(userId, {});
+  const sp = { userId, streamId: 'live', seq: 0, utterances: new Map(), timeline: { interval: () => null } };
+  asr.speakers.set(userId, sp);
+  try {
+    for (const id of ['one', 'one', 'two']) {
+      asr.message(sp, JSON.stringify({ type: 'transcription.completed', item_id: id, text: 'Du Idiot!' }));
+    }
+    await Promise.all(f.mod.pending.values());
+    assert.deepEqual(f.calls.map(x => [x.action, x.points]), [['warn', 1], ['timeout', 2]]);
+    assert.deepEqual(f.state().points, []);
+  } finally {
     live.lease.release(session);
     await live.shutdown();
   }

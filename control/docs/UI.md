@@ -42,20 +42,36 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 | Appearance | Idle animations, Auto call view and interface tint |
 | Connection | Bridge information, refresh, target user and listening permissions |
 | Voice | Active voice, full-duplex memory transcription and voice presets |
-| Moderation | Per-server voice rules, friendship levels, destinations, preview and cooldown |
+| Moderation | Funny and Serious switches, actions, points, friendships, preview and cooldown |
 | Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
 
 ### Voice moderation
 
-1. Start the bot and choose a Discord server under **Settings → Moderation**. Both actions start at **Off**. Enter up to 12 comma-separated phrases per rule, with 2–64 characters each. Select a destination on the same server for **Move to channel**.
-2. Keep **Preview only** on and click **Save rules**. Test a phrase in a call and use **Refresh** beside **Save rules** to see the latest result. Preview checks phrase matches without contacting Discord for permissions. The moderation log shows the category, action and outcome without the speaker ID or spoken words.
-3. Check permissions, tell participants which rules apply, then turn off **Preview only** and save. Changes apply to new transcript results, including during calls. Switching servers keeps unsaved edits separate. Saving affects only the selected server. To stop live actions, enable preview and save again.
+1. Start the bot and select a server in **Settings → Moderation**. Both rules start off. Enable **Funny** on its own for jokes, **Serious** on its own for moderation, or both. Switching a rule off keeps its settings. Upgrades preserve existing fixed actions and disabled rules.
+2. Enter phrases separated by commas or line breaks. Use up to 12 phrases for Funny and 50 for Serious, each with 2–64 characters including at least two letters or digits. Pick an action. Each **Move to channel** needs a destination on the same server.
+3. Keep **Preview only** on and click **Save rules**. Test phrases in a transcribed call. **Refresh** shows the last result. Preview starts with zero test points on every save. It skips Discord permission checks and live cooldowns. The moderation log omits speaker IDs and spoken words.
+4. Check permissions and tell participants which rules apply. Turn off **Preview only** and save. Active kicks and bans need explicit confirmation on each live save. Changes apply to new transcript results, including during calls. Switching servers keeps unsaved edits separate. To pause live actions, enable preview and save again.
 
-[![Synthetic Moderation preview with the Friends threshold, two voice rules and three account-wide friendship scores](../../docs/media/kiku-moderation.png)](../../docs/media/kiku-moderation.png)
+[![Synthetic Moderation preview with Funny for friends, Serious warning and timeout steps, active points and account-wide friendships](../../docs/media/kiku-moderation.png)](../../docs/media/kiku-moderation.png)
 
 **Funny** requires a whole speech segment, for example “Kiku, Abflug!” matches “Kiku Abflug”. **Serious** accepts a sequence of whole words inside a segment. “Hey, you idiot!” matches “you idiot”, while “you idiots” does not. Serious wins if both match. Matching ignores case, spacing and punctuation. It cannot infer intent, distinguish quotations or join words split across segments. Start with specific phrases.
 
 Only the current speaker's finalized transcript can trigger an action. Kiku checks the attached microphone and the listening policy in **Settings → Connection**. Cascade already transcribes speech. For speech-to-speech, enable transcription in **Settings → Voice** and reconnect. Automatic memory is independent. The bot reports configured rules during Discord `/join` and `/callstatus` when transcription is enabled. Desktop joins do not send a Discord notice.
+
+#### Serious points
+
+Select **Points** under **Serious action**. The first point triggers a warning in the text chat of the current voice channel. A second point triggers a five-minute timeout. These are editable defaults. Select a fixed action instead to respond directly without collecting points.
+
+- Use **Add step** for up to eight steps. Each has an independent switch, a unique threshold of 1–1000 points and its own action. Saving sorts the steps. Keep at least one enabled when using points.
+- Each non-overlapping match adds one point. If “du Idiot” and “Idiot” are both listed, “du Idiot” counts once. “Du Idiot, Idiot!” counts twice. Only the highest newly crossed step runs per segment. Between steps Kiku only records points.
+- **Warn in voice chat** adds the speaker mention automatically. The 1–300 character text can include `{points}` for the total, or the number of matches in this segment for a fixed warning. Other mentions cannot ping anyone. Set each timeout to 1–40320 minutes.
+- By default, totals expire 1440 minutes after the last recorded hit. Set 0 to disable expiry or choose up to 525600 minutes. **Reset after the highest enabled step** starts a fresh total after the last step succeeds. Turn it off to repeat the highest step on later hits, subject to cooldown.
+- **Active points** shows up to 100 recent live totals on the selected server. **Reset points** asks for confirmation and clears just that member's live points, even while previewing. Existing Discord restrictions stay in place. Points survive restarts and are separate from friendship and personal backups.
+- Cooldown defaults to 60 seconds per speaker and server. Pick **Off** or 10, 30, 60, 120 or 300 seconds. Fixed actions share the cooldown. In points mode the same step waits before repeating, but points still accumulate and a higher step can run immediately. A protected speaker, a stale call or a failed Discord action earns no points.
+
+#### Actions and permissions
+
+Both rules support the four voice actions. Warning, timeout, kick and ban are exclusive to Serious. Only enable the permissions needed for the actions you choose.
 
 | Action | Additional bot permission | Effect |
 | --- | --- | --- |
@@ -63,8 +79,12 @@ Only the current speaker's finalized transcript can trigger an action. Kiku chec
 | Disconnect | Move Members | Removes the speaker from voice. They can rejoin. |
 | Server mute | Mute Members | Prevents speaking until cleared in Discord. |
 | Server deafen | Deafen Members | Prevents hearing until cleared in Discord. |
+| Warn in voice chat | Send Messages in the voice channel | Pings the speaker with the configured text. Kiku omits the transcript. |
+| Timeout | Moderate Members | Applies a timed server restriction. A longer active timeout stays in place. |
+| Kick from server | Kick Members | Removes the speaker from the server. They can come back with an invite. |
+| Ban from server | Ban Members | Bans the speaker until unbanned in Discord. Kiku preserves message history. |
 
-Kiku skips bots, the server owner, configured operators, administrators, members with moderation or management permissions and members whose highest role equals or outranks Kiku's. Each live attempt starts a cooldown shared between both rules for that speaker on that server, including failed attempts. It defaults to 60 seconds. Changing servers or speakers does not carry over that cooldown. Moving, disconnecting or server-muting the person who started the call ends Kiku's session. A guest who is moved, disconnected or server-muted must return and use `/join` again after the restriction is cleared.
+Kiku skips bots, the server owner, configured operators, administrators, members with moderation or management permissions and members whose highest role equals or outranks Kiku's. Moving, disconnecting or server-muting the person who started the call ends Kiku's session. A guest who is moved, disconnected or server-muted must return and use `/join` again after the restriction is cleared.
 
 #### Friendship and banter
 
@@ -162,7 +182,7 @@ In a local Windows capture of v0.5.1 at 1320×840, a 20.5-second script opened b
 
 ## Preview checks
 
-The `moderation` scene uses synthetic rules, channels and speakers. An isolated Windows run saved and reloaded a move and a server mute in preview through the authenticated local bridge. Rust tests exercised the friendship filter and scrolling to Save at widths of 420, 710 and 1100 pixels. Tests with local SQLite and simulated Discord calls covered earned scores, opt-outs, resets and separate servers. Dialogue tests inspected prompts with simulated model responses. No live Discord moderation was performed.
+The `moderation` scene uses synthetic rules, channels and speakers. Rust tests exercised the editor, confirmations and control access at widths of 420, 710 and 1100 pixels. Tests with local SQLite and simulated Discord requests covered warnings, escalation, duplicate recognition events, protections, resets and separate servers. Dialogue tests inspected prompts with simulated model responses. No live Discord moderation was performed.
 
 The Overview, Call, Models and Test Center screenshots use the isolated `workspace-preview` scene with simulated channels, GPU readings and model states. The Runtime screenshots use `appearance`. No live call, voice test or model switch was performed for these captures. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
 
@@ -178,6 +198,7 @@ Run these commands from the project root to capture the default tint.
 cargo build --locked --manifest-path control/Cargo.toml
 $env:HARU_WINDOW = "1320x840"
 .\control\target\debug\haru-control.exe --scene brain-rich --scale 1 --snap control/target/brain.png
+$env:HARU_WINDOW = "1380x1580"
 .\control\target\debug\haru-control.exe --scene moderation --scale 1 --snap control/target/moderation.png
 $env:HARU_WINDOW = "1280x800"
 .\control\target\debug\haru-control.exe --scene workspace-preview --scale 1 --snap control/target/overview.png

@@ -423,6 +423,7 @@ export class AsrHub {
         startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt,
         timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs,
         streamId:sp.streamId, continuationProfile:sp.continuationProfile,
+        ...(key!=='__legacy__' ? {moderationId:`${sp.streamId}:${key}`} : {}),
         ...(cohere ? {asrItemId:key,asrAudioDurationMs,followingSpeech} : {}),
         ...(cohere?.draft ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),
         ...(sp.audio && said && this.captureTurnAudio() ? {audioPcm:this.turnAudio(sp,segment.startMs,segment.endMs)} : {}),
