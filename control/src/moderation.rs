@@ -432,10 +432,10 @@ fn rule_card(s: &State, draft: &Draft, kind: Kind) -> El {
 
 fn friendships(s: &State, members: &[Bond]) -> El {
     let mut body = col().w_full().gap(9.0).child(hint(
-        "Members can use /personality bond in Discord to check their score or opt out of teasing and Funny actions.",
+        "Scores, time and banter follow each Discord account across servers. Use /personality bond to manage them.",
     ));
     if members.is_empty() {
-        body = body.child(hint("No friendship scores yet for this server."));
+        body = body.child(hint("No recent speakers on this server yet."));
     }
     for (index, member) in members.iter().enumerate() {
         let mut identity = row().grow(1.0).min_w(172.0).center_y().gap(8.0).child(

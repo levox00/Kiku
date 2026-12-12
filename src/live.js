@@ -179,7 +179,7 @@ export class LiveCalls {
     ensure(!this.closing&&!i.user.bot,'Kiku is unavailable.');
     const ch=this.channelFor(i);ensure(ch?.members?.has(i.user.id),'Join a voice channel where Kiku can connect and speak.');
     const notice=this.moderationNotice(i.guildId);
-    const moderation=' Active call time builds your friendship score here. Use /personality bond to reset it or disable banter.'+(notice?' '+notice:'');
+    const moderation=' Your friendship score grows with active call time across servers using this Kiku. Use /personality bond to reset it or disable banter everywhere.'+(notice?' '+notice:'');
     if(this.staleSession(i)){await this.stop(this.lease.current,'Stale live session cleaned up.');}
     let current=this.lease.current;
     if(current){
@@ -254,9 +254,9 @@ export class LiveCalls {
     });
     m.subscription.on('error',failed);m.subscription.on('close',failed);
   }
-  resetParticipation(guildId,user){
-    const s=this.lease.current;
-    const mic=s?.guildId===guildId && s.mics.get(user);
+  resetParticipation(_guildId,user){
+    // The command can be issued on another server during a Studio call.
+    const mic=this.lease.current?.mics.get(user);
     if(mic){mic.activeMs=0;mic.lastVoiceMs=undefined;}
   }
   detachMic(s,user){

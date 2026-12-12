@@ -82,11 +82,11 @@ test('each guest earns their own time once, even when leaving early or resetting
   f.calls.attachMic(s,'21');
   const guest=s.mics.get('21');
   guest.activeMs=61000;
-  f.calls.resetParticipation('11','21');
+  f.calls.resetParticipation('11','22');
   f.calls.detachMic(s,'21');
   f.calls.detachMic(s,'21');
   assert.deepEqual(records,[['10','21',61]]);
-  f.calls.resetParticipation('10','20');
+  f.calls.resetParticipation('11','20');
   assert.equal(owner.lastVoiceMs,undefined);
   assert.equal(owner.activeMs,0);
   f.calls.attachMic(s,'21');

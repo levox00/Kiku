@@ -55,8 +55,10 @@ a new call after unload.
 Both methods return `{ok, servers}`. Each available server has `id`, `name`,
 `voiceChannels` (ID and name only), `settings`, `bonds` and a redacted `lastResult`.
 The read-only `bonds` array covers up to 50 recent speakers on that server.
-Each item contains `name`, `score`, `level`, `sessions`, `seconds` and `banter`.
-It excludes speaker IDs and transcripts. Treat names and preferences as private.
+The server determines membership, order and `name`. Each speaker's `score`,
+`level`, `sessions`, `seconds` and `banter` follow their Discord account
+across servers sharing this Studio database. The response excludes speaker
+IDs and transcripts. Treat names, totals and preferences as private.
 Send the selected server's ID as `guildId` and the complete `settings` object.
 The example below enables only a preview of the Funny rule.
 

@@ -52,11 +52,12 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.8.1** · Restart the bot, rebuild the desktop app as in step 3
-and reopen it. Kiku keeps existing friendship scores and moderation settings.
-Funny rules now default to **Friends (30+)**, including rules saved in v0.7.0
-and v0.8.0. Choose **Anyone** to keep the previous minimum. New servers
-start with both actions off.
+**Upgrading to v0.8.2** · Keep your data directory, restart the bot, rebuild
+Studio as in step 3 and reopen it. On first startup Kiku combines previous
+friendship scores and call totals by Discord account. If you disabled banter
+on any server, it stays off across all servers on this installation.
+Check your **Funny** threshold in preview. The combined score can qualify
+someone who was below the minimum on an individual server.
 
 **Upgrading to v0.8.0** · Restart the bot and rebuild Studio as in step 3. The
 [optional Kiku Waifu viewer](control/docs/KIKU_WAIFU.md) runs only after you
@@ -218,12 +219,15 @@ in a speech segment and takes priority. Each rule can move the speaker to
 a chosen voice channel, disconnect, server mute or server deafen them.
 
 **Who can trigger Funny** sets the minimum friendship level. Choose Anyone,
-Acquaintances (10+), Friends (30+) or Close friends (60+). Kiku keeps a separate
-score for each person on each server. Active conversation time adds points when
-you leave. After three days away, the score gradually falls.
+Acquaintances (10+), Friends (30+, default) or Close friends (60+).
+Your Discord account has **one friendship across all servers using this
+Kiku installation**, even if your nicknames differ. Active conversations
+on any server add points when you leave. After three days away, the score
+gradually falls. Each server keeps its own moderation rules and cooldowns.
+Private conversations and saved memories stay on their original server.
 
-Use **`/personality bond`** in Discord to see your score, reset it or turn off
-banter for yourself. From 30 points Kiku can gently tease you when you play
+Use **`/personality bond`** on the configured Discord command server to see
+your score, reset it or turn off banter across servers. From 30 points Kiku can gently tease you when you play
 along. Turning off banter blocks Funny actions at every level and tells Kiku
 to avoid teasing. On a Serious match, Kiku can sound more familiar with friends.
 The same moderation rule applies to everyone.
@@ -232,7 +236,7 @@ Leave **Preview only** on, click **Save rules**, try a phrase in a transcribed
 call and click **Refresh** to see the last match. Quotes and recognition
 errors can trigger a rule. The dialogue model cannot choose a target or action.
 
-[![Demo server in preview with Funny limited to friends, a Serious mute rule and three friendship scores including one member with banter off](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
+[![Demo server with Funny limited to friends and three speakers’ account-wide friendship scores, including one with banter off](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
 
 For live actions, give the bot only the corresponding Discord permissions
 and put its role above the members it may moderate. **Move Members** covers

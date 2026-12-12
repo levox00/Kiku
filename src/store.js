@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {MEMORY_KINDS,memoryMeta,normalizeMemory,rankMemories,memoryBrief,peopleBrief,shouldMerge,mergeInto,extractMemories,bondAfterSession,bondAfterIdle,familiarityLabel,moodAfterIdle,preset,reconcile,supersedePatch,linkCandidates,coreMemories,reinforce,retrievability,reflect,evictionCandidates,baseStrength} from './brain.js';
+import {MEMORY_KINDS,memoryMeta,normalizeMemory,rankMemories,memoryBrief,peopleBrief,shouldMerge,mergeInto,extractMemories,normalizeBond,bondAfterSession,bondAfterIdle,familiarityLabel,moodAfterIdle,preset,reconcile,supersedePatch,linkCandidates,coreMemories,reinforce,retrievability,reflect,evictionCandidates,baseStrength} from './brain.js';
 export class UserError extends Error {}
 export const fail = s => { throw new UserError(s); };
 export const ensure = (condition, msg) => { if (!condition) fail(msg); };
@@ -42,6 +42,23 @@ function clean(kind,input,partial=false){
   return out;
 }
 export function scope(guild,user){ensure(/^\d{1,20}$/.test(guild??'') && /^\d{1,20}$/.test(user??''),'Open Studio in a server.');return `${guild}:${user}`;}
+// Discord IDs must stay strings. Bot profiles and other custom scopes never
+// participate in the account-wide friendship lookup.
+const accountOf = s => /^\d{1,20}:(\d{1,20})$/.exec(s)?.[1];
+const changesBond = patch => Object.hasOwn(patch,'bond') || Object.hasOwn(patch,'banter');
+
+function mergeBonds(a,b) {
+  // Align older balances to the newest call. Decay since that call is still
+  // applied once on read, the same as for a brand new account.
+  const lastAt = Math.max(a.lastAt,b.lastAt) || null;
+  const score = bondAfterIdle(a,lastAt).familiarity + bondAfterIdle(b,lastAt).familiarity;
+  return {
+    sessions: Math.min(Number.MAX_SAFE_INTEGER,a.sessions+b.sessions),
+    seconds: Math.min(Number.MAX_SAFE_INTEGER,a.seconds+b.seconds),
+    familiarity: +Math.min(100,score).toFixed(1), lastAt,
+  };
+}
+
 export class Store {
   constructor(root){mkdirSync(root,{recursive:true,mode:0o700});this.db=new DatabaseSync(join(root,'studio.sqlite'));this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, scope TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, rev INTEGER NOT NULL, updated INTEGER NOT NULL);
@@ -52,7 +69,37 @@ export class Store {
   CREATE TABLE IF NOT EXISTS globals (guild TEXT PRIMARY KEY, body TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS observations (scope TEXT NOT NULL, fingerprint TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(scope,fingerprint));
   CREATE TABLE IF NOT EXISTS brain_event (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, type TEXT NOT NULL, at INTEGER NOT NULL, scope TEXT, payload TEXT NOT NULL);
-  CREATE INDEX IF NOT EXISTS brain_event_scope ON brain_event(scope,seq);`);}
+  CREATE INDEX IF NOT EXISTS brain_event_scope ON brain_event(scope,seq);
+  CREATE TABLE IF NOT EXISTS account_bonds (user_id TEXT PRIMARY KEY, bond TEXT NOT NULL, banter INTEGER NOT NULL);`);
+    try { this.tx(()=>this.#migrateBonds()); }
+    catch(error) { this.db.close(); throw error; }
+  }
+  #migrateBonds(){
+    // Removing the old keys in the same transaction makes the import one-shot.
+    // Keep only a local sighting for the guild's recent-speaker list.
+    const legacy=this.db.prepare(`SELECT scope, body FROM prefs WHERE scope GLOB '[0-9]*:[0-9]*'
+      AND json_valid(body) AND (json_type(body,'$.bond') IS NOT NULL OR json_type(body,'$.banter') IS NOT NULL)`).all();
+    const accounts=new Map();
+    const update=this.db.prepare('UPDATE prefs SET body=? WHERE scope=?');
+    for(const row of legacy){
+      const user=accountOf(row.scope);
+      if(!user)continue;
+      const {bond,banter,...local}=parse(row.body);
+      const previous=normalizeBond(bond);
+      if(previous.sessions) local.lastVoiceAt=previous.lastAt || 0;
+      const account=accounts.get(user) ?? {bonds:[],banter:true};
+      account.bonds.push(previous);
+      if(banter===false)account.banter=false;
+      accounts.set(user,account);
+      update.run(JSON.stringify(local),row.scope);
+    }
+    const insert=this.db.prepare(`INSERT INTO account_bonds VALUES (?,?,?)
+      ON CONFLICT(user_id) DO UPDATE SET banter=MIN(account_bonds.banter,excluded.banter)`);
+    for(const [user,{bonds,banter}] of accounts){
+      const bond=bonds.sort((a,b)=>a.lastAt-b.lastAt).reduce(mergeBonds);
+      insert.run(user,JSON.stringify(bond),Number(banter));
+    }
+  }
   // Transactional outbox for the live brain (control/docs/LIVE_BRAIN.md).
   // Call inside the same transaction as the mutation: a rollback removes the
   // event too, so the UI can never show a write that did not persist.
@@ -73,8 +120,40 @@ export class Store {
   eventHead(){return this.db.prepare('SELECT COALESCE(MAX(seq),0) seq FROM brain_event').get().seq;}
   close(){this.db.close();}
   tx(fn){this.db.exec('BEGIN IMMEDIATE');try{const r=fn();this.db.exec('COMMIT');return r;}catch(e){this.db.exec('ROLLBACK');throw e;}}
-  prefs(s){const r=this.db.prepare('SELECT body FROM prefs WHERE scope=?').get(s);return {...{character:null,voice:null,mode:'manual',stable:{},adaptive:{},adaptiveMeta:{},autoMemory:false,confirmMemory:true,memoryLimit:8,memoryChars:900,mood:null,bond:{sessions:0,seconds:0,familiarity:0,lastAt:null}},...(r?parse(r.body):{})};}
-  setPrefs(s,patch){const p={...this.prefs(s),...patch};if(patch.autoMemory===false)this.purgeCandidates(s);this.db.prepare('INSERT INTO prefs VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body').run(s,JSON.stringify(p));return p;}
+  prefs(s){
+    const user=accountOf(s);
+    const row=this.db.prepare('SELECT body FROM prefs WHERE scope=?').get(s);
+    const p={character:null,voice:null,mode:'manual',stable:{},adaptive:{},adaptiveMeta:{},autoMemory:false,confirmMemory:true,memoryLimit:8,memoryChars:900,mood:null,bond:normalizeBond(),...(row?parse(row.body):{})};
+    if(user){
+      const account=this.db.prepare('SELECT bond,banter FROM account_bonds WHERE user_id=?').get(user);
+      if(account)p.bond=parse(account.bond);
+      p.banter=account?.banter!==0;
+    }
+    return p;
+  }
+  setPrefs(s,patch){
+    if(accountOf(s) && changesBond(patch))return this.tx(()=>this.#writePrefs(s,patch));
+    return this.#writePrefs(s,patch);
+  }
+  #writePrefs(s,patch,previous=this.prefs(s)){
+    const user=accountOf(s);
+    const p={...previous,...patch};
+    if(patch.autoMemory===false)this.purgeCandidates(s);
+    const local={...p};
+    if(user){
+      delete local.bond;
+      delete local.banter;
+      if(changesBond(patch)){
+        p.bond=normalizeBond(p.bond);
+        p.banter=p.banter!==false;
+        if(patch.bond && p.bond.sessions)local.lastVoiceAt=p.bond.lastAt || 0;
+        this.db.prepare(`INSERT INTO account_bonds VALUES (?,?,?) ON CONFLICT(user_id)
+          DO UPDATE SET bond=excluded.bond,banter=excluded.banter`).run(user,JSON.stringify(p.bond),Number(p.banter));
+      }
+    }
+    this.db.prepare('INSERT INTO prefs VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET body=excluded.body').run(s,JSON.stringify(local));
+    return p;
+  }
   row(r){return r?{id:r.id,kind:r.kind,rev:r.rev,updated:r.updated,...parse(r.body)}:null;}
   get(s,k,id){ensure(kinds.includes(k),'Unknown profile kind.');const r=this.db.prepare('SELECT * FROM items WHERE scope=? AND kind=? AND id=?').get(s,k,id);ensure(r,'Profile not found or access denied.');return this.row(r);}
   list(s,k,{offset=0,limit=25,query='',category=''}={}){ensure(kinds.includes(k),'Unknown profile kind.');if(k==='memoryCandidate')this.db.prepare("DELETE FROM items WHERE scope=? AND kind='memoryCandidate' AND updated<?").run(s,now()-86400000); const rows=this.db.prepare('SELECT * FROM items WHERE scope=? AND kind=? ORDER BY updated DESC,id LIMIT 1000').all(s,k).map(r=>this.row(r));const q=query.toLowerCase();return rows.filter(r=>(!q||JSON.stringify(r).toLowerCase().includes(q))&&(!category||r.category===category)).slice(offset,offset+limit);}
@@ -241,29 +320,32 @@ export class Store {
           AND scope = ? || json_extract(body,'$.userId')
         UNION ALL
         SELECT scope, NULL, 0 FROM prefs
-        WHERE scope GLOB ? AND json_valid(body) AND json_type(body,'$.bond.sessions')='integer'
-          AND json_extract(body,'$.bond.sessions') > 0
+        WHERE scope GLOB ? AND json_valid(body) AND json_type(body,'$.lastVoiceAt')='integer'
       ), latest AS (
         SELECT scope, name, MAX(seen) AS seen FROM speakers
         WHERE length(scope) <= ? AND substr(scope, ?) NOT GLOB '*[^0-9]*'
         GROUP BY scope
       )
-      SELECT l.scope, l.name, json_extract(p.body,'$.bond','$.banter') AS settings
+      SELECT l.scope, l.name, a.bond, a.banter
       FROM latest l LEFT JOIN prefs p ON p.scope=l.scope AND json_valid(p.body)
-      ORDER BY MAX(l.seen, CASE WHEN json_type(p.body,'$.bond.lastAt')='integer'
-        THEN json_extract(p.body,'$.bond.lastAt') ELSE 0 END) DESC, l.scope LIMIT 50
-    `).all(pattern, prefix, pattern, prefix.length + 20, prefix.length + 1);
+      LEFT JOIN account_bonds a ON a.user_id=substr(l.scope,?)
+      ORDER BY MAX(l.seen, COALESCE(json_extract(p.body,'$.lastVoiceAt'),0)) DESC, l.scope LIMIT 50
+    `).all(pattern, prefix, pattern, prefix.length + 20, prefix.length + 1, prefix.length + 1);
     return rows.map(row => {
-      const [raw, banter] = row.settings ? parse(row.settings) : [];
-      const {familiarity: score, sessions, seconds} = bondAfterIdle(raw, at);
+      const {familiarity: score, sessions, seconds} = bondAfterIdle(row.bond?parse(row.bond):null, at);
       const uid = row.scope.slice(prefix.length);
       const label = typeof row.name === 'string' ? row.name.trim() : '';
       const name = !label || label === uid || label === 'User ' + uid || /\d{17,}/.test(label)
         ? 'Unknown speaker' : label;
-      return {name, score, level: familiarityLabel(score), sessions, seconds, banter: banter !== false};
+      return {name, score, level: familiarityLabel(score), sessions, seconds, banter: row.banter !== 0};
     });
   }
-  recordSession(s,seconds){return this.setPrefs(s,{bond:bondAfterSession(this.prefs(s).bond,seconds)});}
+  recordSession(s,seconds){
+    return this.tx(()=>{
+      const p=this.prefs(s);
+      return this.#writePrefs(s,{bond:bondAfterSession(p.bond,seconds)},p);
+    });
+  }
   setMood(s,mood){if(mood==null){this.setPrefs(s,{mood:null});return null;}ensure(typeof mood==='object','Invalid mood.');const label=text(mood.label,40,true),note=text(mood.note??'',200),energy=Math.round(Number(mood.energy??50)),warmth=Math.round(Number(mood.warmth??50));ensure(Number.isFinite(energy)&&energy>=0&&energy<=100&&Number.isFinite(warmth)&&warmth>=0&&warmth<=100,'Mood values must be 0-100.');const next={label,note,energy,warmth,updated:Date.now()};this.setPrefs(s,{mood:next});return next;}
   // Learned traits fade like memories. Only traits with no new evidence for
   // maxAgeDays are pruned; the stable foundation and the voice never change.

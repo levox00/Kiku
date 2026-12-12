@@ -23,7 +23,7 @@ export const commands=[cmd('dashboard',[opt('restore','Restore a personal backup
   sub('preset','Apply a personality preset',[choice('preset','Stable starting point; voice and memory stay unchanged',['warm','tsundere','chaotic','calm','mentor'],true)]),
   sub('mode','Choose how learned behavior is proposed',[choice('mode','Manual never adapts; adaptive needs 3 observations; hybrid 5',['manual','adaptive','hybrid'],true)]),
   sub('mood','Set or clear the current mood',[opt('label','Short label; leave empty to clear',3,false),opt('note','Optional detail',3,false),num('energy','Energy 0-100',0,100),num('warmth','Warmth 0-100',0,100)]),
-  sub('bond','View your friendship score, manage banter or reset your bond on this server',[choice('action','Bond action',[{name:'Show',value:'show'},{name:'Reset',value:'reset'}],false)])
+  sub('bond','View or reset your bond and manage banter across all servers on this Kiku installation.',[choice('action','Bond action',[{name:'Show',value:'show'},{name:'Reset across all servers',value:'reset'}],false)])
 ]),cmd('settings'),cmd('voice',[
   sub('studio','Open Voice Studio'),sub('upload','Create a voice from a reference recording',[opt('audio','WAV, MP3, FLAC or M4A',11,true),opt('permission','I have permission and the recording contains one speaker',5,true),opt('name','Name for this voice',3,false)]),
   sub('preview','Preview the active voice',[opt('channel','Play in your current voice channel (audible to others)',5,false)]),sub('compare','Compare two saved voice profiles'),sub('describe','Save a voice design description (metadata, not voice synthesis)'),sub('import','Import voice metadata with a newly authorized audio file',[opt('configuration','Exported voice JSON file',11,true),opt('audio','Authorized reference recording',11,true),opt('permission','I have permission and this is one speaker',5,true)])]),cmd('memory',[
@@ -159,7 +159,7 @@ export class Studio {
   restorePersonality(c,id){this.store.revertPersonality(c.s,id);return this.changed(c,'personality').then(msg=>this.send(c,note(msg)));}  confirmClearLearned(c){return this.confirm(c,'Clear learned personality','Stable personality is retained.',this.go('clearLearned'));}
   confirmPruneLearned(c){return this.confirm(c,'Prune learned personality','Removes learned traits with no new evidence for 45 days. Stable personality, voice and memories stay.',this.go('pruneLearned'));}
   confirmResetBond(c){
-    return this.confirm(c,'Reset bond','Reset your sessions, minutes and friendship score on this server to zero? Your memories, personality and banter preference stay the same.',async x=>{
+    return this.confirm(c,'Reset bond','Reset your friendship score, sessions and minutes to zero across all servers on this Kiku installation? This cannot be undone. Your banter preference and the memories and personality on each server stay the same.',async x=>{
       this.store.resetBond(x.s);
       this.runtime.resetParticipation?.(x.guild,x.user);
       await this.changed(x,'personality');
@@ -467,7 +467,7 @@ export class Studio {
     const summary=layer=>Object.entries(layer).filter(([,v])=>v).map(([k,v])=>label(k)+': '+v).join('\n')||'Not configured';
     const learned=Object.entries(p.adaptive).filter(([,v])=>v).map(([k,v])=>{const m=p.adaptiveMeta?.[k];const age=m?.updated?Math.round((Date.now()-m.updated)/86400000):null;return label(k)+': '+v+(m?' ('+Math.round((m.confidence??0.6)*100)+'%'+(age!=null?', '+age+'d':'')+')':'');}).join('\n')||'Not configured';
     const bond=bondAfterIdle(p.bond),mood=p.mood??{},ms=this.store.memoryStats(c.s);
-    const brain=[['Role','Friend in a live call: warm, direct, casual'],['Active memories',String(ms.active)+' ('+ms.insights+' insights, '+ms.superseded+' superseded)'],['Recall strength',String(ms.averageRetrievability)+' average retrievability'],['Bond',bond.sessions?`${bond.sessions} sessions · ${Math.round(bond.seconds/60)} min · ${familiarityLabel(bond.familiarity)} · ${bond.familiarity} / 100`:'No sessions recorded'],['Mood',mood.label?mood.label+(mood.note?' - '+mood.note:''):'Neutral']];
+    const brain=[['Role','Friend in a live call: warm, direct, casual'],['Active memories',String(ms.active)+' ('+ms.insights+' insights, '+ms.superseded+' superseded)'],['Recall strength',String(ms.averageRetrievability)+' average retrievability'],['Bond',bond.sessions?`Across all servers · ${bond.sessions} sessions · ${Math.round(bond.seconds/60)} min · ${familiarityLabel(bond.familiarity)} · ${bond.familiarity} / 100`:'No sessions recorded'],['Mood',mood.label?mood.label+(mood.note?' - '+mood.note:''):'Neutral']];
     const view=embed(titles.personality,`Mode: ${p.mode}. Adaptive: 3 distinct observations; hybrid: 5. All learned changes require approval; the stable foundation always takes precedence. Manual mode excludes the learned layer.`,[['Stable foundation',summary(p.stable)],['Learned layer',learned],['Pending proposals',String(proposals.length)],...brain]);
     return this.send(c,{...page(view,[...rows,row(this.button(c,'Memory brain',this.go('memoryStatsPage')),this.button(c,'Mood',this.go('moodEditor')),this.button(c,'Friend prompt',this.go('friendBriefPage')))]),...(status?{content:status}:{})});
   }
@@ -492,11 +492,11 @@ export class Studio {
   }
   async bondPage(c){
     const p=this.store.prefs(c.s),bond=bondAfterIdle(p.bond),banter=p.banter!==false;
-    const view=embed('Familiarity bond','Your score grows with active call time and starts falling after three days away. At 30 points Kiku may tease you if you play along. The bot operator can see your score, call totals and banter setting in Studio.',[
+    const view=embed('Familiarity bond','Your friendship score, call totals and banter preference follow your Discord account across all servers on this Kiku installation. Conversations and moderation rules stay separate on each server.\n\nYour score grows with active call time and starts falling after three days away. At 30 points Kiku may tease you if you play along. The bot operator can see your score, call totals and banter setting in Studio.',[
       ['Score',`${bond.familiarity} / 100`],['Level',familiarityLabel(bond.familiarity)],
       ['Sessions',String(bond.sessions)],['Minutes',String(Math.round(bond.seconds/60))],
       ['Last session',bond.lastAt?`<t:${Math.floor(bond.lastAt/1000)}:f>`:'Never'],
-      ['Banter on this server',`${banter?'On':'Off'} for you. Turning it off blocks Funny actions and asks Kiku to avoid teasing. Rejoin a Duplex call to update the voice prompt. Serious rules still apply.`],
+      ['Banter across all servers',`${banter?'On':'Off'} for you. Turning it off blocks Funny actions and asks Kiku to avoid teasing. Rejoin a Duplex call to update the voice prompt. Serious rules still apply.`],
     ]);
     // Store the displayed choice explicitly so two open pages cannot invert it twice.
     const toggle=this.button(c,banter?'Disable banter':'Enable banter',async x=>{

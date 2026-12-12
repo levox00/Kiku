@@ -152,7 +152,7 @@ test('existing rules default to friends and every Funny threshold is inclusive',
   }
 });
 
-test('earned friendship, opt-out and reset affect only the speaker on their own server', async t => {
+test('earned friendship and banter opt-out gate Funny while Serious still applies', async t => {
   const f = fixture(t);
   const store = new Store(f.dataDir);
   try {
@@ -193,6 +193,87 @@ test('earned friendship, opt-out and reset affect only the speaker on their own 
     await f.speak('Kiku Abflug');
     assert.match(f.logs.at(-1), /Below the friendship minimum/);
     assert.equal(f.calls.length, 2);
+  } finally { store.close(); }
+});
+
+test('Funny uses one earned score and opt-out across servers but keeps names, rules and cooldowns local', async t => {
+  const f = fixture(t);
+  const store = new Store(f.dataDir);
+  try {
+    f.mod.store = store;
+    const first = guildId + ':' + userId, second = otherGuild + ':' + userId;
+    const speakThere = () => f.speak('Kiku Abflug', { session: { guildId: otherGuild } });
+    const there = rules();
+    there.funny.channelId = otherRoom;
+    there.cooldownSeconds = 10;
+    store.notePerson(first, { userId, name: 'Alex', transcript: 'private on first server' });
+    for (let i = 0; i < 5; i++) store.recordSession(first, 1200);
+    f.save(rules());
+    const before = f.save({ ...there, funnyMinBond: 'close' }, otherGuild);
+    assert.deepEqual(before.servers[1].bonds, [], 'an account known elsewhere is not a local speaker');
+
+    store.notePerson(second, { userId, name: 'Robin', transcript: 'private on second server' });
+    const earned = { score: 30, level: 'friend', sessions: 5, seconds: 6000, banter: true };
+    const { servers } = f.mod.control({ method: 'GET' });
+    assert.deepEqual(servers[0].bonds, [{ name: 'Alex', ...earned }]);
+    assert.deepEqual(servers[1].bonds, [{ name: 'Robin', ...earned }]);
+    await speakThere();
+    assert.match(f.logs.at(-1), /Below the friendship minimum/);
+    await f.speak('Kiku Abflug');
+    f.save(there, otherGuild);
+    await speakThere();
+    assert.deepEqual(f.calls.map(x => [x.session.guildId, x.channelId]), [
+      [guildId, channelId], [otherGuild, otherRoom],
+    ]);
+
+    store.setPrefs(first, { banter: false });
+    assert.equal(f.calls[0].isCurrent(), false);
+    assert.equal(f.calls[1].isCurrent(), false);
+    await speakThere();
+    assert.match(f.logs.at(-1), /Banter off/);
+    await f.speak('Kiku Abflug');
+    assert.match(f.logs.at(-1), /Banter off/);
+    store.setPrefs(second, { banter: true });
+    assert.equal(store.friendship(guildId, userId).banter, true);
+    f.advance(10000);
+    await f.speak('Kiku Abflug');
+    await speakThere();
+    assert.deepEqual(f.calls.map(x => x.channelId), [channelId, otherRoom, otherRoom]);
+  } finally { store.close(); }
+});
+
+test('idle decay, new sessions and a reset on either server update Funny eligibility on both', async t => {
+  const f = fixture(t);
+  const store = new Store(f.dataDir);
+  try {
+    f.mod.store = store;
+    const first = guildId + ':' + userId, second = otherGuild + ':' + userId;
+    const there = rules();
+    there.funny.channelId = otherRoom;
+    f.save(rules());
+    f.save(there, otherGuild);
+    for (const key of [first, second]) store.notePerson(key, { userId, name: 'Alex' });
+    for (let i = 0; i < 5; i++) store.recordSession(i % 2 ? first : second, 1200);
+    assert.equal(store.prefs(first).bond.familiarity, 30);
+    store.setPrefs(first, { bond: { ...store.prefs(first).bond, lastAt: Date.now() - 4 * 86400000 } });
+    const scores = () => f.mod.control({ method: 'GET' }).servers.map(server => server.bonds[0].score);
+    const speakBoth = async () => {
+      for (const id of [guildId, otherGuild]) await f.speak('Kiku Abflug', { session: { guildId: id } });
+    };
+    assert.deepEqual(scores(), [28.8, 28.8]);
+    await speakBoth();
+    assert.equal(f.calls.length, 0);
+    store.recordSession(second, 1200);
+    assert.deepEqual(scores(), [34.8, 34.8]);
+    await speakBoth();
+    assert.deepEqual(f.calls.map(x => x.channelId), [channelId, otherRoom]);
+    store.resetBond(first);
+    assert.equal(f.calls[1].isCurrent(), false);
+    assert.deepEqual(scores(), [0, 0]);
+    f.advance(30000);
+    await speakBoth();
+    assert.equal(f.calls.length, 2);
+    assert.match(f.logs.at(-1), /Below the friendship minimum/);
   } finally { store.close(); }
 });
 

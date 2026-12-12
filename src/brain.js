@@ -286,15 +286,17 @@ export function bondAfterSession(bond={},seconds=0,now=Date.now()){
   const minutes=clamp(seconds/60,0,180);
   return {...b,sessions:b.sessions+1,seconds:b.seconds+Math.round(clamp(seconds,0,4*3600)),familiarity:+clamp(b.familiarity+Math.min(6,minutes*0.35),0,100).toFixed(1),lastAt:now};
 }
-export function bondAfterIdle(bond={},now=Date.now()){
-  // Use the same validated, decayed score in prompts, UI and action checks.
+export function normalizeBond(bond){
   const counter=value=>Number.isSafeInteger(value)&&value>=0?value:0;
   const score=bond?.familiarity;
-  const b={
+  return {
     sessions:counter(bond?.sessions),seconds:counter(bond?.seconds),
     familiarity:Number.isFinite(score)&&score>=0&&score<=100?score:0,
     lastAt:counter(bond?.lastAt)||null,
   };
+}
+export function bondAfterIdle(bond={},now=Date.now()){
+  const b=normalizeBond(bond);
   if(!b.lastAt)return b;
   const days=Math.max(0,(now-b.lastAt)/86400000);
   return {...b,familiarity:+clamp(b.familiarity-Math.max(0,days-3)*1.2,0,100).toFixed(1)};
