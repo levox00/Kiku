@@ -42,9 +42,9 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
 
 2. Create and install a bot in your Discord server with the `bot` and
    `applications.commands` scopes. Give it **View Channel**, **Connect** and
-   **Speak** in the voice channel you plan to use. Put the bot token and server
-   ID in `DISCORD_TOKEN` and `DISCORD_GUILD_ID` in the `.env` file created by the
-   installer. Keep `.env` private. [Discord bot setup](https://docs.discord.com/developers/quick-start/getting-started)
+   **Speak** in the voice channel you plan to use. Get the token from your
+   application's **Bot** page in the [Discord Developer Portal](https://discord.com/developers/applications).
+   [Discord bot setup](https://docs.discord.com/developers/quick-start/getting-started)
 
 3. Build the Windows app from the repository root.
 
@@ -53,19 +53,34 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    ```
 
 4. For the default mode, follow **Cascade setup with llama.cpp and Piper**
-   below. For speech-to-speech, see **Duplex models and voices**. Run
-   `START.cmd`, then open `KIKU-CONTROL.cmd` once the bot is online.
-   Choose the model and available quantization in **Models**. All variants
+   below. For speech-to-speech, see **Duplex models and voices**.
+
+5. Open **`KIKU-CONTROL.cmd`**. Studio starts the bundled bot with your saved
+   token. On first setup, paste the bot token into **Connect Discord** and
+   choose **Save and connect**. Leave **Server ID** blank for one server.
+   If the bot belongs to several, enter the ID of the server for slash commands.
+   **Later** skips setup. Return through **Settings → Connection → Discord bot**.
+   Kiku checks the token and server with Discord before saving. Keep the
+   local `.env` private because it holds the token in plain text.
+
+6. Choose the model and available quantization in **Models**. All variants
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
+
+**Upgrading to v0.12.0** · Finish any call, close Studio, stop any old
+`START.cmd` session and rebuild as in step 3. Keep your `.env`, models and
+data. Open `KIKU-CONTROL.cmd` once. To run the bot separately, switch off
+**Start with Studio** or set `KIKU_DISCORD_AUTOSTART=0` before launch.
+`START.cmd` remains available for manual startup and console diagnostics.
+[Setup and startup controls](control/docs/UI.md#connect-discord)
+
+<details>
+<summary>Upgrade notes for older versions</summary>
 
 **Upgrading to v0.11.0** · Keep your data directory, restart the bot and
 rebuild Studio as in step 3. Reopen `KIKU-CONTROL.cmd`. Your rules, points
 and friendships carry over. The new integrations start off. Direct mentions
 work with the default intents. [Optional intents and model setup](control/docs/DISCORD.md)
-
-<details>
-<summary>Upgrade notes for older versions</summary>
 
 **Upgrading from v0.10.0 to v0.10.1** · Close Studio, rebuild it as in step 3
 and reopen it. The new Kiku Waifu backdrop uses your existing appearance

@@ -4,6 +4,12 @@ The local HTTP API exposes bot state and actions to Studio. The optional [Kiku W
 
 **Index:** [PLAN.md](../PLAN.md) · related: [UI.md](UI.md) (`what is shown`), [LIVE_BRAIN.md](LIVE_BRAIN.md) (`event contract`), [MODELS.md](MODELS.md) (`model actions`), [PIPELINES.md](PIPELINES.md) (`call actions`), [ROADMAP.md](ROADMAP.md) (`when`).
 
+## Discord startup
+
+The desktop calls `setup/studio-discord.mjs` through the installed Node executable. The helper receives JSON over stdin and returns setup state or fixed error codes. A saved Discord token stays out of Studio, command-line arguments and HTTP responses. The private local `.env` remains the source of credentials. This works before the bridge is listening.
+
+For managed launches Studio generates a random 128-bit session key and supplies it to the bundled host via the launcher. Each process removes the session variables before starting unrelated workers. The session key is separate from the local bearer token. Studio sends both on status checks and only the owner can request shutdown. Manual launches have no owner. The host monitors the owner process and waits for active calls or jobs to finish before shutting down if the window closes.
+
 ## Avatar control
 
 In `GET /api/status`, `call.ready` indicates an established live voice session. It stays false during setup, voice previews and disconnects. Studio also checks `join.pending`, `call.inCall` and the first visible frame. It uses `call.startedAt` to keep a dismissed preview closed for the rest of that session. This works with AI control disabled.
@@ -23,6 +29,8 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 |---|---|---|---|
 | POST | `/api/waifu/drive` | Read Kiku's current mouth level and gesture (bearer token) | [x] |
 | GET | `/api/status` | GPU/VRAM, loaded model, call state, uptime | [x] |
+| GET | `/api/discord` | Requires bearer. Returns `phase`, `ready`, `managed`, and `owned` for the optional `X-Kiku-Session` header. Ready requires registered commands and a connected gateway. | [x] |
+| POST | `/api/discord/stop` | Requires bearer and matching `session` in the JSON body. Returns 403 for foreign sessions, 409 for active work or 200 when shutdown is accepted. | [x] |
 | GET | `/api/models` | Catalog with installed/active/loaded flags | [x] |
 | POST | `/api/models/activate` | Switch model (live swap during a call) | [x] |
 | GET | `/api/models/resident` | Owned running model workers, optional process-level VRAM and required-model status (bearer token) | [x] |

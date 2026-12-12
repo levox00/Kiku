@@ -4,6 +4,31 @@ The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL 
 
 For design decisions and review criteria, see the [UI hierarchy and recognition guidelines](UI_HIERARCHY.md) (German).
 
+## Connect Discord
+
+After [installation and build](../../README.md#getting-started), open `KIKU-CONTROL.cmd`. Studio starts the bundled Discord bot in the background. The first launch can take a few minutes while the launcher prepares speech.cpp and any required Duplex weights.
+
+![Connect Discord dialog with a masked token field, optional server ID, Developer Portal link and Later and Save and connect buttons](../../docs/media/kiku-discord-setup.png)
+
+1. Invite the bot to your server and paste the token from your application's **Bot** page. Studio keeps the field masked. Use the clear button to erase an unsaved entry.
+2. Leave **Server ID** blank when the bot belongs to one server. For multiple servers, enable Developer Mode in Discord, right-click the server for slash commands and choose **Copy Server ID**.
+3. Choose **Save and connect**. Kiku verifies the token and server with Discord before it writes the local `.env`. A failed check leaves the previous file intact. This file contains the token in plain text. Keep it private.
+
+Use **Later** or **Esc** to clear your draft and work without a bot. A banner offers **Set up Discord** and points to **Settings → Connection**. With automatic startup enabled, Studio asks again the next time it opens without credentials.
+
+![Studio after Later, showing a shortcut back to Discord setup and the Settings → Connection reminder](../../docs/media/kiku-discord-later.png)
+
+### Settings → Connection → Discord bot
+
+![Connection settings with the Discord bot online, Start with Studio enabled and Edit setup and Stop bot controls](../../docs/media/kiku-discord-connection.png)
+
+- **Start with Studio** defaults to on. Switching it off also disables the startup prompt. Use **Start bot** for a single session. Changing this preference leaves the current session alone.
+- **Edit setup** leaves the saved token hidden. Keep the field blank to reuse it. While connected, **Save for next start** applies the changes on the next launch.
+- **Online** means the gateway is connected and commands have registered. A startup notice links to the current step or a specific error. For detailed diagnostics, run `START.cmd` separately.
+- **Stop bot** is available for the Studio window that started it. Finish any call or model job first. Closing the owner window stops an idle bot and lets active work finish before shutdown. A bot started separately with `START.cmd` stays running when Studio closes.
+
+These are native Windows previews with synthetic data. Automated checks used isolated configuration files, a simulated Discord API and gateway, and a Windows launcher with simulated GPU detection. They did not log in to Discord or place a live call.
+
 ## Kiku Waifu
 
 Open **Companion → Kiku Waifu** to start a local avatar and choose its framing.
@@ -42,7 +67,7 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 | Section | Controls |
 | --- | --- |
 | Appearance | Idle animations, Auto call view and interface tint |
-| Connection | Bridge information, refresh, target user and listening permissions |
+| Connection | Target user, Discord bot setup and startup, bridge information, refresh and listening permissions |
 | Voice | Active voice, full-duplex memory transcription and voice presets |
 | Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
 

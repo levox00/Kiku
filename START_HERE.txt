@@ -1,9 +1,9 @@
-KIKU DISCORD STUDIO 0.11.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.12.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
-START.cmd          Start the bot for any model and quantization.
-KIKU-CONTROL.cmd   Open the desktop app after building it.
+KIKU-CONTROL.cmd   Open Studio and start the bundled Discord bot.
+START.cmd          Run the bot separately with a visible console.
 
 If you used an older version, update your shortcuts to these files.
 Keep your .env, data and models folders private and in place.
@@ -24,15 +24,24 @@ FIRST SETUP
    dependencies. Follow README.md for any additional model runtimes.
 3. Create and invite a bot at https://discord.com/developers/applications
    with the bot and applications.commands scopes. Give it View Channel,
-   Connect and Speak in the target channel. Set DISCORD_TOKEN and
-   DISCORD_GUILD_ID in .env. Never share that file.
+   Connect and Speak in the target channel. Get the token on the Bot page.
 4. Build the Windows app from the repository root in PowerShell with
    cargo build --locked --manifest-path control/Cargo.toml
+5. Open KIKU-CONTROL.cmd. Paste the token in Connect Discord. You can
+   leave Server ID blank if the bot belongs to just one server. Otherwise
+   copy the server ID in Discord with Developer Mode enabled.
+   Choose Save and connect. Kiku verifies the token and server with Discord
+   and stores the credentials in plain text in .env. Never share that file.
+   Later or Esc skips setup. Return via Settings > Connection > Discord bot.
 
 START AND CHOOSE MODELS
 -----------------------
-1. Run START.cmd. This checks .env and installs speech.cpp if missing.
-   Once the bot is online, open KIKU-CONTROL.cmd.
+1. On later launches, open KIKU-CONTROL.cmd. Studio uses the saved token.
+   The first launch installs speech.cpp if missing. Under Settings >
+   Connection you can edit setup, switch off Start with Studio, or start
+   and stop the bot. Closing the window that started it stops it when idle.
+   If you prefer a standalone bot, run START.cmd with DISCORD_TOKEN and
+   DISCORD_GUILD_ID in .env. Studio can connect to a running bot.
 2. In Models, choose a model and an available quantization. Cascade uses
    separate components. Haru-4B for Duplex uses Q6_K (5.61 GB). Old Haru
    Q4, Q5, Q8 and PyTorch selections map to Q6_K. A Duplex launch can

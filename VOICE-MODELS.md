@@ -4,9 +4,11 @@ Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den C
 
 ## Start und Auswahl
 
-Für alle Quantisierungen gibt es einen gemeinsamen Bot-Start über `START.cmd`. Öffne die Desktop-App über `KIKU-CONTROL.cmd` und wähle unter **Models** die gewünschte Variante. Haru-4B ist als Q6_K verfügbar. Die bisherigen Haru-Auswahlen Q4, Q5, Q8 und PyTorch werden beim Laden auf Q6_K abgebildet.
+Ab v0.12.0 startet `KIKU-CONTROL.cmd` die Desktop-App zusammen mit dem integrierten Bot. Fehlt das Bot-Token, öffnet sich **Connect Discord**. Wähle **Save and connect** oder verschiebe die Einrichtung mit **Later**. Unter **Settings → Connection → Discord bot** kannst du das Token ändern und **Start with Studio** ausschalten. Bei genau einem Server erkennt Kiku die Server-ID automatisch. Die lokale `.env` enthält das Token im Klartext und muss privat bleiben.
 
-1. `START.cmd` startet den Bot und, wenn die vorhandene SQLite-Datenbank bereits migriert wurde, bei Bedarf auch den lokalen Brain-Dienst. Ein fehlender oder nicht migrierter Datenbestand wird dabei nicht automatisch migriert.
+Für den separaten Betrieb mit Konsolenausgabe gibt es weiterhin `START.cmd`. Beide Startwege unterstützen dieselben Modelle. Wähle unter **Models** die gewünschte Variante. Haru-4B ist als Q6_K verfügbar. Die bisherigen Haru-Auswahlen Q4, Q5, Q8 und PyTorch werden beim Laden auf Q6_K abgebildet.
+
+1. Beim Bot-Start wird bei Bedarf auch der lokale Brain-Dienst gestartet, wenn die vorhandene SQLite-Datenbank bereits migriert wurde. Ein fehlender oder nicht migrierter Datenbestand wird dabei nicht automatisch migriert.
 2. In **Models** können unterstützte Modelle einzeln heruntergeladen, ausgewählt und gemessen werden. Ein Wechsel zu einem Dialogmodell entlädt das aktive Duplexmodell; beim Wechsel zu einem Duplexmodell wird der von der App gestartete Dialogprozess beendet. Fremde Prozesse werden nicht beendet.
 3. Die erste Cascade-Auswahl ist Nemotron 3.5 ASR Q8, Qwen3.5 4B Q6 und Qwen3.5 2B Q6 als CPU-Brain. Falls die Dateien noch nicht vorhanden sind, zuerst **Download** wählen. Dialog und Brain werden beim Callstart geladen; der Brain-Worker läuft ausschließlich auf CPU.
 4. Unter **Voices** oder über **Voice presets** auf der Modellkarte eine WAV-Referenz und ihren exakten Transkripttext für **Qwen3-TTS 0.6B Base** hinzufügen und das Modell auswählen. Änderungen wirken ab dem nächsten Satz. Qwen verwendet hier satzweise Generierung; tokenweises TTS-Streaming ist nicht implementiert.
