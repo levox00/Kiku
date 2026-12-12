@@ -1,506 +1,80 @@
-# <img src="assets/kiku-mark.svg" width="38" alt=""> Kiku Discord Studio
+<h1 align="center"><img src="docs/media/header.svg" width="100%" alt="Kiku Discord Studio"></h1>
 
-**A self-hosted Discord bot that talks back using AI models on your Windows PC.**
-Choose the speech and language models, measure reply latency and browse the
-memories people have opted to share. An optional Live2D avatar can move and lip-sync to Kiku's replies.
+<p align="center" dir="ltr">
+  <strong>English</strong> ·
+  <a href="docs/i18n/README.de.md">Deutsch</a> ·
+  <a href="docs/i18n/README.es.md">Español</a> ·
+  <a href="docs/i18n/README.fr.md">Français</a> ·
+  <a href="docs/i18n/README.pt-BR.md">Português (BR)</a> ·
+  <a href="docs/i18n/README.ru.md">Русский</a> ·
+  <a href="docs/i18n/README.ar.md">العربية</a> ·
+  <a href="docs/i18n/README.zh-CN.md">简体中文</a> ·
+  <a href="docs/i18n/README.zh-TW.md">繁體中文</a> ·
+  <a href="docs/i18n/README.ja.md">日本語</a> ·
+  <a href="docs/i18n/README.ko.md">한국어</a>
+</p>
 
-[![Latest release](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest)
-[![Windows](https://img.shields.io/badge/platform-Windows-555555)](#getting-started)
-[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#getting-started)
-[![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](LICENSE)
+**Kiku Discord Studio runs a voice bot on your Windows PC.** Talk to it in a Discord channel, choose the models behind its voice and see which memories it can use with permission. You can add a Live2D avatar later.
 
-**[Get started](#getting-started)** · [Desktop tour](#desktop-tour) · [Discord features](#discord-integrations) · [Voice benchmarks](#benchmarks) · [Ask a question](https://github.com/levox00/Kiku/discussions/categories/q-a)
+[![Release](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest) [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#getting-started) [![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#getting-started) [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](LICENSE)
 
-[![Kiku Brain in monochrome with the link from Alex to Cycling selected and both destinations available](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
+**[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Questions](https://github.com/levox00/Kiku/discussions/categories/q-a)
 
-*The native Windows app with synthetic data. Click a line to open the person or the linked memory.*
-
-## Choose your starting point
-
-| I want to… | Start here |
-| --- | --- |
-| Talk to a local AI in a voice channel | [Install Discord Studio](#getting-started) and [see how a reply works](#how-a-reply-works) |
-| Use an existing Live2D export | [Build Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer#try-it-on-windows) and [connect it to Studio](control/docs/KIKU_WAIFU.md) |
-| Plan movement for a new character | [Try the browser demo](https://levox00.github.io/Kiku-Waifu/) or [open Kiku Waifu](https://github.com/levox00/Kiku-Waifu) |
-
-The two avatar projects are optional. Voice chat works without them.
+[![Brain with sample data. Selecting a line opens the linked person or memory.](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
 
 ## Getting started
 
-Use 64-bit Windows 10 or 11 with a discrete NVIDIA GPU and a current driver
-with Vulkan support. Install Git, Rust and the Windows C++ build tools. Keep
-room for **9.9 GB of model files** plus two Python environments and their CUDA
-libraries. The default VoxCPM2 voice requires CUDA with BF16 support. Setup can
-use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
+Use Windows 10 or 11 (64-bit), a dedicated NVIDIA GPU with a current Vulkan driver, Git, Rust and MSVC C++ build tools. A fresh setup needs **9.9 GB for models** plus two Python environments and CUDA libraries. VoxCPM2 requires CUDA with BF16 support.
 
-> [!TIP]
-> To choose your own models from the start, set `$env:KIKU_INSTALL_NERVE='0'`
-> in PowerShell before running the installer. Existing installations and
-> configured external endpoints skip the default download automatically.
+Setup can install Node.js 22.13+, FFmpeg and Python 3.12 x64 via WinGet. To skip the default model download, set `$env:KIKU_INSTALL_NERVE='0'` in PowerShell before running the installer. [Existing installations and alternatives](docs/STUDIO.md#getting-started).
 
-1. Clone the repository and run the installer in PowerShell.
+~~~powershell
+git clone https://github.com/levox00/Kiku.git
+cd Kiku
+.\INSTALL.cmd
+cargo build --locked --manifest-path control/Cargo.toml
+~~~
 
-   ```powershell
-   git clone https://github.com/levox00/Kiku.git
-   cd Kiku
-   .\INSTALL.cmd
-   ```
-
-2. Create and install a bot in your Discord server with the `bot` and
-   `applications.commands` scopes. Give it **View Channel**, **Connect** and
-   **Speak** in the voice channel you plan to use. Get the token from your
-   application's **Bot** page in the [Discord Developer Portal](https://discord.com/developers/applications).
-   [Discord bot setup](https://docs.discord.com/developers/quick-start/getting-started)
-
-3. Build the Windows app from the repository root.
-
-   ```powershell
-   cargo build --locked --manifest-path control/Cargo.toml
-   ```
-
-4. Fresh installations start with [Kiku Nerve](#kiku-nerve), a local Cascade
-   preset. To use a different stack, see **Alternative Cascade setup with
-   llama.cpp and Piper** or **Duplex models and voices**.
-
-5. Open **`KIKU-CONTROL.cmd`**. Studio starts the bundled bot with your saved
-   token. On first setup, paste the bot token into **Connect Discord** and
-   choose **Save and connect**. Leave **Server ID** blank for one server.
-   If the bot belongs to several, enter the ID of the server for slash commands.
-   **Later** skips setup. Return through **Settings → Connection → Discord bot**.
-   Kiku checks the token and server with Discord before saving. Keep the
-   local `.env` private because it holds the token in plain text.
-
-6. Choose the model and available quantization in **Models**. All variants
-   use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
-   Q4, Q5, Q8 and PyTorch map to Q6_K.
-
-**Upgrading to v0.14.0** · Finish any call, close Studio and stop any
-separate bot process. Update the source, rebuild as in step 3 and reopen
-`KIKU-CONTROL.cmd`. Your rules, points and friendships carry over. Choosing
-a server in **Discord → Moderation → Rules** opens its
-[permission report](control/docs/UI.md#actions-and-permissions). Viewing
-the report requires no extra moderation privileges.
-
-<details>
-<summary>Upgrade notes for older versions</summary>
-
-**Upgrading to v0.12.0** · Finish any call, close Studio, stop any old
-`START.cmd` session and rebuild as in step 3. Keep your `.env`, models and
-data. Open `KIKU-CONTROL.cmd` once. To run the bot separately, switch off
-**Start with Studio** or set `KIKU_DISCORD_AUTOSTART=0` before launch.
-`START.cmd` remains available for manual startup and console diagnostics.
-[Setup and startup controls](control/docs/UI.md#connect-discord)
-
-**Upgrading to v0.11.0** · Keep your data directory, restart the bot and
-rebuild Studio as in step 3. Reopen `KIKU-CONTROL.cmd`. Your rules, points
-and friendships carry over. The new integrations start off. Direct mentions
-work with the default intents. [Optional intents and model setup](control/docs/DISCORD.md)
-
-**Upgrading from v0.10.0 to v0.10.1** · Close Studio, rebuild it as in step 3
-and reopen it. The new Kiku Waifu backdrop uses your existing appearance
-settings. You can leave the bot running.
-
-**Upgrading to v0.10.0** · Keep your data directory, restart the bot and
-rebuild Studio as in step 3. Existing voice rules keep their actions and
-enabled state. Select **Points** under **Serious action** to try escalation.
-No new Discord permissions are required unless you use new actions.
-
-**Upgrading to v0.9.1** · Close Studio, rebuild it as in step 3 and reopen it.
-If you are upgrading from before v0.9.0, restart the bot as well. A connected
-call now shows the large avatar only inside **Kiku Waifu**. If you are working
-in another tab, you stay there. Your **Auto call view** preference carries over.
-
-**Upgrading to v0.8.2** · Keep your data directory, restart the bot, rebuild
-Studio as in step 3 and reopen it. On first startup Kiku combines previous
-friendship scores and call totals by Discord account. If you disabled banter
-on any server, it stays off across all servers on this installation.
-Check your **Funny** threshold in preview. The combined score can qualify
-someone who was below the minimum on an individual server.
-
-**Upgrading to v0.8.0** · Restart the bot and rebuild Studio as in step 3. The
-[optional Kiku Waifu viewer](control/docs/KIKU_WAIFU.md) runs only after you
-choose a local model and start its service. Existing voice setups need no viewer.
-
-**Upgrading from versions before v0.3.1** · Point existing bot shortcuts to `START.cmd` and
-desktop shortcuts to `KIKU-CONTROL.cmd`. Keep your existing `.env`,
-`data` and `models` directories in place. [Windows quick start](START_HERE.txt)
-
-</details>
-
-<details>
-<summary>Alternative Cascade setup with llama.cpp and Piper</summary>
-
-The launcher installs speech.cpp for speech recognition. For a fresh Vulkan
-llama.cpp and Piper setup, install Python 3.12 and run these commands from the
-repository root after `INSTALL.cmd`.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File setup/install-llama-vulkan.ps1
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install piper-tts==1.9.0
-```
-
-After launching Kiku, choose **Vulkan** in **Settings → Runtime → Dialog Runtime**.
-In **Models**, download and select **Nemotron 3.5 ASR Streaming 0.6B**,
-**Qwen3.5 4B Q6_K** and a Piper voice for your language. **Kristin (Piper)**
-is an English option. End the call and unload the dialogue and Brain models
-before changing the dialogue runtime or GPU layers.
-[CUDA and GPU offload settings](control/docs/MODELS.md#dialog-gpu-offload) · [Other models and voices](VOICE-MODELS.md)
-
-Rerunning `INSTALL.cmd` with an existing `.venv` triggers the optional Haru
-PyTorch setup.
-
-</details>
-
-<details>
-<summary>Experimental options for solo Cascade</summary>
-
-With CPU **Parakeet v3**, the continuation profile can join consecutive pieces
-of speech across a short pause. The **Cohere Transcribe 2 Nano** profile runs on
-CPU for German and uses Parakeet as its fallback. Both profiles are opt-in for
-solo calls. The Test Center WAV test uses the recognizer selected in **Models**.
-[Parakeet continuation setup](control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile) · [Cohere Nano setup](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
-
-With Cohere Nano and local **Qwen3.5 4B Q6_K**, the optional dialogue draft
-can use a tentative transcript to prepare a reply for German speech regions
-from 350 ms to 8 seconds. Playback waits for confirmation.
-[Dialogue draft setup](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft) · [Local replay results](docs/BENCHMARKS.md#integrated-local-dialogue-draft) · [Longer speech regions](docs/BENCHMARKS.md#preparing-dialogue-for-longer-speech-regions)
-
-</details>
-
-<details>
-<summary>Duplex models and voices</summary>
-
-For Duplex, choose **Haru-4B Q6_K** in **Models**. Its weights are 5.61 GB and a
-launch with Duplex enabled can download them if needed. PersonaPlex, Moshika
-and Moshiko are English-language alternatives. Moshiko is experimental and uses
-a manual 15.8 GB download of Kyutai's original weights. **Use** builds the
-local Q4_K cache on first load. Reference-based voices have their own
-requirements. [Model and voice guide](VOICE-MODELS.md)
-
-**External audio models** offers Salesforce SOV-Omni-1-Mini as an optional
-62.8 GB download for a separate vLLM server. In English Cascade calls,
-Kiku can send completed speech turns to that server and read the reply
-using the selected local TTS voice. The BF16 deployment documented by
-Salesforce uses an 80 GB GPU.
-[External runtime setup](VOICE-MODELS.md#salesforce-sov-omni-1-mini)
-
-</details>
-
-For an offline Cascade check, open **Test Center → Voice speed test** and choose
-an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
-
-<details>
-<summary>First Discord call checklist</summary>
-
-- [ ] Join a voice channel where the bot can connect and speak.
-- [ ] Run `/join`, say a short sentence and listen for Kiku's reply.
-- [ ] Run `/leave` to end the session.
-
-</details>
+1. In the [Discord Developer Portal](https://discord.com/developers/applications), create a bot and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak** in the voice channel.
+2. Run `KIKU-CONTROL.cmd`. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
+3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). In **Models**, check the three stages – Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B and VoxCPM2. Allow extra time for the first reply while the models load.
+4. Join the voice channel, run `/join` and say a short sentence. After Kiku replies, use `/leave`. For an offline check, open **Test Center → Voice speed test** with an uncompressed WAV file.
 
 ## Kiku Nerve
 
-Choose the three stages independently in **Models**. The first call loads
-the selected workers. Allow extra time for the voice to warm up.
-
-| Stage | Fresh installation | Another option |
-| --- | --- | --- |
-| Speech recognition | Nemotron 3.5 ASR Streaming 0.6B · native | Parakeet v3 for multiple speakers |
-| Conversation | Qwen3 0.6B FP32 on CPU with Auto | Qwen3.5 4B Q6_K with a compatible llama.cpp backend |
-| Voice | VoxCPM2 on CUDA | Qwen3-TTS 1.7B Base with a reference and its transcript |
-
-In a solo call, native Nemotron can start a local answer while it checks
-whether you have finished speaking. Kiku holds the first spoken sentence
-until the final words, audience, model choices and Brain context match.
-Other recognizers can still run the usual Cascade. Brain has its own
-[setup](control/docs/MODELS.md#kiku-nerve-and-upgrades).
-[How the prototype was timed](docs/BENCHMARKS.md#nerve-pause-prediction)
-
-In **Voices**, use the built-in Voice Design, save a new description or
-select an authorized 1–30 second **Reference WAV**. Both modes use the
-same VoxCPM2 download. This preview uses synthetic workspace data.
-
-[![VoxCPM2 in Voices with Voice Design active and Reference WAV alongside it](docs/media/voxcpm2-voice-design.png)](docs/media/voxcpm2-voice-design.png)
-
-<details>
-<summary>Add Nerve to an existing installation</summary>
-
-Close Studio, install Python 3.12 x64 and run this from the repository root.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File setup/install-nerve.ps1
-```
-
-Rebuild Studio as in step 3 above. The installer verifies existing files
-and keeps saved selections. Choose the three components in **Models** to
-switch over. [Runtime settings and alternatives](control/docs/MODELS.md#kiku-nerve-and-upgrades)
-
-</details>
-
-## Desktop tour
-
-Kiku starts in black and white. **Overview** brings the call controls,
-voice pipeline, Brain and GPU memory together. The sidebar marks your page
-with a vertical line. An underline marks the current section in Settings
-and Test Center. Use **Alt + Left** or **Alt + Right** to revisit pages
-and sections. The two arrows beside the logo do the same thing.
-
-[![Overview showing the call controls, three voice stages, Brain counts and GPU memory](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
-
-**Overview** and **Call** put the same call action in the same place.
-**Set target user** opens the Discord user ID field. With a valid ID,
-**Join user** connects to that person's channel. To pick a channel yourself,
-choose **Browse channels**. The **Refresh** button next to **Voice channels**
-updates the list. Drag the wave in the banner to move it and release to let it settle.
-
-### Kiku Waifu
-
-Use [Kiku Waifu](https://github.com/levox00/Kiku-Waifu) for Creator and Feature Studio.
-Build [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer) in release mode
-and link the `viewer.py` file at the root of its Rust checkout.
-
-Open **Companion → Kiku Waifu** to link a trusted local viewer, choose a
-Live2D model and start it inside Studio. **Test movement** works offline.
-During calls, Kiku can drive mouth movement and choose gestures. Use
-**Open window** for a second view of the same model. Camera output starts off.
-
-During a call, **Kiku Waifu** shows the live model against a dark backdrop
-inside the tab. The light follows your interface tint. Turn off **Idle animations**
-in **Settings → Appearance** to keep the backdrop still while the avatar moves.
-The sidebar and title bar stay available. Switch between **Full view** and
-**Close-up**, or press **Esc** to show the avatar controls while you talk.
-**Call view** on Overview or Call takes you straight to the preview.
-For manual entry only, turn off **Auto call view** in **Settings → Appearance**.
-[Setup and controls](control/docs/KIKU_WAIFU.md#call-view)
-
-<details>
-<summary>Avatar setup</summary>
-
-[![Kiku Waifu setup with Auto call view on and the camera off](docs/media/kiku-waifu.png)](docs/media/kiku-waifu.png)
-
-</details>
-
-<details>
-<summary>Call controls and channels</summary>
-
-[![Call page with the same target user button and three fictional voice channels](docs/media/kiku-call.png)](docs/media/kiku-call.png)
-
-</details>
-
-Use **Models** to browse the library and **Loaded models** to inspect
-running workers. The microphone, speech bubble and speaker identify
-**Speech recognition**, **Conversation** and **Voice** across Overview,
-Models and Test Center. These desktop previews use synthetic workspace data.
-
-In **Settings → Appearance**, hover over a swatch to preview a tint across
-the app. Click to keep it or move away to restore the previous color. You can
-also drag the hue strip and color field or enter a six-digit hex value.
-**Reset** restores black and white. Turning off **Idle animations** stops
-the decorative motion. Kiku saves both preferences locally.
-
-[![Appearance with Auto call view enabled and a pink tint preview over the saved white accent](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
-
-In **Brain**, hover over a portrait or a name in **Inspector** to reveal
-nearby memories. Click a line to pin a preview, then select either end.
-Drag the zoom percentage left or right to adjust the view. Double-click
-it to return to 100%. Hollow markers indicate items in review.
-**Graph controls → Animation → Connection glints** switches off moving
-highlights independently.
-
-The bot loads Discord pictures for people in the current graph. Right-click a
-person and select **Change picture…** to pick an image or the first frame of a
-video. Right-clicking a name in the inspector opens the picker directly.
-**Use Discord** restores the automatic picture.
-[More about the interface](control/docs/UI.md)
-
-[![Hovering over Alex in the inspector highlights linked memories on the lavender Brain graph](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
-
-### Discord integrations
-
-Start with **Discord → Chat**. Select a server and one channel, enable **Chat**
-and **AI replies**, then **Save**. Load a text dialogue model under **Models**.
-Mention the bot at the beginning of a message. In a transcribed call, say
-“Kiku” before a voice command. Each page has its own switch.
-
-| Open in Studio | What you can configure |
-| --- | --- |
-| [Chat](control/docs/DISCORD.md#chat-and-recaps) | AI replies, emoji reactions, reading your message aloud and temporary summaries with consent |
-| [AI Actions](control/docs/DISCORD-ACTIONS.md) | Access by role, private voice rooms, teams, voluntary moves, polls, reminders, a cosmetic role and temporary nicknames |
-| [Gaming](control/docs/DISCORD-SOCIAL.md#gaming) | Game suggestions, optional presence lookup, match diaries, challenges, achievements and [image requests](control/docs/DISCORD-VISION.md) |
-| [Events](control/docs/DISCORD-SOCIAL.md#events) | Greetings, conversation starters and mini events after a quiet spell, with a cooldown and a limit per call |
-| [Soundboard](control/docs/DISCORD-SOUNDBOARD.md) | Three Discord sounds with request names, automatic phrase reactions and friendship thresholds |
-| [Moderation → Safety](control/docs/DISCORD.md#voice-safety) | Channel exceptions, review of possible jokes, conflict warnings and optional moderation history |
-| [Companion → Relationships](control/docs/DISCORD-SOCIAL.md#relationships) | Opt-in names, birthdays, moods, familiar groups, inside jokes and gentle roasts |
-
-[![Chat page with AI replies, emoji reactions and temporary recaps enabled in a fictional game-night channel](docs/media/kiku-chat.png)](docs/media/kiku-chat.png)
-
-For example, enable **AI Actions → Chat mentions** and **Discord polls**.
-An authorized member can ask `@Kiku Umfrage Spiel? | Minecraft | Valorant`.
-Kiku shows the proposed action in Discord. The requester has 90 seconds to
-confirm. Each person chooses whether to move for team and group requests.
-The model cannot execute commands. [Setup, privacy and bilingual examples](control/docs/DISCORD.md)
-
-### Voice moderation
-
-Open **Discord → Moderation → Rules** in the Studio sidebar. Choose a server and switch **Funny** and
-**Serious** on independently. Both start off. For jokes only, enable Funny.
-It matches an entire spoken phrase such as “Kiku Abflug”. Serious looks for
-whole words anywhere in a speech segment and takes priority when both match.
-Both rules can move the speaker to a chosen voice channel, disconnect them,
-server mute them or server deafen them.
-
-Selecting a server opens its Discord permission report. Choose
-**Check permissions** to open it again.
-The dialog puts enabled rules first. It checks each point step, the
-current voice channel and the destination of a move. **Refresh** reads
-the bot's current roles again. A warning keeps your draft open so you can
-change the destination or try the rule in preview.
-[Permission report and limits](control/docs/UI.md#actions-and-permissions)
-
-For insults, enter specific phrases under **Serious**. Pick a fixed action
-or choose **Points**. The starter rules work as follows.
-
-| Points | Action | Discord permission |
-| --- | --- | --- |
-| 1 | Ping the speaker with a warning in the current voice channel's text chat | Send Messages |
-| 2 | Time out the speaker for five minutes, then reset their points | Moderate Members |
-
-Change the warning, timeout, point thresholds and expiry, or add up to eight
-steps. Each non-overlapping match adds one point. Two hits in one utterance
-trigger only the higher step. Live points persist per member on this server.
-They expire after 24 hours without a match by default. **Active points** lets
-you reset a member's total. Kick and ban are available only in Serious and
-require explicit confirmation when saving live rules.
-
-**Who can trigger Funny** sets the minimum friendship level. Choose Anyone,
-Acquaintances (10+), Friends (30+, default) or Close friends (60+).
-Your Discord account has **one friendship across all servers using this
-Kiku installation**, even if your nicknames differ. Active conversations
-on any server add points when you leave. After three days away, the score
-gradually falls. Each server keeps its own moderation rules and cooldowns.
-Private conversations and saved memories stay on their original server.
-
-Use **`/personality bond`** on the configured Discord command server to see
-your score, reset it or turn off banter across servers. From 30 points Kiku can gently tease you when you play
-along. Turning off banter blocks Funny actions at every level and tells Kiku
-to avoid teasing. On a Serious match, Kiku can sound more familiar with friends.
-By default everyone follows the same Serious rule. **Safety** can hold
-possible quotes, friendly banter or all Serious matches for human review.
-Held matches receive no points or automatic punishment.
-
-Leave **Preview only** on, click **Save rules**, try a phrase in a transcribed
-call and click **Refresh** to see the last match. Preview uses separate test
-points. Quotes and recognition errors can trigger a rule. The dialogue model
-cannot choose a target or action.
-
-[![Moderation selected under Discord in the sidebar with a one-point warning, a two-point timeout and separate moderation and friendship totals](docs/media/kiku-moderation.png)](docs/media/kiku-moderation.png)
-
-For live actions, give the bot only the corresponding Discord permissions
-and put its role above the members it may moderate. **Move Members** covers
-moving and disconnecting. **Mute Members** and **Deafen Members** set server
-flags that a moderator must clear in Discord. Turn off **Preview only** and
-save again. [Access checks, cooldowns and limitations](control/docs/UI.md#voice-moderation)
-
-### Runtime and voice test controls
-
-In **Settings → Runtime**, choose a dialog backend and GPU offload level.
-The highlight follows the pointer while a check mark shows the current
-selection. Use the arrow keys to browse, **Enter** to choose or **Esc** to
-cancel. Buttons and menus pick up your interface tint.
-
-[![Dialog backend menu with Auto selected and CUDA highlighted](docs/media/kiku-runtime-settings.png)](docs/media/kiku-runtime-settings.png)
-
-**Test Center → Voice speed test** uses the same menus for speech recognition,
-conversation and voice. This preview uses demo models.
-
-[![Test Center showing the conversation menu with Qwen3.5 4B selected and 2B highlighted](docs/media/kiku-test-center.png)](docs/media/kiku-test-center.png)
-
-<details>
-<summary>Model library</summary>
-
-[![Model library with the three voice stages and a shortcut to Loaded models](docs/media/kiku-models.png)](docs/media/kiku-models.png)
-
-</details>
-
-<details>
-<summary>Earlier desktop previews and recorded offline test</summary>
-
-These captures show the previous interface. The navigation and colors have changed.
-
-<details>
-<summary>Personality presets</summary>
-
-[![Personality page with the AI name, editing modes and three demo presets](docs/media/kiku-personality.png)](docs/media/kiku-personality.png)
-
-</details>
-
-<details>
-<summary>Navigation demo</summary>
-
-![Short recording of navigation in the Kiku desktop app](docs/media/kiku-tour.gif)
-
-</details>
-
-</details>
+Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or use a 1–30 second **Reference WAV** you have permission to use. [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
 ## How a reply works
 
-**Cascade** transcribes Discord speech, passes the text to a dialogue model and
-synthesizes its reply. **Duplex** uses a speech-to-speech model such as Haru-4B
-Q6_K on Vulkan.
+**Cascade** transcribes speech, generates a reply and reads it aloud. **Duplex** handles audio directly, for example with Haru-4B Q6_K (5.61 GB). [Compare voice options](VOICE-MODELS.md).
 
-```mermaid
-flowchart TD
-    accTitle: Kiku voice pipelines
-    accDescr: Cascade runs speech recognition, optional memory lookup, dialogue and speech synthesis. Duplex uses a speech-to-speech model. Both send audio back to Discord.
-    Voice["Discord voice input"] --> Mode{"Voice mode"}
-    Mode -->|Cascade| ASR["Speech recognition"]
-    Mode -->|Duplex| Duplex["Speech-to-speech model"]
-    ASR --> Brain{"Brain context available?"}
-    Brain -->|Yes| Search["Retrieve memories allowed for the audience"]
-    Brain -->|No| Dialog["Dialogue model"]
-    Search --> Dialog
-    Dialog --> TTS["Text-to-speech"]
-    TTS --> Reply["Audio back to Discord"]
-    Duplex --> Reply
-```
+In [Brain](control/docs/LIVE_BRAIN.md), hover over a person to see related memories. A click on a line reveals both ends. Kiku only retrieves memories allowed for the current audience.
 
-The optional Brain service uses a local database. In Cascade, Kiku can use
-embeddings to rank memories permitted for the current audience and fall back
-to keyword search while the embedding worker starts.
-[Brain setup](Brain_Cascade_Starter/README.md) · [Memory and consent](control/docs/LIVE_BRAIN.md)
+## Desktop tour
+
+To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer) under **Companion → Kiku Waifu**. The call preview stays in that tab and the camera starts off. [Try a movement](https://levox00.github.io/Kiku-Waifu/) or [plan your own with Kiku Waifu](https://github.com/levox00/Kiku-Waifu).
+
+[![Kiku Waifu · Desktop tour](docs/media/kiku-waifu.png)](control/docs/KIKU_WAIFU.md#call-view)
+
+### Discord integrations
+
+Start with [chat and mentions](control/docs/DISCORD.md#chat-and-recaps). For [voice moderation](control/docs/UI.md#voice-moderation), leave **Preview only** enabled while checking recognition errors and permissions. [Explore Studio](docs/STUDIO.md#desktop-tour).
+
+To review the bot’s access, choose a server in **Discord → Moderation → Rules**. Use **Check permissions** to reopen the [permission report](control/docs/UI.md#actions-and-permissions).
 
 ## Benchmarks
 
-| Method | What it measures |
-| --- | --- |
-| Test Center WAV | Stage timings from a completed recording through recognition, dialogue and synthesis |
-| Local Opus replay | Time from the end of replayed speech to the first audible decoded frame at a local UDP receiver |
+The WAV test measures each stage. Local Opus replay measures the delay from the end of speech to the first audible frame. [Compare results on your hardware](docs/BENCHMARKS.md#compare-on-your-system).
 
-The report records hardware, model settings, sample sizes and answer checks.
-For comparisons, keep the input and measurement method consistent.
-[Full benchmark report](docs/BENCHMARKS.md) · [German speech pauses](docs/BENCHMARKS.md#german-conversation-pauses) · [GPU offload comparison](docs/BENCHMARKS.md#gpu-offload-with-the-integrated-cascade-profile) · [Compare on your system](docs/BENCHMARKS.md#compare-on-your-system)
+## Community
 
-## Contributing
+[Questions](https://github.com/levox00/Kiku/discussions/categories/q-a) · [Share an example](https://github.com/levox00/Kiku/discussions/categories/show-and-tell) · [Ideas](https://github.com/levox00/Kiku/discussions/categories/ideas) · [Bugs and feature requests](https://github.com/levox00/Kiku/issues/new/choose)
 
-[Ask a setup question](https://github.com/levox00/Kiku/discussions/categories/q-a) · [Discuss an idea](https://github.com/levox00/Kiku/discussions/categories/ideas) · [Share your setup](https://github.com/levox00/Kiku/discussions/categories/show-and-tell)
+Include the steps you tried. Remove credentials, private files and personal information before posting.
 
-Use the shared community space for all three projects. A useful first post
-could compare two voice models on the same GPU or show a motion study you
-made. Use examples you have permission to publish.
+[Support](SUPPORT.md) · [Contribute](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Private security reports](SECURITY.md)
 
-- **Report a bug, suggest a feature or share a benchmark.** Choose the relevant
-  public form. Include your Windows version, model, runtime and steps to
-  reproduce where applicable. [Choose an issue form](https://github.com/levox00/Kiku/issues/new/choose)
-- **Propose a change.** The contribution guide covers local checks, pull
-  requests and community expectations. [Contribution guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
-- **Get setup help.** Find installation, model and audio troubleshooting guides.
-  [Support](SUPPORT.md)
-- **Report a vulnerability privately.** [Private report form](https://github.com/levox00/Kiku/security/advisories/new) · [Security policy](SECURITY.md)
-
-Kiku is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
-Models and external runtimes carry their own licenses. [Licensing details](LICENSING.md)
+The project uses [PolyForm Noncommercial 1.0.0](LICENSE). Models and external runtimes have [separate licenses](LICENSING.md).
 
 <details>
 <summary>Star history</summary>
