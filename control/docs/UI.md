@@ -1,48 +1,38 @@
-# UI – Design and Motion
+# Kiku desktop interface
 
-**Goal:** A professional black-and-white control surface in Rune: dense, readable, calm motion, no cosmic or neon effects.
+The native Rust app uses Rune and wgpu. Open it with `KIKU-CONTROL.cmd` after building the controller.
 
-**Index:** [PLAN.md](../PLAN.md) · related: [BRIDGE.md](BRIDGE.md) (`data to show`), [MODELS.md](MODELS.md) (`model cards`), [PIPELINES.md](PIPELINES.md) (`architecture switch`), [ROADMAP.md](ROADMAP.md).
+## Appearance
+
+Open **Settings → Appearance**. Drag across the hue strip, then use the large field to change saturation horizontally and brightness vertically. The interface previews changes while dragging and saves them on release. The seven swatches apply immediately. For an exact color, enter six hexadecimal digits with or without a leading `#` and press **Enter** or **Apply**.
+
+Kiku stores the chosen color in `%LOCALAPPDATA%\Kiku\tint.txt` for the current Windows user. **Reset** restores mint (`#81DFCE`). A missing or invalid preference falls back to mint. The swatch and hex field retain the exact selection. Kiku lightens very dark colors on graphite surfaces for contrast.
+
+The tint affects the logo, navigation, switches, VRAM meter, background shading, AI node and graph links. People keep their own colors. Review items use a hollow amber marker. **Idle animations** controls the background drift and pointer response. The Brain controls also include a reduced motion option.
 
 ## Layout
 
-- The fixed top strip shows GPU usage, estimated voice-stack fit, call status and the global unload control.
-- The sidebar groups Overview, Call, Voices and Test Center under System; Models, Brain and Personality under Mind; Settings and Logs under App. Its pinned model-status shortcut opens **Test Center → Loaded models**.
-- Overview contains the current system, voice and model summaries. Models contains the model library and an expandable recommendation summary. Active model downloads appear in their model card and in a compact global strip across tabs; completed downloads briefly remain visible and failures stay until dismissed. Test Center switches between the voice speed test and loaded-model management, so each view stays focused.
-- Voices contains reference-recording and voice-description presets for compatible TTS models. Actions use compact intrinsic-width buttons; model selection remains separate from the test WAV.
-- Brain remains a graph workspace with point-based navigation. Person names and the AI's name with an “AI” marker are visible in the overview; root names are hidden while browsing inside a person or the AI. Detail labels remain available there. Its content is separate from the other scrolling pages.
-- The nav list and the content use separate scroll areas. The sidebar narrows below 860 px, and the status strip keeps the stack estimate visible at the minimum window width.
+- The status strip keeps the stack estimate and Unload action visible. Call status, model and Refresh appear as space permits.
+- The sidebar groups Overview, Call, Voices and Test Center under System, Models, Brain and Personality under Mind, and Settings and Logs under App. Its pinned shortcut opens **Test Center → Loaded models**. Below 670 px it becomes an icon rail. Short windows use tighter rows.
+- Overview shows system, voice and model summaries. Models contains the model library and recommendations. Running downloads appear on the model card and in a strip across pages. Test Center switches between the voice speed test and loaded models.
+- Voices manages reference recordings and voice descriptions for compatible TTS models. The speed test uses a separate WAV.
 
-## Monochrome tokens
+## Brain
 
-| Token | Value | Use |
-|---|---|---|
-| canvas | `#0B0B0C` | window background |
-| surface | `#131316` | cards |
-| line | `#2A2A2E` | borders, dividers |
-| text | `#F2F2F3` | primary |
-| muted | `#8B8B92` | secondary |
-| accent | `#FFFFFF` | active state, one per screen |
+The graph uses the authorized snapshot and event stream. The overview includes linked memory points and labels the AI and people. Select a person or the AI to browse linked memories. Choose a category to narrow the view. Select a memory to read it, then use the breadcrumb or **Full brain** to return.
 
-Most surfaces are painted with gradients (`gradient`, `radial_gradient`, `linear_gradient`) over a WGSL backdrop shader; small controls use flat fills with hairline borders.
+Drag the background to pan, drag a node to move it, and scroll to zoom around the pointer. The lower-right controls zoom, frame the graph and center the AI. Right-click a node to inspect, focus or pin it. The toolbar opens filters, graph controls and the inspector. On smaller windows the inspector overlays the canvas. The **Activity** drawer shows recent events. Pausing the visualization leaves data ingestion running.
 
-## Motion
+## Preview checks
 
-- [x] Toggle knob springs with `motion::SNAPPY`; the track cross-fades.
-- [x] Nav row fills cross-fade on hover/press with `motion::SNAPPY`; the active marker breathes.
-- [ ] Dropdowns fade + rise 4 px with a stagger of 12 ms per row.
-- [x] Button hover/press fills cross-fade with a spring (`motion::SNAPPY`).
-- [x] Background: a WGSL shader draws slow, continuous topographic contours on the GPU. The pointer gently displaces the field with a short silver filament; its influence fades smoothly at the edges. Idle animations can be disabled, and system reduced motion stops the drift and pointer motion.
-- [x] Brain activity rows fade + rise in (Transition offset+opacity, EASE_OUT enter / EASE_IN exit) with stable keys per sequence number.
-- [x] Model rows cross-fade when the roster refreshes. Download bars spring to the measured whole-model progress; an indeterminate sweep is used when the total size is unknown. The status identifies file verification and lost connections. System reduced motion and the animation setting are respected.
-- [x] Reduced motion: Rune reduces every spring and presence track to a cut or short cross-fade when the system asks for it.
+The README captures come from the Windows debug build with synthetic in-memory data. The lavender previews use the third swatch. From the project root, run these commands to capture the default tint or open the picker in a preview.
 
-## Pages
+```powershell
+cargo build --locked --manifest-path control/Cargo.toml
+$env:HARU_WINDOW = "1320x840"
+.\control\target\debug\haru-control.exe --scene brain-rich --scale 1 --snap control/target/brain.png
+$env:HARU_WINDOW = "1280x720"
+.\control\target\debug\haru-control.exe --scene appearance --scale 1 --snap control/target/appearance.png
+```
 
-- [x] Overview: VRAM meter, model card, call card, model list.
-- [x] Call: join the configured Discord user, server/channel picker with member counts, leave.
-- [x] Models: live roster from the bridge with per-model switch.
-- [x] Brain: full-height live knowledge-graph workspace - force-directed canvas, inspector, activity drawer ([BRAIN_GRAPH.md](BRAIN_GRAPH.md)); the old dashboard and its event log are gone.
-- [ ] Personality: character/voice profiles (placeholder page).
-- [x] Settings: bridge endpoint and token, target user, voice, runtime settings, idle power, animations.
-- [ ] Overview: VRAM/GPU graph of the last 60 s.
+The preview scenes skip live initialization and preference writes. The isolated UI checks covered tint selection, reloading a saved color in a separate local profile, inspector navigation, category selection and graph layout at seven sizes from 420×400 to 1400×900. No live Discord call or production memory session was used. The debug renderer exceeded the 16.7 ms frame budget during some transitions.

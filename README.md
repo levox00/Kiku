@@ -14,9 +14,9 @@ choose models, measure voice latency and browse saved memories.
 
 [Support](SUPPORT.md) · [Issues](https://github.com/levox00/Kiku/issues) · [Contributing](#contributing) · [Report a vulnerability privately](https://github.com/levox00/Kiku/security/advisories/new)
 
-[![Kiku Test Center with selectable speech, dialogue and voice models and one completed offline test](docs/media/kiku-test-center.png)](docs/media/kiku-test-center.png)
+[![Kiku Brain with six synthetic profiles, linked memories and one item in review](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
 
-*The Windows app, rendered with demo data and a recorded offline test result.*
+*The native Windows app with synthetic data. Select a person to explore their memories.*
 
 ## Getting started
 
@@ -124,7 +124,24 @@ an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
 
 ## Desktop tour
 
-Click any demo screenshot to view it at full size.
+Open **Settings → Appearance** to change the interface tint. Drag the color field
+and hue strip, choose a swatch, or enter a six-digit hex value and press Enter.
+Kiku saves the tint on this PC. **Reset** restores mint.
+
+[![Custom interface tint picker with the lavender preset selected](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
+
+In **Brain**, drag to pan, scroll to zoom, or right-click a node to inspect it.
+The toolbar opens filters, graph controls and the inspector. Hollow amber
+markers indicate items in review. [More about the interface](control/docs/UI.md)
+
+[![Lavender Brain graph with a docked inspector and six demo profiles](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
+
+<details>
+<summary>Earlier desktop previews and recorded offline test</summary>
+
+These captures show the previous interface. The navigation and colors have changed.
+
+[![Test Center showing one completed offline voice test](docs/media/kiku-test-center.png)](docs/media/kiku-test-center.png)
 
 [![Models page with Haru Q6_K selected and separate Moshiko and Salesforce download options](docs/media/kiku-models.png)](docs/media/kiku-models.png)
 
@@ -136,9 +153,7 @@ Click any demo screenshot to view it at full size.
 </details>
 
 <details>
-<summary>Brain graph and personality presets</summary>
-
-[![Brain workspace showing a synthetic conversation-memory graph](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
+<summary>Personality presets</summary>
 
 [![Personality page with the AI name, editing modes and three demo presets](docs/media/kiku-personality.png)](docs/media/kiku-personality.png)
 
@@ -148,6 +163,8 @@ Click any demo screenshot to view it at full size.
 <summary>Navigation demo</summary>
 
 ![Short recording of navigation in the Kiku desktop app](docs/media/kiku-tour.gif)
+
+</details>
 
 </details>
 
