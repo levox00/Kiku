@@ -55,6 +55,10 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or use a 1–30 second **Reference WAV** you have permission to use. [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
+Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to keep your voice, compare up to three setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.
+
+In a private Nerve call, Kiku can [continue after a short “mhm”](control/docs/PIPELINES.md#short-listener-responses) without generating another reply.
+
 [Research plan for a single full-duplex model (German)](docs/KIKU-FULL-DUPLEX-PLAN.md) · Proposed design for voice, Studio controls, Discord and Brain.
 
 ## How a reply works

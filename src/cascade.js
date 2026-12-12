@@ -7,7 +7,8 @@ import { GestureFilter, gesturePrompt } from './avatar-drive.js';
 // Design rules from docs/ARCHITECTURE.md:
 // - Nothing here runs on the audio path. The ASR hub calls onTranscript
 //   fire-and-forget; every failure is caught and only disables the cascade.
-// - Barge-in aborts the active turn (LLM tokens, TTS jobs and buffered audio).
+// - Speech starts silence output immediately. Only a verified short listener
+//   response during private native streaming can resume an in-flight turn.
 // - Every queue is bounded and drops the oldest entry under pressure.
 // - One turn at a time globally (single voice output), FIFO per speaker.
 import { pcmWav } from './speech-worker.js';
@@ -26,6 +27,18 @@ const MAX_CONTINUATION_CHARS = 1000;
 const LONG_COHERE_TURN_MS = 2400;
 const LONG_COHERE_QUIET_MS = 780;
 const RESUMED_COHERE_QUIET_MS = 900;
+// Native ASR waits for up to 800 ms of quiet on a short, stable utterance.
+// The limit is a cancellation deadline, never a delay before speaking.
+const MAX_LISTENING_PAUSE_MS = 1600;
+const LISTENER_SOUND = /^(?:m{1,2}[ -]?hm{1,2}|uh[ -]?huh)[.!]?$/iu;
+
+function shortListenerSound(text, key) {
+  // Use native sample offsets, not packet receive time. Do not treat answers
+  // like "yes" or "ja", questions, or the start of a correction as assent.
+  if (!LISTENER_SOUND.test(text) || typeof key !== 'string' || !/^\d{1,15}:\d{1,15}$/.test(key)) return false;
+  const [start, end] = key.split(':').map(Number);
+  return end > start && end - start <= 650;
+}
 
 function speechDurationMs(segment) {
   // A single ASR region has precise sample offsets. Joined speech spans both captures.
@@ -316,6 +329,7 @@ export class Cascade {
     scopeFor = () => '',        // (userId) => '<guildId>:<userId>'
     language = () => 'auto',
     onBargeIn = null,           // () => clear buffered Discord frames
+    pausePlayback = null,       // () => one-shot resume callback for this queue
     enabled = () => true,
     reuseDialogContext = () => false,
     draftDialog = () => false,
@@ -359,6 +373,8 @@ export class Cascade {
     this.now = now;
     this.latestTiming = null;
     this.dialogPrefill = null;
+    this.pausePlayback = pausePlayback;
+    this.listeningPause = null;
     this.dialogDraft = null;
     this.prefilledHistory = null;
   }
@@ -422,10 +438,57 @@ export class Cascade {
   // Called by the ASR hub on VAD speech start: stop talking immediately.
   onSpeechStart(userId = '') {
     const id = String(userId);
+    if (this.pauseForListener(id)) return;
     this.cancelDialogDraft();
     this.rememberUnheardFragment(id);
     if (this.active || this.enabled) this.cancel(`speech from ${id.slice(0, 20)}`);
     this.prepareHistoryDuringSpeech(id);
+  }
+
+  pauseForListener(id) {
+    const turn = this.active;
+    if (!this.pausePlayback || !this.onBargeIn || this.listeningPause || !turn?.segment.nativeStream ||
+        !turn.segment.streamId || !Number.isSafeInteger(turn.segment.seq) ||
+        turn.timing.firstPlayoutAt === null || turn.failed || turn.controller.signal.aborted ||
+        !this.sessionId || this.group || this.ownerId !== id || turn.segment.userId !== id ||
+        turn.audienceKey !== id || !turn.scope || turn.reply.includes('?') ||
+        !this.enabled || !this.sameAudience(turn)) return false;
+    try {
+      const identity = this.draftIdentity();
+      const resume = this.pausePlayback();
+      if (typeof resume !== 'function') return false;
+      const hold = this.listeningPause = {turn, identity, resume, started:this.now(), ...Promise.withResolvers()};
+      hold.timer = setTimeout(() => {
+        if (this.listeningPause === hold) this.cancel('listener timeout');
+      }, MAX_LISTENING_PAUSE_MS);
+      hold.timer.unref?.();
+      return true;
+    } catch { return false; }
+  }
+
+  finishListeningPause() {
+    const hold = this.listeningPause;
+    if (!hold) return;
+    this.listeningPause = null;
+    clearTimeout(hold.timer);
+    hold.resolve();
+  }
+
+  resumeForListener(segment, userId, text) {
+    const {turn, identity, resume, started} = this.listeningPause;
+    const previous = turn.segment;
+    try {
+      if (this.active !== turn || turn.failed || turn.controller.signal.aborted ||
+          this.now() - started > MAX_LISTENING_PAUSE_MS || !this.enabled ||
+          !segment.nativeStream || segment.followingSpeech || previous.userId !== userId ||
+          previous.streamId !== segment.streamId || segment.seq !== (turn.listenerSeq ?? previous.seq) + 1 ||
+          !shortListenerSound(text, segment.asrDraftKey) || turn.reply.includes('?') ||
+          !this.sameAudience(turn) || turn.scope !== String(this.scopeFor(userId) ?? '') ||
+          identity !== this.draftIdentity() || !resume()) return false;
+    } catch { return false; }
+    turn.listenerSeq = segment.seq;
+    this.finishListeningPause();
+    return true;
   }
 
   prepareHistoryDuringSpeech(userId) {
@@ -492,6 +555,7 @@ export class Cascade {
   }
 
   cancel(reason = 'cancelled') {
+    this.finishListeningPause();
     const turn = this.active;
     if (!turn) {
       // Generation can finish while the output queue still has audible frames.
@@ -527,6 +591,13 @@ export class Cascade {
     const transcriptAt = this.now();
     const userId = String(segment.userId ?? segment.user_id ?? '');
     const text = clean(segment.text ?? segment.transcript);
+    if (this.listeningPause) {
+      if (this.resumeForListener(segment, userId, text)) {
+        this.ingest(segment, text);
+        return {queued:false, resumed:true};
+      }
+      this.cancel('barge-in');
+    }
     const held = this.unheardFragment;
     const draft = this.dialogDraft;
     const finalDraftText = draft?.continuation && draft.continuation === held && text ? `${held.segment.text} ${text}` : text;
@@ -660,10 +731,16 @@ export class Cascade {
           (!key || key === current.key)) this.cancelDialogDraft();
       return;
     }
+    const paused = this.listeningPause;
+    if (paused) {
+      if (paused.turn.segment.userId === userId && paused.turn.segment.streamId === streamId &&
+          shortListenerSound(text, key)) return; // A candidate can never resume audio.
+      this.cancel('interruption candidate');
+    }
     const [caller, other] = this.audienceList();
     const scope = String(this.scopeFor(userId) ?? '');
     if (!key || !streamId || !scope || !this.sessionId || other || caller?.id !== userId ||
-        this.ownerId !== userId || this.group || this.active ||
+        this.ownerId !== userId || this.group || (this.active && !paused) ||
         !this.enabled || !this.draftDialog()) return;
     const continuation = this.unheardFragment;
     if (continuation) {
@@ -923,6 +1000,9 @@ export class Cascade {
       turn.sentences.close();
     }
     await ttsRun;
+    // The final TTS chunk can fit entirely in the queue while it is paused.
+    // Keep ownership of the turn until it resumes or cancellation clears it.
+    while (this.listeningPause?.turn === turn) await this.listeningPause.promise;
     if (!signal.aborted && (this.dead || turn.failed)) turn.timing.phase = 'failed';
     else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
     if (!signal.aborted && !turn.failed && clean(turn.reply)) {

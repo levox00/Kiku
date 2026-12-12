@@ -76,6 +76,7 @@ export class LiveCalls {
       this.moderation?.onFinal(final)
         .catch(()=>this.log('[Moderation] Rule check failed.'));
       if(this.integrations?.onFinal(final)){
+        if(this.cascade?.listeningPause)this.cascade.cancel('Discord action');
         this.cascade?.cancelDialogDraft?.();
         return {queued:false,integration:true};
       }
@@ -125,6 +126,20 @@ export class LiveCalls {
   finishCascadeOutput(){
     const s=this.lease.current;
     if(s&&!s.closed)s.output?.finish();
+  }
+  // The audio clock keeps producing silence while the caller has the floor.
+  // A replaced microphone, queue, session or permission cannot release audio.
+  pauseCascadeOutput(){
+    const s=this.lease.current;
+    if(!s||s.closed||s.setupPending||s.group||s.pipeline!=='cascade')return null;
+    const mic=s.mics.get(s.owner),speaker=this.asr?.speakers?.get(s.owner),output=s.output;
+    if(!mic||!speaker||!this.asr.enabled||!this.canListen(s.owner))return null;
+    const streamId=speaker.streamId;
+    const resume=output?.pause?.();
+    if(!resume)return null;
+    return ()=>this.lease.current===s&&!s.closed&&s.output===output&&s.mics.get(s.owner)===mic&&
+      this.asr.enabled&&this.asr.speakers.get(s.owner)===speaker&&speaker.streamId===streamId&&
+      this.canListen(s.owner)&&resume();
   }
   // Barge-in: drop frames that are already buffered for playback.
   clearCascadeOutput(){

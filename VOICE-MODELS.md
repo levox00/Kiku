@@ -2,6 +2,10 @@
 
 Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den CPU-Brain-Builder. Der optionale E5-Embedding-Worker läuft ebenfalls auf der CPU. Im Duplex-Modus nutzt PersonaPlex ein eigenes Speech-to-Speech-Modell; der gemeinsame Brain-Dienst bleibt separat.
 
+## Modelle vergleichen
+
+Öffne **Models → Compare setups** und wähle **Balanced**, **Fast replies**, **Voice quality** oder **Gaming**. Beim ersten Vergleich bleibt eine installierte GPU-Stimme wie VoxCPM2 angeheftet, sofern du keine andere Komponente festgelegt hast. **Unpin** löst diese Auswahl. Unter **Filters** kannst du mit **Both** eine Stimme verlangen, die Voice Design und Referenzaufnahmen unterstützt. **Multiple** berücksichtigt mehrere Mikrofone. **Use next call** speichert alle drei Cascade-Modelle gemeinsam und lässt Brain sowie deine Stimmprofile unverändert. Die VRAM-Werte sind Schätzungen. [Details zur Auswahl](control/docs/MODELS.md#compare-setups)
+
 ## Start und Auswahl
 
 Ab v0.12.0 startet `KIKU-CONTROL.cmd` die Desktop-App zusammen mit dem integrierten Bot. Fehlt das Bot-Token, öffnet sich **Connect Discord**. Wähle **Save and connect** oder verschiebe die Einrichtung mit **Later**. Unter **Settings → Connection → Discord bot** kannst du das Token ändern und **Start with Studio** ausschalten. Bei genau einem Server erkennt Kiku die Server-ID automatisch. Die lokale `.env` enthält das Token im Klartext und muss privat bleiben.

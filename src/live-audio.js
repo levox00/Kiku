@@ -75,8 +75,20 @@ export class PcmQueue {
     if(tail)this.push(Buffer.alloc(FRAME_BYTES-tail));
     this.finished=true;
   }
+  // Keep the existing bounded jitter buffer in place. A clear invalidates
+  // this particular pause so an old ASR event cannot release another turn.
+  pause(){
+    if(this.paused)return null;
+    const token=this.paused=Symbol();
+    return ()=>{
+      if(this.paused!==token)return false;
+      this.paused=null;
+      return true;
+    };
+  }
   takeFrame(){
     this.pulls++;
+    if(this.paused)return {frame:SILENCE,kind:'paused'};
     if(!this.started){if(this.buffer.length<(this.finished?FRAME_BYTES:this.prebuffer))return {frame:SILENCE,kind:'prefill'};this.started=true;}
     if(this.buffer.length<FRAME_BYTES){
       this.underruns++;
@@ -104,7 +116,7 @@ export class PcmQueue {
     return {frame,kind:'audio',rms:level};
   }
   take(){return this.takeFrame().frame;}
-  clear(){this.buffer=Buffer.alloc(0);this.markers=[];this.started=false;this.finished=false;this.prebuffer=this.base;}
+  clear(){this.paused=null;this.buffer=Buffer.alloc(0);this.markers=[];this.started=false;this.finished=false;this.prebuffer=this.base;}
   stats(){return {bufferMs:Math.round(this.buffer.length/48),targetMs:Math.round(this.prebuffer/48),maxMs:Math.round(this.max/48),underruns:this.underruns,dropped:this.dropped,pulls:this.pulls,played:this.played,silentFrames:this.silent,loudFrames:this.loud,rms:+this.lastRms.toFixed(4)};}
 }
 

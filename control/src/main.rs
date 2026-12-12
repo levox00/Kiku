@@ -10,6 +10,7 @@ mod bridge;
 mod brain_ui;
 mod graph;
 mod controls;
+mod recommendations;
 mod navigation;
 mod dashboard;
 use navigation::{Destination, nav_item, title as page_title};
@@ -162,6 +163,7 @@ struct ModelRow {
 }
 
 struct Recommendation {
+    result: serde_json::Value,
     pipeline: String,
     models: Vec<String>,
     reason: String,
@@ -264,6 +266,7 @@ struct State {
     moderation: moderation::Moderation,
     integrations: integrations::Integrations,
     recommendations_open: bool,
+    advisor: recommendations::Advisor,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
     model_group_limits: HashMap<String, usize>,
@@ -387,6 +390,7 @@ impl Default for State {
             moderation: moderation::Moderation::default(),
             integrations: integrations::Integrations::default(),
             recommendations_open: false,
+            advisor: recommendations::Advisor::default(),
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
             model_group_limits: HashMap::new(),
@@ -1238,6 +1242,7 @@ fn parse_recommend(v: &serde_json::Value, pipeline: &str) -> Option<Recommendati
         _ => Vec::new(),
     };
     Some(Recommendation {
+        result: node.clone(),
         pipeline: pipeline.to_string(),
         models,
         reason: node.get("reason").or_else(|| node.get("why")).and_then(|x| x.as_str()).unwrap_or("").to_string(),
@@ -1246,22 +1251,7 @@ fn parse_recommend(v: &serde_json::Value, pipeline: &str) -> Option<Recommendati
 }
 
 fn refresh_recommend(st: &mut State) {
-    let pipeline = pipeline_name(st.duplex);
-    let preferred = if st.preferred_model.is_empty() || st.duplex { String::new() } else { format!("&preferred={}", bridge::encode_component(&st.preferred_model)) };
-    match bridge::get(&format!("/api/models/recommend?pipeline={pipeline}{preferred}")) {
-        Ok(v) => {
-            if let Some(rec) = parse_recommend(&v, pipeline) {
-                st.recommend = Some(rec);
-            }
-        }
-        // Endpoint not there (older bridge): keep a recommendation only if it
-        // is for the pipeline that is selected now.
-        Err(_) => {
-            if st.recommend.as_ref().is_some_and(|r| r.pipeline != pipeline) {
-                st.recommend = None;
-            }
-        }
-    }
+    recommendations::refresh(st);
 }
 
 fn set_recommend_anchor(st: &mut State, id: &str) {
@@ -1966,7 +1956,7 @@ fn model_action_button(s: &State, key: &str, label: &str, enabled: bool, action:
     button=button.child(text(label.to_string()).font(type_::LABEL).color(fg));
     if label=="Voice presets" {button=button.child(icon(&navigation::ARROW,13.0).color(fg));}
     if !enabled { return button; }
-    button = button.focusable(true).on_press(action);
+    button = button.focusable(true).press_on_return().on_press(action);
     if primary { accent_button(s,button,false,key) }
     else { controls::compact(s,key,false,button) }
 }
@@ -2657,61 +2647,7 @@ fn test_center_page(s: &State, reduced: bool) -> El {
 }
 
 fn recommendations_section(s: &State) -> El {
-    if s.recommendations_open {
-        return col().w_full().gap(8.0)
-            .child(controls::button(s,"recommendations-toggle",el().h(30.0).px(10.0).self_start().radius(7.0).center().fill(raised()).border(1.0,line())
-                .on_press(|st: &mut State| st.recommendations_open = false)
-                .child(text("Hide recommendations").font(type_::LABEL).color(ink()))))
-            .child(recommend_card(s));
-    }
-    row().w_full().center().gap(10.0).padding(12.0).radius(9.0).fill(panel()).border(1.0,line())
-        .child(col().grow(1.0).min_w(0.0).gap(2.0)
-            .child(text("Recommended setup").font(type_::BODY).color(ink()))
-            .child(text("Suggested for this PC and your selected models").font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()))
-        .child(controls::button(s,"recommendations-toggle",el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
-            .on_press(|st: &mut State| { st.recommendations_open = true; refresh_recommend(st); })
-            .child(text("Show").font(type_::LABEL).color(ink()))))
-}
-
-fn recommend_card(s: &State) -> El {
-    let mut body = col().w_full().gap(10.0);
-    match &s.recommend {
-        Some(rec) if !rec.models.is_empty() => {
-            body = body.child(row().w_full().center()
-                .child(text(format!("For {}", pipeline_label(s.duplex))).font(type_::LABEL).color(dim()))
-                .child(el().grow(1.0))
-                .child(text(if rec.models.len() == 1 { "1 model".to_string() } else { format!("{} models", rec.models.len()) }).font(type_::LABEL).color(dim())));
-            for (i, id) in rec.models.iter().enumerate() {
-                let label = s.models.iter().find(|m| &m.id == id).map(|m| m.label.clone()).unwrap_or_else(|| id.clone());
-                let estimate = s.models.iter().find(|m| &m.id == id).map(model_vram_label).unwrap_or_else(|| "VRAM unknown".into());
-                body = body.child(row().w_full().center().padding(9.0).radius(8.0).fill(panel())
-                    .gradient(oklcha(0.98, 0.0, 0.0, 0.03), oklcha(0.0, 0.0, 0.0, 0.0))
-                    .child(text(format!("{}. {label}", i + 1)).font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
-                    .child(el().grow(1.0).min_w(8.0))
-                    .child(text(estimate).font(type_::LABEL).color(dim()).min_w(0.0).max_lines(1).truncate()));
-            }
-            if !rec.reason.is_empty() {
-                for line in readable_lines(&rec.reason, 70) {
-                    body = body.child(text(line).font(type_::LABEL).color(muted()).w_full());
-                }
-            }
-            if let Some(mb) = rec.vram_mb {
-                body = body.child(metric("Additional VRAM estimate", format!("{mb} MB")));
-            }
-            if rec.models.len() == 1 {
-                let id = rec.models[0].clone();
-                body = body.child(row().w_full().center().child(el().grow(1.0))
-                    .child(pressable(el().h(30.0).px(12.0).radius(8.0).center().fill(ink()).gradient(ink(), oklch(0.80, 0.0, 0.0))
-                        .on_press(move |st: &mut State| switch_model(st, &id))
-                        .child(text("Apply").font(type_::LABEL).color(base())))));
-            } else {
-                body = body.child(text("Cascade uses these together - activate them from the list below.").font(type_::LABEL).color(dim()));
-            }
-        }
-        Some(rec) if !rec.reason.is_empty() => body = body.child(text(rec.reason.clone()).font(type_::BODY).color(muted())),
-        _ => body = body.child(text("No recommendation from the bot yet.").font(type_::BODY).color(muted())),
-    }
-    card(s, "RECOMMENDED FOR YOUR PC", body)
+    recommendations::section(s)
 }
 
 /// Compact "what runs the voice right now" card for the Overview page.
@@ -3399,7 +3335,7 @@ fn initial() -> State {
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
         if arg == "--scene" && scene == "moderation-permissions" { return true; }
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
         return s;
@@ -3450,7 +3386,8 @@ fn load_studio(s: &mut State) {
 // request per second in rotation (status, events, power, models) keeps the
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx) | moderation::poll_permissions(s, tx);
+    let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx)
+        | moderation::poll_permissions(s, tx) | recommendations::poll(s, tx);
     // Check after both the viewer and the bot. Either one can end the preview.
     waifu::call_view::sync(s, tx) || changed
 }
@@ -3695,6 +3632,8 @@ fn main() {
             ("waifu", |s| { seed_workspace(s); s.tab = Tab::Waifu; }),
             ("test-preview", seed_test_center),
             ("workspace-preview", seed_workspace),
+            ("model-advisor", recommendations::seed),
+            ("advisor-filters", |s| { recommendations::seed(s); s.advisor.filters = true; }),
             ("voice-design", seed_vox),
             ("voice-reference", |s| { seed_vox(s); s.tts_reference_editor = Some(true); }),
             ("discord-setup", |s| { seed_workspace(s); discord_bot::open(s); }),

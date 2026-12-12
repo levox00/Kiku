@@ -85,7 +85,11 @@ test('cascade recommendation now sees the real components', async t => {
   await mkdir(join(local,'speech.cpp','models','hash'),{recursive:true});
   await writeFile(join(local,'speech.cpp','models','hash','parakeet-tdt-0.6b-v3-q8_0.gguf'),'x');
   const rows=await cascadeComponents({root,env:{LOCALAPPDATA:local},settings:{},fetchImpl:down,piperExe:''});
-  const rec=recommend({gpu:{total:12227,used:1400,free:10827},catalog:rows,installed:rows.filter((r)=>r.installed).map((r)=>r.id),pipeline:'cascade'});
+  const options={gpu:{total:12227,used:1400,free:10827},catalog:rows,installed:rows.filter((r)=>r.installed).map((r)=>r.id),pipeline:'cascade'};
+  assert.deepEqual(recommend({...options,language:'en'}).models,[],'the German-only Piper voice cannot answer in English');
+  const rec=recommend({...options,language:'auto'});
+  assert.deepEqual(rec.choices[0].languages,['de']);
+  assert.deepEqual(recommend({...options,language:'de'}).models,rec.models);
   assert.equal(rec.kind,'cascade');
   assert.equal(rec.models.length,3);
   assert.ok(rec.models.includes('cascade-dialog'),'the 4B dialog model is the conversation layer');

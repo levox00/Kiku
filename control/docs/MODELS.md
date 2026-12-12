@@ -8,6 +8,38 @@ Open **Models** from Overview or the Tools group in the sidebar to browse the li
 
 Use **Loaded models** in the library to inspect running workers and available unload actions in Test Center. Use **Models** there to return to the library.
 
+## Compare setups
+
+Open **Models → Compare setups** with the bot connected. Pick a profile, then compare **Best match**, **Option 2** and **Option 3** when available. Each tab shows the estimated extra VRAM. A row identifies the model, its device or device policy, installation state and any applicable local speed result. Studio refreshes the comparison about every 15 seconds while it is open.
+
+| Profile | What moves a setup up the list |
+|---|---|
+| Balanced | Compatible selections already in use, followed by Nerve defaults and loaded models |
+| Fast replies | Streaming, loaded models and saved speed tests. File transcription speed gets less weight because it omits the time saved by listening while someone speaks. |
+| Voice quality | VoxCPM2, Voice Design, reference recordings and GPU synthesis. Listen to a sample to judge the result. |
+| Gaming | Lower estimated GPU memory use. The comparison leaves at least 2 GiB free, rising to 3 GiB at 85% GPU utilization. A higher configured reserve still applies. |
+
+**Filters** can limit results to installed models or to English or German. **Follow Studio** uses the configured language and per-model overrides. Every stage must share a language. Under Auto, a German-only voice may therefore appear alongside bilingual options. Checking a language here leaves your language settings unchanged.
+
+### Keep the voice and change the rest
+
+1. In Cascade, the first comparison keeps the installed GPU voice if no other model is pinned. Look for **Keeping VoxCPM2**. To compare voices, choose **Unpin**. To keep a different stage, use **Filters → Keep selection**.
+2. Select **Multiple** for several microphones. This excludes the single-speaker native Nemotron worker. For a voice that accepts both descriptions and recordings, choose **Voice supports → Both**. Choose the active preset separately in **Voices**.
+3. **GPU-capable voice** excludes CPU-only models and voices already running on CPU. A GPU-preferred worker can still fall back to CPU when it starts.
+4. Choose **Use next call** to save recognition, conversation and voice together. This keeps Brain, voice presets and the active VoxCPM2 mode. No model is downloaded or started. The profile, filters and pin are temporary. Only the chosen models persist.
+
+In Duplex the choices are individual speech models. **Load model** requests an immediate switch. Normal runtime and automatic memory safeguards apply. Keep using the model library for manual downloads and selections.
+
+### Reading a comparison
+
+**Extra VRAM** adds the estimates for components that have yet to load. **Left after reserve** subtracts that amount and the reserve from the latest free memory reading. The bar divides free memory into those three amounts. Loaded weights count once. Unloading another model never contributes hypothetical savings. Studio budgets 2,350 MiB for native Nemotron in Auto or CUDA and 6,656 MiB for VoxCPM2. Explicit CPU recognition uses zero VRAM in this estimate.
+
+The fit count includes compatible choices with enough estimated memory even if some still need files or presets. Studio ranks ready setups first. A missing runtime, a pinned model, a language override or insufficient memory can leave no match. Review the explanation, change a filter or unload a conflicting worker via **Loaded models**, then refresh. Missing GPU measurements block applying a GPU setup. During calls, model changes and tests you can compare but cannot apply a new setup.
+
+Speed tests are optional. A lower real-time factor (RTF) means less processing time per second of audio. Higher tokens per second mean faster text generation. First audio measures the voice worker when available. These values come from separate tests and cannot be added to predict call latency. A previous run may have used a different device. Gaming changes the comparison budget only. It does not detect games or guarantee a frame rate.
+
+[Desktop example](../../docs/STUDIO.md#compare-setups) · [Local API](BRIDGE.md#model-recommendations)
+
 ## Roles
 
 | Role | Meaning | Used by |

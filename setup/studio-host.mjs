@@ -21,7 +21,8 @@ import { AsrHub } from '../src/asr.js';
 import { localCohereConfig, localVadConfig } from '../src/streaming-vad.js';
 import { sovOmniDialog } from '../src/models/sov-omni.js';
 import { ensurePipeline, isUsable } from '../src/models/catalog.js';
-import { recommend } from '../src/recommend.js';
+import { createRecommendationHandler } from '../src/recommendation-service.js';
+import { applyCascadeSelection } from '../src/apply-recommendation.js';
 import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/power-settings.js';
 import { gpuStats, modelState, personalityView, applyPersonality, revertPersonality, controlCallStatus } from '../src/control-api.js';
 import { createModelUnloader } from '../src/model-unload.js';
@@ -41,7 +42,7 @@ import { EmbeddingSearch, E5_MODEL } from '../src/models/embedding.js';
 import { searchMembers } from '../src/members.js';
 import { discordAvatars } from './discord-avatars.mjs';
 import { projectGraph } from '../src/brain-graph.js';
-import { cascadeComponents, mergeModelRoster } from '../src/models/cascade.js';
+import { studioRoster } from '../src/models/studio-roster.js';
 import { BrainClient } from '../src/brain-client.js';
 import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrieval.js';
 import { Cascade } from '../src/cascade.js';
@@ -79,7 +80,7 @@ function writePower(v){
 // Idle/power plus the automatic-downgrade knobs read by ModelManager.enforceHeadroom.
 let power=powerSettings(readPowerFile(),manager.pressureSettings());
 // The duplex model is unnecessary in cascade mode: do not occupy VRAM on startup.
-try{await manager.init({autoLoad:power.duplex});}catch(e){console.error('[Models]',e.message);}
+try{await manager.init({autoLoad:power.duplex,power});}catch(e){console.error('[Models]',e.message);}
 let unloadController;
 manager.applyPowerSettings(power);
 let lastSeen=Date.now();
@@ -265,7 +266,6 @@ const embeddingPython=resolve(process.cwd(),'.venv-embedding',process.platform==
 const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSync(embeddingPython)
   ? embeddingPython
   : resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
-const existingTts=ttsVoices.view().models.filter(m=>!m.downloadId).map(m=>({id:'tts-'+m.id,label:m.label,short:m.label,role:'tts',component:true,backend:m.detail.split(' · ')[1]||'local',quantization:'',languages:m.languages??['en'],pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},support:{status:m.available?'supported':'missing',reason:m.detail}}));
 // Consent grants are fired at microphone attach; ingest waits for that same
 // grant (never on the audio path) so the first finalized segment is not lost.
 const grants=new Map();
@@ -313,6 +313,7 @@ const cascade=new Cascade({
   play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
   finishPlayback:()=>live?.finishCascadeOutput(),
   onBargeIn:()=>live?.clearCascadeOutput?.(),
+  pausePlayback:()=>live?.pauseCascadeOutput?.(),
   log:console.log,
 });
 // The dialog adapter retained its own copy. Workers do not need API credentials.
@@ -487,27 +488,7 @@ testStudio=new TestStudio({
 });
 let controlJoin={pending:false,error:'',message:''};
 live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'GPU pressure during the call',switchModel:(id,opts)=>live.swapModel(id,opts)});
-// The model roster the UI and the recommender share: loadable speech models
-  // plus the real cascade components (speech.cpp ASR, llama.cpp dialog/brain, Piper).
-  const modelRoster=async()=>{
-    const mode=power.languageMode,per=power.modelLanguages;
-    const lang=(id)=>effectiveLanguage({languageMode:mode,modelLanguages:per},id);
-    const models=(await manager.list()).map(m=>({id:m.id,label:m.label,short:m.short,backend:m.backend,quantization:m.quantization,languages:m.languages,installed:m.installed,active:m.active,loaded:m.loaded,vramEstimateMb:m.vramEstimateMb??null,pipelines:m.pipelines??[],capabilities:m.capabilities??null,support:m.support,benchmark:m.benchmark??null,language:lang(m.id),manualDownload:m.manualDownload===true,license:m.license}));
-    const selected=ttsVoices.view();
-    const activeTts=selected.models.find(m=>m.id===selected.model);
-    const components=(await cascadeComponents({root:process.cwd(),settings:power,fetchImpl:fetch,piperExe})).map(c=>c.role==='tts'?({...c,label:activeTts.label+' (TTS)',short:activeTts.label,backend:activeTts.reference?activeTts.label:'Piper',languages:activeTts.languages??['en'],installed:activeTts.available,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===activeTts.id,active:true,language:power.languageMode,support:{status:activeTts.available?'supported':'missing',reason:activeTts.detail}}):({...c,...(c.role==='asr'?{active:asrHub.model==='parakeet-tdt-0.6b-v3:q8_0',loaded:[...asrHub.speakers.values()].some(sp=>!!sp.child&&!sp.dead&&!sp.cohere)}:{}),language:lang(c.id)}));
-    const bench=await manager.benchmarks();
-    const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:power.languageMode,benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
-    const otherVoices=existingTts.map(m=>({...m,installed:ttsVoices.available(m.id.slice(4)),active:ttsVoices.state.model===m.id.slice(4),loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.id.slice(4),benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.id.slice(4))}));
-    const piperVoices=PIPER_VOICES.map(m=>({...m,files:undefined,short:m.label,installed:manager.installed(m),runtimeReady:existsSync(piperExe),active:ttsVoices.state.model===m.voiceId,loaded:false,language:'en',benchmark:bench[m.id]??null,path:manager.dirFor(m)}));
-    const vox = {...VOXCPM2,files:undefined,short:VOXCPM2.label,installed:ttsVoices.extraWeights(VOXCPM2),
-      runtimeReady:ttsVoices.voxRuntime(),active:selected.model===VOXCPM2.voiceId,
-      loaded:!!ttsVoices.worker && ttsVoices.workerModel===VOXCPM2.voiceId,language:power.languageMode,
-      benchmark:bench[VOXCPM2.id]??null,configurationIssue:ttsVoices.configurationIssue(VOXCPM2.voiceId),
-      path:manager.dirFor(VOXCPM2)};
-    const additionalVoices=[...KOKORO_MODELS,CHATTERBOX_TURBO].map(m=>({...m,files:undefined,short:m.label,installed:manager.installed(m),runtimeReady:m===CHATTERBOX_TURBO?ttsVoices.chatterRuntime():ttsVoices.kokoroRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:'en',benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m)}));
-    return {mode,models:mergeModelRoster(models,[...components.filter(c=>!['asr','tts','dialog','brain'].includes(c.role)),...asrModels.list(bench),vox,...otherVoices,...qwen,...piperVoices,...additionalVoices,...textModels.list(bench),...embedding.list(bench)])};
-  };
+const modelRoster=()=>studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding});
 residentModels=new ResidentModels({roster:modelRoster,manager,textModels,tts:ttsVoices,asr:asrHub,embedding,live,cascade,
   pipeline:()=>power.duplex?'semi-full-duplex':'cascade',
   busy:()=>active||live.busy||closing||manager.switching||directModelOperations>0||modelJobs.status().running||!!testStudio?.status().running||!!unloadController?.status().running,
@@ -517,6 +498,25 @@ residentModels=new ResidentModels({roster:modelRoster,manager,textModels,tts:tts
 // Snapshots, polling and SSE all use the same scoped Rust service cursor.
 const defaultBrainScope=()=>`${guildId}:${[...operators][0]??''}`;
 const brainEvents=createServiceBrainEventStream({client:brainClient,defaultScope:defaultBrainScope,log:console.log});
+const modelRecommendations = createRecommendationHandler({
+  modelRoster,probe:()=>manager.gpuProbe(),
+  snapshot:()=>({
+    pipeline:power.duplex?'semi-full-duplex':'cascade',
+    language:power.languageMode,overrides:power.modelLanguages,reserveMb:manager.vramReserveMb,
+    backend:power.dialogBackend,layers:power.dialogGpuLayers,voice:ttsVoices.draftVoiceKey(),
+    external:!!(sovOmni||process.env.HARU_DIALOG_URL||process.env.HARU_ASR_MODEL),
+  }),
+  busy:()=>closing||active||live.busy||!!previewConnection||controlJoin.pending||inflight.size>0||
+    manager.switching||directModelOperations>0||modelJobs.status().running||testStudio.status().running||
+    residentModels.status().running||unloadController.status().running||ttsVoices.workerBusy,
+  apply:(ids,roster)=>applyCascadeSelection({ids,roster,asrModels,textModels,ttsVoices}),
+  activate:id=>{
+    const model=manager.catalog.find(m=>m.id===id);
+    if(!model || !isUsable(model) || !manager.installed(model))throw new UserError('Select an installed speech model.');
+    ensurePipeline(model,'semi-full-duplex');
+    runtime.models.activate(id,{pipeline:'semi-full-duplex'}).catch(error=>console.warn('[Control] Model switch failed: '+error.message));
+  },
+});
 const discord=studioLifecycle({
   session:studioSession,shutdown,
   // The client's aggregate status can remain Ready while a shard reconnects.
@@ -724,14 +724,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     return unloadController.start();
   },
   '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
-  '/api/models/recommend':async({url})=>{
-    const pipeline=url.searchParams.get('pipeline')||'semi-full-duplex';
-    const preferred=url.searchParams.get('preferred')||null;
-    let language=url.searchParams.get('language')||'en';
-    if(!url.searchParams.get('language')){try{const owner=[...operators][0]??client.user.id,s=`${guildId}:${owner}`,p=studio.store.prefs(s);if(p.character)language=studio.store.get(s,'character',p.character).language||'en';}catch{}}
-    const models=(await modelRoster()).models,gpu=await manager.gpuProbe();
-    return {ok:true,...recommend({gpu,catalog:models,installed:models.filter((m)=>m.installed).map((m)=>m.id),pipeline,language,preferred,reserveMb:manager.vramReserveMb})};
-  },
+  '/api/models/recommend':modelRecommendations,
   '/api/models':async()=>{const {mode,models}=await modelRoster();return {ok:true,mode,models:models.filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{
     const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));

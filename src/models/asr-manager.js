@@ -50,8 +50,11 @@ function wavDuration(path){
 export class AsrModels {
   constructor({root,manager,hub,exe,exec=execFileAsync,env=process.env}){
     Object.assign(this,{root,manager,hub,exe,exec,env});this.statePath=join(manager.dataDir,'asr-model.json');
+    // A missing model or runtime can leave the hub on its default even
+    // though a different selection is still saved on disk.
+    this.savedId=null;
     let id='';
-    try { id=JSON.parse(readFileSync(this.statePath,'utf8')).id; }
+    try { id=JSON.parse(readFileSync(this.statePath,'utf8')).id; this.savedId=id; }
     catch {
       const native=ASR_MODELS.find(x=>x.id===NEMOTRON_ID);
       id=nemotronRuntime(root,env)&&this.path(native)?NEMOTRON_ID:'asr-nemotron35';
@@ -105,6 +108,7 @@ export class AsrModels {
     if(this.hub.speakers.size||this.hub.retiring.size)throw new Error('Speech recognition is still stopping.');
     mkdirSync(this.manager.dataDir,{recursive:true});
     writeFileSync(this.statePath,JSON.stringify({id}));
+    this.savedId=id;
     this.select(m,path,runtime);
     return {selected:true,id};
   }

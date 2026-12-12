@@ -9,9 +9,12 @@ import { CATALOG, DEFAULT_S2S_MODEL_ID, migrateS2sModelId, modelById, isUsable, 
 import { SpeechWorker } from '../speech-worker.js';
 import { TorchBackend } from './torch.js';
 import { MoshiWorker } from './moshi.js';
+import { effectiveLanguage } from '../power-settings.js';
 import { ensure, UserError } from '../store.js';
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-const fmtMb = (n) => n ? `${(n / 1024).toFixed(1)} GB` : 'unknown';
+const fmtMb = (n) => Number.isFinite(n) ? `${(n / 1024).toFixed(1)} GiB` : 'unknown';
+const validFree = (gpu) => Number.isFinite(gpu?.free) && gpu.free >= 0 && (!Number.isFinite(gpu.total) || gpu.free <= gpu.total);
+const fits = (m, free, reserve) => Number.isFinite(m.vramEstimateMb) && m.vramEstimateMb + reserve <= free;
 export class ModelManager {
   constructor({ root, dataDir = join(root, 'data'), exe, device = 'gpu', python, ffmpeg = 'ffmpeg', tools = {}, env = process.env, log = console.log, fetchImpl = fetch, hfToken = '', spawnImpl = spawn, gpuProbe = gpuMemory, moshiDir = '' }) {
     Object.assign(this, { root, dataDir, exe, device, python, ffmpeg, tools, env, log, fetch: fetchImpl, hfToken, spawnImpl, gpuProbe });
@@ -32,7 +35,8 @@ export class ModelManager {
     // Automatic fallback: never replaces the saved selection, only the loaded model.
     this.preferredId = null;
     this.autoDegrade = env.HARU_AUTO_DEGRADE !== '0' && env.HARU_AUTO_DEGRADE !== 'false';
-    this.vramReserveMb = Number(env.HARU_VRAM_RESERVE_MB) || 512;
+    const reserve = Number(String(env.HARU_VRAM_RESERVE_MB ?? '').trim() || 512);
+    this.vramReserveMb = Number.isFinite(reserve) && reserve >= 0 ? reserve : 512;
     this.minFreeMb = Number(env.HARU_MIN_FREE_VRAM_MB) || 1024;
     this.loadedUsageMb = null;
     this.degrade = null;
@@ -62,9 +66,10 @@ export class ModelManager {
     await rename(tmp, this.stateFile);
   }
   async readState() { try { return JSON.parse(await readFile(this.stateFile, 'utf8')); } catch { return {}; } }
-  async init({ autoLoad = true } = {}) {
+  async init({ autoLoad = true, power } = {}) {
     const state = await this.readState();
     if (typeof state.autoDegrade === 'boolean') this.autoDegrade = state.autoDegrade;
+    if (power) this.applyPowerSettings(power);
     const savedId = state.preferred ?? state.active ?? null;
     const wantedId = migrateS2sModelId(savedId);
     this.preferredId = wantedId;
@@ -98,15 +103,34 @@ export class ModelManager {
   }
   progress(fn, phase, extra = {}) { try { fn?.({ phase, ...extra }); } catch {} }
   usableInstalled() { return this.catalog.filter((m) => isUsable(m) && this.installed(m)); }
-  // Keep the requested model when it fits; otherwise the largest smaller quantization that does.
+  languageFits(m, required = 'auto') {
+    const language = effectiveLanguage(this, m.id);
+    if (required !== 'auto' && language !== 'auto' && language !== required) return false;
+    const target = required === 'auto' ? language : required;
+    return target === 'auto' || m.languages?.includes(target);
+  }
+  smallerFit(requested, free) {
+    const required = effectiveLanguage(this, requested.id);
+    return this.usableInstalled()
+      .filter((m) => !m.manualDownload && m.backend === requested.backend && m.id !== requested.id
+        && m.vramEstimateMb < requested.vramEstimateMb && fits(m, free, this.vramReserveMb))
+      .filter((m) => this.languageFits(m, required))
+      .sort((a, b) => b.vramEstimateMb - a.vramEstimateMb)[0];
+  }
+  // Missing telemetry (e.g. non-NVIDIA Vulkan) is distinct from a reading of zero.
+  checkVram(m, gpu) {
+    if (!gpu || /^cpu$/i.test(this.device) || !m?.vramEstimateMb) return;
+    ensure(validFree(gpu), 'Free GPU memory could not be determined. Check GPU telemetry and retry.');
+    ensure(fits(m, gpu.free, this.vramReserveMb),
+      `${m.label} needs about ${m.vramEstimateMb} MiB VRAM plus ${this.vramReserveMb} MiB reserve. Only ${gpu.free} MiB is free. Unload the other model or use a smaller quantization.`);
+  }
   chooseFit(requested, gpu) {
-    if (!this.autoDegrade || !gpu || !requested?.vramEstimateMb) return requested;
-    const fits = (m) => !m.vramEstimateMb || !gpu.free || m.vramEstimateMb + this.vramReserveMb <= gpu.free;
-    if (fits(requested)) return requested;
-    const candidates = this.usableInstalled()
-      .filter((m) => !m.manualDownload && m.backend === requested.backend && m.id !== requested.id && (m.vramEstimateMb ?? Infinity) < requested.vramEstimateMb && fits(m))
-      .sort((a, b) => (b.vramEstimateMb ?? 0) - (a.vramEstimateMb ?? 0));
-    return candidates[0] ?? requested;
+    if (this.autoDegrade && !/^cpu$/i.test(this.device) && validFree(gpu) && requested?.vramEstimateMb && !fits(requested, gpu.free, this.vramReserveMb)) {
+      const smaller = this.smallerFit(requested, gpu.free);
+      if (smaller) return smaller;
+    }
+    this.checkVram(requested, gpu);
+    return requested;
   }
   async load(id) {
     const m = modelById(id);
@@ -114,8 +138,8 @@ export class ModelManager {
     ensure(isUsable(m), `${m.label} is not usable on this machine: ${m.support.reason}`);
     ensure(this.installed(m), `${m.label} is not installed.`);
     const gpu = await this.gpuProbe();
-    // Never start a second full model on a GPU that is still occupied.
-    if (gpu && m.vramEstimateMb && gpu.free + this.vramReserveMb < m.vramEstimateMb) throw new UserError(`${m.label} needs about ${fmtMb(m.vramEstimateMb)} VRAM; only ${fmtMb(gpu.free)} is free. Unload the other model or use a smaller quantization.`);
+    // A different process may have taken memory since selection.
+    this.checkVram(m, gpu);
     this.progress(this.onLoadProgress, 'load', { id, label: m.label });
     let client;
     const started = Date.now();
@@ -186,11 +210,9 @@ export class ModelManager {
       this.progress(onProgress, 'unload', { from: previous });
       try { await this.unload(); } catch (e) { freed = false; throw e; }
       const gpu = await this.gpuProbe();
-      fit = this.chooseFit(next, gpu);
-      if (auto && this.preferredId) {
-        const preferred = modelById(this.preferredId);
-        if (preferred && (fit.vramEstimateMb ?? Infinity) > (preferred.vramEstimateMb ?? Infinity)) fit = this.chooseFit(preferred, gpu);
-      }
+      const preferred = auto && this.preferredId ? modelById(this.preferredId) : null;
+      const capped = preferred && (next.vramEstimateMb ?? Infinity) > (preferred.vramEstimateMb ?? Infinity);
+      fit = this.chooseFit(capped ? preferred : next, gpu);
       if (fit.id !== next.id) {
         const why = reason || `Only ${gpu?.free ?? 0} MiB VRAM was free.`;
         this.log(`[Models] ${next.label} does not fit; loading ${fit.label} instead. The saved selection stays ${next.label}.`);
@@ -245,6 +267,8 @@ export class ModelManager {
   applyPowerSettings(settings = {}) {
     const int = (v, min, max) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min && n <= max ? n : null; };
     if (typeof settings.autoDowngrade === 'boolean') this.autoDegrade = settings.autoDowngrade;
+    if (typeof settings.languageMode === 'string') this.languageMode = settings.languageMode;
+    if (settings.modelLanguages) this.modelLanguages = { ...settings.modelLanguages };
     const reserve = int(settings.vramReserveMb, 0, 8192); if (reserve !== null) this.vramReserveMb = reserve;
     const minFree = int(settings.minFreeVramMb, 0, 8192); if (minFree !== null) this.minFreeMb = minFree;
     const util = int(settings.pressureUtilPercent, 0, 100); if (util !== null) this.pressure.pressureUtil = util;
@@ -265,20 +289,18 @@ export class ModelManager {
     if (!this.client || !this.activeId) return { changed: false, skipped: 'no model' };
     if (this.autoCooldownUntil && Date.now() < this.autoCooldownUntil) return { changed: false, skipped: 'cooldown' };
     const gpu = await this.gpuProbe();
-    if (!gpu) return { changed: false, skipped: 'no gpu telemetry' };
+    if (/^cpu$/i.test(this.device)) return { changed: false, skipped: 'cpu' };
+    if (!validFree(gpu)) return { changed: false, skipped: 'no gpu telemetry' };
     const current = modelById(this.activeId);
     if (!current) return { changed: false, skipped: 'unknown model' };
-    const own = this.loadedUsageMb ?? current.vramEstimateMb ?? 0;
-    const capacity = gpu.free + own;
+    const own = Number.isFinite(this.loadedUsageMb) ? this.loadedUsageMb : current.vramEstimateMb ?? 0;
+    const capacity = Math.min(gpu.free + own, Number.isFinite(gpu.total) ? gpu.total : Infinity);
     const pressure = gpu.free < this.minFreeMb || (gpu.util >= this.pressure.pressureUtil && gpu.free < this.pressure.pressureFreeMb);
     if (pressure) {
       this.pressureHits++;
       this.calmHits = 0;
       if (this.pressureHits < (immediate ? 1 : this.pressure.pressureHits)) return { changed: false, pressure: true, pending: true, gpu, active: this.current() };
-      const smaller = this.usableInstalled()
-        .filter((m) => !m.manualDownload && m.backend === current.backend && m.id !== current.id && (m.vramEstimateMb ?? Infinity) < (current.vramEstimateMb ?? Infinity))
-        .filter((m) => (m.vramEstimateMb ?? Infinity) + this.vramReserveMb <= capacity)
-        .sort((a, b) => (b.vramEstimateMb ?? 0) - (a.vramEstimateMb ?? 0))[0];
+      const smaller = this.smallerFit(current, capacity);
       if (!smaller) return { changed: false, pressure: true, gpu, reason: 'No smaller installed model fits the remaining VRAM.' };
       const result = await (switchModel ?? ((id, opts) => this.activate(id, opts)))(smaller.id, { auto: true, force: true, reason });
       this.pressureHits = 0;
@@ -290,8 +312,9 @@ export class ModelManager {
     if (!restore || !this.preferredId || this.preferredId === this.activeId) return { changed: false, pressure: false, gpu, active: this.current() };
     const preferred = modelById(this.preferredId);
     if (!preferred || !this.installed(preferred)) return { changed: false, pressure: false, gpu };
+    if (!this.languageFits(preferred)) return { changed: false, pressure: false, waiting: 'Preferred model does not support the selected language', gpu };
     // Restoring is opt-in per check and needs real headroom after the load, not just a bare fit.
-    if ((preferred.vramEstimateMb ?? Infinity) + this.minFreeMb > capacity) return { changed: false, pressure: false, waiting: 'VRAM still tight', gpu, active: this.current() };
+    if (!fits(preferred, capacity, Math.max(this.minFreeMb, this.vramReserveMb))) return { changed: false, pressure: false, waiting: 'VRAM still tight', gpu, active: this.current() };
     if (!immediate && this.calmHits < this.pressure.restoreHits) return { changed: false, pressure: false, pending: true, gpu, active: this.current() };
     const result = await (switchModel ?? ((id, opts) => this.activate(id, opts)))(preferred.id, { auto: true, force: true, reason: 'GPU load cleared' });
     this.calmHits = 0;

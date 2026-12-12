@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.14.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.15.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -48,6 +48,8 @@ START AND CHOOSE MODELS
 2. In Models, choose a model and an available quantization. Cascade uses
    separate components. Nerve pairs native Nemotron 3.5 for one microphone
    with Qwen3 0.6B FP32 and VoxCPM2. Choose Parakeet for multiple speakers.
+   In Models > Compare setups, try a profile and check the VRAM estimate.
+   Use next call saves all three Cascade choices without loading models.
    Voices offers Voice Design and Reference WAV with the same VoxCPM2 model.
    See README.md for upgrade instructions.
    Haru-4B for Duplex uses Q6_K (5.61 GB). Old Haru

@@ -55,6 +55,10 @@ Prüfe **Speak** im Kanal und warte, bis die Modelle geladen sind. Teste dann un
 
 Die native Version von Nemotron erkennt Englisch und Deutsch bei einem einzelnen Sprecher. Wähle für mehrere Mikrofone **Parakeet v3**. Unter **Voices** kannst du eine Stimme beschreiben oder eine 1 bis 30 Sekunden lange Aufnahme als **Reference WAV** verwenden, sofern du die nötigen Rechte hast. [Modelle einstellen und aktualisieren](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
+Unter **Models → [Compare setups](../STUDIO.md#compare-setups)** kannst du deine Stimme beibehalten, bis zu drei Kombinationen vergleichen und ihren geschätzten VRAM-Bedarf sehen. **Use next call** übernimmt alle drei Cascade-Modelle gemeinsam.
+
+In einem privaten Nerve-Anruf kann Kiku [nach einem kurzen „mhm“ weitersprechen](../../control/docs/PIPELINES.md#short-listener-responses), ohne eine neue Antwort zu erzeugen.
+
 [Entwicklungsplan für ein einziges Full-Duplex-Modell](../KIKU-FULL-DUPLEX-PLAN.md) · Geplant sind eine gemeinsame Stimme und Werkzeugaufrufe für Studio, Discord und Brain.
 
 ## So entsteht eine Antwort

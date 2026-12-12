@@ -51,6 +51,8 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.15.0** · End any active calls and close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings and voice presets. [Compare setups](#compare-setups) works with the updated host and desktop together.
+
 **Upgrading to v0.14.0** · Finish any call, close Studio and stop any
 separate bot process. Update the source, rebuild as in step 3 and reopen
 `KIKU-CONTROL.cmd`. Your rules, points and friendships carry over. Choosing
@@ -194,6 +196,11 @@ Other recognizers can still run the usual Cascade. Brain has its own
 [setup](../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 [How the prototype was timed](BENCHMARKS.md#nerve-pause-prediction)
 
+During a private Nerve call, a short “mhm” or “uh-huh” can let Kiku
+continue an audible reply from the next frame. A correction like “mhm,
+but I meant the other one” interrupts it. This requires a final transcript
+from native Nemotron. [When playback resumes](../control/docs/PIPELINES.md#short-listener-responses)
+
 In **Voices**, use the built-in Voice Design, save a new description or
 select an authorized 1–30 second **Reference WAV**. Both modes use the
 same VoxCPM2 download. This preview uses synthetic workspace data.
@@ -269,6 +276,16 @@ Use **Models** to browse the library and **Loaded models** to inspect
 running workers. The microphone, speech bubble and speaker identify
 **Speech recognition**, **Conversation** and **Voice** across Overview,
 Models and Test Center. These desktop previews use synthetic workspace data.
+
+### Compare setups
+
+Open **Models → Compare setups** and select **Balanced**, **Fast replies**, **Voice quality** or **Gaming**. Use **Filters** to keep a stage, choose one or several microphones and check voice capabilities. In this example, **Fast replies** keeps VoxCPM2 and shows how much memory a change in speech recognition could use.
+
+[![Model comparison showing three options with VoxCPM2 pinned, estimated memory per stage and Use next call](media/kiku-model-advisor.png)](media/kiku-model-advisor.png)
+
+This preview uses a synthetic workspace and simulated memory readings. **Use next call** saves all three Cascade choices. **Load model** switches a Duplex model immediately. [How Kiku ranks setups and uses local speed tests](../control/docs/MODELS.md#compare-setups).
+
+### Appearance and navigation
 
 In **Settings → Appearance**, hover over a swatch to preview a tint across
 the app. Click to keep it or move away to restore the previous color. You can

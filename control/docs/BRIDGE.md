@@ -4,6 +4,22 @@ The local HTTP API exposes bot state and actions to Studio. The optional [Kiku W
 
 **Index:** [PLAN.md](../PLAN.md) · related: [UI.md](UI.md) (`what is shown`), [LIVE_BRAIN.md](LIVE_BRAIN.md) (`event contract`), [MODELS.md](MODELS.md) (`model actions`), [PIPELINES.md](PIPELINES.md) (`call actions`), [ROADMAP.md](ROADMAP.md) (`when`).
 
+## Model recommendations
+
+`GET /api/models/recommend` returns the top-level `models`, `why` and `vramEstimateMb` for older clients, plus `budget`, `stats`, up to three `choices` and a `revision` for the desktop. It reads model metadata, saved benchmark metrics and current GPU telemetry. It starts no inference. The response omits voice descriptions, transcripts and local file paths.
+
+| Query | Values |
+|---|---|
+| `pipeline` | `cascade` or `semi-full-duplex`, defaults to current |
+| `profile` | `balanced`, `responsive`, `voice`, `gaming` |
+| `language` | Studio language code or `auto`, defaults to current |
+| `preferred` | Optional model ID to keep |
+| `installedOnly`, `gpuVoiceOnly` | `1` or `0` |
+| `speakers` | `solo` or `group` |
+| `voiceMode` | `any`, `design`, `reference` or `both` |
+
+For an explicit selection, send an authenticated `POST` to the same URL with the revision and the chosen option's ordered model IDs in a JSON body. The fields are `revision` and `models`. The host checks settings, current activity, availability and a fresh GPU reading before accepting a listed, ready choice. Refresh and review if the request fails. Cascade returns `selected: true` after saving the three roles for the next call. Duplex returns `started` with the requested model ID. Check model status for the result of that asynchronous load.
+
 ## Discord startup
 
 The desktop calls `setup/studio-discord.mjs` through the installed Node executable. The helper receives JSON over stdin and returns setup state or fixed error codes. A saved Discord token stays out of Studio, command-line arguments and HTTP responses. The private local `.env` remains the source of credentials. This works before the bridge is listening.
