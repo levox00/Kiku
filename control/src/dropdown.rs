@@ -43,7 +43,7 @@ impl Field {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Backend => "Dialog model backend",
             Self::Layers => "GPU offload",
@@ -53,7 +53,7 @@ impl Field {
         }
     }
 
-    fn model_role(self) -> Option<usize> {
+    pub(super) fn model_role(self) -> Option<usize> {
         match self {
             Self::Recognition => Some(0),
             Self::Conversation => Some(1),
@@ -62,14 +62,14 @@ impl Field {
         }
     }
 
-    fn glyph(self, id: &str) -> &'static Icon {
+    pub(super) fn glyph(self, id: &str) -> &'static Icon {
         match self {
             Self::Backend if id == "cpu" => &CPU,
             Self::Backend if id == "auto" => &AUTO,
             Self::Backend => &GPU,
             Self::Layers => &ICON_MODELS,
-            Self::Recognition => &ICON_CALL,
-            Self::Conversation => &ICON_BRAIN,
+            Self::Recognition => &ICON_MIC,
+            Self::Conversation => &navigation::MESSAGE,
             Self::Voice => &ICON_VOICE,
         }
     }

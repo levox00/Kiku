@@ -869,8 +869,9 @@ fn toolbar(s: &State, compact: bool) -> El {
     let accent = s.tint.accent();
     let mut bar = row().w_full().h(TOOLBAR_H).px(if compact { 9.0 } else { 20.0 })
         .center_y().gap(if compact { 4.0 } else { 9.0 })
-        .child(crate::panel_surface(s, 0.0, "brain-toolbar-surface"))
-        .child(text("Brain").font(TextStyle::new(if compact { 17.0 } else { 21.0 }, 650.0)).color(ink()));
+        .child(crate::panel_surface(s, 0.0, "brain-toolbar-surface"));
+    if !compact { bar = bar.child(icon(&crate::ICON_BRAIN, 22.0).color(ink())); }
+    bar = bar.child(text("Brain").font(TextStyle::new(if compact { 17.0 } else { 21.0 }, 650.0)).color(ink()));
     if !compact || ui.dev {
         bar = bar.child(row().h(22.0).px(8.0).radius(11.0).center().gap(6.0)
             .fill(if state.active() && !ui.dev { accent.alpha(0.10) } else { raised() })

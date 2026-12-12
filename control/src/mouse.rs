@@ -216,7 +216,7 @@ mod tests {
             "nav-body-Brain",
             "open-brain",
             "wave-banner",
-            "card-surface-SYSTEM",
+            "card-surface-resources",
         ]
         .iter()
         .enumerate()

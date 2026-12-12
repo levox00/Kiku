@@ -4,6 +4,10 @@
 
 **Related documentation:** [PIPELINES.md](PIPELINES.md) (`which roles a pipeline needs`), [BRIDGE.md](BRIDGE.md) (`activate endpoint`), [UI.md](UI.md) (`model cards`), [ROADMAP.md](ROADMAP.md).
 
+Open **Models** from Overview or the Tools group in the sidebar to browse the library. In cascade mode, the first three groups match the selectors in Test Center. The microphone marks **Speech recognition**, the speech bubble marks **Conversation** and the speaker marks **Voice**. Brain and embedding components follow those groups.
+
+Use **Loaded models** in the library to inspect running workers and available unload actions in Test Center. Use **Models** there to return to the library.
+
 ## Roles
 
 | Role | Meaning | Used by |

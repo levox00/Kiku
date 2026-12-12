@@ -2,7 +2,7 @@
 
 See the [voice benchmark report](../../docs/BENCHMARKS.md) for replay results and measured optimizations.
 
-Open **Test Center → Voice speed test** in the sidebar. The adjacent **Loaded models** view shows model-worker status and individual unload controls.
+Open **Test Center → Voice speed test** or choose **Voice speed test** in the Overview pipeline. The adjacent **Loaded models** view shows running workers and individual unload controls. **Models** opens the library. You can move between the two views with the shortcuts or use **Alt + Left** to return.
 
 Use the **Speech recognition**, **Conversation** and **Voice** dropdowns to choose compatible installed models. A check mark shows the selection for the test. A menu is disabled when it has no eligible models or a test is running.
 

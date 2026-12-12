@@ -52,7 +52,7 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.5.1** · Rebuild the desktop app as in step 3 and reopen it.
+**Upgrading to v0.6.0** · Rebuild the desktop app as in step 3 and reopen it.
 The first build may take longer while Cargo optimizes the Rune interface library.
 If upgrading from before v0.4.0, restart the bot too to enable Discord portraits.
 
@@ -134,12 +134,31 @@ an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
 
 ## Desktop tour
 
-Kiku starts in black and white. **Overview** shows system and voice status.
-Drag the wave in the banner and release it to watch it spring back. A click
-sends a faint ripple across the surrounding surfaces. Use **Open Brain** to
-explore the graph.
+Kiku starts in black and white. **Overview** brings the call controls,
+voice pipeline, Brain and GPU memory together. The sidebar marks your page
+with a vertical line. An underline marks the current section in Settings
+and Test Center. Use **Alt + Left** or **Alt + Right** to revisit pages
+and sections. The two arrows beside the logo do the same thing.
 
-[![Monochrome Overview with a silver wave bending under a drag and a fading click ripple](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
+[![Overview showing the call controls, three voice stages, Brain counts and GPU memory](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
+
+**Overview** and **Call** put the same call action in the same place.
+**Set target user** opens the Discord user ID field. With a valid ID,
+**Join user** connects to that person's channel. To pick a channel yourself,
+choose **Browse channels**. The **Refresh** button next to **Voice channels**
+updates the list. Drag the wave in the banner to move it and release to let it settle.
+
+<details>
+<summary>Call controls and channels</summary>
+
+[![Call page with the same target user button and three fictional voice channels](docs/media/kiku-call.png)](docs/media/kiku-call.png)
+
+</details>
+
+Use **Models** to browse the library and **Loaded models** to inspect
+running workers. The microphone, speech bubble and speaker identify
+**Speech recognition**, **Conversation** and **Voice** across Overview,
+Models and Test Center. These desktop previews use synthetic workspace data.
 
 In **Settings → Appearance**, hover over a swatch to preview a tint across
 the app. Click to keep it or move away to restore the previous color. You can
@@ -179,11 +198,16 @@ conversation and voice. This preview uses demo models.
 [![Test Center showing the conversation menu with Qwen3.5 4B selected and 2B highlighted](docs/media/kiku-test-center.png)](docs/media/kiku-test-center.png)
 
 <details>
+<summary>Model library</summary>
+
+[![Model library with the three voice stages and a shortcut to Loaded models](docs/media/kiku-models.png)](docs/media/kiku-models.png)
+
+</details>
+
+<details>
 <summary>Earlier desktop previews and recorded offline test</summary>
 
 These captures show the previous interface. The navigation and colors have changed.
-
-[![Models page with Haru Q6_K selected and separate Moshiko and Salesforce download options](docs/media/kiku-models.png)](docs/media/kiku-models.png)
 
 <details>
 <summary>Personality presets</summary>

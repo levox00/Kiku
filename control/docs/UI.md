@@ -14,7 +14,7 @@ Sidebars, cards and toolbars share a fine-grained WGSL texture. The navigation a
 
 ### Mouse interaction
 
-In **Overview** or **Settings → Appearance**, drag an empty part of the wave banner. The waves follow the mouse and spring back on release. Clicking sends a short ripple across the background and nearby surfaces. A soft highlight follows the pointer across the edges of nearby cards, toolbars and sidebars. Navigation labels brighten and shift slightly. Their clickable areas stay in place.
+In **Overview**, **Call** or **Settings → Appearance**, drag an empty part of the wave banner. The waves follow the mouse and spring back on release. Clicking sends a short ripple across the background and nearby surfaces. A soft highlight follows the pointer across the edges of nearby cards, toolbars and sidebars. Navigation labels brighten in place. A vertical line marks the current page.
 
 In **Brain**, the background grid bends near the mouse and nearby memory points brighten. A short trail follows faster movements and settles when the mouse stops. The light fades when the pointer leaves the window. Only the background distorts, so picking, dragging and zooming still use the original graph coordinates.
 
@@ -49,13 +49,32 @@ Clicking outside dismisses the menu without changing the selection. Disable **Id
 
 [![Lavender GPU offload menu with Full selected and 22 layers highlighted](../../docs/media/kiku-dropdown.png)](../../docs/media/kiku-dropdown.png)
 
-## Layout
+## Finding your way around
 
-- The status strip keeps the stack estimate and Unload action visible. Call status, model and Refresh appear as space permits.
-- The sidebar groups Overview, Call, Voices and Test Center under System, Models, Brain and Personality under Mind, and Settings and Logs under App. Its pinned shortcut opens **Test Center → Loaded models**. Below 670 px it becomes an icon rail. Short windows use tighter rows.
-- Overview shows system, voice and model summaries. Models contains the model library and recommendations. Running downloads appear on the model card and in a strip across pages. Test Center switches between the voice speed test and loaded models.
-- Voices manages reference recordings and voice descriptions for compatible TTS models. The speed test uses a separate WAV.
+The icon in a page title matches the one in the sidebar. A vertical mark identifies the open page. Underlined tabs identify the current section in **Settings** and **Test Center** and stay visible while the content scrolls. A right arrow on a shortcut opens another view.
 
+| Sidebar group | Pages |
+| --- | --- |
+| Workspace | Overview, Call |
+| Companion | Voices, Brain, Personality |
+| Tools | Models, Test Center |
+| App | Settings, Logs |
+
+Below 670 px the sidebar becomes an icon rail. Hover over an icon to see its label. The pinned **Loaded models** shortcut opens the worker list in Test Center. The status strip keeps the stack estimate and Unload action visible and adds the model, call status and Refresh when space allows. Downloads remain visible across pages.
+
+Use the arrows beside the logo or press **Alt + Left** and **Alt + Right** to revisit a page or section. History stores up to 32 destinations for this session. Returning to a view does not repeat actions such as joining a call or starting a test.
+
+### Calls
+
+**Overview** and **Call** share a banner with the same primary action. **Set target user** opens **Settings → Connection** and focuses the Discord user ID field. A valid ID saves automatically after a short pause. **Join user** connects to the configured user's current voice channel. Once connected, **Leave call** replaces it. Use **Browse channels** to open Call and choose a specific server channel. Click **Refresh** beside **Voice channels** to update the list.
+
+### Voice and models
+
+In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. The speed test takes a separate WAV.
+
+The **Brain** summary shows people, memories and items in review, along with selected memory components when reported. Use **Open Brain** to explore the graph. The **GPU memory** card links to **Loaded models**. Use **Models** on the worker list to return to the library.
+
+## Brain
 ## Brain
 
 The graph uses the authorized snapshot and event stream. The overview includes linked memory points and labels the AI and people. Select a person or the AI to browse linked memories. Choose a category to narrow the view. Select a memory to read it, then use the breadcrumb or **Full brain** to return.
@@ -91,11 +110,11 @@ Reflections follow curved links and rotate around portraits. Hovered connections
 
 The Windows launcher uses Cargo's dev build. Kiku sets `opt-level = 1` for Rune in that profile to speed up layout and drawing. The first build after the update recompiles Rune.
 
-In a local Windows capture at 1320×840, a 20.5-second script opened both runtime menus, changed the tint and navigated to the Brain controls. The median CPU time per frame went from 14.8 ms to 8.0 ms with the optimization. Of 1,229 frames after startup, 304 took longer than 16.7 ms before the change and 10 did in the final capture. This measures a scripted render on one machine. It does not measure live call performance.
+In a local Windows capture of v0.5.1 at 1320×840, a 20.5-second script opened both runtime menus, changed the tint and navigated to the Brain controls. The median CPU time per frame went from 14.8 ms to 8.0 ms with the optimization. Of 1,229 frames after startup, 304 took longer than 16.7 ms before the change and 10 did in the final capture. This measures a scripted render on one machine. It does not measure live call performance.
 
 ## Preview checks
 
-The Runtime and Test Center screenshots use the isolated `appearance` and `test-preview` scenes. Runtime changes in these scenes stay in memory and the test preview runs no models. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
+The Overview, Call, Models and Test Center screenshots use the isolated `workspace-preview` scene with simulated channels, GPU readings and model states. The Runtime screenshots use `appearance`. No live call, voice test or model switch was performed for these captures. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
 
 The screenshots come from the Windows debug build with synthetic data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. The picture menu was captured separately using the isolated bridge to exercise the Discord person actions.
 
@@ -110,7 +129,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 $env:HARU_WINDOW = "1320x840"
 .\control\target\debug\haru-control.exe --scene brain-rich --scale 1 --snap control/target/brain.png
 $env:HARU_WINDOW = "1280x800"
-.\control\target\debug\haru-control.exe --scene studio --scale 1 --snap control/target/overview.png
+.\control\target\debug\haru-control.exe --scene workspace-preview --scale 1 --snap control/target/overview.png
 $env:HARU_WINDOW = "1280x720"
 .\control\target\debug\haru-control.exe --scene appearance --scale 1 --snap control/target/appearance.png
 ```
