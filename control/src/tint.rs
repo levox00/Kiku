@@ -111,6 +111,7 @@ pub fn load_motion() -> bool {
 
 pub fn toggle_motion(st: &mut State) {
     st.animations = !st.animations;
+    st.light = crate::mouse::Light::default();
     if st.brain_ui.dev {
         return;
     }
@@ -277,6 +278,7 @@ pub fn picker(s: &State) -> El {
                         .on_press(|st: &mut State| choose(st, &st.tint.input.text.clone()))
                         .child(text("Apply").font(type_::LABEL).color(panel())),
                     false,
+                    "tint-apply",
                 ))
                 .child(pressable(
                     el().key("tint-reset")

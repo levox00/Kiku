@@ -52,7 +52,7 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.4.1** · Rebuild the desktop app as in step 3 and reopen it.
+**Upgrading to v0.4.2** · Rebuild the desktop app as in step 3 and reopen it.
 If upgrading from before v0.4.0, restart the bot too to enable Discord portraits.
 
 **Upgrading from versions before v0.3.1** · Point existing bot shortcuts to `START.cmd` and
@@ -134,14 +134,15 @@ an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
 ## Desktop tour
 
 Kiku starts in black and white. **Overview** shows system and voice status.
-Use **Open Brain** to explore the graph.
+Move the mouse over the banner to bend the waves or between cards to light
+up their edges. Use **Open Brain** to explore the graph.
 
-[![Monochrome Overview with a silver wave and the Open Brain shortcut in demo mode](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
+[![Monochrome Overview with a silver wave and a highlight between the system and voice cards](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
 
 In **Settings → Appearance**, pick a swatch, drag the hue strip and color
 field, or enter a six-digit hex value and press Enter. **Reset** restores
 black and white. The sidebars and cards pick up the selected tint. Switch
-off **Idle animations** to freeze the reflections, background and AI ring
+off **Idle animations** to freeze the reflections, mouse effects and AI ring
 while keeping the surface texture. Kiku saves both preferences locally.
 
 [![Appearance settings with idle animations enabled and white selected in the custom tint picker](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)

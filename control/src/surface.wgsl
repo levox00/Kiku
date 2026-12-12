@@ -11,10 +11,14 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let radius = rune_param(3);
     let side = rune_param(4);
     let uv = in.uv;
-    let x = select(uv.x, 1.0 - uv.x, side < 0.0);
+    let p = uv * size;
+    let delta = p - vec2<f32>(rune_param(5), rune_param(6));
+    let trail = vec2<f32>(rune_param(8), rune_param(9));
+    let reach = exp(-dot(delta, delta) / 24800.0) * rune_param(7);
+    let bend = (delta.y + 0.38 * delta.x - trail.y) * reach;
+    let x = select(uv.x, 1.0 - uv.x, side < 0.0) + bend * 0.0016;
     let t = u_rune.time * 0.28;
     let drift = 0.055 * sin(t) + 0.024 * sin(1.7 * t);
-    let p = uv * size;
     var light = 0.0;
     if abs(side) > 0.5 {
         // Curved reflections run along the outside edge of each sidebar.
@@ -34,11 +38,15 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         light = 0.012 + 0.043 * (1.0 - uv.y) + 0.020 * (1.0 - x)
             + reflection * (0.055 + 0.014 * brush);
     }
-    let base = 0.036 + grain(in.pos.xy) * 0.019;
-    let color = vec3<f32>(base) + tint * light;
     // Leave the native hairline and rounded corners visible.
     let q = abs(p - 0.5 * size) - 0.5 * size + radius;
     let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    // A grazing reflection traces only the nearest stretch of the panel rim.
+    let rim = exp(-0.49 * abs(d + 2.0));
+    let shine = exp(-dot(delta, delta) / 4600.0);
+    light += reach * (0.046 + 0.06 * shine + 0.34 * rim);
+    let base = 0.036 + grain(in.pos.xy) * 0.019;
+    let color = vec3<f32>(base) + tint * light;
     let alpha = 1.0 - smoothstep(-1.6, -0.6, d);
     return vec4<f32>(color * alpha, alpha);
 }

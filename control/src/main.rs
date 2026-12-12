@@ -9,6 +9,7 @@ mod brain;
 mod bridge;
 mod brain_ui;
 mod graph;
+mod mouse;
 mod portraits;
 mod tint;
 
@@ -240,9 +241,7 @@ struct State {
     tint: tint::Tint,
     animations: bool,
     motion_save_failed: bool,
-    pointer: [f32; 2],
-    pointer_target: [f32; 2],
-    pointer_active: bool,
+    light: mouse::Light,
     last_poll: f64,
     poll_step: u8,
     /// false = 3-layer cascade, true = semi-full-duplex (see docs/PIPELINES.md).
@@ -358,9 +357,7 @@ impl Default for State {
             tint: tint::Tint::default(),
             animations: true,
             motion_save_failed: false,
-            pointer: [0.5, 0.45],
-            pointer_target: [0.5, 0.45],
-            pointer_active: false,
+            light: mouse::Light::default(),
             last_poll: -1.0e9,
             poll_step: 0,
             duplex: false,
@@ -427,63 +424,35 @@ enum Surface {
     Inspector,
 }
 
-fn surface(s: &State, style: Surface, idle: bool) -> El {
+fn surface(s: &State, style: Surface, idle: bool, key: &str) -> El {
     let (radius, side) = match style {
         Surface::Panel(radius) => (radius, 0.0),
         Surface::Navigation => (0.0, 1.0),
         Surface::Inspector => (0.0, -1.0),
     };
     let [r, g, b] = s.tint.shader_rgb();
+    let spot = mouse::local(s, key);
     let shader = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("surface.wgsl")))
         .uniform_vec4([r, g, b, radius])
-        .uniform_vec4([side, 0.0, 0.0, 0.0])
+        .uniform_vec4([side, spot.xy[0], spot.xy[1], spot.strength])
+        .uniform_vec4([spot.trail[0], spot.trail[1], 0.0, 0.0])
         .clock(idle);
-    el().absolute(0.0, 0.0).w_full().h_full().shader(shader)
+    el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().shader(shader)
 }
 
-fn panel_surface(s: &State, radius: f32) -> El {
-    surface(s, Surface::Panel(radius), false)
+fn panel_surface(s: &State, radius: f32, key: &str) -> El {
+    surface(s, Surface::Panel(radius), false, key)
 }
 
-fn ribbon_layer(tint: [f32; 3], pointer: Option<[f32; 2]>, motion: bool, banner: bool) -> El {
-    let [x, y] = pointer.unwrap_or_default();
-    let [r, g, b] = tint;
+fn ribbon_layer(s: &State, motion: bool, banner: bool, key: &'static str) -> El {
+    let spot = if motion { mouse::local(s, key) } else { mouse::Spot::default() };
+    let [r, g, b] = s.tint.shader_rgb();
     let shader = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("ribbons.wgsl")))
-        .uniform_vec4([x, y, if pointer.is_some() && motion { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }])
+        .uniform_vec4([spot.xy[0], spot.xy[1], spot.strength, if motion { 1.0 } else { 0.0 }])
         .uniform_vec4([r, g, b, if banner { 1.0 } else { 0.0 }])
+        .uniform_vec4([spot.trail[0], spot.trail[1], 0.0, 0.0])
         .clock(motion);
-    el().absolute(0.0, 0.0).w_full().h_full().shader(shader)
-}
-
-fn backdrop(s: &State, reduced_motion: bool, size: [f32; 2]) -> El {
-    let pointer = s.pointer_active.then_some([s.pointer[0] * size[0], s.pointer[1] * size[1]]);
-    ribbon_layer(s.tint.shader_rgb(), pointer, s.animations && !reduced_motion, false).key("global-background")
-}
-
-// Pointer moves are tracked on the root column (the backdrop sits underneath
-// every foreground element, so it would never see them). The target is eased
-// towards in poll(), which makes the ripple glide instead of jump.
-fn track_pointer(st: &mut State, ev: PointerEvent) {
-    st.pointer_active = true;
-    st.pointer_target = [
-        (ev.x / ev.w.max(1.0)).clamp(0.0, 1.0),
-        (ev.y / ev.h.max(1.0)).clamp(0.0, 1.0),
-    ];
-}
-
-fn smooth_pointer(s: &mut State) -> bool {
-    let dx = s.pointer_target[0] - s.pointer[0];
-    let dy = s.pointer_target[1] - s.pointer[1];
-    if dx.abs() < 0.0005 && dy.abs() < 0.0005 {
-        if s.pointer == s.pointer_target {
-            return false;
-        }
-        s.pointer = s.pointer_target;
-        return true;
-    }
-    s.pointer[0] += dx * 0.22;
-    s.pointer[1] += dy * 0.22;
-    true
+    el().key(key).absolute(0.0, 0.0).w_full().h_full().shader(shader)
 }
 
 // Pulls the bot's live state from the local bridge. Localhost HTTP takes a few
@@ -1532,15 +1501,17 @@ pub(crate) fn pressable(e: El) -> El {
         .press_fill(oklcha(0.98, 0.0, 0.0, 0.10))
 }
 
-fn satin(idle: bool) -> rune::ElementShader {
-    rune::ElementShader::new(rune::ShaderSpec::new(include_str!("satin.wgsl"))).clock(idle)
+fn satin(idle: bool, spot: mouse::Spot) -> rune::ElementShader {
+    rune::ElementShader::new(rune::ShaderSpec::new(include_str!("satin.wgsl")))
+        .uniform_vec4(spot.uniform()).clock(idle)
 }
 
-fn accent_button(s: &State, e: El, idle: bool) -> El {
+fn accent_button(s: &State, e: El, idle: bool, key: &str) -> El {
     let tint = s.tint.accent();
-    e.motion(motion::SNAPPY).fill(tint).shader(satin(idle))
+    e.motion(motion::SNAPPY).fill(tint).shader(satin(idle, mouse::local(s, key)))
         .hover_fill(tint.mix(base(), 0.12))
         .press_fill(tint.mix(base(), 0.24))
+        .press_scale(if s.animations { 0.975 } else { 1.0 })
 }
 
 fn chip(label: &'static str, value: String, accent: bool) -> El {
@@ -1635,7 +1606,7 @@ fn status_strip(s: &State, width: f32) -> El {
     let mut strip = row().w_full().h(58.0).px(if narrow { 10.0 } else { 22.0 }).center().gap(if narrow { 8.0 } else { 16.0 })
         .fill(panel())
         .border_gradient(1.0, rim(), rim_low())
-        .child(panel_surface(s, 0.0))
+        .child(panel_surface(s, 0.0, "status-surface"))
         .child(row().center().gap(8.0)
             .child(icon(&ICON_KIKU, 32.0).color(s.tint.accent()))
             .child(text("Kiku").font(rune::TextStyle::new(19.0, 680.0)).color(ink()))
@@ -1700,7 +1671,12 @@ fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32, idle: bool) -> El 
     let active = s.tab == tab;
     let mut body = row().w_full().h_full().center().gap(11.0);
     if !rail { body = body.px(12.0).justify_start(); }
-    let foreground = if active { base() } else { muted() };
+    let nav_key = format!("nav-body-{}", tab.label());
+    let spot = if idle { mouse::local(s, &nav_key) } else { mouse::Spot::default() };
+    let width = if rail { 42.0 } else { 170.0 };
+    let near = spot.proximity([width * 0.5, row_height * 0.5], [width * 1.2, row_height * 1.15]);
+    let foreground = if active { base() } else { muted().mix(ink(), near) };
+    body = body.key(nav_key.clone()).offset(if rail { 0.0 } else { 4.0 * near }, 0.0);
     body = body.child(icon(tab_icon(tab), 18.0).color(foreground));
     if !rail {
         body = body.child(text(tab.label()).font(rune::TextStyle::new(13.0, if active { 650.0 } else { 530.0 }))
@@ -1708,7 +1684,7 @@ fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32, idle: bool) -> El 
     }
     let button = el().key(tab.label()).role("button").label(tab.label()).w_full().h(row_height)
         .radius(9.0);
-    let button = if active { accent_button(s, button, idle) } else { pressable(button) };
+    let button = if active { accent_button(s, button, idle, &nav_key) } else { pressable(button).press_scale(if idle { 0.98 } else { 1.0 }) };
     button.on_press(move |st: &mut State| {
             st.tab = tab;
             if tab == Tab::Voices { refresh_tts(st); }
@@ -1751,7 +1727,7 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
     col().w(if rail { 60.0 } else if compact { 172.0 } else { 208.0 })
         .h_full().min_h(0.0).py(if short { 9.0 } else { 16.0 }).px(if rail { 9.0 } else { 12.0 }).gap(if minimal { 4.0 } else { 10.0 })
         .fill(panel()).border(1.0, line())
-        .child(surface(s, Surface::Navigation, idle).key("navigation-texture"))
+        .child(surface(s, Surface::Navigation, idle, "navigation-texture"))
         .child(if height < 560.0 { el().size(0.0, 0.0) } else { identity })
         .child(col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(items))
         .child(pressable(el().key("resident-nav").role("button").label("Manage loaded models")
@@ -1761,6 +1737,7 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
 }
 
 fn card(s: &State, title: impl Into<String>, body: El) -> El {
+    let title = title.into();
     col().w_full().radius(14.0)
         .fill(panel())
         .gradient(card_top(), card_bottom())
@@ -1771,8 +1748,8 @@ fn card(s: &State, title: impl Into<String>, body: El) -> El {
         .border_gradient(1.0, rim(), rim_low())
         .shadow(8.0, 24.0, oklcha(0.0, 0.0, 0.0, 0.45))
         .padding(18.0).gap(12.0)
-        .child(panel_surface(s, 14.0))
-        .child(text(title.into()).font(rune::TextStyle::new(11.0, 640.0)).color(muted()))
+        .child(panel_surface(s, 14.0, &format!("card-surface-{title}")))
+        .child(text(title).font(rune::TextStyle::new(11.0, 640.0)).color(muted()))
         .child(body)
 }
 
@@ -1805,7 +1782,7 @@ fn switch(s: &State, key: &'static str, on: bool, label: &'static str, press: im
         .border(1.0, line())
         .motion(motion::SNAPPY)
         .on_press(press)
-        .shader(satin(false))
+        .shader(satin(false, mouse::local(s, key)))
         .child(knob)
 }
 
@@ -1824,7 +1801,7 @@ fn meter(s: &State, ratio: f32) -> El {
         bar = bar.child(el().grow(1.0).h(10.0).radius(3.0)
             .fill(if on { s.tint.accent() } else { raised() }));
     }
-    bar.shader(satin(false))
+    bar.shader(satin(false, mouse::Spot::default()))
 }
 
 fn telemetry(label: &'static str, value: String) -> El {
@@ -2193,7 +2170,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     }
     let mut card = col().key(format!("{}-{}", if cascade {"cascade"} else {"model"}, m.id)).w_full().padding(11.0).gap(8.0).radius(9.0)
         .fill(panel()).border(1.0, if m.active || m.loaded { rim() } else { line() })
-        .child(panel_surface(s, 9.0))
+        .child(panel_surface(s, 9.0, &format!("model-surface-{pipeline}-{}", m.id)))
         .child(heading).child(variants).child(status_line);
     if m.support != "download-only" {
         card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
@@ -2790,7 +2767,7 @@ fn cascade_card(s: &State) -> El {
 fn ribbon_banner(s: &State, reduced: bool, content: El) -> El {
     let idle = s.animations && !reduced;
     el().w_full().radius(15.0).clip_rounded(15.0).border(1.0, rim())
-        .child(ribbon_layer(s.tint.shader_rgb(), None, idle, true))
+        .child(ribbon_layer(s, idle, true, "wave-banner"))
         .child(content)
 }
 
@@ -2803,7 +2780,7 @@ fn overview(s: &State, reduced: bool) -> El {
         .child(accent_button(s, row().key("open-brain").h(33.0).w(122.0).radius(9.0).gap(8.0).center()
             .on_press(|st: &mut State| st.tab = Tab::Brain)
             .child(icon(&ICON_BRAIN, 17.0).color(base()))
-            .child(text("Open Brain").font(type_::LABEL).color(base())), false));
+            .child(text("Open Brain").font(type_::LABEL).color(base())), false, "open-brain"));
     col().w_full().gap(18.0)
         .child(ribbon_banner(s, reduced, heading))
         .child(row().w_full().gap(18.0).flex_wrap()
@@ -3446,14 +3423,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         else { s.animations && !cx.system_reduced_motion() };
     col().w_full().h_full().fill(base())
         // Pointer tracking lives on the root: the foreground covers the backdrop.
-        .on_pointer_move_local(|st: &mut State, ev: PointerEvent, tx: &mut Tx| {
-            track_pointer(st, ev);
+        .on_pointer_move_local(move |st: &mut State, ev: PointerEvent, tx: &mut Tx| {
+            if !idle || ev.touch() {
+                st.light = mouse::Light::default();
+                return;
+            }
+            st.light.track([ev.window_x, ev.window_y]);
             tx.wake_after(std::time::Duration::from_millis(16));
         })
-        .on_hover_change(|st: &mut State, inside: bool, _: &mut Tx| {
-            if !inside { st.pointer_active = false; }
+        .on_hover_change(|st: &mut State, inside: bool, tx: &mut Tx| {
+            if !inside {
+                st.light.leave();
+                tx.wake_after(std::time::Duration::from_millis(16));
+            }
         })
-        .child(if s.tab == Tab::Brain { el().size(0.0, 0.0) } else { backdrop(s, cx.system_reduced_motion(), [width, height]) })
+        .child(if s.tab == Tab::Brain { el().size(0.0, 0.0) } else { ribbon_layer(s, idle, false, "global-background") })
         .child(col().w_full().h_full().min_h(0.0)
             .child(status_strip(s, width))
             .child(download_rail(s))
@@ -3481,9 +3465,8 @@ fn initial() -> State {
     if let Ok(pos) = std::env::var("HARU_POINTER") {
         let mut it = pos.split(',');
         if let (Some(x), Some(y)) = (it.next().and_then(|v| v.parse::<f32>().ok()), it.next().and_then(|v| v.parse::<f32>().ok())) {
-            s.pointer = [x, y];
-            s.pointer_target = [x, y];
-            s.pointer_active = true;
+            let (w, h) = window_size();
+            if x.is_finite() && y.is_finite() { s.light.track([x * w, y * h]); }
         }
     }
     // The SSE reader reconnects on its own in the background; polling covers
@@ -3520,7 +3503,7 @@ fn load_studio(s: &mut State) {
 // request per second in rotation (status, events, power, models) keeps the
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let mut changed = smooth_pointer(s);
+    let mut changed = s.animations && s.light.step(now);
     if s.brain_ui.dev {
         if changed { tx.wake_after(std::time::Duration::from_millis(16)); }
         return changed | brain_ui::tick(s, now, tx, s.tab == Tab::Brain);

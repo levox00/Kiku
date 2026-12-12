@@ -107,8 +107,6 @@ pub struct BrainUi {
     pub canvas: [f32; 2],
     /// Last pointer position in canvas points (double press has no point).
     pub pointer: [f32; 2],
-    /// Whether the pointer is currently over the graph canvas.
-    pub pointer_inside: bool,
     pub inspector_open: bool,
     pub inspector_w: f32,
     pub inspector_tab: usize,
@@ -145,7 +143,7 @@ pub struct BrainUi {
     pub speed: f32,
     pub intensity: f32,
     pub reduced_motion: bool,
-    system_reduced_motion: bool,
+    pub(crate) system_reduced_motion: bool,
     /// 0 = every frame, else the cap in frames per second.
     pub fps_limit: u32,
     pub notice: String,
@@ -176,7 +174,6 @@ impl Default for BrainUi {
             view: GraphView::new(),
             canvas: [0.0, 0.0],
             pointer: [0.0, 0.0],
-            pointer_inside: false,
             inspector_open: false,
             inspector_w: INSPECTOR_DEFAULT,
             inspector_tab: 0,
@@ -855,7 +852,7 @@ fn toolbar(s: &State, compact: bool) -> El {
     let accent = s.tint.accent();
     let mut bar = row().w_full().h(TOOLBAR_H).px(if compact { 9.0 } else { 20.0 })
         .center_y().gap(if compact { 4.0 } else { 9.0 })
-        .child(crate::panel_surface(s, 0.0))
+        .child(crate::panel_surface(s, 0.0, "brain-toolbar-surface"))
         .child(text("Brain").font(TextStyle::new(if compact { 17.0 } else { 21.0 }, 650.0)).color(ink()));
     if !compact || ui.dev {
         bar = bar.child(row().h(22.0).px(8.0).radius(11.0).center().gap(6.0)
@@ -1042,7 +1039,8 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     if s.brain_ui.level == FocusLevel::Overview {
         labels.sort_by_key(|&i| engine.nodes[i].kind != NodeKind::SelfNode);
     }
-    let pointer = if s.brain_ui.pointer_inside { Some(s.brain_ui.pointer) } else { None };
+    let motion = idle_enabled(s, system_reduced_motion);
+    let spot = if motion { crate::mouse::local(s, "brain-canvas") } else { crate::mouse::Spot::default() };
     // Eased presence of the hover (the hovered node's own `hot`): drives the
     // recede of everything unrelated, so it fades in and out, never snaps.
     let hover_presence = engine.hover.as_ref().and_then(|id| engine.node(id)).map(|node| node.hot).unwrap_or(0.0);
@@ -1051,13 +1049,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     for &i in &visible {
         let node = &engine.nodes[i];
         let screen = camera.screen(node.pos);
-        let proximity = pointer
-            .map(|p| {
-                let dx = screen[0] - p[0];
-                let dy = screen[1] - p[1];
-                (1.0 - ((dx * dx + dy * dy).sqrt() / 190.0)).clamp(0.0, 1.0)
-            })
-            .unwrap_or(0.0);
+        let proximity = spot.proximity(screen, [170.0; 2]);
         let pos = screen;
         let alpha = engine.node_alpha(i) * (1.0 - 0.25 * hover_presence * (1.0 - node.hot));
         let ai = node.kind == NodeKind::SelfNode;
@@ -1111,7 +1103,6 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     let edge_width = engine.display.edge_width;
     let intensity = s.brain_ui.intensity;
     let accent = s.tint.accent();
-    let motion = idle_enabled(s, system_reduced_motion);
     let reflections = if motion && s.brain_ui.connection_glints && intensity > 0.0 {
         connection_layer(&draw_edges, tint, s.brain_ui.speed, intensity, view)
     } else { zero() };
@@ -1127,7 +1118,9 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             }
             st.brain_ui.canvas = [w, h];
         })
-        .on_hover_change(|st: &mut State, inside: bool, _tx: &mut Tx| st.brain_ui.pointer_inside = inside)
+        .on_hover_change(|st: &mut State, inside: bool, _tx: &mut Tx| {
+            if !inside { st.brain_ui.view.hover = None; }
+        })
         .on_pointer_move_local(|st: &mut State, ev: PointerEvent, _tx: &mut Tx| {
             st.brain_ui.pointer = [ev.x, ev.y];
             let view = [ev.w, ev.h];
@@ -1163,9 +1156,9 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             }
         })
         .on_escape(|st: &mut State, _tx: &mut Tx| escape(st));
-    area = area.child(crate::ribbon_layer(tint, pointer, motion, false).key("brain-background"));
+    area = area.child(crate::ribbon_layer(s, motion, false, "brain-background"));
     if engine.display.grid {
-        area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera)));
+        area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera, spot, tint)));
     }
     area = area
         .child(el().absolute(0.0, 0.0).w_full().h_full().shape_with(shape))
@@ -1379,15 +1372,19 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let off = vec2<f32>(rune_param(0), rune_param(1));
     let zoom = clamp(rune_param(2), 0.0001, 100.0);
     let px = in.uv * size;
-    let world = (px - off) / zoom;
+    let delta = px - vec2<f32>(rune_param(4), rune_param(5));
+    let near = exp(-dot(delta,delta) / 14400.0) * rune_param(6);
+    // Warp only the decorative lattice. The graph and hit targets stay aligned.
+    let world = (px - off + delta * near * 0.115) / zoom;
     // Cross-fade between octaves instead of popping between grid spacings.
     let power = log2(28.0 / zoom);
     let g = world / exp2(floor(power));
     let a = length((fract(g + 0.5) - 0.5) / max(fwidth(g), vec2<f32>(0.0001)));
     let b = length((fract(g * 0.5 + 0.5) - 0.5) * 2.0 / max(fwidth(g), vec2<f32>(0.0001)));
     let dot = mix(1.0 - smoothstep(0.35, 1.05, a), 1.0 - smoothstep(0.35, 1.05, b), fract(power));
-    let alpha = dot * 0.145;
-    return vec4<f32>(vec3<f32>(0.78) * alpha, alpha);
+    let tint = vec3<f32>(rune_param(8), rune_param(9), rune_param(10));
+    let alpha = dot * (0.145 + 0.68 * near);
+    return vec4<f32>(mix(vec3<f32>(0.78), tint, near) * alpha, alpha);
 }
 "#;
 
@@ -1447,9 +1444,9 @@ fn node_layer(nodes: &[NodeDraw], intensity: f32, motion: bool, speed: f32) -> E
         // Plain memory dots batch with normal rounded UI geometry. Reserve a
         // separate shader pass for marked nodes and the larger identity discs.
         if !node.root && !node.review && !node.pinned && !node.selected {
-            let gain = 0.94 + (node.hot * 0.14 + node.proximity * 0.045 + node.pulse * 0.20) * intensity;
+            let gain = 0.94 + (node.hot * 0.14 + node.proximity * 0.14 + node.pulse * 0.20) * intensity;
             let [r, g, b] = node.tint.map(|v| rune::color::srgb_decode((v * gain).min(1.0)));
-            let radius = node.radius;
+            let radius = node.radius + node.proximity * intensity * 0.95;
             layer = layer.child(el().absolute(node.pos[0] - radius, node.pos[1] - radius)
                 .size(radius * 2.0, radius * 2.0).radius(radius)
                 .fill(rune::Color { r, g, b, a: node.alpha }));
@@ -1462,7 +1459,7 @@ fn node_layer(nodes: &[NodeDraw], intensity: f32, motion: bool, speed: f32) -> E
         let r = node.radius.max(1.3);
         let side = (r + 10.0) * 2.0;
         let shader = rune::ElementShader::new(rune::ShaderSpec::new(NODE_WGSL))
-            .uniform_vec4([r, node.alpha, code, (node.hot + node.proximity * 0.25 + node.pulse * 0.3) * intensity])
+            .uniform_vec4([r, node.alpha, code, (node.hot + node.proximity * 0.50 + node.pulse * 0.3) * intensity])
             .uniform_vec4([node.tint[0], node.tint[1], node.tint[2], if node.root { 1.0 } else { 0.0 }])
             .uniform_vec4([speed * 0.85, index as f32 * 2.4, intensity, 0.0]);
         let shader = if node.root && motion && intensity > 0.0 { shader.with_clock() } else { shader };
@@ -1472,9 +1469,11 @@ fn node_layer(nodes: &[NodeDraw], intensity: f32, motion: bool, speed: f32) -> E
     layer
 }
 
-fn grid_shader(camera: graph::Camera) -> rune::ElementShader {
+fn grid_shader(camera: graph::Camera, spot: crate::mouse::Spot, tint: [f32; 3]) -> rune::ElementShader {
     rune::ElementShader::new(rune::ShaderSpec::new(GRID_WGSL))
         .uniform_vec4([camera.offset[0], camera.offset[1], camera.zoom, 0.0])
+        .uniform_vec4(spot.uniform())
+        .uniform_vec4([tint[0], tint[1], tint[2], 0.0])
 }
 
 // -- labels -----------------------------------------------------------------
@@ -1937,7 +1936,7 @@ fn context_menu(s: &State, view: [f32; 2]) -> El {
         .fill(oklch(0.15, 0.0, 0.0)).gradient(card_top(), card_bottom())
         .border(1.0, line()).shadow(12.0, 30.0, oklcha(0.0, 0.0, 0.0, 0.6))
         .clip_rounded(8.0)
-        .child(crate::panel_surface(s, 8.0))
+        .child(crate::panel_surface(s, 8.0, "brain-menu-surface"))
         .child(col().w_full().h_full().scroll(ScrollSpec::default()).child(menu))
 }
 
@@ -1973,7 +1972,7 @@ fn panel_shell(s: &State, view: [f32; 2], title: &'static str, body: El) -> El {
         .border(1.0, line())
         .shadow(14.0, 34.0, oklcha(0.0, 0.0, 0.0, 0.6))
         .clip_rounded(10.0)
-        .child(crate::panel_surface(s, 10.0))
+        .child(crate::panel_surface(s, 10.0, "brain-panel-surface"))
         .child(row().w_full().h(38.0).px(12.0).center().gap(6.0)
             .child(text(title).font(micro()).color(ink()))
             .child(el().grow(1.0))
@@ -2290,7 +2289,7 @@ fn inspector_panel(s: &State, idle: bool) -> El {
     }
     col().w_full().h_full().min_h(0.0)
         .fill(panel()).border(1.0, line())
-        .child(crate::surface(s, crate::Surface::Inspector, idle).key("inspector-texture"))
+        .child(crate::surface(s, crate::Surface::Inspector, idle, "inspector-texture"))
         .child(row().w_full().px(16.0).py(14.0).center_y().gap(6.0)
             .child(selected.and_then(|n| portrait(s, &n.id, 42.0)
                 .map(|face| portrait_shortcut(s, &n.id, face.key("inspector-picture")))).unwrap_or_else(zero))
@@ -2730,7 +2729,7 @@ fn activity_bar(s: &State, compact: bool) -> El {
     let review = engine.nodes.iter().filter(|n| n.status == "review" || n.kind == NodeKind::Candidate).count();
     let mut bar = row().w_full().h(ACTIVITY_H).px(if compact { 10.0 } else { 20.0 }).center_y().gap(10.0)
         .fill(panel())
-        .child(crate::panel_surface(s, 0.0))
+        .child(crate::panel_surface(s, 0.0, "brain-activity-surface"))
         .child(icon(&crate::ICON_BRAIN, 16.0).color(s.tint.accent()))
         .child(text(summary).font(micro()).color(muted()));
     if !compact && review > 0 {
@@ -2790,7 +2789,7 @@ fn activity_drawer(s: &State) -> El {
         .border(1.0, line())
         .shadow(10.0, 28.0, oklcha(0.0, 0.0, 0.0, 0.55))
         .linear_gradient(std::f32::consts::PI, [(0.0, oklch(0.135, 0.0, 0.0)), (1.0, panel())])
-        .child(crate::panel_surface(s, 9.0))
+        .child(crate::panel_surface(s, 9.0, "brain-drawer-surface"))
         .child(row().w_full().h(28.0).px(10.0).center().gap(8.0)
             .child(el().grow(1.0).min_w(0.0).scroll_x().child(chips))
             .child(pressable(el().size(18.0, 18.0).radius(4.0).center()

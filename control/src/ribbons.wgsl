@@ -15,9 +15,15 @@ fn silk(y: f32, a: f32, b: f32, count: f32, phase: f32) -> f32 {
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let size = max(u_rune.size, vec2<f32>(1.0));
-    let delta = (in.uv * size - vec2<f32>(rune_param(0), rune_param(1))) / size.y;
-    let influence = exp(-dot(delta, delta) * 11.0) * rune_param(2);
-    let uv = in.uv - delta * influence * 0.24 * size.y / size;
+    let delta = in.uv * size - vec2<f32>(rune_param(0), rune_param(1));
+    let trail = vec2<f32>(rune_param(8), rune_param(9));
+    let speed = length(trail) / 110.0;
+    let banner = rune_param(7) > 0.5;
+    let radius = select(clamp(size.y * 0.34, 134.0, 260.0), 122.0, banner);
+    let influence = exp(-dot(delta, delta) / (radius * radius)) * rune_param(2);
+    // Pull both folds toward the light. The travelling crease relaxes after a stop.
+    let pull = (delta * 0.41 - trail * 0.26) * influence;
+    let uv = in.uv + pull / size;
     let x = uv.x;
     let y = uv.y;
     let t = u_rune.time * rune_param(3) * 0.54;
@@ -25,7 +31,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let phase = x * 12.0 - t;
     var light = 0.0;
     var glow = 0.0;
-    if rune_param(7) > 0.5 {
+    if banner {
         let a = 0.46 + 0.35 * sin(phase + 0.5 * cos(t)) + 0.075 * cos(17.0 * x + t);
         let b = 0.49 + 0.32 * sin(8.0 * x + 0.74 * t - 0.7);
         let c = 0.54 + 0.29 * sin(phase + 2.4 + sin(0.67 * t));
@@ -39,7 +45,21 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
         let c = 1.11 - 0.30 * x + 0.09 * sin(phase + 1.8);
         let d = 2.0 - 1.32 * x + 0.095 * cos(x * 9.0 + t);
         light = 0.20 * (silk(y, a, b, 28.0, phase - 1.2) + silk(y, c, d, 29.0, phase + 1.3));
-        glow = 0.012 + 0.019 * influence + 0.03 * exp(-9.0 * dot(uv - 0.5, uv - 0.5));
+        glow = 0.012 + 0.03 * exp(-9.0 * dot(uv - 0.5, uv - 0.5));
     }
+    // A soft wake stretches along the latest movement. Fine curved lines stay
+    // in the background, including in the space between the two corner folds.
+    let dir = trail / max(length(trail), 1.0);
+    let p = delta + trail * 0.55;
+    let along = dot(p, dir);
+    let across = dot(p, vec2<f32>(-dir.y, dir.x));
+    let arc = across + along * along * 0.0019;
+    let wake = exp(-along * along / 16600.0 - arc * arc / 2400.0) * speed * rune_param(2);
+    let filaments = pow(0.5 + 0.5 * cos(arc * 0.64 + 0.018 * along), 4.0);
+    light *= 1.0 + influence * select(0.95, 0.36, banner);
+    glow += influence * (0.047 + 0.038 * influence) + wake * (0.035 + 0.066 * filaments);
+    // Roll the brightest strands off gently where two folds cross.
+    let peak = max(light + glow - 0.62, 0.0);
+    light -= influence * peak * peak / (0.28 + peak);
     return vec4<f32>(vec3<f32>(0.028) + tint * (glow + light), 1.0);
 }

@@ -12,6 +12,14 @@ The tint affects the logo, navigation, switches, VRAM meter, background, AI node
 
 Sidebars, cards and toolbars share a fine-grained WGSL texture. The navigation and inspector reflect light along opposite edges. The picker swatches still show the exact colors.
 
+### Mouse interaction
+
+Move the mouse across **Overview** or **Settings → Appearance** to bend the waves in the banner. A soft highlight follows the pointer across the edges of nearby cards, toolbars and sidebars. Navigation labels brighten and shift slightly. Their clickable areas stay in place.
+
+In **Brain**, the background grid bends near the mouse and nearby memory points brighten. A short trail follows faster movements and settles when the mouse stops. The light fades when the pointer leaves the window. Only the background distorts, so picking, dragging and zooming still use the original graph coordinates.
+
+[![A lavender trail crosses the upper left of the Brain grid near the background waves in demo mode](../../docs/media/kiku-mouse.png)](../../docs/media/kiku-mouse.png)
+
 **Idle animations** controls the flowing lines, pointer response, sidebar reflections, navigation highlight and rotating AI ring. Turning it off leaves the surface texture in place. The setting is saved in `%LOCALAPPDATA%\Kiku\motion.txt`. Windows reduced motion also stops these effects. In Brain, **Reduced motion** and pause stop the decorative movement independently. The ring is decorative and does not indicate new activity.
 
 ## Settings
@@ -60,6 +68,8 @@ Reflections follow curved links and rotate around portraits. Hovered connections
 ## Preview checks
 
 The screenshots come from the Windows debug build with synthetic data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. The picture menu was captured separately using the isolated bridge to exercise the Discord person actions.
+
+The mouse previews used scripted pointer moves in the native window renderer. At the same timestamp, two pointer positions over the Appearance banner produced identical frames with idle animations disabled and different frames with them enabled. Rust tests check settling at 30, 60 and 120 updates per second, pointer exit and navigation under reduced motion.
 
 The portrait tests used the installed Discord library with synthetic members and simulated downloads. An isolated bridge and desktop run showed a picture and an initial for two members with the same name. Rust tests exercised the image decoders, thumbnail creation, invalid input and local reset. Scripted desktop runs used synthetic video files and simulated picker responses to check the four video containers, cancellation and reset. No live Discord account or private memories were used.
 
