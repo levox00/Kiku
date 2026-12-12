@@ -2,6 +2,8 @@
 
 The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL shaders draw the background, navigation highlight, buttons, menus, graph markers and color picker. Open it with `KIKU-CONTROL.cmd` after building the controller.
 
+For design decisions and review criteria, see the [UI hierarchy and recognition guidelines](UI_HIERARCHY.md) (German).
+
 ## Kiku Waifu
 
 Open **Companion → Kiku Waifu** to start a local avatar and choose its framing.
@@ -35,7 +37,7 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 
 | Section | Controls |
 | --- | --- |
-| Appearance | Idle animations and interface tint |
+| Appearance | Idle animations, Auto call view and interface tint |
 | Connection | Bridge information, refresh, target user and listening permissions |
 | Voice | Active voice, full-duplex memory transcription and voice presets |
 | Moderation | Per-server voice rules, friendship levels, destinations, preview and cooldown |
@@ -101,7 +103,7 @@ The icon in a page title matches the one in the sidebar. A vertical mark identif
 | Sidebar group | Pages |
 | --- | --- |
 | Workspace | Overview, Call |
-| Companion | Voices, Brain, Personality |
+| Companion | Voices, Brain, Personality, Kiku Waifu |
 | Tools | Models, Test Center |
 | App | Settings, Logs |
 
@@ -119,7 +121,6 @@ In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn i
 
 The **Brain** summary shows people, memories and items in review, along with selected memory components when reported. Use **Open Brain** to explore the graph. The **GPU memory** card links to **Loaded models**. Use **Models** on the worker list to return to the library.
 
-## Brain
 ## Brain
 
 The graph uses the authorized snapshot and event stream. The overview includes linked memory points and labels the AI and people. Select a person or the AI to browse linked memories. Choose a category to narrow the view. Select a memory to read it, then use the breadcrumb or **Full brain** to return.

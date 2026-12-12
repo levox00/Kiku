@@ -40,6 +40,10 @@ JavaScript host code lives in `src/` and `setup/`. The Rust desktop interface is
 in `control/` and the memory service is in `Brain_Cascade_Starter/`. See the local
 `AGENTS.md` for component-specific guidance.
 
+For desktop changes, use the [UI hierarchy checklist](control/docs/UI_HIERARCHY.md)
+(German). Compare the same action across views and check that its icon, label
+and behavior stay recognizable in a narrow window and with reduced motion.
+
 ## Report performance
 
 Record the hardware, runtime and model revisions, thread counts, GPU offload
