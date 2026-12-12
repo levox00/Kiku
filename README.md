@@ -154,6 +154,10 @@ updates the list. Drag the wave in the banner to move it and release to let it s
 
 ### Kiku Waifu
 
+Use [Kiku Waifu](https://github.com/levox00/Kiku-Waifu) for Creator and Feature Studio.
+Build [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer) in release mode
+and link the `viewer.py` file at the root of its Rust checkout.
+
 Open **Companion → Kiku Waifu** to link a trusted local viewer, choose a
 Live2D model and start it inside Studio. **Test movement** works offline.
 During calls, Kiku can drive mouth movement and choose gestures. Use

@@ -1,14 +1,16 @@
 # Kiku Waifu in Studio
 
+[Kiku Discord Studio](../../README.md) · [Kiku Waifu Creator and Feature Studio](https://github.com/levox00/Kiku-Waifu) · [Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer)
+
 **Companion → Kiku Waifu** runs a Live2D model inside Studio. You can try the viewer without starting the Discord bot. The avatar is optional and has no effect on a normal voice call when the service is off.
 
 ![First run of the Kiku Waifu page with the viewer unlinked and camera output off](../../docs/media/kiku-waifu.png)
 
 ## Connect a local viewer
 
-1. Install a trusted Kiku Waifu viewer that supports service mode. Its Python client must support `start(..., service=True)`, `frame`, `window`, `inspect`, `playback`, `track`, `status`, `stop` and `close`. Studio starts the helper with the project's Python environment or `python` on PATH. The tested development viewer also needs JDK 21, Kotlin 2.4.10, its local rendering libraries and OpenGL 4.5 on an interactive Windows desktop. The viewer, its libraries and model files are separate from this repository.
+1. Follow the [Rust viewer build instructions](https://github.com/levox00/Kiku-Model-Viewer) and run `cargo build --locked --release` in that checkout. Keep the executable in `target/release`. Studio uses the project's Python environment or `python` on PATH for its helper and the [viewer adapter](https://github.com/levox00/Kiku-Model-Viewer/blob/main/docs/api.md#studio-integration). The [older Kotlin viewer](https://github.com/levox00/Kiku-Model-Viewer/tree/legacy/kotlin) has separate JVM and rendering dependencies.
 2. Launch `KIKU-CONTROL.cmd` from the Kiku installation. Select **Link viewer** and pick the installed `viewer.py`. This is executable Python code. Only link an installation you trust.
-3. Click **Choose model** and select an authorized local `.model3.json` export. Keep the referenced MOC3, textures and other assets together. Click **Start service**. The first run may compile the viewer.
+3. Click **Choose model** and select an authorized local `.model3.json` export. Keep the referenced MOC3, textures and other assets together. Click **Start service**.
 4. Use **Test movement** to check speech movement, nodding and smiling. Visible results depend on the input mappings and the actual deformations in the model. A mapped parameter can still have no visible effect on an unfinished rig.
 
 Studio remembers the two file locations and the AI control preference in the ignored local file `data/companion-studio/waifu.json`. Opening Studio, visiting a page or joining a call does not start the service or the camera.
@@ -34,7 +36,7 @@ Studio uses one uniquely named local session and verifies the model identifier o
 
 ## Troubleshooting and verification
 
-- **Viewer unavailable** — Check the linked installation, service API, Java runtime and model files. Start again after correcting the cause.
+- **Viewer unavailable** — Check the linked installation, release executable and model files. With the Kotlin viewer, also check the Java runtime.
 - **Bot offline** — Start or update the bot to use voice control. The local preview and movement test work independently.
 - **No mouth input** — Check the model's mouth mapping. A model without supported inputs can still be displayed.
 - **Camera unavailable** — Check OBS Virtual Camera and close other senders before trying again.
