@@ -1,0 +1,17 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share something you tried with a Kiku project. Use artwork or examples you have permission to publish. Remove tokens, Discord IDs, private recordings, file paths and personal details.
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you make or learn?
+      description: A screenshot, short clip, workflow or local measurement is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How could someone else try it?
+      description: Mention the project, tools and settings that made a difference.

@@ -1,23 +1,29 @@
-<p align="left"><img src="assets/kiku-mark.svg" width="56" height="56" alt="Kiku logo"></p>
+# <img src="assets/kiku-mark.svg" width="38" alt=""> Kiku Discord Studio
 
-# Kiku Discord Studio
+**A self-hosted Discord bot that talks back using AI models on your Windows PC.**
+Choose the speech and language models, measure reply latency and browse the
+memories people have opted to share. An optional Live2D avatar can move and lip-sync to Kiku's replies.
 
+[![Latest release](https://img.shields.io/github/v/release/levox00/Kiku?label=release&color=387661)](https://github.com/levox00/Kiku/releases/latest)
 [![Windows](https://img.shields.io/badge/platform-Windows-555555)](#getting-started)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13-555555)](#getting-started)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-555555)](LICENSE)
 
-Kiku is a self-hosted AI voice companion for Discord on Windows. Run speech
-recognition, dialogue and voice synthesis on your PC. Use the desktop app to
-choose models, measure voice latency, browse saved memories and configure
-[Discord integrations](#discord-integrations) for each server.
-
-[Getting started](#getting-started) · [Desktop tour](#desktop-tour) · [How a reply works](#how-a-reply-works) · [Benchmarks](#benchmarks)
-
-[Support](SUPPORT.md) · [Issues](https://github.com/levox00/Kiku/issues) · [Contributing](#contributing) · [Report a vulnerability privately](https://github.com/levox00/Kiku/security/advisories/new)
+**[Get started](#getting-started)** · [Desktop tour](#desktop-tour) · [Discord features](#discord-integrations) · [Voice benchmarks](#benchmarks) · [Ask a question](https://github.com/levox00/Kiku/discussions/categories/q-a)
 
 [![Kiku Brain in monochrome with the link from Alex to Cycling selected and both destinations available](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
 
 *The native Windows app with synthetic data. Click a line to open the person or the linked memory.*
+
+## Choose your starting point
+
+| I want to… | Start here |
+| --- | --- |
+| Talk to a local AI in a voice channel | [Install Discord Studio](#getting-started) and [see how a reply works](#how-a-reply-works) |
+| Use an existing Live2D export | [Build Kiku Model Viewer](https://github.com/levox00/Kiku-Model-Viewer#try-it-on-windows) and [connect it to Studio](control/docs/KIKU_WAIFU.md) |
+| Plan movement for a new character | [Try the browser demo](https://levox00.github.io/Kiku-Waifu/) or [open Kiku Waifu](https://github.com/levox00/Kiku-Waifu) |
+
+The two avatar projects are optional. Voice chat works without them.
 
 ## Getting started
 
@@ -58,6 +64,9 @@ rebuild Studio as in step 3. Reopen `KIKU-CONTROL.cmd`. Your rules, points
 and friendships carry over. The new integrations start off. Direct mentions
 work with the default intents. [Optional intents and model setup](control/docs/DISCORD.md)
 
+<details>
+<summary>Upgrade notes for older versions</summary>
+
 **Upgrading from v0.10.0 to v0.10.1** · Close Studio, rebuild it as in step 3
 and reopen it. The new Kiku Waifu backdrop uses your existing appearance
 settings. You can leave the bot running.
@@ -86,6 +95,8 @@ choose a local model and start its service. Existing voice setups need no viewer
 **Upgrading from versions before v0.3.1** · Point existing bot shortcuts to `START.cmd` and
 desktop shortcuts to `KIKU-CONTROL.cmd`. Keep your existing `.env`,
 `data` and `models` directories in place. [Windows quick start](START_HERE.txt)
+
+</details>
 
 <details>
 <summary>Cascade setup with llama.cpp and Piper</summary>
@@ -397,6 +408,12 @@ For comparisons, keep the input and measurement method consistent.
 
 ## Contributing
 
+[Ask a setup question](https://github.com/levox00/Kiku/discussions/categories/q-a) · [Discuss an idea](https://github.com/levox00/Kiku/discussions/categories/ideas) · [Share your setup](https://github.com/levox00/Kiku/discussions/categories/show-and-tell)
+
+Use the shared community space for all three projects. A useful first post
+could compare two voice models on the same GPU or show a motion study you
+made. Use examples you have permission to publish.
+
 - **Report a bug, suggest a feature or share a benchmark.** Choose the relevant
   public form. Include your Windows version, model, runtime and steps to
   reproduce where applicable. [Choose an issue form](https://github.com/levox00/Kiku/issues/new/choose)
@@ -409,7 +426,8 @@ For comparisons, keep the input and measurement method consistent.
 Kiku is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 Models and external runtimes carry their own licenses. [Licensing details](LICENSING.md)
 
-## Star History
+<details>
+<summary>Star history</summary>
 
 <a href="https://www.star-history.com/?repos=levox00%2FKiku&amp;type=date">
   <picture>
@@ -418,3 +436,5 @@ Models and external runtimes carry their own licenses. [Licensing details](LICEN
     <img alt="GitHub stars over time for levox00/Kiku" src="https://api.star-history.com/chart?repos=levox00%2FKiku&amp;type=date">
   </picture>
 </a>
+
+</details>

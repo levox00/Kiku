@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Ask a question
+    url: https://github.com/levox00/Kiku/discussions/categories/q-a
+    about: Get help with Kiku Discord Studio, Kiku Waifu or Kiku Model Viewer.
+  - name: Share your setup
+    url: https://github.com/levox00/Kiku/discussions/categories/show-and-tell
+    about: Show your local workflow or share a measurement with the community.
   - name: Setup and support
     url: https://github.com/levox00/Kiku/blob/main/SUPPORT.md
     about: Find installation help, model requirements and troubleshooting guides.

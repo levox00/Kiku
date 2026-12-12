@@ -1,0 +1,27 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This Q&A is shared by all three Kiku projects. Keep tokens, personal paths, Discord IDs and private artwork or recordings out of your post.
+  - type: dropdown
+    id: project
+    attributes:
+      label: Which project are you using?
+      options:
+        - Kiku Discord Studio
+        - Kiku Waifu (Creator or Feature Studio)
+        - Kiku Model Viewer
+        - Connecting the projects
+        - Unsure
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+      description: Include the step you reached and what happened. A short example helps.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Setup, if relevant
+      placeholder: Windows version, GPU, app version or commit
