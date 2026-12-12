@@ -62,3 +62,11 @@ Full brief and checkboxes: [LIVE_BRAIN.md](LIVE_BRAIN.md).
 - [x] Reduced-motion support (Rune handles the system preference).
 - [x] Hover/press feedback and presence transitions on the main controls ([UI.md](UI.md)).
 - [ ] Dropdown stagger and the animated graph/edge reveals (part of [LIVE_BRAIN.md](LIVE_BRAIN.md)).
+
+## Kiku Waifu – optional local viewer
+
+See the [interaction design and simulated preview](KIKU_WAIFU.md).
+
+- [x] Prototype the Companion page and Overview shortcut with sample data.
+- [ ] Connect the dedicated viewer session and verify manual launch and recovery.
+- [ ] Validate camera status and opt-in controls with the active model before shipping.
