@@ -44,6 +44,8 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 Die native Version von Nemotron erkennt Englisch und Deutsch bei einem einzelnen Sprecher. Wähle für mehrere Mikrofone **Parakeet v3**. Unter **Voices** kannst du eine Stimme beschreiben oder eine 1 bis 30 Sekunden lange Aufnahme als **Reference WAV** verwenden, sofern du die nötigen Rechte hast. [Modelle einstellen und aktualisieren](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
+[Entwicklungsplan für ein einziges Full-Duplex-Modell](../KIKU-FULL-DUPLEX-PLAN.md) · Geplant sind eine gemeinsame Stimme und Werkzeugaufrufe für Studio, Discord und Brain.
+
 ## So entsteht eine Antwort
 
 **Cascade** wandelt Sprache in Text um, formuliert eine Antwort und liest sie vor. **Duplex** verarbeitet Audio direkt, etwa mit Haru-4B Q6_K (5,61 GB). [Stimmen vergleichen](../../VOICE-MODELS.md).

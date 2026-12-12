@@ -44,6 +44,8 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or use a 1–30 second **Reference WAV** you have permission to use. [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
+[Research plan for a single full-duplex model (German)](docs/KIKU-FULL-DUPLEX-PLAN.md) · Proposed design for voice, Studio controls, Discord and Brain.
+
 ## How a reply works
 
 **Cascade** transcribes speech, generates a reply and reads it aloud. **Duplex** handles audio directly, for example with Haru-4B Q6_K (5.61 GB). [Compare voice options](VOICE-MODELS.md).
