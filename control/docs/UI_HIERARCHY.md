@@ -19,11 +19,12 @@ welche Frage sie für den Nutzer beantworten.
 | 2 · Zustand und Steuerung | Was passiert gerade und was kann ich ändern? | Platziere Status und häufige Aktionen direkt am betroffenen Inhalt. Halte ihre Reihenfolge stabil. |
 | 3 · Details | Was brauche ich nur gelegentlich? | Verschiebe Erklärungen, Diagnosen und seltene Optionen in den Inspektor, ein Menü oder die Einstellungen. |
 
-In der **transparenten Anrufansicht** steht das Live-Modell im Mittelpunkt.
-Die kleine Statusanzeige zeigt, ob Kiku spricht.
-Die Leiste am unteren Rand enthält nur Rückkehr, Bildausschnitt und Auflegen.
-**Studio** ist der hervorgehobene Rückweg. Der waagerechte Hörer kennzeichnet
-**Leave call** als eigene Aktion.
+Die **transparente Anrufansicht** gehört ausschließlich in den Inhaltsbereich
+von **Kiku Waifu**. Wer bei Anrufbeginn in **Brain** arbeitet, bleibt dort.
+Seitenleiste, Kopfzeile und Fenstersteuerung behalten ihren Platz.
+Im Tab steht das Live-Modell im Mittelpunkt. Oben zeigt eine kleine Anzeige,
+ob Kiku spricht. Unten stehen **Controls** als hervorgehobener Rückweg und
+die Wahl des Bildausschnitts. **Leave call** bleibt in der Kopfzeile.
 
 ## 2. Welche Merkmale gleich bleiben
 
@@ -35,7 +36,7 @@ Wenn Platz fehlt, bewahre Symbol, Reihenfolge und zugängliche Beschriftung.
 | --- | --- | --- |
 | Navigation | Seitenleiste und Seitentitel teilen sich ein Symbol. Eine senkrechte Linie markiert die aktive Seite, ein Unterstrich den aktiven Reiter. | Zurück und Vorwärts wechseln die Ansicht. Eine bereits ausgeführte Aktion wird dabei nie erneut ausgelöst. |
 | Anruf | **Overview** und **Call** nutzen dasselbe Anrufbanner. Abheben und Auflegen haben unterschiedliche Hörersymbole. | Am vertrauten Platz steht je nach Zustand **Set target user**, **Join user** oder **Leave call**. Die Beschriftung nennt die nächste Wirkung. |
-| Kiku Waifu | Das Unendlichkeitszeichen führt zu den Avatar-Einstellungen. Das Rahmensymbol kennzeichnet **Call view** und den Bildausschnitt. | Mit **Studio** oder **Esc** kehrst du zum vorherigen Arbeitsbereich zurück. Der Anruf läuft weiter. Nur **Leave call** legt auf. |
+| Kiku Waifu | Das Unendlichkeitszeichen öffnet den Tab. Das Rahmensymbol kennzeichnet **Call view** und den Bildausschnitt. | **Controls** oder **Esc** zeigen wieder die Avatar-Steuerung im selben Tab. Der Anruf läuft weiter. Nur **Leave call** legt auf. |
 | Sprachverarbeitung | Mikrofon für **Speech recognition**, Sprechblase für **Conversation**, Lautsprecher für **Voice**. | In **Overview**, **Models** und **Test Center** bleiben Zuordnung und Reihenfolge der drei Stufen gleich. |
 | Modelle | **Models** bezeichnet die Bibliothek, **Loaded models** die geladenen Modelle. Der Status steht direkt beim Modell. | **Installed**, **Selected** und **Loaded** zeigen, ob ein Modell installiert, ausgewählt oder bereits in den Speicher geladen ist. Das Öffnen einer Liste verändert die Auswahl nicht. |
 | Brain | Name und Profilbild identifizieren dieselbe Person im Graphen und im Inspektor. Hohle Markierungen kennzeichnen Einträge zur Prüfung. | Beim Wechsel zwischen Person, Verbindung und Erinnerung bleibt der Bezug sichtbar. **Full brain** führt zur Übersicht zurück. |
@@ -65,9 +66,9 @@ Auswahl und Fokus verstärken. Form, Text und Position tragen die Bedeutung
 auch ohne Farbe. Tastaturfokus, Mauszeiger und gespeicherte Auswahl müssen
 voneinander unterscheidbar bleiben.
 
-Nutze Übergänge, um einen Wechsel des Kontexts zu zeigen. Beim Öffnen der
-Anrufansicht weicht die Bedienoberfläche dem Modell. Beim Schließen kehrt der
-vertraute Arbeitsbereich zurück. Shader, Mausreaktionen und Ruheanimationen
+Nutze Übergänge, um einen Wechsel des Kontexts zu zeigen. Beim Öffnen und
+Schließen der Anrufansicht wechselt nur der Inhalt von **Kiku Waifu**.
+Die Navigation bleibt sichtbar und bedienbar. Shader, Mausreaktionen und Ruheanimationen
 dürfen weder Klickflächen verschieben noch eine Aktivität vortäuschen.
 Bei reduzierter Bewegung bleiben Ziel, Zustand und Rückweg verständlich.
 
@@ -98,6 +99,7 @@ Wer etwa in **Overview** das Mikrofon kennengelernt hat, sollte damit im
 - [ ] Name, Symbol, Reihenfolge und Wirkung stimmen an allen relevanten Stellen überein.
 - [ ] Beim Laden, bei einem Fehler und nach einer Aktualisierung bleiben wichtige Ziele auffindbar. Ein Statuswechsel verschiebt keine Aktion unter den Mauszeiger.
 - [ ] Tastatur und Maus erreichen dieselben wichtigen Aktionen. Abbrechen, Zurückkehren und Beenden sind eindeutig unterscheidbar.
+- [ ] Bei Anrufbeginn bleiben der aktive Tab und der Tastaturfokus erhalten, wenn der Nutzer außerhalb von **Kiku Waifu** arbeitet.
 - [ ] Die Ansicht funktioniert in einem schmalen und einem breiten Fenster, in Schwarz-Weiß und mit Farbtönung sowie mit reduzierter Bewegung.
 - [ ] Für geändertes Verhalten gibt es einen passenden Test. Sichtbare Änderungen sind mit geprüften Aufnahmen und anonymen Beispieldaten dokumentiert.
 

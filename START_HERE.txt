@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.9.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.9.1 - WINDOWS QUICK START
 ===============================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -12,8 +12,9 @@ OPTIONAL AVATAR
 ---------------
 Open Companion > Kiku Waifu in Studio. Link the trusted viewer.py, select
 a local .model3.json export and click Start service. See control/docs/KIKU_WAIFU.md.
-With an active avatar, Studio opens a transparent view when the call connects.
-Press Esc to return. Turn off Auto call view in Settings > Appearance to opt out.
+During calls, the transparent preview stays in the Kiku Waifu tab. Other tabs
+stay available. Press Esc to show the avatar controls and keep talking.
+For manual entry only, turn off Auto call view in Settings > Appearance.
 
 FIRST SETUP
 -----------

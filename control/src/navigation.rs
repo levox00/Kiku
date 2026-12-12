@@ -170,6 +170,12 @@ pub(super) fn keyboard(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if s.dropdown.is_some() {
         return dropdown::keyboard(s, event, tx);
     }
+    if event.key == Key::Escape && waifu::call_view::visible(s) {
+        if !tx.key_repeat() {
+            waifu::call_view::dismiss(s, tx);
+        }
+        return true;
+    }
     if event.mods.alt
         && !event.mods.ctrl
         && !event.mods.shift

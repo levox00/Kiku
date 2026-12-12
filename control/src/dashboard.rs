@@ -111,7 +111,9 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
         ));
     }
     let body = col()
-        .w_full()
+        .grow(1.0)
+        .min_w(210.0)
+        .w(210.0)
         .padding(20.0)
         .gap(15.0)
         .child(
@@ -143,14 +145,14 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
                 ),
         )
         .child(actions);
-    let body = if let Some(avatar) = s.waifu.miniature() {
-        row().w_full().center_y().flex_wrap()
-            .child(body.grow(1.0).min_w(210.0).w(210.0))
-            .child(pressable(avatar.key("waifu-mini").role("button").label("Open Kiku Waifu")
-                .focusable(true).radius(10.0)
-                .on_press(|st:&mut State| Destination::Page(Tab::Waifu).visit(st))))
-    } else {body};
-    ribbon_banner(s, reduced, body)
+    // Keep the call buttons in the same row while the first avatar frame loads.
+    let mut banner = row().w_full().center_y().flex_wrap().child(body);
+    if let Some(avatar) = s.waifu.miniature() {
+        banner = banner.child(pressable(avatar.key("waifu-mini").role("button").label("Open Kiku Waifu")
+            .focusable(true).radius(10.0)
+            .on_press(|st:&mut State| Destination::Page(Tab::Waifu).visit(st))));
+    }
+    ribbon_banner(s, reduced, banner)
 }
 
 fn heading(symbol: &'static Icon, name: &str) -> El {

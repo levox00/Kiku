@@ -7,11 +7,13 @@ For design decisions and review criteria, see the [UI hierarchy and recognition 
 ## Kiku Waifu
 
 Open **Companion → Kiku Waifu** to start a local avatar and choose its framing.
-Once linked, the same ∞ icon in Overview returns you to the controls. Click the
-live avatar in Overview or Call to open the full preview. A camera icon in
+Once linked, the same ∞ icon in Overview takes you to the avatar tab. Click the
+live avatar in Overview or Call to open Kiku Waifu. A camera icon in
 the sidebar indicates active local output. [Setup and controls](KIKU_WAIFU.md)
 
-**Auto call view** is on by default. Change it here or under **Settings → Appearance**. With the viewer running, Studio waits for a connected call and a visible avatar before fading to a transparent window. The status shows call time, speaking activity when available and a camera icon during active output. Drag the avatar or the status to move the window. The three buttons return to Studio, change framing or leave the call. **Esc** returns to the previous page. [Call view details](KIKU_WAIFU.md#call-view)
+**Auto call view** is on by default. Change it here or under **Settings → Appearance**. Once a call connects and the viewer supplies a visible frame, only the content of **Kiku Waifu** fades to a transparent preview. If another tab is open, it stays active. The sidebar, window controls and **Leave call** remain available.
+
+The preview shows call time, speaking activity when available and a camera icon during active output. Use the bottom bar to change framing or select **Controls**. **Esc** also returns to the avatar controls without leaving the call. [Call view details](KIKU_WAIFU.md#call-view)
 
 ## Appearance
 

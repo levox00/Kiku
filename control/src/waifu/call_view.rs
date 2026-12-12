@@ -1,7 +1,6 @@
-//! A temporary presentation of Studio's existing viewer. Navigation, Discord,
-//! the optional detached window and camera output have independent lifetimes.
+//! The live preview replaces only the contents of the Kiku Waifu tab.
+//! Switching tabs never changes the viewer, Discord call or camera output.
 use super::*;
-use rune::{Key, KeyEvent};
 
 static FRAME: Icon = Icon {
     name: "avatar-frame",
@@ -88,7 +87,7 @@ impl Preview {
             width: 1.0,
             height: 1.0,
         });
-        let top = if width < 680.0 { 62.0 } else { height * 0.045 };
+        let top = if width < 850.0 { 72.0 } else { height * 0.045 };
         let available = (height - top - if self.full { 92.0 } else { 0.0 }).max(24.0);
         let target = if self.full {
             available
@@ -133,31 +132,35 @@ fn available(s: &State) -> bool {
         && s.waifu.call.bounds.is_some()
 }
 
+pub(crate) fn visible(s: &State) -> bool {
+    // A navigation event may be rendered before the next service poll.
+    s.tab == Tab::Waifu && s.waifu.in_preview() && available(s)
+}
+
 fn set_open(s: &mut State, tx: &mut Tx, open: bool) -> bool {
     if open == s.waifu.call.open {
         return false;
     }
     s.waifu.call.open = open;
-    s.tint.clear_preview();
-    s.light = mouse::Light::default();
-    s.dropdown = None;
-    s.model_group_info = None;
+    // Rune needs an alpha-capable surface for the transparent part of the tab.
+    // Leave the shell, caption controls and focus on other pages untouched.
     tx.set_window_transparent(open);
     if open {
-        tx.focus("preview-studio", false);
+        tx.focus("preview-controls", false);
     }
     tx.wake_after(std::time::Duration::from_millis(16));
     true
 }
 
 pub(crate) fn sync(s: &mut State, tx: &mut Tx) -> bool {
-    let open = available(s) && s.waifu.call.requested();
+    let open = s.tab == Tab::Waifu && available(s) && s.waifu.call.requested();
     set_open(s, tx, open)
 }
 
-fn dismiss(s: &mut State, tx: &mut Tx) {
+pub(crate) fn dismiss(s: &mut State, tx: &mut Tx) {
     s.waifu.call.dismissed = true;
     set_open(s, tx, false);
+    tx.focus("waifu-call-view", false);
 }
 
 pub(crate) fn launcher(s: &State) -> Option<El> {
@@ -170,6 +173,7 @@ pub(crate) fn launcher(s: &State) -> Option<El> {
             false,
             |st, tx| {
                 if available(st) {
+                    Destination::Page(Tab::Waifu).visit(st);
                     st.waifu.call.dismissed = false;
                     set_open(st, tx, true);
                 }
@@ -184,7 +188,7 @@ pub(crate) fn preference(s: &State) -> El {
             .child(icon(&FRAME, 19.0).color(s.tint.accent()))
             .child(col().grow(1.0).min_w(0.0).gap(4.0)
                 .child(text("Auto call view").font(TextStyle::new(15.0, 620.0)).color(ink()))
-                .child(text("When Kiku joins a call with an active avatar, show it on a transparent background. Esc returns to Studio.")
+                .child(text("Show the live preview in the Kiku Waifu tab during calls. Other tabs stay open. Esc returns to avatar controls.")
                     .font(type_::BODY).color(muted()).w_full()))
             .child(switch(s, "waifu-auto-call", s.waifu.call.auto, "Auto call view", |st| {
                 st.waifu.call.auto = !st.waifu.call.auto;
@@ -210,7 +214,7 @@ fn glass(s: &State, key: &'static str, radius: f32, motion: bool) -> El {
         ))
 }
 
-fn indicator(s: &State, compact: bool, motion: bool) -> El {
+fn indicator(s: &State, width: f32, motion: bool) -> El {
     let p = &s.waifu;
     let speaking = !p.manual && p.status["speaking"] == true;
     let label = if speaking { "Speaking" } else { "In call" };
@@ -221,11 +225,21 @@ fn indicator(s: &State, compact: bool, motion: bool) -> El {
     let mut tag = glass(s, "preview-status", 21.0, motion)
         .h(42.0)
         .px(15.0)
-        .gap(10.0)
-        .window_drag()
+        .gap(10.0);
+    if width >= 580.0 {
+        tag = tag
+            .child(icon(&MARK, 19.0).color(s.tint.accent()))
+            .child(
+                text("Kiku Waifu")
+                    .font(TextStyle::new(14.0, 620.0))
+                    .color(ink()),
+            )
+            .child(el().size(1.0, 15.0).fill(rim()));
+    }
+    tag = tag
         .child(el().size(22.0, 22.0).shader(pulse))
         .child(text(label).font(TextStyle::new(13.0, 610.0)).color(ink()));
-    if !compact && s.call_started_at != 0 {
+    if width >= 330.0 && s.call_started_at != 0 {
         tag = tag
             .child(el().size(1.0, 13.0).fill(rim()))
             .child(text(call_duration(s)).font(type_::LABEL).color(muted()));
@@ -244,7 +258,7 @@ fn action(
     compact: bool,
     handler: impl Fn(&mut State, &mut Tx) + 'static,
 ) -> El {
-    let back = key == "preview-studio";
+    let back = key == "preview-controls";
     let color = if back { base() } else { ink() };
     let mut item = row()
         .key(key)
@@ -288,9 +302,9 @@ fn dock(s: &State, compact: bool, motion: bool) -> El {
         .gap(4.0)
         .child(action(
             s,
-            "preview-studio",
+            "preview-controls",
             &BACK,
-            "Studio",
+            "Controls",
             compact,
             dismiss,
         ))
@@ -304,31 +318,28 @@ fn dock(s: &State, compact: bool, motion: bool) -> El {
                 st.waifu.call.full = !st.waifu.call.full;
             },
         ))
-        .child(el().size(1.0, 17.0).fill(rim()))
-        .child(action(
-            s,
-            "preview-leave",
-            &navigation::HANG_UP,
-            "Leave call",
-            compact,
-            |st, tx| {
-                if !st.brain_ui.dev && st.joined {
-                    leave_call(st);
-                }
-                if !st.joined {
-                    st.waifu.call.session = None;
-                }
-                // Studio also shows the error if Discord refused to disconnect.
-                dismiss(st, tx);
-            },
-        ))
 }
 
-pub(crate) fn view(s: &State, (width, height): (f32, f32), reduced: bool) -> El {
+pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let reduced = !s.animations || cx.system_reduced_motion();
+    // Use the actual pane after layout, including any download or notice bars.
+    let (w, h) = cx.window_size();
+    let [width, height] = cx.layout_size("call-preview").unwrap_or([
+        (w - sidebar_width(w < 860.0, w < 670.0)).max(1.0),
+        (h - 58.0
+            - if w < 680.0 {
+                cx.chrome_insets().height
+            } else {
+                0.0
+            })
+        .max(1.0),
+    ]);
     let (side, x, y) = s.waifu.call.framing(width, height);
     let mut root = el()
         .key("call-preview")
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
         .h_full()
         .clip_rounded(0.0)
         .fill(rune::Color::TRANSPARENT)
@@ -340,16 +351,7 @@ pub(crate) fn view(s: &State, (width, height): (f32, f32), reduced: bool) -> El 
         .transition_motion(
             Curve::tween(0.26, Easing::EASE_OUT),
             Curve::tween(0.14, Easing::EASE_IN),
-        )
-        .on_key_preview(|st: &mut State, event: &KeyEvent, tx: &mut Tx| {
-            if event.key != Key::Escape {
-                return false;
-            }
-            if !tx.key_repeat() {
-                dismiss(st, tx);
-            }
-            true
-        });
+        );
     if let Some(frame) = &s.waifu.image {
         root = root.child(
             el().key("preview-avatar")
@@ -357,7 +359,6 @@ pub(crate) fn view(s: &State, (width, height): (f32, f32), reduced: bool) -> El 
                 .size(side, side)
                 .frame_motion(Curve::tween(0.30, Easing::EASE_OUT))
                 .label("Live avatar")
-                .window_drag()
                 .pixels(frame)
                 .transition(if reduced {
                     Transition::none()
@@ -371,14 +372,14 @@ pub(crate) fn view(s: &State, (width, height): (f32, f32), reduced: bool) -> El 
         );
     }
     let inset = if width < 500.0 { 10.0 } else { 20.0 };
-    root.child(indicator(s, width < 380.0, !reduced).absolute(inset, inset))
+    root.child(indicator(s, width, !reduced).absolute(inset, inset))
         .child(
             row()
                 .w_full()
                 .absolute(0.0, (height - 56.0 - inset).max(0.0))
                 .center()
                 .child(
-                    dock(s, width < 430.0, !reduced)
+                    dock(s, width < 310.0, !reduced)
                         .transition(page_transition(reduced))
                         .transition_motion(
                             Curve::tween(0.34, Easing::EASE_OUT),
@@ -391,7 +392,7 @@ pub(crate) fn view(s: &State, (width, height): (f32, f32), reduced: bool) -> El 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::Runtime;
+    use rune::{Key, KeyEvent, Runtime};
 
     fn ready(s: &mut State, id: u64) {
         s.joined = true;
@@ -402,7 +403,7 @@ mod tests {
     fn sample() -> State {
         let mut s = State::default();
         s.brain_ui.dev = true;
-        s.tab = Tab::Call;
+        s.tab = Tab::Waifu;
         s.animations = false;
         ready(&mut s, 42);
         let mut pixels = vec![0u8; 8 * 8 * 4];
@@ -449,6 +450,10 @@ mod tests {
         assert!(s.waifu.call.requested());
         assert!(s.waifu.worker.is_none());
         s.tab = Tab::Settings;
+        assert!(!mode(&s).preview && !mode(&s).detail);
+        s.tab = Tab::Overview;
+        assert!(mode(&s).preview && !mode(&s).detail);
+        s.tab = Tab::Waifu;
         assert!(mode(&s).preview && mode(&s).detail);
         let mut s = sample();
         for (call, pending) in [
@@ -490,7 +495,7 @@ mod tests {
             sync(st, tx);
         });
         rt.frame(1.0);
-        assert!(rt.state.joined && rt.state.tab == Tab::Call);
+        assert!(rt.state.joined && rt.state.tab == Tab::Waifu);
         assert!(!rt.state.waifu.in_preview());
         assert!(rt.state.waifu.call.auto);
         rt.update(|st, tx| {
@@ -499,25 +504,63 @@ mod tests {
         });
         rt.frame(1.5);
         assert!(rt.state.waifu.in_preview());
-        click(&mut rt, "preview-studio", 2.0);
+        click(&mut rt, "preview-controls", 2.0);
         assert!(!rt.state.waifu.in_preview());
         let mut s = sample();
+        s.tab = Tab::Call;
         s.waifu.call.auto = false;
         let mut rt = runtime(s, (1100.0, 750.0));
         assert!(!rt.state.waifu.in_preview());
         click(&mut rt, "waifu-call-view", 1.0);
         assert!(rt.state.waifu.in_preview());
+        assert!(rt.state.tab == Tab::Waifu);
+        assert!(rt.presented("preview-avatar").is_some());
         assert!(!rt.state.waifu.call.auto);
         assert!(!rt.state.waifu.camera());
+        click(&mut rt, "history-back", 2.0);
+        assert!(rt.state.tab == Tab::Call && rt.state.joined);
+        assert!(rt.presented("preview-avatar").is_none());
     }
 
     #[test]
-    fn losing_the_viewer_or_the_call_returns_to_the_previous_page() {
-        for cause in 0..4 {
+    fn calls_never_take_over_another_page_and_the_sidebar_stays_live() {
+        for &tab in &[
+            Tab::Overview,
+            Tab::Call,
+            Tab::Settings,
+            Tab::Brain,
+            Tab::Models,
+        ] {
             let mut s = sample();
-            s.tab = Tab::Settings;
+            s.tab = tab;
             s.settings_section = SettingsSection::Voice;
             let mut rt = runtime(s, (1060.0, 720.0));
+            assert!(!rt.state.waifu.in_preview());
+            assert!(rt.state.tab == tab && !mode(&rt.state).detail);
+            assert!(rt.presented("preview-avatar").is_none());
+            click(&mut rt, "Kiku Waifu", 1.0);
+            rt.update(|st, tx| {
+                sync(st, tx);
+            });
+            rt.frame(1.6);
+            assert!(rt.state.tab == Tab::Waifu && visible(&rt.state));
+            assert!(rt.presented("preview-avatar").is_some());
+            click(&mut rt, "Settings", 2.0);
+            assert!(rt.presented("preview-avatar").is_none());
+            rt.update(|st, tx| {
+                sync(st, tx);
+            });
+            rt.frame(2.6);
+            assert!(rt.state.joined && rt.state.tab == Tab::Settings);
+            assert!(rt.state.settings_section == SettingsSection::Voice);
+            assert!(!mode(&rt.state).preview && !rt.state.waifu.in_preview());
+        }
+    }
+
+    #[test]
+    fn losing_the_viewer_or_the_call_restores_the_avatar_controls() {
+        for cause in 0..4 {
+            let mut rt = runtime(sample(), (1060.0, 720.0));
             assert!(rt.state.waifu.in_preview());
             rt.update(|s, tx| {
                 match cause {
@@ -530,43 +573,49 @@ mod tests {
             });
             rt.frame(1.0);
             assert!(!rt.state.waifu.in_preview());
-            assert!(
-                rt.state.tab == Tab::Settings
-                    && rt.state.settings_section == SettingsSection::Voice
-            );
+            assert!(rt.state.tab == Tab::Waifu);
+            assert!(rt.presented("waifu-auto-call").is_some());
         }
     }
 
     #[test]
-    fn the_avatar_owns_the_view_and_dock_actions_stay_inside_small_windows() {
+    fn the_preview_fits_the_tab_below_chrome_and_notices_at_all_widths() {
         for size in [
             (320.0, 420.0),
             (430.0, 690.0),
             (680.0, 500.0),
             (1280.0, 780.0),
         ] {
-            let mut rt = runtime(sample(), size);
-            assert!(rt.presented("status-leave").is_none());
-            assert!(rt.presented("page-Call").is_none());
+            let mut s = sample();
+            s.status_notice = "Example notice".into();
+            let mut rt = runtime(s, size);
+            assert!(rt.presented("status-leave").is_some());
+            assert!(rt.presented("Kiku Waifu").is_some());
+            assert!(rt.presented("status-dismiss").is_some());
+            let [left, top, width, height] = rt.presented("call-preview").unwrap().0;
+            assert!(left >= 60.0 && top > 58.0 && width < size.0 && height < size.1);
+            assert!((left + width - size.0).abs() < 1.0 && (top + height - size.1).abs() < 1.0);
             for key in [
                 "preview-status",
                 "preview-dock",
-                "preview-studio",
+                "preview-controls",
                 "preview-zoom",
-                "preview-leave",
             ] {
                 let [x, y, w, h] = rt.presented(key).expect(key).0;
                 assert!(
-                    x >= 0.0 && y >= 0.0 && x + w <= size.0 + 1.0 && y + h <= size.1 + 1.0,
-                    "{key} outside {size:?}"
+                    x >= left
+                        && y >= top
+                        && x + w <= left + width + 1.0
+                        && y + h <= top + height + 1.0,
+                    "{key} at {x},{y} ({w}x{h}) outside pane {left},{top} ({width}x{height})"
                 );
             }
-            let before = rt.state.waifu.call.framing(size.0, size.1);
+            let before = rt.state.waifu.call.framing(width, height);
             rt.state.waifu.call.measure(8, &[255; 256]);
-            assert_eq!(before, rt.state.waifu.call.framing(size.0, size.1));
+            assert_eq!(before, rt.state.waifu.call.framing(width, height));
             click(&mut rt, "preview-zoom", 1.0);
             assert!(rt.state.waifu.call.full);
-            assert!(rt.state.waifu.call.framing(size.0, size.1).0 < before.0);
+            assert!(rt.state.waifu.call.framing(width, height).0 < before.0);
             assert!(!rt.state.waifu.close_up);
         }
     }

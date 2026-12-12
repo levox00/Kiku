@@ -149,9 +149,9 @@ impl Companion {
 }
 
 fn mode(s: &State) -> Mode {
-    let stage = s.waifu.call.requested() && s.joined && !s.offline;
+    let stage = s.tab == Tab::Waifu && s.waifu.call.requested() && s.joined && !s.offline;
     Mode {
-        preview: stage || matches!(s.tab, Tab::Waifu | Tab::Overview | Tab::Call),
+        preview: matches!(s.tab, Tab::Waifu | Tab::Overview | Tab::Call),
         detail: stage || (s.tab == Tab::Waifu && s.waifu.close_up),
         drive: !s.waifu.manual && !s.offline && !s.brain_ui.dev,
     }

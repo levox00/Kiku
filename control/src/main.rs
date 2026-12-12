@@ -1671,6 +1671,10 @@ fn tab_icon(tab: Tab) -> &'static Icon {
     }
 }
 
+fn sidebar_width(compact: bool, rail: bool) -> f32 {
+    if rail { 60.0 } else if compact { 172.0 } else { 208.0 }
+}
+
 fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El {
     // Keep Settings and Logs reachable after adding the avatar page.
     let short = height < 708.0;
@@ -1702,7 +1706,7 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
             .child(text(count).font(type_::LABEL).color(dim())));
         if !compact { status = status.child(icon(&navigation::ARROW, 13.0).color(muted())); }
     }
-    col().w(if rail { 60.0 } else if compact { 172.0 } else { 208.0 })
+    col().w(sidebar_width(compact, rail))
         .h_full().min_h(0.0).py(if short { 9.0 } else { 16.0 }).px(if rail { 9.0 } else { 12.0 }).gap(if minimal { 4.0 } else { 10.0 })
         .fill(panel()).border(1.0, line())
         .child(surface(s, Surface::Navigation, idle, "navigation-texture"))
@@ -3205,6 +3209,9 @@ fn page_transition(reduced: bool) -> Transition {
 }
 
 fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
+    if waifu::call_view::visible(s) {
+        return waifu::call_view::view(s, cx);
+    }
     let columns = model_grid_columns(cx.window_size().0, compact);
     let page = match s.tab {
         Tab::Overview => dashboard::overview(s, cx.system_reduced_motion(),cx.window_size().0),
@@ -3249,25 +3256,10 @@ fn model_info_tooltip(s: &State) -> El {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let active = s.waifu.in_preview();
-    let reduced = !s.animations || cx.system_reduced_motion();
-    cx.reduced_motion(reduced);
-    // On Windows Rune keeps the resize borders and system menu while the
-    // call view hides just the caption controls. The app window stays the same.
-    #[cfg(windows)]
-    cx.set_titlebar(rune::Titlebar::new(if cx.window_size().0 < 680.0 { 32.0 } else { 58.0 }).controls(!active));
-    let body = if active {
-        waifu::call_view::view(s, cx.window_size(), reduced)
-    } else {
-        studio(s, cx).key("studio-workspace")
-            .transition(if reduced { Transition::none() } else { Transition::opacity() })
-            .transition_motion(Curve::tween(0.20, Easing::EASE_OUT), Curve::tween(0.16, Easing::EASE_IN))
-    };
-    el().w_full().h_full().child(body)
-}
-
-fn studio(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
+    cx.reduced_motion(!s.animations || cx.system_reduced_motion());
+    #[cfg(windows)]
+    cx.set_titlebar(rune::Titlebar::new(if width < 680.0 { 32.0 } else { 58.0 }));
     let chrome = cx.chrome_insets();
     let inset = chrome.leading + chrome.trailing;
     let narrow_frame = inset > 0.0 && width < 680.0;
@@ -3285,7 +3277,11 @@ fn studio(s: &State, cx: &mut Cx<State>) -> El {
     let compact = width < 860.0;
     let idle = if s.tab == Tab::Brain { brain_ui::idle_enabled(s, cx.system_reduced_motion()) }
         else { s.animations && !cx.system_reduced_motion() };
-    let root = col().w_full().h_full().fill(base())
+    // The title bar, navigation and notices paint opaque surfaces. Only the
+    // avatar's content pane can expose the desktop through the backing layer.
+    let preview = waifu::call_view::visible(s);
+    let root = col().key("studio-workspace").w_full().h_full()
+        .fill(if preview { rune::Color::TRANSPARENT } else { base() })
         .on_key_preview(navigation::keyboard)
         .on_any_press(move |st: &mut State, button, ev, tx| {
             if idle && button == rune::PointerButton::Primary {
@@ -3309,7 +3305,7 @@ fn studio(s: &State, cx: &mut Cx<State>) -> El {
                 tx.wake_after(std::time::Duration::from_millis(16));
             }
         })
-        .child(if s.tab == Tab::Brain { el().size(0.0, 0.0) } else { ribbon_layer(s, idle, false, "global-background") })
+        .child(if preview || s.tab == Tab::Brain { el().size(0.0, 0.0) } else { ribbon_layer(s, idle, false, "global-background") })
         .child(col().w_full().h_full().min_h(0.0)
             .child(header)
             .child(download_rail(s))

@@ -52,10 +52,10 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.9.0** · Restart the bot and rebuild Studio as in step 3.
-With an active Kiku Waifu model, Studio now opens a transparent view when a
-call connects. Turn off **Auto call view** in **Settings → Appearance** to
-keep the full workspace open.
+**Upgrading to v0.9.1** · Close Studio, rebuild it as in step 3 and reopen it.
+If you are upgrading from before v0.9.0, restart the bot as well. A connected
+call now shows the large avatar only inside **Kiku Waifu**. If you are working
+in another tab, you stay there. Your **Auto call view** preference carries over.
 
 **Upgrading to v0.8.2** · Keep your data directory, restart the bot, rebuild
 Studio as in step 3 and reopen it. On first startup Kiku combines previous
@@ -171,10 +171,12 @@ Live2D model and start it inside Studio. **Test movement** works offline.
 During calls, Kiku can drive mouth movement and choose gestures. Use
 **Open window** for a second view of the same model. Camera output starts off.
 
-**Call view** fills the Studio window with your live avatar. Use **Full view**
-to see the entire model or **Close-up** for facial expressions. Press **Esc**
-to get back to your previous page while the call continues. Use **Leave call**
-to disconnect. [Setup and controls](control/docs/KIKU_WAIFU.md#call-view)
+During a call, **Kiku Waifu** shows a transparent live preview inside the tab.
+The sidebar and title bar stay available. Switch between **Full view** and
+**Close-up**, or press **Esc** to show the avatar controls while you talk.
+**Call view** on Overview or Call takes you straight to the preview.
+For manual entry only, turn off **Auto call view** in **Settings → Appearance**.
+[Setup and controls](control/docs/KIKU_WAIFU.md#call-view)
 
 <details>
 <summary>Avatar setup</summary>
