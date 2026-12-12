@@ -1,14 +1,25 @@
 # Kiku desktop interface
 
-The native Rust app uses Rune and wgpu. Open it with `KIKU-CONTROL.cmd` after building the controller.
+The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL shaders draw the background, navigation highlight, graph markers and color picker. Open it with `KIKU-CONTROL.cmd` after building the controller.
 
 ## Appearance
 
 Open **Settings → Appearance**. Drag across the hue strip, then use the large field to change saturation horizontally and brightness vertically. The interface previews changes while dragging and saves them on release. The seven swatches apply immediately. For an exact color, enter six hexadecimal digits with or without a leading `#` and press **Enter** or **Apply**.
 
-Kiku stores the chosen color in `%LOCALAPPDATA%\Kiku\tint.txt` for the current Windows user. **Reset** restores mint (`#81DFCE`). A missing or invalid preference falls back to mint. The swatch and hex field retain the exact selection. Kiku lightens very dark colors on graphite surfaces for contrast.
+Kiku stores the chosen color in `%LOCALAPPDATA%\Kiku\tint.txt` for the current Windows user. **Reset** restores the white accent (`#FFFFFF`) on black. A missing or invalid preference uses that default. An existing custom color stays selected across updates. The swatch and hex field retain the exact selection. Kiku lightens very dark accents for contrast.
 
-The tint affects the logo, navigation, switches, VRAM meter, background shading, AI node and graph links. People keep their own colors. Review items use a hollow amber marker. **Idle animations** controls the background drift and pointer response. The Brain controls also include a reduced motion option.
+The tint affects the logo, navigation, switches, VRAM meter, background, AI node and graph links. White and gray tints keep the graph monochrome. A colored tint gives each person and their linked memories a shared hue. Items in review use hollow markers, white in monochrome and amber in color.
+
+**Idle animations** controls the flowing lines, pointer response, navigation reflection and rotating AI ring. The setting is saved in `%LOCALAPPDATA%\Kiku\motion.txt`. Windows reduced motion also stops these effects. In Brain, **Reduced motion** and pause stop the decorative movement independently. The ring is decorative and does not indicate new activity.
+
+## Settings
+
+| Section | Controls |
+| --- | --- |
+| Appearance | Idle animations and interface tint |
+| Connection | Bridge information, refresh, target user and listening permissions |
+| Voice | Active voice, full-duplex memory transcription and voice presets |
+| Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
 
 ## Layout
 
@@ -25,14 +36,16 @@ Drag the background to pan, drag a node to move it, and scroll to zoom around th
 
 ## Preview checks
 
-The README captures come from the Windows debug build with synthetic in-memory data. The lavender previews use the third swatch. From the project root, run these commands to capture the default tint or open the picker in a preview.
+The current screenshots come from the Windows debug build with synthetic in-memory data. The inspector preview uses the fourth swatch, lavender. Run these commands from the project root to capture the default tint.
 
 ```powershell
 cargo build --locked --manifest-path control/Cargo.toml
 $env:HARU_WINDOW = "1320x840"
 .\control\target\debug\haru-control.exe --scene brain-rich --scale 1 --snap control/target/brain.png
+$env:HARU_WINDOW = "1280x800"
+.\control\target\debug\haru-control.exe --scene studio --scale 1 --snap control/target/overview.png
 $env:HARU_WINDOW = "1280x720"
 .\control\target\debug\haru-control.exe --scene appearance --scale 1 --snap control/target/appearance.png
 ```
 
-The preview scenes skip live initialization and preference writes. The isolated UI checks covered tint selection, reloading a saved color in a separate local profile, inspector navigation, category selection and graph layout at seven sizes from 420×400 to 1400×900. No live Discord call or production memory session was used. The debug renderer exceeded the 16.7 ms frame budget during some transitions.
+These preview scenes skip live initialization and preference writes. Isolated checks covered all four settings sections, the inspector and graph layout at seven sizes from 420×400 to 1400×900. The Appearance captures at two and four seconds matched with idle motion off and differed with it on. An offline restart in a separate local profile restored the tint and motion setting. No live Discord call or production memory session was used. The debug renderer exceeded the 16.7 ms frame budget during some transitions.

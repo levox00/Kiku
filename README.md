@@ -63,7 +63,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install piper-tts==1.9.0
 ```
 
-After launching Kiku, choose **Vulkan** in **Settings → Dialog Runtime**.
+After launching Kiku, choose **Vulkan** in **Settings → Runtime → Dialog Runtime**.
 In **Models**, download and select **Nemotron 3.5 ASR Streaming 0.6B**,
 **Qwen3.5 4B Q6_K** and a Piper voice for your language. **Kristin (Piper)**
 is an English option. End the call and unload the dialogue and Brain models
@@ -124,15 +124,21 @@ an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
 
 ## Desktop tour
 
-Open **Settings → Appearance** to change the interface tint. Drag the color field
-and hue strip, choose a swatch, or enter a six-digit hex value and press Enter.
-Kiku saves the tint on this PC. **Reset** restores mint.
+Kiku starts in black and white. **Overview** shows system and voice status.
+Use **Open Brain** to explore the graph.
 
-[![Custom interface tint picker with the lavender preset selected](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
+[![Monochrome Overview with a silver wave and the Open Brain shortcut in demo mode](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
+
+In **Settings → Appearance**, pick a swatch, drag the hue strip and color
+field, or enter a six-digit hex value and press Enter. **Reset** restores
+black and white. Switch off **Idle animations** to keep the background,
+navigation highlight and AI ring still. Kiku saves both preferences locally.
+
+[![Appearance settings with idle animations enabled and white selected in the custom tint picker](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
 
 In **Brain**, drag to pan, scroll to zoom, or right-click a node to inspect it.
-The toolbar opens filters, graph controls and the inspector. Hollow amber
-markers indicate items in review. [More about the interface](control/docs/UI.md)
+The toolbar opens filters, graph controls and the inspector. Hollow markers
+indicate items in review. [More about the interface](control/docs/UI.md)
 
 [![Lavender Brain graph with a docked inspector and six demo profiles](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
 

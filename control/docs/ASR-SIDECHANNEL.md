@@ -132,7 +132,7 @@ processing when the caller resumes speaking.
 For CUDA on the benchmark system, **22 layers** used about 2.6 GiB of
 dedicated dialogue VRAM. **26 layers** used about 3.0 GiB and saved
 96 ms at the paired median with the draft enabled. Select the offload
-level under **Settings → Dialog Runtime → Dialog GPU offload**.
+level under **Settings → Runtime → Dialog Runtime → Dialog GPU offload**.
 [CUDA profile comparison](../../docs/BENCHMARKS.md#cuda-offload-with-the-integrated-dialogue-draft) · [Earlier recognition and playback checks](../../docs/BENCHMARKS.md#earlier-decoding-with-sample-timed-playback)
 
 #### Experimental direct replies from an approved memory
@@ -176,7 +176,7 @@ result and removes cancelled requests that are still waiting in the host.
 ##### Combined CPU configuration
 
 For a single German caller, select **Qwen3.5 4B Q6_K** and **Piper
-Thorsten**, then choose **CPU** under **Settings → Dialog Runtime**.
+Thorsten**, then choose **CPU** under **Settings → Runtime → Dialog Runtime**.
 Use the local Brain service with E5 embeddings and the installed Cohere
 profile. The combined replay used these settings in `.env`.
 

@@ -151,7 +151,7 @@ inputs. All 12 replies arrived in full after speech end, with identical
 transcript and reply text within each matched input. The comparison used
 one run per profile and input. It measures the CPU dialog path and local
 playout. The test did not measure game frame times or live Discord delay.
-Kiku offers the llama.cpp 2 / 4 profile under **Settings → Dialog Runtime → CPU**.
+Kiku offers the llama.cpp 2 / 4 profile under **Settings → Runtime → Dialog Runtime → CPU**.
 
 ### LFM3 1.7B Q6_K for CPU dialogue
 
@@ -930,7 +930,7 @@ prewarm enabled. The last row used the desktop host's model load parameters.
 The replays measured the full local audio path and used snapshots of dedicated
 memory. Discord network playback and game frame times were outside the test.
 The offload limit can be selected in the desktop app under
-**Settings → Dialog Runtime → Dialog GPU offload**.
+**Settings → Runtime → Dialog Runtime → Dialog GPU offload**.
 
 ## Number of memories in the dialog prompt
 

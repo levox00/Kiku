@@ -50,7 +50,7 @@
 
 ## Dialog GPU offload
 
-In **Settings → Dialog Runtime**, select **Auto**, **CPU**, **CUDA** or **Vulkan**.
+In **Settings → Runtime → Dialog Runtime**, select **Auto**, **CPU**, **CUDA** or **Vulkan**.
 The CPU preset runs local dialogue with two generation threads, four prompt
 threads, and below-normal process priority. It keeps dialogue off the GPU.
 GPU layer controls appear with the GPU backends. [CPU replay results](../../docs/BENCHMARKS.md#cpu-dialogue-runtime-comparison)
@@ -85,7 +85,7 @@ transcript takes priority over an unfinished preparation.
 
 Load the local **Qwen3.5 4B Q6_K** model, add `KIKU_DIALOG_MTP=1` to
 the local `.env`, and restart Kiku. The model contains the prediction
-head. Choose one of these profiles under **Settings → Dialog Runtime**.
+head. Choose one of these profiles under **Settings → Runtime → Dialog Runtime**.
 
 - **CPU.** The main and draft contexts stay on the CPU. Kiku checks that
   llama.cpp advertises the required options before enabling up to two
