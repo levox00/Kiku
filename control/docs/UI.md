@@ -9,6 +9,8 @@ Once linked, the same ∞ icon in Overview returns you to the controls. Click th
 live avatar in Overview or Call to open the full preview. A camera icon in
 the sidebar indicates active local output. [Setup and controls](KIKU_WAIFU.md)
 
+**Auto call view** is on by default. Change it here or under **Settings → Appearance**. With the viewer running, Studio waits for a connected call and a visible avatar before fading to a transparent window. The status shows call time, speaking activity when available and a camera icon during active output. Drag the avatar or the status to move the window. The three buttons return to Studio, change framing or leave the call. **Esc** returns to the previous page. [Call view details](KIKU_WAIFU.md#call-view)
+
 ## Appearance
 
 Open **Settings → Appearance**. Drag across the hue strip, then use the large field to change saturation horizontally and brightness vertically. The interface previews changes while dragging and saves them on release. Hover over one of the seven swatches to preview its tint across the interface. The ring and hex field keep showing your current selection. Click to apply the preview or move away to cancel it. For an exact color, enter six hexadecimal digits with or without a leading `#` and press **Enter** or **Apply**.

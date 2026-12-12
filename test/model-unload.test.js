@@ -62,6 +62,7 @@ test('global control call status includes another guild and actual preview conne
   const live={status:(guild,user)=>{requested=[guild,user];return {inCall:false,state:'idle',conversation:'idle'};}};
   const preview={guildId:'other',channelId:'room',aborted:false};
   assert.equal(controlCallStatus(live,preview).inCall,true);
+  assert.equal(controlCallStatus(live,preview).ready,false,'a voice sample must not launch the avatar call view');
   assert.deepEqual(requested,['','']);
   assert.equal(controlCallStatus(live,{...preview,aborted:true}).inCall,false);
   live.status=()=>({inCall:true,guildId:'different'});

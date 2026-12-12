@@ -512,6 +512,7 @@ fn refresh_status(st: &mut State) {
             st.model_loading = model["loading"].as_bool().unwrap_or(false);
             st.model_last_error = model["lastError"].as_str().unwrap_or("").to_string();
             apply_call(st, &v["call"]);
+            st.waifu.observe_call(&v["call"], v["join"]["pending"] == true);
             if v["join"]["pending"].as_bool() == Some(true) {
                 st.notices = vec!["Loading models and joining the call…".into()];
             } else if let Some(error) = v["join"]["error"].as_str().filter(|x| !x.is_empty()) {
@@ -2962,6 +2963,7 @@ fn appearance_settings(s: &State, reduced: bool) -> El {
                 .font(type_::BODY).color(muted())));
     col().w_full().gap(18.0)
         .child(ribbon_banner(s, reduced, motion))
+        .child(waifu::call_view::preference(s))
         .child(card(s, "COLOR", tint::picker(s)))
 }
 
@@ -3247,11 +3249,42 @@ fn model_info_tooltip(s: &State) -> El {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let active = s.waifu.in_preview();
+    let reduced = !s.animations || cx.system_reduced_motion();
+    cx.reduced_motion(reduced);
+    // On Windows Rune keeps the resize borders and system menu while the
+    // call view hides just the caption controls. The app window stays the same.
+    #[cfg(windows)]
+    cx.set_titlebar(rune::Titlebar::new(if cx.window_size().0 < 680.0 { 32.0 } else { 58.0 }).controls(!active));
+    let body = if active {
+        waifu::call_view::view(s, cx.window_size(), reduced)
+    } else {
+        studio(s, cx).key("studio-workspace")
+            .transition(if reduced { Transition::none() } else { Transition::opacity() })
+            .transition_motion(Curve::tween(0.20, Easing::EASE_OUT), Curve::tween(0.16, Easing::EASE_IN))
+    };
+    el().w_full().h_full().child(body)
+}
+
+fn studio(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
+    let chrome = cx.chrome_insets();
+    let inset = chrome.leading + chrome.trailing;
+    let narrow_frame = inset > 0.0 && width < 680.0;
+    let top = if narrow_frame { 32.0 } else { 0.0 };
+    let header = if narrow_frame {
+        col().w_full()
+            .child(el().w_full().h(top).window_drag().fill(panel()))
+            .child(status_strip(s, width))
+    } else if inset > 0.0 {
+        el().w_full().pl(chrome.leading).pr(chrome.trailing).window_drag().fill(panel())
+            .child(status_strip(s, width - inset))
+    } else {
+        status_strip(s, width)
+    };
     let compact = width < 860.0;
     let idle = if s.tab == Tab::Brain { brain_ui::idle_enabled(s, cx.system_reduced_motion()) }
         else { s.animations && !cx.system_reduced_motion() };
-    cx.reduced_motion(!s.animations || cx.system_reduced_motion());
     let root = col().w_full().h_full().fill(base())
         .on_key_preview(navigation::keyboard)
         .on_any_press(move |st: &mut State, button, ev, tx| {
@@ -3278,11 +3311,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .child(if s.tab == Tab::Brain { el().size(0.0, 0.0) } else { ribbon_layer(s, idle, false, "global-background") })
         .child(col().w_full().h_full().min_h(0.0)
-            .child(status_strip(s, width))
+            .child(header)
             .child(download_rail(s))
             .child(status_notice(s))
             .child(row().w_full().grow(1.0).min_h(0.0)
-                .child(sidebar(s, compact, width < 670.0, height, idle))
+                .child(sidebar(s, compact, width < 670.0, height - top, idle))
                 .child(content(s, compact, cx))))
         .child(model_info_tooltip(s))
         .child(navigation::tooltip(s,width < 670.0));
@@ -3345,6 +3378,12 @@ fn load_studio(s: &mut State) {
 // request per second in rotation (status, events, power, models) keeps the
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    let changed = poll_studio(s, now, tx);
+    // Check after both the viewer and the bot. Either one can end the preview.
+    waifu::call_view::sync(s, tx) || changed
+}
+
+fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     dropdown::validate(s);
     let mut changed = s.animations && s.light.step(now);
     if s.brain_ui.dev {
@@ -3582,7 +3621,10 @@ fn main() {
     };
     // Closing the studio frees the model's VRAM; a refusal (call active) is
     // ignored and never blocks the exit for long.
-    rune::App::new(spec)
+    let app = rune::App::new(spec);
+    #[cfg(windows)]
+    let app = app.titlebar(rune::Titlebar::new(58.0));
+    app
         .on_close(|st: &mut State, _: &mut Tx| { st.waifu.close(); if !st.brain_ui.dev { bridge::unload_on_close(); } })
         .run();
 }

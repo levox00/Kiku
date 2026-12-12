@@ -52,6 +52,11 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.9.0** · Restart the bot and rebuild Studio as in step 3.
+With an active Kiku Waifu model, Studio now opens a transparent view when a
+call connects. Turn off **Auto call view** in **Settings → Appearance** to
+keep the full workspace open.
+
 **Upgrading to v0.8.2** · Keep your data directory, restart the bot, rebuild
 Studio as in step 3 and reopen it. On first startup Kiku combines previous
 friendship scores and call totals by Discord account. If you disabled banter
@@ -166,12 +171,15 @@ Live2D model and start it inside Studio. **Test movement** works offline.
 During calls, Kiku can drive mouth movement and choose gestures. Use
 **Open window** for a second view of the same model. Camera output starts off.
 
-[Viewer requirements, controls and privacy](control/docs/KIKU_WAIFU.md)
+**Call view** fills the Studio window with your live avatar. Use **Full view**
+to see the entire model or **Close-up** for facial expressions. Press **Esc**
+to get back to your previous page while the call continues. Use **Leave call**
+to disconnect. [Setup and controls](control/docs/KIKU_WAIFU.md#call-view)
 
 <details>
 <summary>Avatar setup</summary>
 
-[![Kiku Waifu setup with the camera off](docs/media/kiku-waifu.png)](docs/media/kiku-waifu.png)
+[![Kiku Waifu setup with Auto call view on and the camera off](docs/media/kiku-waifu.png)](docs/media/kiku-waifu.png)
 
 </details>
 
@@ -193,7 +201,7 @@ also drag the hue strip and color field or enter a six-digit hex value.
 **Reset** restores black and white. Turning off **Idle animations** stops
 the decorative motion. Kiku saves both preferences locally.
 
-[![Appearance previewing a pink tint while the white swatch and hex field retain the saved color](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
+[![Appearance with Auto call view enabled and a pink tint preview over the saved white accent](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
 
 In **Brain**, hover over a portrait or a name in **Inspector** to reveal
 nearby memories. Click a line to pin a preview, then select either end.

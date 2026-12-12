@@ -360,9 +360,15 @@ test('a failing ASR side channel never breaks the call', async t => {
 test('call status describes the live session even when no user id is given', async t => {
   const f=fixture(t);
   assert.equal(f.calls.status('10','').inCall,false);
+  assert.equal(f.calls.status().ready,false);
   const s=await f.calls.start(f.i);
+  s.setupPending=true;
+  assert.equal(f.calls.status().inCall,true);
+  assert.equal(f.calls.status().ready,false,'the avatar must not switch views while connecting');
+  s.setupPending=false;
   for(const userId of ['','42']){
     const st=f.calls.status('10',userId);
+    assert.equal(st.ready,true);
     assert.equal(st.inCall,true,'a live session is inCall regardless of the requester');
     assert.equal(st.guildId,'10');
     assert.equal(st.channelId,'30');
@@ -371,9 +377,11 @@ test('call status describes the live session even when no user id is given', asy
     assert.deepEqual(st.participants,[{id:'20',name:'20'}]);
   }
   assert.equal(f.calls.status('11','').inCall,false,'another guild does not claim the session');
+  assert.equal(f.calls.status('11','').ready,false);
   assert.equal(f.calls.status().inCall,true,'no guild means the only active session');
   await f.calls.stop(s,'test');
   assert.equal(f.calls.status('10','').inCall,false);
+  assert.equal(f.calls.status().ready,false);
 });
 
 test('the listening allow-list mutes unlisted speakers but keeps their presence', async t => {

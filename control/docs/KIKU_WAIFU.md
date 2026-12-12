@@ -13,7 +13,18 @@
 3. Click **Choose model** and select an authorized local `.model3.json` export. Keep the referenced MOC3, textures and other assets together. Click **Start service**.
 4. Use **Test movement** to check speech movement, nodding and smiling. Visible results depend on the input mappings and the actual deformations in the model. A mapped parameter can still have no visible effect on an unfinished rig.
 
-Studio remembers the two file locations and the AI control preference in the ignored local file `data/companion-studio/waifu.json`. Opening Studio, visiting a page or joining a call does not start the service or the camera.
+Studio remembers the two file locations and the AI control and Auto call view preferences in the ignored local file `data/companion-studio/waifu.json`. Opening Studio, visiting a page or joining a call does not start the service or the camera.
+
+## Call view
+
+With **Auto call view** on, Studio switches to a transparent live preview when Kiku connects to a call and a running avatar supplies its first visible frame. It also works if you start the viewer during the call. Loading a model for voice chat or playing a voice sample on its own does not trigger this view.
+
+- Drag the avatar or the small call status to move the window. The status shows when Kiku is speaking if AI control and tracking are available. An active camera adds a camera icon.
+- **Full view** fits the model above the controls. **Close-up** brings the face forward. This framing is independent of the regular Studio preview and camera output.
+- Press **Esc** or choose **Studio** to return to the same page. The call continues and the preview stays dismissed for this call. Choose **Call view** on Overview, Call or Kiku Waifu to open it again.
+- **Leave call** asks the bot to disconnect. Ending the call elsewhere or losing the viewer or bot connection also restores Studio.
+
+To stay in the regular workspace, switch off **Auto call view** on the Kiku Waifu page or under **Settings → Appearance**. You can still open **Call view** manually. The switch is on by default and is independent of **AI control**. It never turns on a camera, starts a service or opens another window.
 
 ## Use the avatar
 
@@ -41,4 +52,4 @@ Studio uses one uniquely named local session and verifies the model identifier o
 - **No mouth input** — Check the model's mouth mapping. A model without supported inputs can still be displayed.
 - **Camera unavailable** — Check OBS Virtual Camera and close other senders before trying again.
 
-The Windows UI was exercised with a separate real renderer and authorized test exports. The integration checks used simulated voice levels and gestures, including a separate local test bridge. They covered embedded frames, close-up, the optional window, navigation and stopping the service. Camera commands were tested with a stand-in. No live Discord call or camera transmission was made from Studio. The screenshot above uses synthetic Studio data and contains no model artwork.
+The Windows UI was exercised with a separate real renderer and authorized test exports. The integration checks used simulated voice levels and gestures, including a separate local test bridge. They covered embedded frames, close-up, the optional window, navigation and stopping the service. A native Windows test with simulated call state verified that the background had transparent pixels in both framings and returned to an opaque workspace. The test also covered manual entry, dismissal, voice samples and leaving a call. Camera commands were tested with a stand-in. No live Discord call or camera transmission was made from Studio. The screenshot above uses synthetic Studio data and contains no model artwork.

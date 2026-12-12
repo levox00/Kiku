@@ -25,7 +25,7 @@ export function modelState({ health = null, manager = null } = {}) {
 export function controlCallStatus(live, preview = null) {
   const current = live.status('', '');
   if (current.inCall || !preview || preview.aborted) return current;
-  return {...current,inCall:true,voiceChannel:'Voice preview',conversation:'Voice preview',state:'Preview',guildId:preview.guildId,channelId:preview.channelId,canJoin:false};
+  return {...current,inCall:true,ready:false,voiceChannel:'Voice preview',conversation:'Voice preview',state:'Preview',guildId:preview.guildId,channelId:preview.channelId,canJoin:false};
 }
 
 export function personalityView(store, scope = '@bot') {

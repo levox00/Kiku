@@ -6,6 +6,8 @@ use rune::{Pixels, TextStyle};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
+pub(super) mod call_view;
+
 pub(super) static MARK: Icon = Icon {
     name: "waifu-mark",
     view: 24.0,
@@ -31,6 +33,7 @@ pub(super) struct Companion {
     model: Option<PathBuf>,
     manual: bool,
     close_up: bool,
+    call: call_view::Preview,
     worker: Option<Worker>,
     stopping: bool,
     switching_window: bool,
@@ -71,9 +74,11 @@ impl Companion {
             .map(PathBuf::from)
             .filter(|p| valid_file(p, false));
         self.manual = data["manual"] == true;
+        self.call.auto = data["autoCallView"] != false;
     }
     fn save(&mut self) {
-        let data = json!({"viewer":self.viewer,"model":self.model,"manual":self.manual});
+        let data = json!({"viewer":self.viewer,"model":self.model,"manual":self.manual,
+                          "autoCallView":self.call.auto});
         if std::fs::create_dir_all("data/companion-studio")
             .and_then(|_| std::fs::write(PREFS, data.to_string()))
             .is_err()
@@ -144,9 +149,10 @@ impl Companion {
 }
 
 fn mode(s: &State) -> Mode {
+    let stage = s.waifu.call.requested() && s.joined && !s.offline;
     Mode {
-        preview: matches!(s.tab, Tab::Waifu | Tab::Overview | Tab::Call),
-        detail: s.tab == Tab::Waifu && s.waifu.close_up,
+        preview: stage || matches!(s.tab, Tab::Waifu | Tab::Overview | Tab::Call),
+        detail: stage || (s.tab == Tab::Waifu && s.waifu.close_up),
         drive: !s.waifu.manual && !s.offline && !s.brain_ui.dev,
     }
 }
@@ -161,6 +167,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(result) = worker.finished() {
         p.worker = None;
         p.image = None;
+        p.call.reset_frame();
         p.status = Value::Null;
         p.stopping = false;
         p.switching_window = false;
@@ -184,10 +191,13 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     p.status = update.state;
     if let Some((side, rgba)) = update.pixels {
+        p.call.measure(side, &rgba);
         p.image
             .get_or_insert_with(Pixels::new)
             .set(side, side, rgba);
         changed = true;
+    } else if !next.preview {
+        p.image = None;
     }
     changed
 }
@@ -668,6 +678,9 @@ pub(super) fn page(s: &State, width: f32, reduced: bool) -> El {
         if p.camera() {
             header = header.child(dashboard::badge("Camera on", true));
         }
+        if let Some(open) = call_view::launcher(s) {
+            header = header.child(open);
+        }
         header = header.child(button(
             s,
             "waifu-zoom",
@@ -710,7 +723,7 @@ pub(super) fn page(s: &State, width: f32, reduced: bool) -> El {
             .child(drive_card(s))
             .child(camera_card(s))
     };
-    body.child(panels)
+    body.child(call_view::preference(s)).child(panels)
 }
 
 #[cfg(test)]

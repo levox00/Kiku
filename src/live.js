@@ -122,12 +122,13 @@ export class LiveCalls {
   // the control UI can join by server/channel with no user id.
   status(guildId,userId){
     const s=this.lease.current;
-    const base={inCall:false,voiceChannel:'Not connected',channelId:null,guildId:null,participants:[],state:'idle',startedAt:null,conversation:'Ready for /join',canJoin:true,pipeline:this.cascadeActive?'cascade':'semi-full-duplex'};
+    const base={inCall:false,ready:false,voiceChannel:'Not connected',channelId:null,guildId:null,participants:[],state:'idle',startedAt:null,conversation:'Ready for /join',canJoin:true,pipeline:this.cascadeActive?'cascade':'semi-full-duplex'};
     if(!s)return base;
     const same=!guildId||s.guildId===guildId,joined=!!userId&&(s.owner===userId||s.mics.has(userId));
     const participants=[...s.mics.entries()].map(([id,m])=>({id,name:m.name||id}));
     return {
       inCall:same&&!s.closed,
+      ready:same&&!s.closed&&!s.setupPending,
       pipeline:s.pipeline??(this.cascadeActive?'cascade':'semi-full-duplex'),
       voiceChannel:same?(s.group?'Group voice call':joined?'Your private voice call':`Kiku is in <#${s.channelId}>`):'Kiku is busy on another server',
       channelId:same?s.channelId:null,

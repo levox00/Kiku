@@ -77,6 +77,9 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
         .center_y()
         .flex_wrap()
         .child(call_control(s, key));
+    if let Some(open) = waifu::call_view::launcher(s) {
+        actions = actions.child(open);
+    }
     if overview {
         let label = if s.joined {
             "Call details"

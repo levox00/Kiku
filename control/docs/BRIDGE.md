@@ -6,6 +6,8 @@ The local HTTP API exposes bot state and actions to Studio. The optional [Kiku W
 
 ## Avatar control
 
+In `GET /api/status`, `call.ready` indicates an established live voice session. It stays false during setup, voice previews and disconnects. Studio also checks `join.pending`, `call.inCall` and the first visible frame. It uses `call.startedAt` to keep a dismissed preview closed for the rest of that session. This works with AI control disabled.
+
 Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` (0–1), `gesture` (an allowed name or null) and `elapsed` (milliseconds). A request renews the avatar control lease for 1.5 seconds. The mouth level expires after 180 ms without playout. A gesture lasts up to 1.25 seconds. The endpoint accepts no camera, window or model commands.
 
 ## Shape
