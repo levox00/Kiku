@@ -15,6 +15,7 @@ const LAYERS: [u64; 4] = [99, 12, 22, 26];
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum Field {
     Moderation(moderation::Choice),
+    Integration(integrations::Choice),
     Backend,
     Layers,
     Recognition,
@@ -34,25 +35,34 @@ struct Item {
 }
 
 impl Field {
-    fn key(self) -> &'static str {
+    fn key(self, s: &State) -> String {
         match self {
+            Self::Integration(choice) => return choice.key(s),
             Self::Moderation(choice) => choice.key(),
             Self::Backend => "dialog-backend",
             Self::Layers => "dialog-gpu-offload",
             Self::Recognition => "test-asr",
             Self::Conversation => "test-dialog",
             Self::Voice => "test-tts",
-        }
+        }.into()
     }
 
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Integration(_) => "Discord server",
             Self::Moderation(choice) => choice.label(),
             Self::Backend => "Dialog model backend",
             Self::Layers => "GPU offload",
             Self::Recognition => "Speech recognition",
             Self::Conversation => "Conversation",
             Self::Voice => "Voice",
+        }
+    }
+
+    fn caption(self, s: &State) -> &str {
+        match self {
+            Self::Integration(choice) => choice.label(s),
+            _ => self.label(),
         }
     }
 
@@ -67,6 +77,7 @@ impl Field {
 
     pub(super) fn glyph(self, id: &str) -> &'static Icon {
         match self {
+            Self::Integration(_) => &navigation::SERVERS,
             Self::Moderation(_) => &moderation::SHIELD,
             Self::Backend if id == "cpu" => &CPU,
             Self::Backend if id == "auto" => &AUTO,
@@ -80,6 +91,15 @@ impl Field {
 
     fn items(self, s: &State) -> Vec<Item> {
         match self {
+            Self::Integration(choice) => choice
+                .items(s)
+                .into_iter()
+                .map(|(id, title)| Item {
+                    id,
+                    title,
+                    detail: String::new(),
+                })
+                .collect(),
             Self::Moderation(choice) => choice
                 .items(s)
                 .into_iter()
@@ -135,6 +155,7 @@ impl Field {
 
     fn selection(self, s: &State) -> String {
         match self {
+            Self::Integration(choice) => choice.selection(s),
             Self::Moderation(choice) => choice.selection(s),
             Self::Backend => s.dialog_backend.clone(),
             Self::Layers => s.dialog_gpu_layers.to_string(),
@@ -146,7 +167,8 @@ impl Field {
 
     fn available(self, s: &State) -> bool {
         match self {
-            Self::Moderation(choice) => s.tab == Tab::Moderation && !choice.items(s).is_empty(),
+            Self::Integration(choice) => !choice.items(s).is_empty(),
+            Self::Moderation(choice) => s.tab == Tab::Moderation && !s.integrations.safety && !choice.items(s).is_empty(),
             Self::Backend | Self::Layers => {
                 s.tab == Tab::Settings
                     && s.settings_section == SettingsSection::Runtime
@@ -160,8 +182,8 @@ impl Field {
         }
     }
 
-    fn item_key(self, id: &str) -> String {
-        format!("{}-{id}", self.key())
+    fn item_key(self, s: &State, id: &str) -> String {
+        format!("{}-{id}", self.key(s))
     }
 }
 
@@ -178,14 +200,14 @@ fn open(s: &mut State, field: Field, tx: &mut Tx, keyboard: bool) {
         .unwrap_or(first)
         .id
         .clone();
-    tx.focus(field.key(), keyboard);
-    tx.scroll_into_view(field.item_key(&cursor));
+    tx.focus(field.key(s), keyboard);
+    tx.scroll_into_view(field.item_key(s, &cursor));
     s.dropdown = Some(Open { field, cursor });
 }
 
 fn dismiss(s: &mut State, tx: &mut Tx, keyboard: bool) {
     if let Some(menu) = s.dropdown.take() {
-        tx.focus(menu.field.key(), keyboard);
+        tx.focus(menu.field.key(s), keyboard);
     }
 }
 
@@ -199,6 +221,7 @@ fn choose(s: &mut State, id: &str, tx: &mut Tx, keyboard: bool) {
         return;
     }
     match field {
+        Field::Integration(choice) => choice.choose(s, id),
         Field::Moderation(choice) => choice.choose(s, id),
         Field::Backend => {
             if let Some((backend, _, _)) = BACKENDS.into_iter().find(|(name, _, _)| *name == id) {
@@ -271,7 +294,7 @@ pub(super) fn keyboard(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
         _ => return false,
     };
     let cursor = items[next].id.clone();
-    tx.scroll_into_view(field.item_key(&cursor));
+    tx.scroll_into_view(field.item_key(s, &cursor));
     s.dropdown = Some(Open { field, cursor });
     true
 }
@@ -292,24 +315,26 @@ pub(super) fn validate(s: &mut State) {
 }
 
 pub(super) fn select(s: &State, field: Field) -> El {
-    let key = field.key();
+    let key = field.key(s);
     let id = field.selection(s);
     let current = field.items(s).into_iter().find(|item| item.id == id);
     let title = current.map(|i| i.title).unwrap_or_else(|| {
-        if id.is_empty() {
+        if matches!(field, Field::Integration(_)) {
+            if field.available(s) { "Choose an option".into() } else { "No options available".into() }
+        } else if id.is_empty() {
             "No compatible installed model".into()
         } else {
             id.clone()
         }
     });
-    let enabled = !id.is_empty() && field.available(s);
+    let enabled = (!id.is_empty() || matches!(field, Field::Integration(_))) && field.available(s);
     let menu = s.dropdown.as_ref().filter(|m| m.field == field);
     let color = if enabled { ink() } else { dim() };
     let accent = s.tint.accent();
     let mut trigger = row()
-        .key(key)
+        .key(&key)
         .role("combobox")
-        .label(field.label())
+        .label(field.caption(s))
         .a11y_value(title.clone())
         .has_popup(HasPopup::Listbox)
         .expanded(menu.is_some())
@@ -342,7 +367,7 @@ pub(super) fn select(s: &State, field: Field) -> El {
                 .rotate_motion(motion::SNAPPY),
         );
     if enabled {
-        trigger = controls::button(s, key, trigger)
+        trigger = controls::button(s, &key, trigger)
             .press_scale(0.992)
             .focusable(true)
             .on_press_tx(move |st: &mut State, tx| open(st, field, tx, false))
@@ -359,7 +384,7 @@ pub(super) fn select(s: &State, field: Field) -> El {
         if let Some(menu) = menu {
             trigger = trigger
                 .controls("choice-list")
-                .active_descendant(field.item_key(&menu.cursor))
+                .active_descendant(field.item_key(s, &menu.cursor))
                 .border(1.0, accent.alpha(0.76))
                 .fill(accent.mix(base(), 0.965));
         }
@@ -371,7 +396,7 @@ pub(super) fn select(s: &State, field: Field) -> El {
         .grow(1.0)
         .min_w(204.0)
         .gap(8.0)
-        .child(text(field.label()).font(type_::LABEL).color(muted()))
+        .child(text(field.caption(s).to_owned()).font(type_::LABEL).color(muted()).w_full().wrap_anywhere())
         .child(trigger)
 }
 
@@ -386,7 +411,7 @@ pub(super) fn overlay(s: &State, root: El, motion: bool) -> El {
     }
     let items = field.items(s);
     let selected = field.selection(s);
-    let width = rune::memo::window_layout(field.key())
+    let width = rune::memo::window_layout(&field.key(s))
         .map_or(292.0, |r| r[2])
         .max(236.0);
     let accent = s.tint.accent();
@@ -420,7 +445,7 @@ pub(super) fn overlay(s: &State, root: El, motion: bool) -> El {
         let hover_id = id.clone();
         let color = if active || chosen { ink() } else { muted() };
         let row = row()
-            .key(field.item_key(&id))
+            .key(field.item_key(s, &id))
             .role("option")
             .label(item.title.clone())
             .checked(chosen)
@@ -470,15 +495,15 @@ pub(super) fn overlay(s: &State, root: El, motion: bool) -> El {
         .key("choice-dismiss")
         .w_full()
         .h_full()
-        .anchored_backdrop(field.key())
+        .anchored_backdrop(field.key(s))
         .on_press_tx(|st: &mut State, tx| dismiss(st, tx, false))
         .on_escape(|st: &mut State, tx| dismiss(st, tx, true))
         .wheel_dismiss_below(true);
     let popup = col()
         .key("choice-list")
-        .label(field.label())
+        .label(field.caption(s))
         .role("listbox")
-        .anchored_fit(field.key(), Side::Bottom, Align::Start, 6.0)
+        .anchored_fit(field.key(s), Side::Bottom, Align::Start, 6.0)
         .anchored_round()
         .transition(controls::popover(motion))
         .transition_motion(

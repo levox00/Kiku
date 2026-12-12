@@ -46,8 +46,8 @@ static BACK: Icon = Icon {
 
 pub(super) const GROUPS: &[(&str, &[Tab])] = &[
     ("WORKSPACE", &[Tab::Overview]),
-    ("DISCORD", &[Tab::Call, Tab::Moderation]),
-    ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Waifu]),
+    ("DISCORD", &[Tab::Call, Tab::Moderation, Tab::Chat, Tab::Actions, Tab::Gaming, Tab::Events, Tab::Soundboard]),
+    ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Relationships, Tab::Waifu]),
     ("TOOLS", &[Tab::Models, Tab::TestCenter]),
     ("APP", &[Tab::Settings, Tab::Logs]),
 ];
@@ -55,6 +55,8 @@ pub(super) const GROUPS: &[(&str, &[Tab])] = &[
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Destination {
     Page(Tab),
+    Rules,
+    Safety,
     Settings(SettingsSection),
     Tests(TestCenterView),
 }
@@ -64,6 +66,8 @@ use Destination::*;
 impl Destination {
     pub(super) fn page(s: &State, tab: Tab) -> Self {
         match tab {
+            Tab::Moderation if s.integrations.safety => Safety,
+            Tab::Moderation => Rules,
             Tab::Settings => Settings(s.settings_section),
             Tab::TestCenter => Tests(s.test_center_view),
             _ => Page(tab),
@@ -73,6 +77,7 @@ impl Destination {
     fn tab(self) -> Tab {
         match self {
             Page(tab) => tab,
+            Rules | Safety => Tab::Moderation,
             Settings(_) => Tab::Settings,
             Tests(_) => Tab::TestCenter,
         }
@@ -81,6 +86,8 @@ impl Destination {
     pub(super) fn label(self) -> &'static str {
         match self {
             Page(t) => t.label(),
+            Rules => "Rules",
+            Safety => "Safety",
             Settings(SettingsSection::Appearance) => "Appearance",
             Settings(SettingsSection::Connection) => "Connection",
             Settings(SettingsSection::Voice) => "Voice",
@@ -93,6 +100,8 @@ impl Destination {
     pub(super) fn glyph(self) -> &'static Icon {
         match self {
             Page(t) => tab_icon(t),
+            Rules => &moderation::SHIELD,
+            Safety => &integrations::SAFETY,
             Settings(SettingsSection::Appearance) => &PALETTE,
             Settings(SettingsSection::Connection) => &ICON_DUPLEX,
             Settings(SettingsSection::Voice) => &ICON_VOICE,
@@ -111,7 +120,8 @@ impl Destination {
         match self {
             Settings(section) => s.settings_section = section,
             Tests(view) => s.test_center_view = view,
-            Page(Tab::Moderation) => moderation::refresh(s),
+            Rules | Safety => integrations::show_moderation(s, self == Safety),
+            Page(tab) if integrations::page_id(tab).is_some() => integrations::refresh(s),
             _ => {}
         }
         if s.brain_ui.dev {
@@ -303,10 +313,10 @@ fn sections(s: &State, choices: &[Destination]) -> El {
     for &dest in choices {
         let active = dest == current;
         let fg = if active { s.tint.accent() } else { muted() };
-        let prefix = if matches!(dest, Settings(_)) {
-            "settings"
-        } else {
-            "test-center"
+        let prefix = match dest {
+            Settings(_) => "settings",
+            Rules | Safety => "moderation",
+            _ => "test-center",
         };
         let key = format!("{prefix}-{}", dest.label());
         let tab = pressable(
@@ -316,6 +326,7 @@ fn sections(s: &State, choices: &[Destination]) -> El {
                 .role("tab")
                 .checked(active)
                 .focusable(true)
+                .press_on_return()
                 .focus_ring(1.0, 1.0, s.tint.accent())
                 .radius(6.0),
         )

@@ -15,6 +15,7 @@ mod dashboard;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
 mod moderation;
+mod integrations;
 mod waifu;
 mod waifu_service;
 mod mouse;
@@ -57,6 +58,12 @@ enum Tab {
     Overview,
     Call,
     Moderation,
+    Chat,
+    Actions,
+    Gaming,
+    Events,
+    Soundboard,
+    Relationships,
     Models,
     TestCenter,
     Voices,
@@ -73,6 +80,12 @@ impl Tab {
             Tab::Overview => "Overview",
             Tab::Call => "Call",
             Tab::Moderation => "Moderation",
+            Tab::Chat => "Chat",
+            Tab::Actions => "AI Actions",
+            Tab::Gaming => "Gaming",
+            Tab::Events => "Events",
+            Tab::Soundboard => "Soundboard",
+            Tab::Relationships => "Relationships",
             Tab::Models => "Models",
             Tab::TestCenter => "Test Center",
             Tab::Voices => "Voices",
@@ -245,6 +258,7 @@ struct State {
     test_center_view: TestCenterView,
     settings_section: SettingsSection,
     moderation: moderation::Moderation,
+    integrations: integrations::Integrations,
     recommendations_open: bool,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
@@ -365,6 +379,7 @@ impl Default for State {
             test_center_view: TestCenterView::default(),
             settings_section: SettingsSection::default(),
             moderation: moderation::Moderation::default(),
+            integrations: integrations::Integrations::default(),
             recommendations_open: false,
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
@@ -1662,6 +1677,12 @@ fn tab_icon(tab: Tab) -> &'static Icon {
         Tab::Overview => &ICON_OVERVIEW,
         Tab::Call => &navigation::PHONE,
         Tab::Moderation => &moderation::SHIELD,
+        Tab::Chat => &integrations::CHAT,
+        Tab::Actions => &integrations::ACTIONS,
+        Tab::Gaming => &integrations::GAMING,
+        Tab::Events => &integrations::EVENTS,
+        Tab::Soundboard => &integrations::SOUNDBOARD,
+        Tab::Relationships => &integrations::RELATIONSHIPS,
         Tab::Models => &ICON_MODELS,
         Tab::TestCenter => &ICON_TEST_CENTER,
         Tab::Voices => &ICON_VOICE,
@@ -1678,21 +1699,25 @@ fn sidebar_width(compact: bool, rail: bool) -> f32 {
 }
 
 fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El {
-    // Fit all five groups above the pinned shortcut at common window sizes.
-    let short = height < 830.0;
-    let minimal = height < 660.0;
-    let row_height = if minimal { 27.0 } else if height < 710.0 { 31.0 } else if short { 34.0 } else { 37.0 };
-    let mut items = col().w_full().gap(if short { 1.0 } else { 3.0 });
+    // Keep Settings and Logs reachable even when the middle groups must scroll.
+    let short = height < 1080.0;
+    let minimal = height < 700.0;
+    let row_height = if height < 790.0 { 27.0 } else if height < 870.0 { 30.0 } else if height < 950.0 { 33.0 } else { 37.0 };
+    let group = || col().w_full().gap(if short { 1.0 } else { 3.0 });
+    let mut items = group();
+    let mut app = group();
     for (index, &(caption, tabs)) in navigation::GROUPS.iter().enumerate() {
+        let mut section = group();
         if rail || minimal {
             if index > 0 {
-                items = items.child(el().w_full().h(1.0).my(if minimal { 1.0 } else { 5.0 }).fill(line()));
+                section = section.child(el().w_full().h(1.0).my(if minimal { 1.0 } else { 5.0 }).fill(line()));
             }
         } else {
-            items = items.child(text(caption).font(rune::TextStyle::new(10.0, 650.0)).color(dim())
-                .px(12.0).pt(if short { 6.0 } else { 15.0 }).pb(if short { 2.0 } else { 5.0 }));
+            section = section.child(text(caption).font(rune::TextStyle::new(10.0, 650.0)).color(dim())
+                .px(12.0).pt(if short { 4.0 } else { 15.0 }).pb(if short { 1.0 } else { 5.0 }));
         }
-        for tab in tabs { items = items.child(nav_item(*tab, s, rail, row_height, idle)); }
+        for tab in tabs { section = section.child(nav_item(*tab, s, rail, row_height, idle)); }
+        if tabs.contains(&Tab::Settings) { app = section; } else { items = items.child(section); }
     }
     let name = if s.identity_name.is_empty() { "Kiku" } else { &s.identity_name };
     let mut identity = row().w_full().center().gap(10.0)
@@ -1715,14 +1740,15 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
         if !compact { status = status.child(icon(&navigation::ARROW, 13.0).color(muted())); }
     }
     col().w(sidebar_width(compact, rail))
-        .h_full().min_h(0.0).py(if short { 9.0 } else { 16.0 }).px(if rail { 9.0 } else { 12.0 }).gap(if minimal { 4.0 } else { 10.0 })
+        .h_full().min_h(0.0).py(if short { 9.0 } else { 16.0 }).px(if rail { 9.0 } else { 12.0 }).gap(if short { 4.0 } else { 10.0 })
         .fill(panel()).border(1.0, line())
         .child(surface(s, Surface::Navigation, idle, "navigation-texture"))
-        .child(if height < 560.0 { el().size(0.0, 0.0) } else { identity })
-        .child(col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(items))
+        .child(if height < 770.0 { el().size(0.0, 0.0) } else { identity })
+        .child(col().key("sidebar-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(items))
+        .child(app)
         .child(pressable(el().key("resident-nav").role("button").label("Loaded models").focusable(true).press_on_return().focus_ring(1.0,1.0,s.tint.accent())
             .on_hover_change(move |st:&mut State,inside,_| if rail { navigation::hint(st,"resident-nav",inside) })
-            .w_full().h(if rail || minimal { 38.0 } else { 60.0 }).radius(10.0).center().fill(card_bottom().alpha(0.45)).border(1.0, line())
+            .w_full().h(if rail || minimal { 38.0 } else if short { 48.0 } else { 60.0 }).radius(10.0).center().fill(card_bottom().alpha(0.45)).border(1.0, line())
             .on_press(|st: &mut State| Destination::Tests(TestCenterView::LoadedModels).visit(st))
             .child(status)))
 }
@@ -1766,7 +1792,7 @@ fn metric(name: &'static str, value: String) -> El {
         .child(text(value).font(type_::LABEL).color(ink()).min_w(0.0).max_lines(1).truncate())
 }
 
-fn switch(s: &State, key: &'static str, on: bool, label: &'static str, press: impl Fn(&mut State) + 'static) -> El {
+fn switch(s: &State, key: &str, on: bool, label: &str, press: impl Fn(&mut State) + 'static) -> El {
     let knob = el().key(format!("{key}-knob")).size(18.0, 18.0).radius(9.0)
         .gradient(if on { raised() } else { ink() }, if on { base() } else { dim() })
         .shadow(1.0, 3.0, base().alpha(0.54))
@@ -3223,9 +3249,9 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     let page = match s.tab {
         Tab::Overview => dashboard::overview(s, cx.system_reduced_motion(),cx.window_size().0),
         Tab::Call => call_page(s,cx.system_reduced_motion()),
-        Tab::Moderation => col().w_full().gap(18.0)
-            .child(page_title(Tab::Moderation, ""))
-            .child(moderation::page(s)),
+        Tab::Moderation => integrations::moderation_page(s, cx.window_size().0, cx.system_reduced_motion()),
+        Tab::Chat | Tab::Actions | Tab::Gaming | Tab::Events | Tab::Soundboard | Tab::Relationships =>
+            integrations::page(s, cx.window_size()),
         Tab::Models => col().w_full().gap(18.0)
             .child(page_title(Tab::Models, "Browse, download and select models for each part of the voice pipeline."))
             .child(recommendations_section(s))
@@ -3244,7 +3270,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     // one rule that keeps a page from pushing the sidebar around: the column
     // may always shrink to the space the row gives it, and its own content
     // wraps or ellipsizes inside.
-    let fixed = matches!(s.tab,Tab::Settings | Tab::TestCenter);
+    let fixed = matches!(s.tab,Tab::Settings | Tab::TestCenter | Tab::Moderation) || integrations::page_id(s.tab).is_some();
     let frame = col().grow(1.0).min_w(0.0).h_full().padding(if cx.window_size().0<670.0{16.0}else{26.0}).gap(18.0);
     let frame = if fixed {frame} else {frame.scroll(rune::ScrollSpec::default())};
     frame.key(format!("page-{}",s.tab.label()))
@@ -3332,7 +3358,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "waifu" | "studio" | "test-preview" | "workspace-preview")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview")
     }) {
         s.brain_ui.dev = true;
         return s;
@@ -3608,6 +3634,7 @@ fn main() {
             ("studio", |s| { seed_brain(s); s.tab = Tab::Overview; }),
             ("appearance", |s| { seed_brain(s); s.tab = Tab::Settings; }),
             ("moderation", moderation::seed),
+            ("integrations", integrations::seed),
             ("waifu", |s| { seed_workspace(s); s.tab = Tab::Waifu; }),
             ("test-preview", seed_test_center),
             ("workspace-preview", seed_workspace),
