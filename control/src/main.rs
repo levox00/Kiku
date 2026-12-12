@@ -1,4 +1,4 @@
-//! Kiku – a native, monochrome control surface for the Discord companion.
+//! Kiku – a native, graphite control surface for the Discord companion.
 //! Built with Rune (https://github.com/anomalyco/rune) on a wgpu renderer.
 
 #![forbid(unsafe_code)]
@@ -9,25 +9,26 @@ mod brain;
 mod bridge;
 mod brain_ui;
 mod graph;
+mod tint;
 
 use rune::tok::{motion, type_};
-use rune::{AppSpec, Curve, Cx, Easing, El, Gradient, Icon, LoopSpec, PointerEvent, TextEdit, Transition, Tx, col, el, icon, oklch, oklcha, row, text, text_input};
+use rune::{AppSpec, Curve, Cx, Easing, El, Icon, LoopSpec, PointerEvent, TextEdit, Transition, Tx, col, el, icon, oklch, oklcha, row, text, text_input};
 
 use std::collections::HashMap;
-use std::f32::consts::FRAC_PI_2;
 
-// Monochrome palette – control/docs/UI.md.
-pub(crate) fn base() -> rune::Color { oklch(0.09, 0.0, 0.0) }
-pub(crate) fn panel() -> rune::Color { oklch(0.125, 0.0, 0.0) }
-pub(crate) fn card_top() -> rune::Color { oklch(0.175, 0.0, 0.0) }
-pub(crate) fn card_bottom() -> rune::Color { oklch(0.135, 0.0, 0.0) }
-pub(crate) fn raised() -> rune::Color { oklch(0.22, 0.0, 0.0) }
-pub(crate) fn line() -> rune::Color { oklcha(0.85, 0.0, 0.0, 0.09) }
-pub(crate) fn rim() -> rune::Color { oklcha(0.95, 0.0, 0.0, 0.10) }
-pub(crate) fn rim_low() -> rune::Color { oklcha(0.95, 0.0, 0.0, 0.02) }
-pub(crate) fn ink() -> rune::Color { oklch(0.97, 0.0, 0.0) }
-pub(crate) fn muted() -> rune::Color { oklch(0.64, 0.0, 0.0) }
-pub(crate) fn dim() -> rune::Color { oklch(0.46, 0.0, 0.0) }
+
+// Graphite surfaces with a cool accent shared by navigation and the graph.
+pub(crate) fn base() -> rune::Color { oklch(0.155, 0.012, 260.0) }
+pub(crate) fn panel() -> rune::Color { oklch(0.185, 0.012, 260.0) }
+pub(crate) fn card_top() -> rune::Color { oklch(0.235, 0.016, 260.0) }
+pub(crate) fn card_bottom() -> rune::Color { oklch(0.205, 0.014, 260.0) }
+pub(crate) fn raised() -> rune::Color { oklch(0.275, 0.018, 260.0) }
+pub(crate) fn line() -> rune::Color { oklcha(0.89, 0.02, 250.0, 0.13) }
+pub(crate) fn rim() -> rune::Color { oklcha(0.95, 0.02, 250.0, 0.17) }
+pub(crate) fn rim_low() -> rune::Color { oklcha(0.95, 0.02, 250.0, 0.06) }
+pub(crate) fn ink() -> rune::Color { oklch(0.975, 0.005, 250.0) }
+pub(crate) fn muted() -> rune::Color { oklch(0.78, 0.018, 250.0) }
+pub(crate) fn dim() -> rune::Color { oklch(0.655, 0.022, 250.0) }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {
@@ -93,10 +94,6 @@ struct SettingRow {
     key: String,
     value: String,
     detail: String,
-}
-
-struct EventRow {
-    summary: String,
 }
 
 struct ModelRow {
@@ -186,7 +183,9 @@ struct State {
     tab: Tab,
     snap: Snapshot,
     models: Vec<ModelRow>,
-    events: Vec<EventRow>,
+    // Only one reconnect probe may be outstanding while the host is offline.
+    reconnect: Option<std::thread::JoinHandle<bool>>,
+    offline: bool,
     settings: Vec<SettingRow>,
     servers: Vec<ServerRow>,
     target_user: TextEdit,
@@ -227,6 +226,7 @@ struct State {
     live_timing: serde_json::Value,
     test_notice: String,
     asr_sidecar: bool,
+    tint: tint::Tint,
     animations: bool,
     pointer: [f32; 2],
     pointer_target: [f32; 2],
@@ -300,7 +300,8 @@ impl Default for State {
             tab: Tab::Overview,
             snap: Snapshot::default(),
             models: Vec::new(),
-            events: Vec::new(),
+            reconnect: None,
+            offline: false,
             settings: Vec::new(),
             servers: Vec::new(),
             target_user: TextEdit::new(""),
@@ -341,6 +342,7 @@ impl Default for State {
             live_timing: serde_json::Value::Null,
             test_notice: String::new(),
             asr_sidecar: false,
+            tint: tint::Tint::default(),
             animations: true,
             pointer: [0.5, 0.45],
             pointer_target: [0.5, 0.45],
@@ -406,9 +408,11 @@ impl Default for State {
 // Use the same flowing GPU field as the Brain canvas throughout the app.
 fn backdrop(s: &State, reduced_motion: bool, size: [f32; 2]) -> El {
     let motion = s.animations && !reduced_motion;
+    let [r, g, b] = s.tint.shader_rgb();
     let shader = rune::ElementShader::new(rune::ShaderSpec::new(brain_ui::BRAIN_BACKGROUND_WGSL))
         .uniform_vec4([s.pointer[0] * size[0], s.pointer[1] * size[1],
-            if s.pointer_active { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }]);
+            if s.pointer_active && motion { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }])
+        .uniform_vec4([r, g, b, 0.0]);
     let shader = if motion { shader.with_clock() } else { shader };
     el().key("global-background").absolute(0.0, 0.0).w_full().h_full().shader(shader)
 }
@@ -1045,7 +1049,6 @@ fn refresh_events(st: &mut State) {
                 brain_ui::mark_ok(st);
                 st.brain_ui.origin = "events";
             }
-            st.events = brain_rows(st, 40);
             st.snap.error.clear();
         }
         Err(e) => {
@@ -1055,10 +1058,6 @@ fn refresh_events(st: &mut State) {
     }
 }
 
-fn brain_rows(st: &State, limit: usize) -> Vec<EventRow> {
-    st.brain.recent(limit).map(|e| EventRow { summary: e.summary() }).collect()
-}
-
 // Drain the background SSE reader on the UI thread; never blocks.
 fn drain_brain(st: &mut State) -> bool {
     let Some(stream) = st.brain_stream.as_ref() else { return false };
@@ -1066,7 +1065,6 @@ fn drain_brain(st: &mut State) -> bool {
     if msgs.is_empty() {
         return false;
     }
-    let mut fresh = false;
     for msg in msgs {
         match msg {
             bridge::BrainMsg::Connected => st.brain_live = true,
@@ -1075,13 +1073,9 @@ fn drain_brain(st: &mut State) -> bool {
                 if matches!(ev.kind.as_str(), "scope_reset" | "ScopeReset") { brain_ui::invalidate_scope(st); }
                 if st.brain.push(ev.clone()) {
                     brain_ui::observe(st, &ev);
-                    fresh = true;
                 }
             }
         }
-    }
-    if fresh {
-        st.events = brain_rows(st, 40);
     }
     true
 }
@@ -1493,7 +1487,7 @@ pub(crate) fn pressable(e: El) -> El {
 fn chip(label: &'static str, value: String, accent: bool) -> El {
     col().gap(2.0)
         .child(text(label).font(type_::LABEL).color(dim()))
-        .child(text(value).font(type_::LABEL).color(if accent { ink() } else { muted() }))
+        .child(text(value).font(type_::LABEL).color(if accent { ink() } else { muted() }).max_lines(1).truncate())
 }
 
 #[derive(Debug, PartialEq)]
@@ -1565,7 +1559,7 @@ fn model_vram_label(model: &ModelRow) -> String {
 fn gpu_block(s: &State, compact: bool) -> El {
     let (stack, description, color) = stack_vram_presentation(s);
     let vram = if s.gpu_reading_valid { vram_text(s) } else { "–".into() };
-    let gpu_line = if compact { format!("GPU {:.0}% · VRAM {vram}", s.gpu_load) }
+    let gpu_line = if !s.gpu_reading_valid { "GPU unavailable".into() } else if compact { format!("GPU {:.0}% · VRAM {vram}", s.gpu_load) }
         else { format!("GPU {:.0}% · {} · VRAM {vram}", s.gpu_load, temp_text(s).replace(' ', "")) };
     col().gap(1.0)
         .child(text(gpu_line).font(type_::LABEL).color(muted()))
@@ -1580,15 +1574,16 @@ fn status_strip(s: &State, width: f32) -> El {
     let model = model_text(s);
     let call = if s.joined { "Connected".to_string() } else { "Idle".to_string() };
     let mut strip = row().w_full().h(58.0).px(if narrow { 10.0 } else { 22.0 }).center().gap(if narrow { 8.0 } else { 16.0 })
-        .linear_gradient(std::f32::consts::PI, [(0.0, oklch(0.155, 0.0, 0.0)), (1.0, panel())])
+        .fill(panel())
         .border_gradient(1.0, rim(), rim_low())
-        .child(row().center().gap(10.0)
-            .child(icon(&ICON_KIKU, 22.0).color(ink()))
-            .child(text("KIKU").font(type_::LABEL).color(ink())))
+        .child(row().center().gap(8.0)
+            .child(icon(&ICON_KIKU, 32.0).color(s.tint.accent()))
+            .child(text("Kiku").font(rune::TextStyle::new(19.0, 680.0)).color(ink()))
+            .child(if compact { el().size(0.0, 0.0) } else { text("Studio").font(rune::TextStyle::new(19.0, 420.0)).color(muted()) }))
         .child(el().grow(1.0).min_w(0.0))
         .child(gpu_block(s, compact));
     if width >= 1200.0 {
-        strip = strip.child(chip("MODEL", model, false));
+        strip = strip.child(chip("MODEL", model, false).max_w(240.0));
     }
     if width >= 850.0 { strip = strip.child(chip("CALL", call, s.joined)); }
     strip = strip.child(unload_button(s).key("status-unload"));
@@ -1617,18 +1612,6 @@ fn status_notice(s: &State) -> El {
             .child(text("Dismiss").font(type_::LABEL).color(ink()))))
 }
 
-// Moving sheen for the active tab: a real WGSL pass that samples the item's
-// own subtree and adds a slow diagonal band of light.
-const NAV_SHEEN_WGSL: &str = r#"
-@fragment
-fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
-    let src = rune_sample(in.uv);
-    let band = fract((in.uv.x * 0.7 + in.uv.y * 0.3) - u_rune.time * 0.07);
-    let sheen = smoothstep(0.0, 0.10, band) * (1.0 - smoothstep(0.10, 0.26, band)) * 0.055;
-    return vec4<f32>(src.rgb + vec3<f32>(sheen) * src.a, src.a);
-}
-"#;
-
 // Monochrome stroke icons (SVG bodies rendered by Rune's icon()).
 static ICON_OVERVIEW: Icon = Icon { name: "overview", view: 16.0, body: r#"<rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke="currentColor" fill="none"/><path d="M2.5 6.5h11M6.5 6.5v7" stroke="currentColor"/>"# };
 static ICON_CALL: Icon = Icon { name: "call", view: 16.0, body: r#"<rect x="6" y="2" width="4" height="8" rx="2" stroke="currentColor" fill="none"/><path d="M4 8a4 4 0 0 0 8 0M8 12v2" stroke="currentColor" fill="none"/>"# };
@@ -1653,79 +1636,66 @@ fn tab_icon(tab: Tab) -> &'static Icon {
     }
 }
 
-fn nav_item(tab: Tab, s: &State) -> El {
+fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32) -> El {
     let active = s.tab == tab;
-    let mut indicator = el().size(3.0, 17.0).radius(2.0)
-        .fill(if active { ink() } else { panel() })
-        .shadow(0.0, if active { 10.0 } else { 0.0 }, oklcha(0.98, 0.0, 0.0, 0.55));
-    // A slow breath on the active marker: alive, but never a blinking dot.
-    if active && s.animations {
-        indicator = indicator.looping(LoopSpec::opacity(4.2, 0.0, 0.55, 0.95));
+    let mut body = row().w_full().h_full().center().gap(11.0);
+    if !rail { body = body.px(12.0).justify_start(); }
+    body = body.child(icon(tab_icon(tab), 18.0).color(if active { s.tint.accent() } else { muted() }));
+    if !rail {
+        body = body.child(text(tab.label()).font(rune::TextStyle::new(13.0, 530.0))
+            .color(if active { ink() } else { muted() }));
     }
-    let mut item = el().key(tab.label()).w_full().h(36.0).radius(9.0)
-        .fill(if active { raised() } else { panel() })
-        .linear_gradient(FRAC_PI_2, if active {
-            [(0.0, oklcha(0.98, 0.0, 0.0, 0.14)), (0.5, oklcha(0.98, 0.0, 0.0, 0.05)), (1.0, oklcha(0.98, 0.0, 0.0, 0.01))]
-        } else {
-            [(0.0, oklcha(0.98, 0.0, 0.0, 0.035)), (0.5, oklcha(0.98, 0.0, 0.0, 0.015)), (1.0, oklcha(0.98, 0.0, 0.0, 0.0))]
+    pressable(el().key(tab.label()).role("button").label(tab.label()).w_full().h(row_height).radius(9.0)
+        .fill(if active { panel().mix(s.tint.accent(), 0.042) } else { panel() })
+        .border(1.0, s.tint.accent().alpha(if active { 0.22 } else { 0.0 }))
+        .on_press(move |st: &mut State| {
+            st.tab = tab;
+            if tab == Tab::Voices { refresh_tts(st); }
+            if tab == Tab::TestCenter { refresh_test_studio(st); refresh_resident(st); }
         })
-        .motion(motion::SNAPPY)
-        .hover_fill(oklcha(0.98, 0.0, 0.0, 0.05))
-        .press_fill(oklcha(0.98, 0.0, 0.0, 0.09))
-        .on_press(move |st: &mut State| { st.tab = tab; if tab == Tab::Voices { refresh_tts(st); } if tab == Tab::TestCenter { refresh_test_studio(st); refresh_resident(st); } })
-        .child(row().w_full().h_full().px(11.0).center_y().justify_start().gap(10.0)
-            .child(indicator)
-            .child(icon(tab_icon(tab), 16.0).key("icon").color(if active { ink() } else { muted() }))
-            .child(text(tab.label()).font(type_::LABEL).color(if active { ink() } else { muted() })));
-    if active {
-        item = item.shader(rune::ElementShader::new(rune::ShaderSpec::new(NAV_SHEEN_WGSL)).with_clock());
-    }
-    item
+        .child(body))
 }
 
-fn sidebar(s: &State, compact: bool) -> El {
-    let mut items = col().w_full().gap(3.0);
+fn sidebar(s: &State, compact: bool, rail: bool, height: f32) -> El {
+    let short = height < 670.0;
+    let minimal = height < 490.0;
+    let row_height = if minimal { 27.0 } else if short { 31.0 } else { 37.0 };
+    let mut items = col().w_full().gap(if short { 1.0 } else { 3.0 });
     let groups: [(&str, &[Tab]); 3] = [
         ("SYSTEM", &[Tab::Overview, Tab::Call, Tab::Voices, Tab::TestCenter]),
         ("MIND", &[Tab::Models, Tab::Brain, Tab::Personality]),
         ("APP", &[Tab::Settings, Tab::Logs]),
     ];
     for (caption, tabs) in groups {
-        items = items.child(text(caption).font(type_::LABEL).color(dim()).px(9.0).pt(10.0).pb(4.0));
-        for tab in tabs {
-            items = items.child(nav_item(*tab, s));
-        }
+        items = items.child(if rail || minimal { el().w_full().h(1.0).my(if minimal { 2.0 } else { 5.0 }).fill(line()) }
+            else { text(caption).font(rune::TextStyle::new(10.0, 650.0)).color(dim()).px(12.0).pt(if short { 6.0 } else { 15.0 }).pb(if short { 2.0 } else { 5.0 }) });
+        for tab in tabs { items = items.child(nav_item(*tab, s, rail, row_height)); }
     }
-    let vram = if s.snap.gpu.is_empty() { format!("{:.1} / {:.1} GB", s.vram_used_gb, s.vram_total_gb) } else { s.snap.gpu.clone() };
-    let model = if s.snap.model.is_empty() { s.model.to_string() } else { s.snap.model.clone() };
-    let last = s.events.first().map(|e| e.summary.clone()).unwrap_or_else(|| "no activity yet".to_string());
-    let status = col().w_full().pt(12.0).gap(8.0)
-        .child(el().w_full().h(1.0).fill(line()))
-        .child(col().w_full().padding(11.0).radius(10.0).gap(4.0)
-            .fill(panel())
-            .gradient(oklcha(0.98, 0.0, 0.0, 0.045), oklcha(0.0, 0.0, 0.0, 0.0))
-            .border_gradient(1.0, rim(), rim_low())
-            .child(text("VRAM").font(type_::LABEL).color(dim()))
-            .child(text(vram).font(type_::LABEL).color(ink()))
-            .child(text(model).font(type_::LABEL).color(muted()).w_full().max_lines(1).truncate())
-            .child(pressable(el().key("resident-nav").w_full().h(25.0).center_y().radius(5.0)
-                .on_press(|st: &mut State| { refresh_resident(st); st.test_center_view = TestCenterView::LoadedModels; st.tab = Tab::TestCenter; })
-                .child(text(s.resident_models["models"].as_array().map(|m| format!("{} loaded · manage", m.len())).unwrap_or_else(|| "Loaded models · manage".into())).font(type_::LABEL).color(ink())))))
-        .child(col().w_full().px(4.0).gap(2.0)
-            .child(text(s.snap.call.clone()).font(type_::LABEL).color(muted()))
-            .child(text(last).font(type_::LABEL).color(dim())));
-    col().w(if compact { 172.0 } else { 208.0 }).h_full().min_h(0.0).pt(16.0).px(12.0).pb(14.0)
-        .linear_gradient(std::f32::consts::PI, [(0.0, panel()), (1.0, oklch(0.095, 0.0, 0.0))])
-        .border_gradient(1.0, rim(), rim_low())
-        .child(col().w_full().px(8.0).pb(14.0).gap(2.0)
-            .child(text(if s.identity_name.is_empty() { "KIKU".to_string() } else { s.identity_name.to_uppercase() }).font(type_::TITLE)
-                .text_gradient(Gradient::horizontal(ink(), oklch(0.55, 0.0, 0.0))))
-            .child(text("CONTROL SURFACE").font(type_::LABEL).color(dim())))
-        // The nav list scrolls on its own; the live status block stays pinned
-        // at the bottom so it is never pushed out of the window.
-        .child(col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default())
-            .child(items))
-        .child(status)
+    let name = if s.identity_name.is_empty() { "Kiku" } else { &s.identity_name };
+    let mut identity = row().w_full().center().gap(10.0)
+        .child(el().size(34.0, 34.0).radius(17.0).center().fill(raised()).border(1.0, rim())
+            .child(text(name.chars().next().unwrap_or('K').to_uppercase().to_string()).font(type_::TITLE).color(s.tint.accent())));
+    let mut status = row().w_full().center().gap(9.0)
+        .child(icon(&ICON_MODELS, 18.0).color(muted()));
+    if !rail {
+        identity = identity.px(8.0).justify_start()
+            .child(col().grow(1.0).min_w(0.0).gap(2.0)
+                .child(text(name.to_string()).font(type_::TITLE).color(ink()).w_full().max_lines(1).truncate())
+                .child(text("Companion").font(type_::LABEL).color(dim())));
+        let count = s.resident_models["models"].as_array().map(|m| format!("{} loaded", m.len())).unwrap_or_else(|| "Loaded models".into());
+        status = status.px(12.0).justify_start().child(col().gap(3.0)
+            .child(text(count).font(type_::LABEL).color(ink()))
+            .child(text(if s.gpu_reading_valid { vram_text(s) } else { "Manage models".into() }).font(type_::LABEL).color(dim())));
+    }
+    col().w(if rail { 60.0 } else if compact { 172.0 } else { 208.0 })
+        .h_full().min_h(0.0).py(if short { 9.0 } else { 16.0 }).px(if rail { 9.0 } else { 12.0 }).gap(if minimal { 4.0 } else { 10.0 })
+        .fill(panel()).border(1.0, line())
+        .child(if height < 560.0 { el().size(0.0, 0.0) } else { identity })
+        .child(col().w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(items))
+        .child(pressable(el().key("resident-nav").role("button").label("Manage loaded models")
+            .w_full().h(if rail || minimal { 38.0 } else { 60.0 }).radius(10.0).center().fill(card_bottom()).border(1.0, line())
+            .on_press(|st: &mut State| { refresh_resident(st); st.test_center_view = TestCenterView::LoadedModels; st.tab = Tab::TestCenter; })
+            .child(status)))
 }
 
 fn card(title: impl Into<String>, body: El) -> El {
@@ -1739,7 +1709,7 @@ fn card(title: impl Into<String>, body: El) -> El {
         .border_gradient(1.0, rim(), rim_low())
         .shadow(8.0, 24.0, oklcha(0.0, 0.0, 0.0, 0.45))
         .padding(18.0).gap(12.0)
-        .child(text(title.into()).font(type_::LABEL).color(dim()))
+        .child(text(title.into()).font(rune::TextStyle::new(11.0, 640.0)).color(muted()))
         .child(body)
 }
 
@@ -1761,15 +1731,15 @@ fn metric(name: &'static str, value: String) -> El {
         .child(text(value).font(type_::LABEL).color(ink()).min_w(0.0).max_lines(1).truncate())
 }
 
-fn switch(key: &'static str, on: bool, label: &'static str, press: impl Fn(&mut State) + 'static) -> El {
+fn switch(s: &State, key: &'static str, on: bool, label: &'static str, press: impl Fn(&mut State) + 'static) -> El {
     let knob = el().key(format!("{key}-knob")).size(18.0, 18.0).radius(9.0)
         .fill(if on { base() } else { muted() })
         .absolute(if on { 18.0 } else { 2.0 }, 2.0)
         .motion(motion::SNAPPY);
     el().key(key).role("switch").label(label).checked(on).focusable(true)
         .size(38.0, 22.0).radius(11.0)
-        .fill(if on { ink() } else { oklch(0.30, 0.0, 0.0) })
-        .gradient(if on { ink() } else { oklch(0.34, 0.0, 0.0) }, if on { oklch(0.82, 0.0, 0.0) } else { oklch(0.22, 0.0, 0.0) })
+        .fill(if on { s.tint.accent() } else { raised() })
+        .border(1.0, line())
         .motion(motion::SNAPPY)
         .on_press(press)
         .child(knob)
@@ -1777,22 +1747,18 @@ fn switch(key: &'static str, on: bool, label: &'static str, press: impl Fn(&mut 
 
 fn page_title(title: &'static str, subtitle: &'static str) -> El {
     col().gap(5.0)
-        .child(text(title).font(type_::TITLE).text_gradient(Gradient::horizontal(ink(), oklch(0.62, 0.0, 0.0))))
+        .child(text(title).font(rune::TextStyle::new(24.0, 650.0)).color(ink()))
         .child(text(subtitle).font(type_::BODY).color(muted()))
 }
 
 // A segmented meter: 14 GPU-painted cells, filled ones lit from the top.
-fn meter(ratio: f32) -> El {
+fn meter(s: &State, ratio: f32) -> El {
     let filled = (ratio.clamp(0.0, 1.0) * 14.0).round() as usize;
     let mut bar = row().w_full().h(10.0).gap(4.0);
     for k in 0..14 {
         let on = k < filled;
         bar = bar.child(el().grow(1.0).h(10.0).radius(3.0)
-            .fill(if on { ink() } else { oklch(0.24, 0.0, 0.0) })
-            .gradient(
-                if on { ink() } else { oklch(0.26, 0.0, 0.0) },
-                if on { oklch(0.72, 0.0, 0.0) } else { oklch(0.20, 0.0, 0.0) },
-            ));
+            .fill(if on { s.tint.accent() } else { raised() }));
     }
     bar
 }
@@ -1805,13 +1771,20 @@ fn telemetry(label: &'static str, value: String) -> El {
 
 fn vram_card(s: &State) -> El {
     let ratio = if s.vram_total_gb > 0.0 { (s.vram_used_gb / s.vram_total_gb).clamp(0.0, 1.0) } else { 0.0 };
+    if !s.gpu_reading_valid {
+        return card("SYSTEM", col().w_full().gap(12.0)
+            .child(text("GPU telemetry unavailable").font(type_::BODY).color(muted()))
+            .child(meter(s, 0.0))
+            .child(telemetry("MODEL", model_text(s)))
+            .child(model_state_badge(s)));
+    }
     card("SYSTEM", col().w_full().gap(14.0)
         .child(row().center().gap(8.0).flex_wrap()
             .child(text(format!("{:.1}", s.vram_used_gb)).font(type_::TITLE).color(ink()))
             .child(text(format!("GB of {:.1} GB VRAM", s.vram_total_gb)).font(type_::BODY).color(muted()).min_w(0.0))
             .child(el().grow(1.0))
             .child(text(format!("{:.0}%", ratio * 100.0)).font(type_::LABEL).color(ink())))
-        .child(meter(ratio))
+        .child(meter(s, ratio))
         .child(row().w_full().gap(22.0).flex_wrap()
             .child(telemetry("GPU", format!("{:.0}%", s.gpu_load)))
             .child(telemetry("TEMP", temp_text(s)))
@@ -1869,7 +1842,7 @@ fn voice_card(s: &State) -> El {
         .child(row().w_full().center().flex_wrap()
             .child(text(if s.duplex { "Semi-full-duplex" } else { "3-layer cascade" }).font(type_::BODY).color(ink()))
             .child(el().grow(1.0).min_w(8.0))
-            .child(switch("duplex", s.duplex, "Voice architecture", |st: &mut State| set_duplex(st, !st.duplex))))
+            .child(switch(s, "duplex", s.duplex, "Voice architecture", |st: &mut State| set_duplex(st, !st.duplex))))
         .child(text(if s.duplex {
             "Speech-to-speech runs independently; the optional ASR side channel feeds the shared Brain."
         } else {
@@ -2751,7 +2724,7 @@ fn cascade_card(s: &State) -> El {
 
 fn overview(s: &State) -> El {
     col().w_full().gap(18.0)
-        .child(page_title("Overview", if s.snap.error.is_empty() { "Live state of the companion" } else { "Bridge offline – start the bot, then press Refresh" }))
+        .child(page_title("Overview", if s.snap.error.is_empty() { "Live state of the companion" } else { "Bridge offline. Start Kiku to reconnect automatically." }))
         .child(row().w_full().gap(18.0).flex_wrap()
             // Below a readable card width the two stack; above it they share
             // the row. 196 is the narrowest content column the app can have.
@@ -2994,7 +2967,7 @@ fn listening_card(s: &State) -> El {
             .child(col().gap(2.0).grow(1.0).min_w(0.0)
                 .child(text("Listen to everyone").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
                 .child(text("When off, only the allow-listed users are heard.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
-            .child(switch("listen-all", s.listen_all, "Listen to everyone", toggle_listen_all)));
+            .child(switch(s, "listen-all", s.listen_all, "Listen to everyone", toggle_listen_all)));
     if s.listen_all {
         body = body.child(text("Everyone in the call is heard.").font(type_::LABEL).color(dim()));
     } else {
@@ -3115,7 +3088,7 @@ fn settings_page(s: &State) -> El {
             .child(col().gap(2.0).grow(1.0).min_w(0.0)
                 .child(text("Downgrade models under GPU pressure").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
                 .child(text("When VRAM runs low, step down to a smaller model instead of failing the call.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
-            .child(switch("auto-downgrade", s.auto_downgrade, "Automatic downgrade", toggle_auto_downgrade)))
+            .child(switch(s, "auto-downgrade", s.auto_downgrade, "Automatic downgrade", toggle_auto_downgrade)))
         .child(row().w_full().center().flex_wrap()
             .child(text("Reserve VRAM for other apps").font(type_::BODY).color(ink()).min_w(0.0).max_lines(1).truncate())
             .child(el().grow(1.0).min_w(8.0))
@@ -3146,15 +3119,19 @@ fn settings_page(s: &State) -> El {
     let animations = row().w_full().center().flex_wrap()
         .child(col().gap(2.0).grow(1.0).min_w(0.0)
             .child(text("Idle animations").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
-            .child(text("Breathing marker and slow background drift.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
-        .child(switch("animations", s.animations, "Idle animations", |st: &mut State| st.animations = !st.animations));
+            .child(text("Allow gentle background motion.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
+        .child(switch(s, "animations", s.animations, "Idle animations", |st: &mut State| st.animations = !st.animations));
     col().w_full().gap(18.0)
-        .child(page_title("Settings", "Connection, voice, runtime and interface"))
+        .child(page_title("Settings", "Appearance, voice and runtime preferences"))
+        .child(card("APPEARANCE", col().w_full().gap(20.0)
+            .child(tint::picker(s))
+            .child(el().w_full().h(1.0).fill(line()))
+            .child(animations)))
         .child(card("FULL-DUPLEX MEMORY", row().w_full().center().gap(10.0).flex_wrap()
             .child(col().grow(1.0).min_w(0.0).gap(3.0)
                 .child(text("Transcription for the shared Brain").font(type_::BODY).color(ink()).w_full())
                 .child(text("Enables local speech recognition for the shared Brain in duplex calls. Automatic memory still requires each person's memory setting; reconnect after changing it.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
-            .child(switch("asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
+            .child(switch(s, "asr-sidecar", s.asr_sidecar, "Full-duplex transcription", set_asr_sidecar))))
         .child(card("VOICE PRESETS", row().w_full().center().gap(12.0)
             .child(text("Manage named reference recordings and voice descriptions.").font(type_::LABEL).color(muted()).grow(1.0))
             .child(pressable(el().h(30.0).px(12.0).radius(7.0).center().fill(raised()).border(1.0,line())
@@ -3168,8 +3145,9 @@ fn settings_page(s: &State) -> El {
         .child(card("IDLE & POWER", power_card))
         .child(card("DIALOG RUNTIME", runtime_card))
         .child(card("GPU HEADROOM", headroom))
-        .child(card("INTERFACE", animations))
-}fn mood_stepper(field: &'static str, value: u32) -> El {
+}
+
+fn mood_stepper(field: &'static str, value: u32) -> El {
     row().center().gap(6.0)
         .child(text(field).font(type_::LABEL).color(dim()))
         .child(pressable(el().size(22.0, 22.0).radius(6.0).center().fill(raised()).border(1.0, line())
@@ -3352,13 +3330,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_hover_change(|st: &mut State, inside: bool, _: &mut Tx| {
             if !inside { st.pointer_active = false; }
         })
-        .child(backdrop(s, cx.system_reduced_motion(), [width, height]))
+        .child(if s.tab == Tab::Brain { el().size(0.0, 0.0) } else { backdrop(s, cx.system_reduced_motion(), [width, height]) })
         .child(col().w_full().h_full().min_h(0.0)
             .child(status_strip(s, width))
             .child(download_rail(s))
             .child(status_notice(s))
             .child(row().w_full().grow(1.0).min_h(0.0)
-                .child(sidebar(s, compact))
+                .child(sidebar(s, compact, width < 670.0, height))
                 .child(content(s, compact, cx))))
         .child(model_info_tooltip(s))
 }
@@ -3367,6 +3345,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 // the Refresh control updates it later. A missing bridge leaves the defaults.
 fn initial() -> State {
     let mut s = State::default();
+    // Capture synthetic scenes without starting the real event stream or using local preferences.
+    if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance")
+    }) {
+        s.brain_ui.dev = true;
+        return s;
+    }
+    s.tint = tint::Tint::load();
     // HARU_POINTER=x,y pins the eased pointer for headless snapshot checks.
     if let Ok(pos) = std::env::var("HARU_POINTER") {
         let mut it = pos.split(',');
@@ -3380,21 +3366,30 @@ fn initial() -> State {
     // the time until it is connected (and the case where it never is).
     s.brain_stream = Some(bridge::BrainStream::start(0));
     refresh_status(&mut s);
-    refresh_models(&mut s);
-    refresh_model_job(&mut s);
-    refresh_resident(&mut s);
-    refresh_events(&mut s);
-    refresh_settings(&mut s);
-    refresh_tts(&mut s);
-    refresh_power(&mut s);
-    refresh_recommend(&mut s);
-    refresh_test_studio(&mut s);
-    refresh_servers(&mut s);
-    refresh_identity(&mut s);
-    refresh_personality(&mut s);
+    if s.snap.error.starts_with("bridge offline:") {
+        s.offline = true;
+        s.brain_ui.last_error = s.snap.error.clone();
+    } else {
+        load_studio(&mut s);
+    }
+    s
+}
+
+fn load_studio(s: &mut State) {
+    refresh_models(s);
+    refresh_model_job(s);
+    refresh_resident(s);
+    refresh_events(s);
+    refresh_settings(s);
+    refresh_tts(s);
+    refresh_power(s);
+    refresh_recommend(s);
+    refresh_test_studio(s);
+    refresh_servers(s);
+    refresh_identity(s);
+    refresh_personality(s);
     let self_name = if s.identity_name.is_empty() { "Kiku".to_string() } else { s.identity_name.clone() };
     s.brain.set_self(&self_name);
-    s
 }
 
 // Live stats: the runtime calls this while the window is open. One local
@@ -3402,6 +3397,31 @@ fn initial() -> State {
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let mut changed = smooth_pointer(s);
+    if s.brain_ui.dev {
+        if changed { tx.wake_after(std::time::Duration::from_millis(16)); }
+        return changed | brain_ui::tick(s, now, tx, s.tab == Tab::Brain);
+    }
+    changed |= drain_brain(s);
+    if s.offline {
+        // Do not block each animation frame on a succession of failed localhost reads.
+        if s.reconnect.as_ref().is_some_and(|job| job.is_finished()) {
+            let ready = s.reconnect.take().is_some_and(|job| job.join().unwrap_or(false));
+            if ready {
+                s.offline = false;
+                refresh_status(s);
+                load_studio(s);
+                changed = true;
+            }
+        }
+        if s.offline {
+            if s.reconnect.is_none() && now - s.last_poll >= 1.0 {
+                s.last_poll = now;
+                s.reconnect = Some(std::thread::spawn(|| bridge::get("/api/status").is_ok()));
+            }
+            tx.wake_after(std::time::Duration::from_millis(if changed { 16 } else { 350 }));
+            return changed | brain_ui::tick(s, now, tx, s.tab == Tab::Brain);
+        }
+    }
     changed |= poll_unload(s, now);
     if s.model_job["running"].as_bool() == Some(true) {
         if now - s.model_job_poll >= 0.5 {
@@ -3414,7 +3434,6 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     if changed {
         tx.wake_after(std::time::Duration::from_millis(16));
     }
-    changed |= drain_brain(s);
     sync_target_user(s, now);
     sync_listen(s);
     sync_member_search(s);
@@ -3427,6 +3446,11 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.last_poll = now;
     // GPU, model and call state every second; the slower endpoints rotate.
     refresh_status(s);
+    if s.snap.error.starts_with("bridge offline:") {
+        s.offline = true;
+        s.brain_ui.last_error = s.snap.error.clone();
+        return true;
+    }
     s.poll_step = (s.poll_step + 1) % 4;
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
@@ -3437,9 +3461,8 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     brain_ui::refresh(s);
     true
 }
-// Dev scene "brain-rich": ~25 synthetic events in the real BrainEvent shape
-// so the Brain page can be reviewed with a full feed. They live only in the
-// in-memory reducer for this run - nothing is ever written to SQLite.
+// Synthetic events and a matching-size sample snapshot for isolated preview scenes.
+// The data lives only in the in-memory reducer for this run.
 fn seed_brain(s: &mut State) {
     let demo: Vec<serde_json::Value> = vec![
         serde_json::json!({"type": "MemoryCreated", "id": "mem_demo_01", "kind": "memory", "scope": "demo", "category": "preference", "refs": ["person:Alex"], "changed": ["text", "category"]}),
@@ -3482,11 +3505,32 @@ fn seed_brain(s: &mut State) {
     s.identity_loaded = true;
     s.name_input = TextEdit::new(&s.identity_name);
     s.brain.set_self(&s.identity_name);
-    s.brain_live = true;
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    for (name, memories) in [
+        ("Alex", ["Rust", "Piano", "Short replies", "Cycling", "Design", "Jazz"]),
+        ("Sam", ["Illustration", "Synths", "Tea", "Hiking", "Podcasts", "Design"]),
+        ("Mika", ["Bouldering", "Cameras", "Travel", "Board games", "Coffee", "Film"]),
+        ("Robin", ["Drawing", "Books", "Iced tea", "Gardening", "Sketching", "Cinema"]),
+        ("Jules", ["Cooking", "Pottery", "Espresso", "Sailing", "Photography", "Skiing"]),
+        ("Noa", ["History", "Go", "Decaf", "Climbing", "Languages", "Poetry"]),
+    ] {
+        let person = format!("person:{name}");
+        nodes.push(serde_json::json!({"id":person,"kind":"person","label":name}));
+        for (i, label) in memories.iter().enumerate() {
+            let id = format!("memory:{name}-{i}");
+            let category = ["fact", "interest", "preference"][i % 3];
+            let review = name == "Sam" && i == 2;
+            nodes.push(serde_json::json!({"id":id,"kind":"memory","label":label,"category":category,
+                "status":if review { "review" } else { "active" }}));
+            edges.push(serde_json::json!({"from":person,"to":id,"kind":"memory"}));
+        }
+    }
+    s.brain.apply_snapshot(&serde_json::json!({"revision":25,"nodes":nodes,"edges":edges}));
+    s.brain_ui.origin = "demo";
     s.brain_ui.dev = true;
     s.tab = Tab::Brain;
-    let rows = brain_rows(s, 40);
-    s.events = rows;
+
 }
 // HARU_WINDOW=800x480 lets a resize be checked headlessly.
 fn window_size() -> (f32, f32) {
@@ -3515,6 +3559,8 @@ fn main() {
             ("brain-inspector", |s| { s.tab = Tab::Brain; s.brain_ui.inspector_open = true; }),
             ("brain-activity", |s| { s.tab = Tab::Brain; s.brain_ui.drawer = true; }),
             ("brain-rich", seed_brain),
+            ("brain-details", |s| { seed_brain(s); s.brain_ui.inspector_open = true; }),
+            ("appearance", |s| { seed_brain(s); s.tab = Tab::Settings; }),
             ("brain-person", |s| {
                 seed_brain(s);
                 s.brain_ui.level = brain_ui::FocusLevel::Person("person:Alex".to_string());
@@ -3530,7 +3576,7 @@ fn main() {
     // Closing the studio frees the model's VRAM; a refusal (call active) is
     // ignored and never blocks the exit for long.
     rune::App::new(spec)
-        .on_close(|_: &mut State, _: &mut Tx| bridge::unload_on_close())
+        .on_close(|st: &mut State, _: &mut Tx| { if !st.brain_ui.dev { bridge::unload_on_close(); } })
         .run();
 }
 

@@ -5,9 +5,9 @@
 //!
 //! Data is real only: the graph comes from the brain snapshot / event stream
 //! through the reducer (`brain.rs`), never from a mock table. The `brain-rich`
-//! dev scene is the one exception and is marked DEV on screen.
+//! family of preview scenes is marked Demo on the graph.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use rune::tok::type_;
@@ -18,15 +18,15 @@ use rune::{
 
 use crate::brain::{BrainEvent, NodeKind};
 use crate::graph::{self, GraphView, LayoutMode};
-use crate::{State, ago, base, card_bottom, card_top, dim, flatten_pairs, ink, line, muted, panel, pressable, raised};
+use crate::{State, ago, base, card_bottom, card_top, dim, flatten_pairs, ink, line, muted, panel, pressable, raised, rim};
 
-const TOOLBAR_H: f32 = 42.0;
-const ACTIVITY_H: f32 = 30.0;
+const TOOLBAR_H: f32 = 64.0;
+const ACTIVITY_H: f32 = 38.0;
 const LABEL_BUDGET: usize = 220;
 const INSPECTOR_DEFAULT: f32 = 340.0;
 
 fn micro() -> TextStyle {
-    TextStyle::new(10.0, 500.0)
+    TextStyle::new(11.0, 500.0)
 }
 
 fn zero() -> El {
@@ -142,6 +142,7 @@ pub struct BrainUi {
     pub speed: f32,
     pub intensity: f32,
     pub reduced_motion: bool,
+    system_reduced_motion: bool,
     /// 0 = every frame, else the cap in frames per second.
     pub fps_limit: u32,
     pub notice: String,
@@ -207,6 +208,7 @@ impl Default for BrainUi {
             speed: 1.0,
             intensity: 1.0,
             reduced_motion: false,
+            system_reduced_motion: false,
             fps_limit: 0,
             notice: String::new(),
             dev: false,
@@ -259,6 +261,9 @@ fn live_state(s: &State) -> LiveState {
     let ui = &s.brain_ui;
     if ui.paused {
         return LiveState::Paused;
+    }
+    if !ui.stream_live && !ui.ever_ok && (!ui.last_error.is_empty() || !ui.snapshot_error.is_empty()) {
+        return LiveState::Offline;
     }
     if s.brain.needs_resync() {
         return LiveState::Synchronizing;
@@ -324,10 +329,13 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
     if !active {
         return false;
     }
+    let query = s.brain_ui.search.text.trim().to_lowercase();
+    let search_changed = query != s.brain_ui.view.filter.text;
+    if search_changed { s.brain_ui.view.filter.text = query; }
     // Menu state is the source of truth for the engine's motion switches.
     let (speed, reduced, animate_nodes, animate_edges) = (
         s.brain_ui.speed,
-        s.brain_ui.reduced_motion,
+        s.brain_ui.reduced_motion || s.brain_ui.system_reduced_motion || s.brain_ui.paused,
         s.brain_ui.animate_new,
         s.brain_ui.animate_edges,
     );
@@ -340,7 +348,7 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
         let graph = s.brain.graph();
         (graph.revision(), graph.node_count() as u64, graph.edge_count() as u64)
     };
-    let mut changed = false;
+    let mut changed = search_changed;
     if s.brain_ui.graph_signature != Some(signature) {
         s.brain_ui.graph_signature = Some(signature);
         let data = s.brain.graph().data();
@@ -366,6 +374,11 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
         apply_focus(s, s.brain_ui.canvas);
         changed = true;
     }
+    let target = s.brain_ui.memory_focus.as_deref().or(s.brain_ui.view.selected.as_deref());
+    if target != Some(s.brain_ui.detail_for.as_str()) && s.brain_ui.inspector_open {
+        s.brain_ui.detail = None;
+        s.brain_ui.detail_error.clear();
+    }
     // A vanished selection drops cleanly; the inspector never shows stale ids.
     if let Some(id) = s.brain_ui.view.selected.clone() {
         if !s.brain_ui.view.has_node(&id) {
@@ -383,13 +396,13 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
             s.brain_ui.view.center_on_node(&id, s.brain_ui.canvas);
         }
     }
-    if s.brain_ui.paused {
+    if reduced {
         // Pause stops the visualization only: the data above still landed.
         s.brain_ui.view.finish_animations();
     }
     changed |= s.brain_ui.view.step(now);
     rebuild_activity(s, now);
-    if s.brain_ui.view.needs_frame() && !s.brain_ui.paused {
+    if s.brain_ui.view.needs_frame() && !reduced {
         let ms = if s.brain_ui.fps_limit == 0 { 0 } else { 1000 / s.brain_ui.fps_limit.max(1) };
         tx.wake_after(Duration::from_millis(ms as u64));
     }
@@ -471,7 +484,8 @@ pub fn invalidate_scope(s: &mut State) {
     s.brain_ui.detail=None;
     s.brain_ui.detail_for.clear();
     s.brain_ui.activity.clear();
-    s.events.clear();
+    s.brain_ui.last_seq = 0;
+    s.brain_ui.activity_rev = u64::MAX;
     s.brain_ui.node_colors.clear();
     s.brain_ui.graph_signature=None;
     s.brain_ui.retry_at=None;
@@ -547,7 +561,8 @@ fn select_node(s: &mut State, id: &str) {
         s.brain_ui.view.center_on_node(id, s.brain_ui.canvas);
     }
     s.brain_ui.view.selected = Some(id.to_string());
-    s.brain_ui.inspector_open = false;
+    s.brain_ui.inspector_open = true;
+    s.brain_ui.memory_focus = None;
     s.brain_ui.inspector_for = id.to_string();
     s.brain_ui.inspector_tab = 0;
     s.brain_ui.detail_at = None;
@@ -582,7 +597,7 @@ fn activate_node(s: &mut State, id: &str) {
             s.brain_ui.inspector_open = false;
             s.brain_ui.detail_at = None;
         }
-        _ => { select_node(s, id); s.brain_ui.memory_focus = Some(id.to_string()); },
+        _ => select_node(s, id),
     }
 }
 
@@ -614,7 +629,8 @@ fn go_overview(s: &mut State) {
 /// The node ids a level shows; None means the whole brain.
 fn focus_ids(s: &State, level: &FocusLevel) -> Option<HashSet<String>> {
     let Some(person) = level.person() else {
-        return Some(s.brain_ui.view.nodes.iter().filter(|n| matches!(n.kind, NodeKind::SelfNode | NodeKind::Person)).map(|n| n.id.clone()).collect());
+        // All authorized nodes form the network. Only roots carry permanent labels.
+        return None;
     };
     let mut ids: HashSet<String> = HashSet::from([person.to_string()]);
     match level {
@@ -739,17 +755,14 @@ fn apply_focus(s: &mut State, view: [f32; 2]) {
     match focus_ids(s, &level) {
         Some(ids) => {
             s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids: ids.clone(), anchor: level.person().map(str::to_string) }));
-            // Lay the focused subgraph out before framing it: the tween then
-            // goes to its final place, not to a half-settled one.
-            let target = s.brain_ui.view.camera_for(Some(&ids), view, if level.person().is_some() { 96.0 } else { 46.0 }, if level.person().is_some() { 2.1 } else { 1.4 });
+            let margin = (view[1] * 0.24).clamp(48.0, 96.0);
+            let target = s.brain_ui.view.camera_for(Some(&ids), view, margin, 2.1);
             s.brain_ui.level_zoom = target.zoom;
-            s.brain_ui.view.tween_camera(target, 0.6);
+            s.brain_ui.view.tween_camera(target, 0.38);
         }
         None => {
             s.brain_ui.view.set_subgraph(None);
-            let target = s.brain_ui.view.camera_for(None, view, 46.0, 1.4);
-            s.brain_ui.level_zoom = target.zoom;
-            s.brain_ui.view.tween_camera(target, 0.6);
+            s.brain_ui.view.fit(view);
         }
     }
     s.brain_ui.detail_at = None;
@@ -779,15 +792,24 @@ fn toggle_pin(s: &mut State, id: &str) {
 // ---------------------------------------------------------------------------
 
 pub fn workspace(s: &State, cx: &mut Cx<State>, compact: bool) -> El {
-    let view = cx.layout_size("brain-canvas").unwrap_or([640.0, 420.0]);
-    let main = col().grow(1.0).min_w(0.0).min_h(0.0).h_full()
+    let (width, height) = cx.window_size();
+    let workspace_w = width - if width < 670.0 { 60.0 } else if compact { 172.0 } else { 208.0 };
+    let system_reduced = cx.system_reduced_motion();
+    let docked = s.brain_ui.inspector_open && workspace_w >= 860.0 && height >= 670.0;
+    let dock_w = inspector_width(s, workspace_w, docked);
+    let view = cx.layout_size("brain-canvas").unwrap_or([
+        workspace_w - if docked { dock_w + 5.0 } else { 0.0 },
+        (height - 58.0 - TOOLBAR_H - ACTIVITY_H - 2.0).max(1.0),
+    ]);
+    let mut body = row().w_full().grow(1.0).min_h(0.0)
+        .child(graph_area(s, view, s.brain_ui.inspector_open && !docked, system_reduced));
+    if docked { body = body.child(inspector_dock(s, dock_w)); }
+    col().key("brain-workspace").grow(1.0).min_w(0.0).h_full().min_h(0.0).fill(panel())
         .child(toolbar(s, compact))
         .child(el().w_full().h(1.0).fill(line()))
-        .child(graph_area(s, view, false, cx.system_reduced_motion()));
-    // grow, not w_full: the sidebar shares this row, so 100% would overflow it.
-    col().key("brain-workspace").grow(1.0).min_w(0.0).h_full().min_h(0.0)
-        .linear_gradient(std::f32::consts::PI, [(0.0, oklch(0.105, 0.0, 0.0)), (1.0, base())])
-        .child(main)
+        .child(body)
+        .child(el().w_full().h(1.0).fill(line()))
+        .child(activity_bar(s, compact))
 }
 
 fn inspector_width(s: &State, workspace_w: f32, docked: bool) -> f32 {
@@ -795,7 +817,7 @@ fn inspector_width(s: &State, workspace_w: f32, docked: bool) -> f32 {
         return 0.0;
     }
     // Keep the graph at 65-75% of the workspace whenever the window allows it.
-    let max_for_graph = (workspace_w * 0.34).max(250.0);
+    let max_for_graph = (workspace_w * 0.28).max(250.0);
     s.brain_ui.inspector_w.clamp(250.0, max_for_graph.min(460.0))
 }
 
@@ -804,55 +826,59 @@ fn inspector_width(s: &State, workspace_w: f32, docked: bool) -> f32 {
 // ---------------------------------------------------------------------------
 
 fn toolbar(s: &State, compact: bool) -> El {
+    let ui = &s.brain_ui;
     let state = live_state(s);
-    let mut bar = row().w_full().h(TOOLBAR_H).px(if compact { 8.0 } else { 12.0 }).center().gap(if compact { 5.0 } else { 8.0 })
-        .fill(panel())
-        .child(text("Brain").font(type_::TITLE).color(ink()))
-        .child(el().key("brain-live-dot").size(6.0, 6.0).radius(3.0)
-            .fill(if state.active() { ink() } else { dim() })
-            .shadow(0.0, if state.active() { 8.0 } else { 0.0 }, oklcha(0.98, 0.0, 0.0, 0.4)))
-        .child(el().key("brain-live-state").child(text(state.label()).font(micro()).color(if state.active() { ink() } else { dim() })));
-    if state.active() {
-        bar = bar.child(el().size(5.0, 5.0).radius(3.0).fill(oklcha(0.98, 0.0, 0.0, 0.35)));
+    let accent = s.tint.accent();
+    let mut bar = row().w_full().h(TOOLBAR_H).px(if compact { 9.0 } else { 20.0 })
+        .center_y().gap(if compact { 4.0 } else { 9.0 })
+        .child(text("Brain").font(TextStyle::new(if compact { 17.0 } else { 21.0 }, 650.0)).color(ink()));
+    if !compact || ui.dev {
+        bar = bar.child(row().h(22.0).px(8.0).radius(11.0).center().gap(6.0)
+            .fill(if state.active() && !ui.dev { accent.alpha(0.10) } else { raised() })
+            .child(el().key("brain-live-dot").size(6.0, 6.0).radius(3.0)
+                .fill(if state.active() || ui.dev { accent } else { dim() }))
+            .child(text(if ui.dev { "Demo" } else { state.label() }).key("brain-live-state").font(micro()).color(muted())));
     }
-    if s.brain_ui.dev {
-        bar = bar.child(el().key("brain-dev").h(16.0).px(5.0).radius(4.0).center()
-            .fill(raised()).border(1.0, line())
-            .child(text(if compact { "DEV" } else { "DEV SCENE" }).font(micro()).color(muted())));
-    }
-    if !compact {
-        bar = bar.child(text(format!("{} nodes · {} edges · rev {}", s.brain_ui.view.nodes.len(), s.brain_ui.view.edges.len(), s.brain.graph().revision()))
-            .font(micro()).color(dim()));
-    }
-    bar = bar.child(el().grow(1.0)).child(search_field(s, compact));
-    if !compact {
-        bar = bar.child(tool_button(&ICON_FIT, "Full brain", false, |st: &mut State| go_overview(st)));
-    }
-    bar
+    bar.child(el().grow(1.0).min_w(0.0))
+        .child(search_field(s, compact))
+        .child(tool_button(&ICON_FILTER, "Filter", ui.panel == Some(Panel::Filter), |st| toggle_panel(st, Panel::Filter)))
+        .child(tool_button(&ICON_SLIDERS, "Graph controls", ui.panel == Some(Panel::Controls), |st| toggle_panel(st, Panel::Controls)))
+        .child(tool_button(&ICON_PANEL, "Inspector", ui.inspector_open, |st| {
+            st.brain_ui.inspector_open = !st.brain_ui.inspector_open;
+            st.brain_ui.panel = None;
+            st.brain_ui.context = None;
+            st.brain_ui.drawer = false;
+            st.brain_ui.memory_focus = None;
+        }))
 }
 
+fn toggle_panel(s: &mut State, panel: Panel) {
+    let ui = &mut s.brain_ui;
+    ui.panel = (ui.panel != Some(panel)).then_some(panel);
+    ui.context = None;
+    ui.drawer = false;
+    ui.inspector_open = false;
+}
+
+static ICON_SEARCH: Icon = Icon { name: "search-nodes", view: 16.0, body: r#"<circle cx="6.8" cy="6.8" r="4.8" stroke="currentColor" fill="none" stroke-width="1.3"/><path d="M10.3 10.3L14 14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>"# };
+
 fn search_field(s: &State, compact: bool) -> El {
-    let mut field = el().h(26.0).radius(7.0).fill(oklcha(0.0, 0.0, 0.0, 0.25)).border(1.0, line()).center_y().px(7.0);
-    field = if compact { field.grow(1.0).min_w(48.0) } else { field.w(210.0) };
-    field.child(
-        text_input(&s.brain_ui.search, micro()).key("brain-search").label("Search nodes").color(ink())
-            .placeholder("Search nodes", dim())
-            .w_full().single_line()
-            .on_edit(|st: &mut State| {
-                let query = st.brain_ui.search.text.trim().to_lowercase();
-                st.brain_ui.view.filter.text = query;
-                &mut st.brain_ui.search
-            }),
-    )
+    let mut field = row().h(34.0).radius(9.0).fill(base()).border(1.0, line()).center_y().gap(7.0).px(9.0);
+    field = if compact { field.grow(2.0).min_w(65.0) } else { field.w(230.0) };
+    field.child(icon(&ICON_SEARCH, 15.0).color(dim()))
+        .child(text_input(&s.brain_ui.search, type_::LABEL).key("brain-search").label("Search nodes").color(ink())
+            .placeholder(if compact { "Search" } else { "Search nodes" }, dim())
+            .grow(1.0).min_w(0.0).single_line()
+            .on_edit(|st: &mut State| &mut st.brain_ui.search))
 }
 
 fn tool_button(icon_ref: &'static Icon, tip: &'static str, active: bool, press: impl Fn(&mut State) + 'static) -> El {
-    pressable(el().key(tip).size(26.0, 26.0).radius(7.0).center()
+    pressable(el().key(tip).size(32.0, 32.0).radius(8.0).center()
         .role("button").label(tip)
         .fill(if active { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
         .border(1.0, if active { line() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
         .on_press(press)
-        .child(icon(icon_ref, 14.0).color(if active { ink() } else { muted() })))
+        .child(icon(icon_ref, 17.0).color(if active { ink() } else { muted() })))
 }
 
 // ---------------------------------------------------------------------------
@@ -860,6 +886,7 @@ fn tool_button(icon_ref: &'static Icon, tip: &'static str, active: bool, press: 
 // ---------------------------------------------------------------------------
 
 struct NodeDraw {
+    root: bool,
     pos: [f32; 2],
     radius: f32,
     tint: [f32; 3],
@@ -951,6 +978,7 @@ fn graph_node_colors(view: &GraphView) -> HashMap<String, [f32; 3]> {
 }
 
 struct EdgeDraw {
+    trunk: bool,
     a: [f32; 2],
     b: [f32; 2],
     alpha: f32,
@@ -959,7 +987,7 @@ struct EdgeDraw {
     weight: u32,
 }
 
-fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: bool) -> El {
+fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: bool) -> El {
     let engine = &s.brain_ui.view;
     let camera = engine.camera_at(view);
     let visible = engine.visible_nodes(view);
@@ -970,13 +998,17 @@ fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: 
     } else {
         engine.label_nodes(view, LABEL_BUDGET)
     };
-    let labels: Vec<usize> = candidates.into_iter()
+    let mut labels: Vec<usize> = candidates.into_iter()
         .filter(|&i| show_graph_label(&s.brain_ui.level, engine.nodes[i].kind))
         .collect();
+    if s.brain_ui.level == FocusLevel::Overview {
+        labels.sort_by_key(|&i| engine.nodes[i].kind != NodeKind::SelfNode);
+    }
     let pointer = if s.brain_ui.pointer_inside { Some(s.brain_ui.pointer) } else { None };
     // Eased presence of the hover (the hovered node's own `hot`): drives the
     // recede of everything unrelated, so it fades in and out, never snaps.
     let hover_presence = engine.hover.as_ref().and_then(|id| engine.node(id)).map(|node| node.hot).unwrap_or(0.0);
+    let tint = s.tint.shader_rgb();
     let mut draw_nodes = Vec::with_capacity(visible.len());
     for &i in &visible {
         let node = &engine.nodes[i];
@@ -992,8 +1024,12 @@ fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: 
         let alpha = engine.node_alpha(i) * (1.0 - 0.25 * hover_presence * (1.0 - node.hot));
         draw_nodes.push(NodeDraw {
             pos,
-            radius: engine.screen_radius(i, view),
-            tint: s.brain_ui.node_colors.get(&node.id).copied().unwrap_or(NEUTRAL_NODE_COLOR),
+            radius: engine.radius_at(i, camera.zoom),
+            root: matches!(node.kind, NodeKind::SelfNode | NodeKind::Person),
+            tint: if node.kind == NodeKind::SelfNode { tint } else {
+                let owner = s.brain_ui.node_colors.get(&node.id).copied().unwrap_or(NEUTRAL_NODE_COLOR);
+                std::array::from_fn(|k| (owner[k] * 0.87 + tint[k] * 0.26 + 0.08).min(1.0))
+            },
             alpha,
             hot: node.hot,
             pulse: node.pulse,
@@ -1019,6 +1055,8 @@ fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: 
                 continue;
             }
             draw_edges.push(EdgeDraw {
+                trunk: matches!(engine.nodes[a].kind, NodeKind::SelfNode | NodeKind::Person)
+                    && matches!(engine.nodes[b].kind, NodeKind::SelfNode | NodeKind::Person),
                 a: pa,
                 b: pb,
                 alpha,
@@ -1030,11 +1068,17 @@ fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: 
     }
     let edge_width = engine.display.edge_width;
     let intensity = s.brain_ui.intensity;
-    let shape = move |_size: [f32; 2], _scale: f32| build_shape(&draw_edges, edge_width, intensity);
+    let accent = s.tint.accent();
+    let shape = move |_size: [f32; 2], _scale: f32| build_shape(&draw_edges, edge_width, intensity, accent);
     let mut area = el().key("brain-canvas").grow(1.0).min_w(0.0).min_h(0.0).h_full()
         .fill(oklch(0.085, 0.0, 0.0))
         .clip_rounded(0.0)
-        .on_layout(|st: &mut State, [_, _, w, h]| {
+        .on_layout(move |st: &mut State, [_, _, w, h]| {
+            st.brain_ui.system_reduced_motion = system_reduced_motion;
+            let previous = st.brain_ui.canvas;
+            if previous[0] > 1.0 && !st.brain_ui.view.camera.auto_fit {
+                st.brain_ui.view.resize_camera(previous, [w, h]);
+            }
             st.brain_ui.canvas = [w, h];
         })
         .on_hover_change(|st: &mut State, inside: bool, _tx: &mut Tx| st.brain_ui.pointer_inside = inside)
@@ -1065,29 +1109,38 @@ fn graph_area(s: &State, view: [f32; 2], _overlay: bool, system_reduced_motion: 
         })
         .on_escape(|st: &mut State, _tx: &mut Tx| escape(st));
     let motion = s.animations && !s.brain_ui.paused && !s.brain_ui.reduced_motion && !system_reduced_motion;
-    area = area.child(brain_background(pointer, motion));
+    area = area.child(brain_background(pointer, motion, tint));
     if engine.display.grid {
         area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera)));
     }
     area = area
         .child(el().absolute(0.0, 0.0).w_full().h_full().shape_with(shape))
         .child(node_layer(&draw_nodes, intensity))
+        .child(if engine.display.avatars { monogram_layer(s, view) } else { zero() })
         .child(label_layer(s, view, &labels))
         .child(hover_tip(s, view))
         .child(memory_strip(s, view))
         .child(level_layer(s, view))
         .child(zoom_controls(s, view))
-        .child(scale_readout(s, view))
         .child(hint_line(s, view));
     if s.brain_ui.view.nodes.len() <= 1 {
         area = area.child(empty_state(s, view));
+    } else if visible.is_empty() && (!engine.filter.text.is_empty() || engine.filter.since.is_some()
+        || engine.nodes.iter().any(|node| !engine.filter.kind_on(node.kind))) {
+        area = area.child(el().absolute(0.0, view[1] * 0.42).w_full().center()
+            .child(text("No matching nodes in view").font(type_::BODY).color(muted())));
     }
     if !s.brain_ui.notice.is_empty() {
         area = area.child(el().absolute(8.0, (view[1] - 26.0).max(8.0)).h(20.0).px(8.0).radius(6.0).center()
             .fill(oklcha(0.0, 0.0, 0.0, 0.6)).border(1.0, line())
             .child(text(s.brain_ui.notice.clone()).font(micro()).color(muted())));
     }
-    area
+    if overlay {
+        let w = (view[0] - 16.0).clamp(200.0, INSPECTOR_DEFAULT);
+        area = area.child(el().absolute(view[0] - w - 8.0, 8.0).w(w).h((view[1] - 16.0).max(1.0))
+            .radius(12.0).border(1.0, rim()).clip_rounded(12.0).child(inspector_panel(s)));
+    }
+    area.child(drawer_layer(s, view)).child(panel_layer(s, view)).child(context_menu(s, view))
 }
 
 fn graph_drag(s: &mut State, d: &mut Drag, _tx: &mut Tx) {
@@ -1096,6 +1149,7 @@ fn graph_drag(s: &mut State, d: &mut Drag, _tx: &mut Tx) {
         Phase::Down => {
             s.brain_ui.pointer = [d.x, d.y];
             s.brain_ui.context = None;
+            s.brain_ui.memory_focus = None;
             let hit = s.brain_ui.view.hit([d.x, d.y], view);
             if let Some(i) = hit {
                 let id = s.brain_ui.view.nodes[i].id.clone();
@@ -1161,12 +1215,11 @@ fn graph_wheel(s: &mut State, ev: WheelEvent, _tx: &mut Tx) -> bool {
     let factor = graph::wheel_factor(ev.dy, ev.ticks);
     if factor > 1.0 && s.brain_ui.level == FocusLevel::Overview {
         let current = s.brain_ui.view.zoom_ease.map(|ease| ease.target).unwrap_or_else(|| s.brain_ui.view.camera_at(view).zoom);
-        let roots = focus_ids(s, &FocusLevel::Overview).unwrap_or_default();
-        let boundary = s.brain_ui.view.camera_for(Some(&roots), view, 46.0, 1.4).zoom * 1.35;
+        let boundary = s.brain_ui.view.camera_for(None, view, 56.0, 1.4).zoom * 1.35;
         if current * factor >= boundary {
             let camera = s.brain_ui.view.camera_at(view);
             let cursor = [ev.x, ev.y];
-            let nearest = s.brain_ui.view.nodes.iter().filter(|n| roots.contains(&n.id)).map(|n| {
+            let nearest = s.brain_ui.view.nodes.iter().filter(|n| matches!(n.kind, NodeKind::SelfNode | NodeKind::Person) && s.brain_ui.view.filter.node_ok(n)).map(|n| {
                 let at = camera.screen(n.pos);
                 let d = ((at[0]-cursor[0]).powi(2)+(at[1]-cursor[1]).powi(2)).sqrt();
                 (d, n.id.clone())
@@ -1193,6 +1246,10 @@ fn escape(s: &mut State) {
         s.brain_ui.context = None;
     } else if s.brain_ui.panel.is_some() {
         s.brain_ui.panel = None;
+    } else if s.brain_ui.drawer {
+        s.brain_ui.drawer = false;
+    } else if s.brain_ui.inspector_open {
+        s.brain_ui.inspector_open = false;
     } else if !s.brain_ui.notice.is_empty() {
         s.brain_ui.notice.clear();
     } else if s.brain_ui.memory_focus.is_some() {
@@ -1208,28 +1265,25 @@ fn escape(s: &mut State) {
 
 // -- shape ------------------------------------------------------------------
 
-fn build_shape(edges: &[EdgeDraw], edge_width: f32, intensity: f32) -> Shape {
+fn build_shape(edges: &[EdgeDraw], edge_width: f32, intensity: f32, accent: rune::Color) -> Shape {
     let mut shape = Shape::new();
     for edge in edges {
-        let alpha = edge.alpha;
-        if alpha <= 0.01 {
-            continue;
-        }
-        let end = [
-            edge.a[0] + (edge.b[0] - edge.a[0]) * edge.reveal,
-            edge.a[1] + (edge.b[1] - edge.a[1]) * edge.reveal,
-        ];
-        let base = edge_base(edge.weight) * alpha;
         let heat = edge.heat.min(1.0) * intensity;
-        let color = oklcha(0.9, 0.0, 0.0, (base + 0.30 * heat * alpha).min(0.7));
-        let width = (0.6 + heat * 0.9) * edge_width;
-        shape = shape.line(edge.a, end, width, LineCap::Round, color);
+        let strength = if edge.trunk { 0.49 } else { 0.24 } + edge.weight.min(5) as f32 * 0.016;
+        let color = muted().mix(accent, if edge.trunk { 0.82 } else { 0.24 })
+            .alpha(((strength + 0.36 * heat) * edge.alpha).min(0.94));
+        let width = ((if edge.trunk { 1.55 } else { 1.0 }) + heat * 0.8) * edge_width;
+        let [dx, dy] = [edge.b[0] - edge.a[0], edge.b[1] - edge.a[1]];
+        // Bound curvature on long links. De Casteljau keeps a revealing edge on the same path.
+        let bend = (34.0 / dx.hypot(dy).max(1.0)).min(0.115);
+        let control = [edge.a[0] + dx * 0.5 - dy * bend, edge.a[1] + dy * 0.5 + dx * bend];
+        let mix = |a: [f32; 2], b: [f32; 2]| [a[0] + (b[0] - a[0]) * edge.reveal, a[1] + (b[1] - a[1]) * edge.reveal];
+        let c = mix(edge.a, control);
+        let end = mix(c, mix(control, edge.b));
+        let path = rune::Path::new().move_to(edge.a).quad_to(c, end);
+        shape = shape.stroke_path(&path, width, LineCap::Round, color);
     }
     shape
-}
-
-fn edge_base(weight: u32) -> f32 {
-    (0.035 + (weight.min(6) as f32) * 0.008).min(0.08)
 }
 
 // -- grid shader ------------------------------------------------------------
@@ -1242,23 +1296,14 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let zoom = clamp(rune_param(2), 0.0001, 100.0);
     let px = in.uv * size;
     let world = (px - off) / zoom;
-    // One grid step per power of two, so the on-screen spacing stays 36..72 px.
-    let raw = 36.0 / zoom;
-    let step = exp2(ceil(log2(max(raw, 1.0))));
-    let g = world / step;
-    let fw = max(fwidth(g), vec2<f32>(1e-4));
-    let dist = abs(fract(g + vec2<f32>(0.5)) - vec2<f32>(0.5)) / fw;
-    let minor = 1.0 - smoothstep(0.0, 1.0, min(dist.x, dist.y));
-    let gm = g * 0.25;
-    let fwm = max(fwidth(gm), vec2<f32>(1e-4));
-    let distm = abs(fract(gm + vec2<f32>(0.5)) - vec2<f32>(0.5)) / fwm;
-    let major = 1.0 - smoothstep(0.0, 1.0, min(distm.x, distm.y));
-    let axis_x = 1.0 - smoothstep(0.0, 1.4, abs(world.x) * zoom);
-    let axis_y = 1.0 - smoothstep(0.0, 1.4, abs(world.y) * zoom);
-    let axis = max(axis_x, axis_y);
-    let alpha = minor * 0.022 + major * 0.03 + axis * 0.045;
-    // Premultiplied alpha, as the Rune shader pipeline expects.
-    return vec4<f32>(vec3<f32>(0.86) * alpha, alpha);
+    // Cross-fade between octaves instead of popping between grid spacings.
+    let power = log2(28.0 / zoom);
+    let g = world / exp2(floor(power));
+    let a = length((fract(g + 0.5) - 0.5) / max(fwidth(g), vec2<f32>(0.0001)));
+    let b = length((fract(g * 0.5 + 0.5) - 0.5) * 2.0 / max(fwidth(g), vec2<f32>(0.0001)));
+    let dot = mix(1.0 - smoothstep(0.35, 1.05, a), 1.0 - smoothstep(0.35, 1.05, b), fract(power));
+    let alpha = dot * 0.145;
+    return vec4<f32>(vec3<f32>(0.66, 0.74, 0.86) * alpha, alpha);
 }
 "#;
 
@@ -1278,47 +1323,52 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let flow = p.y * 6.0 + p.x * 2.7 + sin(p.x * 2.8 - t) * 0.65 + sin(p.y * 3.0 + t * 0.6) * 0.32;
     let folds = pow(0.5 + 0.5 * cos(flow), 5.0);
     let fine = pow(0.5 + 0.5 * cos(flow * 2.2 + sin(p.x * 1.7 + t) * 0.8), 18.0);
-    let light = 0.034 + folds * 0.060 + fine * 0.025 + influence * 0.018;
-    return vec4<f32>(vec3<f32>(light * 0.91, light * 0.96, light), 1.0);
+    let light = 0.048 + folds * 0.015 + fine * 0.006 + influence * 0.014;
+    let wash = vec3<f32>(rune_param(4), rune_param(5), rune_param(6));
+    let center = exp(-dot(p, p) * 5.2);
+    return vec4<f32>(vec3<f32>(light * 0.82, light, light * 1.32) + wash * center * 0.043, 1.0);
 }
 "#;
 
-fn brain_background(pointer: Option<[f32; 2]>, motion: bool) -> El {
+fn brain_background(pointer: Option<[f32; 2]>, motion: bool, tint: [f32; 3]) -> El {
     let p = pointer.unwrap_or([0.0, 0.0]);
     let shader = rune::ElementShader::new(rune::ShaderSpec::new(BRAIN_BACKGROUND_WGSL))
-        .uniform_vec4([p[0], p[1], if pointer.is_some() { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }]);
+        .uniform_vec4([p[0], p[1], if pointer.is_some() && motion { 1.0 } else { 0.0 }, if motion { 1.0 } else { 0.0 }])
+        .uniform_vec4([tint[0], tint[1], tint[2], 0.0]);
     let shader = if motion { shader.with_clock() } else { shader };
     el().key("brain-background").absolute(0.0, 0.0).w_full().h_full().shader(shader)
 }
 
-// Analytic distance fields keep every node smooth at any zoom, without the
-// stacked polygon discs and concentric rings used by the old material.
+// Analytic contours stay crisp at fractional zoom. Review nodes have hollow centres.
 const NODE_WGSL: &str = r#"
 @fragment
 fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let radius = rune_param(0);
-    let opacity = rune_param(1);
-    let code = rune_param(2);
-    let review = floor(code / 16.0) - floor(code / 32.0) * 2.0;
-    let pinned = floor(code / 32.0) - floor(code / 64.0) * 2.0;
-    let selected = floor(code / 64.0);
-    let p = (in.uv - vec2<f32>(0.5)) * u_rune.size;
+    let code = u32(rune_param(2));
+    let hot = clamp(rune_param(3), 0.0, 1.0);
+    let root = rune_param(7);
+    let selected = f32((code >> 6u) & 1u);
+    let p = (in.uv - 0.5) * u_rune.size;
     let d = length(p) - radius;
-    let aa = max(fwidth(d), 0.7);
+    let aa = max(fwidth(d) * 0.65, 0.4);
     let mask = 1.0 - smoothstep(-aa, aa, d);
-    let tint = vec3<f32>(rune_param(4), rune_param(5), rune_param(6));
-    let normal = p / max(radius, 1.0);
-    let diffuse = clamp(0.73 - normal.y * 0.14 - normal.x * 0.08, 0.48, 1.0);
-    let rim = 1.0 - smoothstep(-1.5, 0.0, d);
-    let gloss = exp(-dot(normal - vec2<f32>(-0.32, -0.4), normal - vec2<f32>(-0.32, -0.4)) * 5.0) * 0.14;
-    let bright = rune_param(3) * 0.14 + selected * 0.18;
-    var color = tint * (diffuse + bright) + vec3<f32>(gloss + (1.0 - rim) * 0.10);
-    // Review and pinned status remain distinguishable without extra rings.
-    color = color * (1.0 - review * 0.12);
-    let mark = (1.0 - smoothstep(0.6, 1.5, length(p - vec2<f32>(radius * 0.55, -radius * 0.55)))) * pinned;
-    color = mix(color, vec3<f32>(0.95), mark);
-    let alpha = mask * opacity;
-    return vec4<f32>(color * alpha, alpha);
+    var tint = vec3<f32>(rune_param(4), rune_param(5), rune_param(6));
+    let review = (code & 16u) != 0u;
+    if review { tint = vec3<f32>(1.0, 0.76, 0.43); }
+    let y = p.y / max(radius, 1.0);
+    let rim = smoothstep(-2.0, -0.5, d);
+    var color = tint * (0.90 - y * 0.10 + hot * 0.13);
+    if root > 0.0 {
+        color = mix(vec3<f32>(0.048, 0.064, 0.085) + tint * (0.18 - y * 0.065 + hot * 0.12), tint, rim);
+    }
+    if review { color = mix(vec3<f32>(0.13, 0.10, 0.08), tint, smoothstep(-2.6, -1.3, d)); }
+    if (code & 32u) != 0u {
+        color = mix(color, vec3<f32>(1.0), 1.0 - smoothstep(0.8, 1.9, length(p - vec2<f32>(0.55, -0.55) * radius)));
+    }
+    let ring = 1.0 - smoothstep(0.2, 1.05, abs(d - 4.0));
+    let outer = ring * max(selected, 0.37 * root + hot * 0.45) + exp(-max(d, 0.0) * 0.32) * (root * 0.18 + hot * 0.13);
+    let alpha = mix(min(outer, 1.0), 1.0, mask) * rune_param(1);
+    return vec4<f32>(mix(tint, color, mask) * alpha, alpha);
 }
 "#;
 
@@ -1326,14 +1376,25 @@ fn node_layer(nodes: &[NodeDraw], intensity: f32) -> El {
     let mut layer = el().absolute(0.0, 0.0).w_full().h_full();
     for node in nodes {
         if node.alpha <= 0.01 { continue; }
+        // Plain memory dots batch with normal rounded UI geometry. Reserve a
+        // separate shader pass for marked nodes and the larger identity discs.
+        if !node.root && !node.review && !node.pinned && !node.selected {
+            let gain = 0.94 + (node.hot * 0.14 + node.proximity * 0.045 + node.pulse * 0.20) * intensity;
+            let [r, g, b] = node.tint.map(|v| rune::color::srgb_decode((v * gain).min(1.0)));
+            let radius = node.radius;
+            layer = layer.child(el().absolute(node.pos[0] - radius, node.pos[1] - radius)
+                .size(radius * 2.0, radius * 2.0).radius(radius)
+                .fill(rune::Color { r, g, b, a: node.alpha }));
+            continue;
+        }
         let code = if node.review { 16.0 } else { 0.0 }
             + if node.pinned { 32.0 } else { 0.0 }
             + if node.selected { 64.0 } else { 0.0 };
         let r = node.radius.max(1.3);
-        let side = (r + 2.0) * 2.0;
+        let side = (r + 10.0) * 2.0;
         let shader = rune::ElementShader::new(rune::ShaderSpec::new(NODE_WGSL))
             .uniform_vec4([r, node.alpha, code, (node.hot + node.proximity * 0.25 + node.pulse * 0.3) * intensity])
-            .uniform_vec4([node.tint[0], node.tint[1], node.tint[2], 0.0]);
+            .uniform_vec4([node.tint[0], node.tint[1], node.tint[2], if node.root { 1.0 } else { 0.0 }]);
         layer = layer.child(el().absolute(node.pos[0] - side * 0.5, node.pos[1] - side * 0.5)
             .size(side, side).shader(shader));
     }
@@ -1351,7 +1412,7 @@ fn grid_shader(camera: graph::Camera) -> rune::ElementShader {
 fn chrome_rects(s: &State, view: [f32; 2]) -> Vec<[f32; 4]> {
     let mut rects = Vec::new();
     let lift = if s.brain_ui.drawer { drawer_height(view) + 8.0 } else { 0.0 };
-    rects.push([view[0] - 118.0, view[1] - 34.0 - lift, 116.0, 32.0]);
+    rects.push([view[0] - 220.0, view[1] - 62.0 - lift, 220.0, 62.0]);
     if s.brain_ui.level != FocusLevel::Overview {
         rects.push([0.0, 0.0, view[0], 68.0]);
     }
@@ -1361,7 +1422,7 @@ fn chrome_rects(s: &State, view: [f32; 2]) -> Vec<[f32; 4]> {
     }
     if s.brain_ui.panel.is_some() {
         let w = (view[0] - 16.0).clamp(220.0, 348.0);
-        let h = (view[1] - 24.0).clamp(120.0, 420.0);
+        let h = (view[1] - 24.0).clamp(120.0, 335.0);
         rects.push([(view[0] - w - 8.0).max(8.0), 8.0, w, h]);
     }
     rects
@@ -1397,29 +1458,30 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
     // Greedy placement in priority order: a label that would collide with
     // chrome or an already-placed label is skipped (LOD, not overlap).
     let mut placed: Vec<[f32; 4]> = chrome_rects(s, view);
-    // The initials inside big nodes are placed first: they own their space.
-    for i in std::iter::empty::<usize>() {
+    let compact = camera.zoom < 0.55;
+    // Reserve identity discs even at low zoom where the initial is hidden.
+    for i in 0..engine.nodes.len() {
         let node = &engine.nodes[i];
         if !matches!(node.kind, NodeKind::SelfNode | NodeKind::Person) || engine.node_alpha(i) <= 0.2 {
             continue;
         }
-        let radius = engine.screen_radius(i, view);
-        if radius < 11.0 {
-            continue;
-        }
-        let size = monogram_size(radius);
+        let radius = engine.radius_at(i, camera.zoom);
         let at = camera.screen(node.pos);
-        placed.push([at[0] - monogram_width(size) * 0.5, at[1] - size * LINE_HEIGHT_EM * 0.5, monogram_width(size), size * LINE_HEIGHT_EM]);
+        let r = radius + if compact { 1.0 } else { 3.0 };
+        placed.push([at[0] - r, at[1] - r, 2.0 * r, 2.0 * r]);
     }
     for &i in ids {
         let node = &engine.nodes[i];
         if s.brain_ui.memory_focus.as_deref() == Some(node.id.as_str()) { continue; }
         let screen = camera.screen(node.pos);
-        let radius = engine.screen_radius(i, view);
+        if screen[0] < 0.0 || screen[0] > view[0] || screen[1] < 0.0 || screen[1] > view[1] { continue; }
+        if s.brain_ui.panel.is_some() && screen[0] > view[0] - 356.0 && screen[1] < 343.0 { continue; }
+        let radius = engine.radius_at(i, camera.zoom);
         let is_overview_root = s.brain_ui.level == FocusLevel::Overview && matches!(node.kind, NodeKind::Person | NodeKind::SelfNode);
-        let opacity = if is_overview_root { engine.node_alpha(i).max(0.8) } else { engine.node_alpha(i) * (0.6 + 0.4 * node.hot) };
+        let opacity = if is_overview_root { engine.node_alpha(i).max(0.8) } else { engine.node_alpha(i) * (0.9 + 0.1 * node.hot) };
         let category_level = matches!(s.brain_ui.level, FocusLevel::Category(..));
         let (mut width, style, lines) = match (category_level, node.kind) {
+            (_, NodeKind::SelfNode | NodeKind::Person) if compact => (135.0, micro(), 1),
             // Inside a category the stored text itself is the label.
             (true, NodeKind::Memory) => (210.0f32.min(view[0] - 16.0), type_::LABEL, 3),
             (_, NodeKind::Memory) => (140.0f32.min(view[0] - 8.0), micro(), 1),
@@ -1433,20 +1495,23 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
         let x = (screen[0] - width * 0.5).clamp(4.0, (view[0] - width - 4.0).max(4.0));
         // Alternate above/below a node when labels are tall, so neighbouring
         // readable labels do not stack on each other.
-        let prefer_above = category_level && node.kind == NodeKind::Memory && i % 2 == 1;
-        let below = screen[1] + radius + 3.0;
-        let above = screen[1] - radius - 3.0 - lines as f32 * 16.0;
+        let prefer_above = (category_level && node.kind == NodeKind::Memory && i % 2 == 1)
+            || (is_overview_root && screen[1] < view[1] * 0.40);
+        let gap = if compact { 4.0 } else { 8.0 };
+        let below = screen[1] + radius + gap;
+        let line_height = if compact { 14.0 } else { 16.0 };
+        let above = screen[1] - radius - gap - lines as f32 * line_height;
         let candidates = if prefer_above { [above, below] } else { [below, above] };
         let rect = candidates
             .into_iter()
-            .filter(|y| *y <= view[1] - 15.0 && *y + lines as f32 * 16.0 >= 0.0)
-            .map(|y| [x, y, width, 15.0 * lines as f32])
-            .find(|rect| !placed.iter().any(|other| overlap(other, rect, 2.0)))
+            .filter(|y| *y >= 0.0 && *y + lines as f32 * line_height <= view[1])
+            .map(|y| [x, y, width, line_height * lines as f32])
+            .find(|rect| !placed.iter().any(|other| overlap(other, rect, if compact { 0.5 } else { 2.0 })))
             .or_else(|| if is_overview_root {
                 (1..=12).flat_map(|step| [below + step as f32 * 18.0, above - step as f32 * 18.0])
                     .filter(|y| *y >= 0.0 && *y <= view[1] - 15.0)
                     .map(|y| [x, y, width, 15.0])
-                    .find(|rect| !placed.iter().any(|other| overlap(other, rect, 2.0)))
+                    .find(|rect| !placed.iter().any(|other| overlap(other, rect, if compact { 0.5 } else { 2.0 })))
             } else { None })
             // Never silently omit a visible root name in the overview.
             // In especially dense layouts its label may overlap another one.
@@ -1458,8 +1523,9 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
         let label = if name.chars().count() > cap { name.chars().take(cap - 1).collect::<String>() + "…" } else { name.to_string() };
         placed.push(rect);
         layer = layer.child(
-            text(label).key(format!("label-{}", node.id)).font(style).color(ink_for(node.kind, opacity))
-                .w(width).max_lines(lines).truncate().absolute(x, y),
+            el().key(format!("label-{}", node.id)).absolute(x, y).w(width).center()
+                .child(text(label).font(style).color(ink_for(node.kind, opacity)).max_lines(lines).truncate()
+                    .px(3.0).radius(4.0).fill(base().alpha(0.82))),
         );
     }
     layer
@@ -1499,15 +1565,16 @@ fn monogram_layer(s: &State, view: [f32; 2]) -> El {
         if alpha <= 0.2 {
             continue;
         }
-        let radius = engine.screen_radius(i, view);
+        let radius = engine.radius_at(i, camera.zoom);
         if radius < 11.0 {
             continue;
         }
         let Some(initial) = display_name(&node.label, node.kind).chars().next().map(|c| c.to_uppercase().to_string()) else { continue };
         let at = camera.screen(node.pos);
         let size = monogram_size(radius);
-        let width = monogram_width(size);
-        let height = size * LINE_HEIGHT_EM;
+        let is_ai = node.kind == NodeKind::SelfNode;
+        let width = if is_ai { radius * 1.48 } else { monogram_width(size) };
+        let height = if is_ai { width } else { size * LINE_HEIGHT_EM };
         if at[0] - width * 0.5 < 0.0 || at[0] + width * 0.5 > view[0] || at[1] - height * 0.5 < 0.0 || at[1] + height * 0.5 > view[1] {
             continue;
         }
@@ -1518,7 +1585,8 @@ fn monogram_layer(s: &State, view: [f32; 2]) -> El {
             el().key(format!("mono-{}", node.id))
                 .absolute(at[0] - width * 0.5, at[1] - height * 0.5 + cap_shift(size))
                 .w(width).h(height).center()
-                .child(text(initial).font(TextStyle::new(size, 600.0)).color(oklcha(0.97, 0.0, 0.0, alpha * 0.92))),
+                .child(if is_ai { icon(&crate::ICON_KIKU, width).color(s.tint.accent().alpha(alpha)) }
+                    else { text(initial).font(TextStyle::new(size, 600.0)).color(ink().alpha(alpha)) }),
         );
     }
     layer
@@ -1532,7 +1600,7 @@ fn ink_for(kind: NodeKind, alpha: f32) -> rune::Color {
         NodeKind::Candidate => (0.6, 0.8),
         NodeKind::Query | NodeKind::Decision => (0.62, 0.75),
         NodeKind::Entity => (0.62, 0.7),
-        NodeKind::Memory => (0.66, 0.66),
+        NodeKind::Memory => (0.96, 1.0),
     };
     oklcha(l, 0.0, 0.0, (a * alpha).clamp(0.0, 1.0))
 }
@@ -1542,97 +1610,70 @@ fn ink_for(kind: NodeKind, alpha: f32) -> rune::Color {
 fn hover_tip(s: &State, view: [f32; 2]) -> El {
     // Overview names are already rendered at their points; do not turn the
     // newly visible names into a second inspector-style hover card.
-    if s.brain_ui.level == FocusLevel::Overview { return zero(); }
     let Some(id) = &s.brain_ui.view.hover else { return zero() };
     let Some(node) = s.brain_ui.view.node(id) else { return zero() };
-    if !show_graph_label(&s.brain_ui.level, node.kind) { return zero(); }
+    if matches!(node.kind, NodeKind::SelfNode | NodeKind::Person) || s.brain_ui.memory_focus.is_some() { return zero(); }
     let camera = s.brain_ui.view.camera_at(view);
     let at = camera.screen(node.pos);
     let w = 250.0f32.min(view[0] - 16.0);
     let x = (at[0] + 14.0).clamp(4.0, (view[0] - w - 4.0).max(4.0));
     let y = (at[1] - 8.0).clamp(4.0, (view[1] - 70.0).max(4.0));
-    el().absolute(x, y).w(w).padding(8.0).radius(8.0).gap(2.0)
+    col().absolute(x, y).w(w).padding(8.0).radius(8.0).gap(2.0)
         .fill(oklch(0.15, 0.0, 0.0))
         .gradient(card_top(), card_bottom())
         .border(1.0, line())
         .shadow(10.0, 26.0, oklcha(0.0, 0.0, 0.0, 0.55))
         .child(text(node.label.clone()).font(type_::LABEL).color(ink()).w_full().max_lines(2).truncate())
-        .child(text(format!("{} · {} · {}", node.kind.label(), node.degree, node.id)).font(micro()).color(dim()).w_full().max_lines(1).truncate())
-}
-
-fn scale_readout(s: &State, view: [f32; 2]) -> El {
-    let zoom = s.brain_ui.view.camera_at(view).zoom;
-    el().absolute(8.0, (view[1] - 20.0).max(4.0)).h(14.0).px(5.0).radius(4.0).center()
-        .fill(oklcha(0.0, 0.0, 0.0, 0.35))
-        .child(text(format!("{:.0}%", zoom * 100.0)).font(micro()).color(dim()))
+        .child(text(format!("{} · {} links", if node.status == "review" { "In review" } else { node.kind.label() }, node.degree)).font(micro()).color(dim()).w_full().max_lines(1).truncate())
 }
 
 fn hint_line(s: &State, view: [f32; 2]) -> El {
-    if s.brain_ui.view.nodes.is_empty() || view[0] < 560.0 || s.brain_ui.level != FocusLevel::Overview {
-        return zero();
-    }
-    el().absolute(8.0, (view[1] - 20.0).max(4.0)).ml(44.0).h(14.0).center()
-        .child(text("drag to pan · scroll to zoom · click to inspect · double-click to focus").font(micro()).color(dim()))
+    if s.brain_ui.view.nodes.len() <= 1 || view[0] < 620.0 || s.brain_ui.drawer { return zero(); }
+    let hint = if s.brain_ui.level == FocusLevel::Overview {
+        "Drag to pan   ·   Scroll to zoom   ·   Select a person to explore"
+    } else { "Select a memory to read it   ·   Esc to go back" };
+    el().absolute(20.0, view[1] - 44.0).h(22.0).center()
+        .child(text(hint).font(micro()).color(dim()))
 }
 
 fn zoom_controls(s: &State, view: [f32; 2]) -> El {
-    // A thin strip in the bottom-right corner: at 420 px a tall column would
-    // cover most labels of the centre node.
     let lift = if s.brain_ui.drawer { drawer_height(view) + 8.0 } else { 0.0 };
-    let x = (view[0] - 116.0).max(4.0);
-    let y = (view[1] - 30.0 - lift).max(4.0);
-    let button = |label: &'static str, press: fn(&mut State)| {
-        pressable(el().size(24.0, 24.0).radius(6.0).center().fill(oklcha(0.0, 0.0, 0.0, 0.45)).border(1.0, line())
-            .on_press(press)
-            .child(text(label).font(type_::LABEL).color(muted())))
+    let zoom = s.brain_ui.view.camera_at(view).zoom;
+    let button = |label: &'static str, factor: f32| {
+        pressable(el().size(30.0, 30.0).radius(7.0).center().label(label)
+            .on_press(move |st: &mut State| {
+                let view = st.brain_ui.canvas;
+                st.brain_ui.view.zoom_toward(factor, [view[0] * 0.5, view[1] * 0.5], view);
+            })
+            .child(text(label).font(TextStyle::new(17.0, 500.0)).color(ink())))
     };
-    row().absolute(x, y).gap(3.0)
-        .child(button("+", |st: &mut State| {
-            let view = st.brain_ui.canvas;
-            st.brain_ui.view.zoom_toward(1.25, [view[0] * 0.5, view[1] * 0.5], view);
-        }))
-        .child(button("−", |st: &mut State| {
-            let view = st.brain_ui.canvas;
-            st.brain_ui.view.zoom_toward(0.8, [view[0] * 0.5, view[1] * 0.5], view);
-        }))
-        .child(button("⤢", |st: &mut State| {
-            let view = st.brain_ui.canvas;
-            st.brain_ui.view.fit(view);
-        }))
-        .child(button("⌖", |st: &mut State| {
-            let view = st.brain_ui.canvas;
-            st.brain_ui.view.center_self(view);
-        }))
+    row().absolute((view[0] - 215.0).max(4.0), (view[1] - 55.0 - lift).max(4.0))
+        .center().gap(2.0).padding(4.0).radius(11.0).fill(panel()).border(1.0, rim())
+        .shadow(4.0, 14.0, base().alpha(0.5))
+        .child(button("−", 0.8))
+        .child(el().w(48.0).center().child(text(format!("{:.0}%", zoom * 100.0)).font(type_::LABEL).color(ink())))
+        .child(button("+", 1.25))
+        .child(el().size(1.0, 18.0).fill(line()))
+        .child(tool_button(&ICON_FIT, "Fit graph", false, |st| st.brain_ui.view.fit(st.brain_ui.canvas)))
+        .child(tool_button(&ICON_TARGET, "Center AI", false, |st| st.brain_ui.view.center_self(st.brain_ui.canvas)))
 }
 
 fn empty_state(s: &State, view: [f32; 2]) -> El {
-    let state = live_state(s);
-    let detail = if !s.brain_ui.snapshot_error.is_empty() {
-        s.brain_ui.snapshot_error.clone()
-    } else if !s.brain_ui.last_error.is_empty() {
-        s.brain_ui.last_error.clone()
+    let offline = matches!(live_state(s), LiveState::Offline | LiveState::Reconnecting);
+    let (title, detail) = if offline {
+        ("Brain offline", "Start Kiku to reconnect automatically.")
+    } else if s.brain_ui.view.nodes.is_empty() {
+        ("Connecting to Brain", "Waiting for the local memory service.")
     } else {
-        "Start Kiku or the brain service; memories appear here as they are stored.".to_string()
+        ("No memories yet", "New memories will appear here as they are stored.")
     };
-    // Anchor under Haru's node *and its label*, so the hint never covers
-    // either of them.
-    let camera = s.brain_ui.view.camera_at(view);
-    let anchor = s.brain_ui.view.nodes.iter().enumerate().find(|(_, n)| n.kind == NodeKind::SelfNode);
-    let (x, y) = match anchor {
-        Some((i, node)) => {
-            let at = camera.screen(node.pos);
-            let radius = s.brain_ui.view.screen_radius(i, view);
-            (
-                (at[0] - 150.0).clamp(6.0, (view[0] - 306.0).max(6.0)),
-                (at[1] + radius + 24.0).clamp(6.0, (view[1] - 60.0).max(6.0)),
-            )
-        }
-        None => (8.0, view[1] * 0.42),
-    };
-    el().absolute(x, y).w((view[0] - x - 44.0).clamp(120.0, 300.0)).gap(4.0)
-        .child(text("No memories yet").font(type_::BODY).color(muted()))
-        .child(text(detail).font(micro()).color(dim()).w_full().max_lines(3).truncate())
-        .child(text(state.label()).font(micro()).color(dim()))
+    let w = (view[0] - 16.0).clamp(120.0, 320.0);
+    let has_node = !s.brain_ui.view.nodes.is_empty();
+    let top = view[1] * 0.5 + if has_node { 78.0 } else { -54.0 };
+    col().absolute((view[0] - w) * 0.5, top.min(view[1] - 110.0).max(4.0)).w(w).center().gap(7.0)
+        .child(if has_node { zero() } else { icon(&crate::ICON_BRAIN, 46.0).color(s.tint.accent()) })
+        .child(text(title).font(TextStyle::new(17.0, 600.0)).color(ink()))
+        .child(text(detail).font(type_::LABEL).color(muted()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1667,7 +1708,7 @@ fn level_layer(s: &State, view: [f32; 2]) -> El {
         .child(text("Full brain").font(micro()).color(muted())));
     let mut layer = el().absolute(0.0, 0.0).w_full().h_full();
     layer = layer.child(el().absolute(8.0, 8.0).w((view[0] - 16.0).max(60.0))
-        .child(row().w_full().center().gap(6.0).flex_wrap()
+        .child(row().w_full().center_y().gap(6.0).flex_wrap()
             .child(el().h(22.0).px(6.0).radius(6.0).center()
                 .fill(oklcha(0.0, 0.0, 0.0, 0.5)).border(1.0, line())
                 .child(crumbs))
@@ -1714,8 +1755,8 @@ fn memory_strip(s: &State, view: [f32; 2]) -> El {
     let radius = s.brain_ui.view.node_index(id).map(|i| s.brain_ui.view.screen_radius(i, view)).unwrap_or(8.0);
     let width = 260.0f32.min((view[0] - 16.0).max(80.0));
     let x = (at[0] - width * 0.5).clamp(4.0, (view[0] - width - 4.0).max(4.0));
-    let y = (at[1] + radius + 8.0).clamp(4.0, (view[1] - 64.0).max(4.0));
-    el().key("memory-inline").absolute(x,y).w(width)
+    let y = (at[1] + radius + 8.0).clamp(4.0, (view[1] - 100.0).max(4.0));
+    el().key("memory-inline").absolute(x,y).w(width).padding(10.0).radius(9.0).fill(panel()).border(1.0, rim())
         .child(text(content).font(type_::BODY).color(ink()).w_full().max_lines(4).truncate())
 }
 
@@ -1727,7 +1768,7 @@ fn context_menu(s: &State, view: [f32; 2]) -> El {
     let Some(ctx) = &s.brain_ui.context else { return zero() };
     let w = 184.0f32.min(view[0] - 8.0);
     let x = ctx.at[0].clamp(4.0, (view[0] - w - 4.0).max(4.0));
-    let y = ctx.at[1].clamp(4.0, (view[1] - 180.0).max(4.0));
+    let y = ctx.at[1].clamp(4.0, (view[1] - 190.0).max(4.0));
     let node = ctx.node.clone();
     let mut menu = col().absolute(x, y).w(w).padding(4.0).radius(8.0)
         .fill(oklch(0.15, 0.0, 0.0))
@@ -1797,7 +1838,7 @@ fn menu_item(label: &str, enabled: bool, press: impl Fn(&mut State) + 'static) -
     let mut item = el().key(label).w_full().h(24.0).px(8.0).radius(5.0).center_y()
         .hover_fill(oklcha(0.98, 0.0, 0.0, 0.06));
     if enabled {
-        item = item.on_press(press);
+        item = item.on_press(move |st: &mut State| { st.brain_ui.context = None; press(st); });
     }
     item.child(text(label).font(micro()).color(if enabled { muted() } else { dim() }))
 }
@@ -1816,15 +1857,15 @@ fn panel_layer(s: &State, view: [f32; 2]) -> El {
 
 fn panel_shell(_s: &State, view: [f32; 2], title: &'static str, body: El) -> El {
     let w = (view[0] - 16.0).clamp(220.0, 348.0);
-    let h = (view[1] - 24.0).clamp(120.0, 420.0);
-    col().key("brain-panel").absolute((view[0] - w - 8.0).max(8.0), 8.0).w(w).h(h)
+    let h = (view[1] - 24.0).clamp(120.0, 335.0);
+    col().key("brain-panel").transition(rune::Transition::opacity()).absolute((view[0] - w - 8.0).max(8.0), 8.0).w(w).h(h)
         .radius(10.0)
         .fill(oklch(0.145, 0.0, 0.0))
         .gradient(card_top(), card_bottom())
         .border(1.0, line())
         .shadow(14.0, 34.0, oklcha(0.0, 0.0, 0.0, 0.6))
         .clip_rounded(10.0)
-        .child(row().w_full().h(30.0).px(10.0).center().gap(6.0)
+        .child(row().w_full().h(38.0).px(12.0).center().gap(6.0)
             .child(text(title).font(micro()).color(ink()))
             .child(el().grow(1.0))
             .child(pressable(el().size(20.0, 20.0).radius(5.0).center()
@@ -1836,7 +1877,7 @@ fn panel_shell(_s: &State, view: [f32; 2], title: &'static str, body: El) -> El 
 
 fn controls_panel(s: &State, view: [f32; 2]) -> El {
     let tabs = ["Layout", "Display", "Physics", "Live", "Animation"];
-    let mut tab_row = row().w_full().gap(3.0);
+    let mut tab_row = row().w_full().gap(3.0).flex_wrap();
     for (i, label) in tabs.iter().enumerate() {
         let active = s.brain_ui.panel_tab == i;
         tab_row = tab_row.child(pressable(el().key(*label).h(20.0).px(6.0).radius(5.0).center()
@@ -1864,7 +1905,7 @@ fn layout_tab(s: &State) -> El {
     ];
     let mut chips = col().w_full().gap(4.0);
     for chunk in modes.chunks(2) {
-        let mut line = row().w_full().gap(4.0);
+        let mut line = row().w_full().gap(4.0).flex_wrap();
         for (mode, label) in chunk {
             let active = s.brain_ui.view.layout == *mode;
             let mode = *mode;
@@ -1903,7 +1944,7 @@ fn display_tab(s: &State) -> El {
         .child(slider("Node size", d.node_scale, 0.5, 1.8, |st, v| st.brain_ui.view.display.node_scale = v))
         .child(slider("Edge thickness", d.edge_width, 0.4, 2.4, |st, v| st.brain_ui.view.display.edge_width = v))
         .child(toggle("Labels", d.labels, |st| st.brain_ui.view.display.labels = !st.brain_ui.view.display.labels))
-        .child(toggle("Avatars", d.avatars, |st| st.brain_ui.view.display.avatars = !st.brain_ui.view.display.avatars))
+        .child(toggle("Initials and AI mark", d.avatars, |st| st.brain_ui.view.display.avatars = !st.brain_ui.view.display.avatars))
         .child(toggle("Grid", d.grid, |st| st.brain_ui.view.display.grid = !st.brain_ui.view.display.grid))
         .child(toggle("Relationships", d.relationships, |st| st.brain_ui.view.display.relationships = !st.brain_ui.view.display.relationships))
         .child(toggle("Orphan nodes", d.orphans, |st| st.brain_ui.view.display.orphans = !st.brain_ui.view.display.orphans))
@@ -1939,14 +1980,6 @@ fn physics_tab(s: &State) -> El {
 fn live_tab(s: &State) -> El {
     let ui = &s.brain_ui;
     col().w_full().gap(6.0)
-        .child(toggle("Live updates", !ui.paused, |st| {
-            st.brain_ui.paused = !st.brain_ui.paused;
-            if st.brain_ui.paused {
-                st.brain_ui.view.halt();
-            } else {
-                st.brain_ui.view.reheat(0.5);
-            }
-        }))
         .child(toggle("Pause visualization", ui.paused, |st| {
             st.brain_ui.paused = !st.brain_ui.paused;
             if st.brain_ui.paused {
@@ -1997,7 +2030,7 @@ fn filter_panel(s: &State, view: [f32; 2]) -> El {
     let mut kind_chips = col().w_full().gap(4.0);
     let kinds: Vec<(NodeKind, usize)> = counts.into_iter().collect();
     for chunk in kinds.chunks(3) {
-        let mut line = row().w_full().gap(4.0);
+        let mut line = row().w_full().gap(4.0).flex_wrap();
         for (kind, count) in chunk {
             let on = engine.filter.kind_on(*kind);
             let kind = *kind;
@@ -2014,26 +2047,18 @@ fn filter_panel(s: &State, view: [f32; 2]) -> El {
     let mut edge_chips = col().w_full().gap(4.0);
     let edge_kinds: Vec<(String, usize)> = edge_counts.into_iter().take(18).collect();
     for chunk in edge_kinds.chunks(2) {
-        let mut line = row().w_full().gap(4.0);
+        let mut line = row().w_full().gap(4.0).flex_wrap();
         for (kind, count) in chunk {
             let on = engine.filter.edge_on(kind);
             let key = kind.clone();
             line = line.child(chip(&format!("{} {}", kind, count), on, move |st: &mut State| {
-                if st.brain_ui.view.filter.edges.is_empty() {
-                    // Everything is shown: the first click starts by hiding this kind.
-                    let all: BTreeSet<String> = st.brain_ui.view.edges.iter().map(|e| e.kind.clone()).collect();
-                    st.brain_ui.view.filter.edges = all.into_iter().filter(|k| *k != key).collect();
-                    return;
-                }
-                let filter = &mut st.brain_ui.view.filter;
-                if !filter.edges.remove(&key) {
-                    filter.edges.insert(key.clone());
-                }
+                let hidden = &mut st.brain_ui.view.filter.hidden_edges;
+                if !hidden.remove(&key) { hidden.insert(key.clone()); }
             }));
         }
         edge_chips = edge_chips.child(line);
     }
-    let mut dates = row().w_full().gap(4.0);
+    let mut dates = row().w_full().gap(4.0).flex_wrap();
     let now = now_ms();
     for (label, window) in [("All", 0u64), ("24 h", 24 * 3600 * 1000), ("7 d", 7 * 24 * 3600 * 1000), ("30 d", 30 * 24 * 3600 * 1000)] {
         let active = match (engine.filter.since, window) {
@@ -2055,6 +2080,7 @@ fn filter_panel(s: &State, view: [f32; 2]) -> El {
         .child(row().w_full().gap(4.0)
             .child(chip("Reset filters", false, |st: &mut State| {
                 st.brain_ui.view.filter = graph::Filter::default();
+                st.brain_ui.search = TextEdit::new("");
             }))
             .child(chip("Clear search", false, |st: &mut State| {
                 st.brain_ui.view.filter.text.clear();
@@ -2132,7 +2158,7 @@ fn inspector_panel(s: &State) -> El {
     let selected = s.brain_ui.view.selected.as_ref().and_then(|id| s.brain_ui.view.node(id));
     let (title, kind_line) = match selected {
         Some(node) => (node.label.clone(), format!("{} · {}", node.kind.label(), node.id)),
-        None => ("Brain overview".to_string(), "nothing selected".to_string()),
+        None => ("Inspector".to_string(), "Network overview".to_string()),
     };
     let tabs = inspector_tabs(s);
     let tab = s.brain_ui.inspector_tab.min(tabs.len().saturating_sub(1));
@@ -2143,7 +2169,7 @@ fn inspector_panel(s: &State) -> El {
         "Character" => inspector_character(s),
         _ => inspector_overview(s),
     };
-    let mut tab_row = row().w_full().px(10.0).pb(6.0).gap(3.0);
+    let mut tab_row = row().w_full().px(12.0).py(7.0).gap(3.0).flex_wrap();
     for (i, label) in tabs.iter().enumerate() {
         let active = i == tab;
         tab_row = tab_row.child(pressable(el().key(*label).h(20.0).px(6.0).radius(5.0).center()
@@ -2152,19 +2178,18 @@ fn inspector_panel(s: &State) -> El {
             .child(text(*label).font(micro()).color(if active { ink() } else { dim() }))));
     }
     col().w_full().h_full().min_h(0.0)
-        .linear_gradient(std::f32::consts::FRAC_PI_2, [(0.0, oklch(0.14, 0.0, 0.0)), (1.0, panel())])
-        .child(row().w_full().px(10.0).pt(9.0).pb(4.0).center().gap(6.0)
-            .child(col().gap(1.0).min_w(0.0)
-                .child(text(title).font(type_::LABEL).color(ink()).max_lines(1).truncate())
-                .child(text(kind_line).font(micro()).color(dim()).max_lines(1).truncate()))
-            .child(el().grow(1.0))
+        .fill(panel()).border(1.0, line())
+        .child(row().w_full().px(16.0).py(14.0).center_y().gap(6.0)
+            .child(col().gap(3.0).grow(1.0).min_w(0.0)
+                .child(text(title).font(TextStyle::new(16.0, 620.0)).color(ink()).w_full().max_lines(1).truncate())
+                .child(text(kind_line).font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()))
             .child(pressable(el().key("inspector-close").size(20.0, 20.0).radius(5.0).center()
                 .on_press(|st: &mut State| st.brain_ui.inspector_open = false)
                 .child(icon(&ICON_CLOSE, 11.0).color(muted())))))
         .child(el().w_full().h(1.0).fill(line()))
-        .child(tab_row)
+        .child(if selected.is_some() { tab_row } else { zero() })
         .child(col().key(format!("inspector-scroll-{}", s.brain_ui.inspector_for)).w_full().grow(1.0).min_h(0.0)
-            .scroll(ScrollSpec::default()).padding(10.0).gap(8.0)
+            .scroll(ScrollSpec::default()).padding(16.0).gap(10.0)
             .child(body))
 }
 
@@ -2189,18 +2214,10 @@ fn inspector_overview(s: &State) -> El {
     };
     let detail = &s.brain_ui.detail;
     let mut body = col().w_full().gap(8.0);
-    // Identity header: monogram + name + stable id.
-    let monogram = node.label.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "·".to_string());
-    body = body.child(row().w_full().center().gap(8.0)
-        .child(el().size(30.0, 30.0).radius(15.0).center()
-            .fill(oklcha(0.98, 0.0, 0.0, 0.08))
-            .border(1.0, oklcha(0.95, 0.0, 0.0, 0.2))
-            .child(text(monogram).font(type_::LABEL).color(ink())))
-        .child(col().gap(1.0).min_w(0.0)
-            .child(text(node.label.clone()).font(type_::BODY).color(ink()).max_lines(1).truncate())
-            .child(text(format!("{} · {}", node.kind.label(), node.id)).font(micro()).color(dim()).max_lines(1).truncate()))
-        .child(el().grow(1.0))
-        .child(if node.pinned { text("PINNED").font(micro()).color(muted()) } else { zero() }));
+    if node.status == "review" || node.kind == NodeKind::Candidate {
+        body = body.child(text("In review").font(type_::LABEL).color(oklch(0.84, 0.115, 77.0)));
+    }
+    if node.pinned { body = body.child(section_label("PINNED")); }
     if !s.brain_ui.detail_error.is_empty() {
         body = body.child(text(s.brain_ui.detail_error.clone()).font(micro()).color(dim()).w_full().max_lines(2).truncate());
     }
@@ -2273,37 +2290,44 @@ fn inspector_overview(s: &State) -> El {
 }
 
 fn overview_summary(s: &State) -> El {
-    let engine = &s.brain_ui.view;
-    let persons = engine.nodes.iter().filter(|n| n.kind == NodeKind::Person).count();
+    let ui = &s.brain_ui;
+    let engine = &ui.view;
+    let mut people: Vec<_> = engine.nodes.iter().filter(|n| n.kind == NodeKind::Person).collect();
+    people.sort_by_key(|n| &n.label);
     let memories = engine.nodes.iter().filter(|n| n.kind == NodeKind::Memory).count();
-    let review = engine.nodes.iter().filter(|n| n.kind == NodeKind::Candidate).count();
-    let state = live_state(s);
-    col().w_full().gap(8.0)
-        .child(text("Select a node to inspect it. The graph is the real memory projection of this brain.").font(micro()).color(muted()).w_full())
-        .child(kv("Connection", state.label().to_string()))
+    let review = engine.nodes.iter().filter(|n| n.kind == NodeKind::Candidate || n.status == "review").count();
+    let mut stats = row().w_full().gap(8.0);
+    for (name, count) in [("People", people.len()), ("Memories", memories), ("Review", review)] {
+        stats = stats.child(col().grow(1.0).gap(4.0)
+            .child(text(count.to_string()).font(TextStyle::new(22.0, 620.0)).color(ink()))
+            .child(text(name).font(micro()).color(muted())));
+    }
+    let mut body = col().w_full().gap(14.0).child(stats)
+        .child(el().h(1.0).w_full().fill(line()));
+    if !people.is_empty() {
+        let mut list = col().w_full().gap(4.0);
+        for node in people.iter().take(40) {
+            let id = node.id.clone();
+            let label = display_name(&node.label, node.kind);
+            let initial = label.chars().next().unwrap_or('?').to_uppercase().to_string();
+            let [r, g, b] = person_color(&id).map(rune::color::srgb_decode);
+            let color = rune::Color { r, g, b, a: 1.0 }.mix(ink(), 0.18);
+            list = list.child(pressable(row().key(format!("browse-{id}")).w_full().h(44.0).px(6.0).gap(10.0).center_y().radius(8.0)
+                .on_press(move |st: &mut State| open_person(st, &id))
+                .child(el().size(30.0, 30.0).radius(15.0).center().fill(color.alpha(0.12)).border(1.0, color.alpha(0.4))
+                    .child(text(initial).font(type_::LABEL).color(color)))
+                .child(text(label.to_string()).font(type_::BODY).color(ink()).min_w(0.0).grow(1.0).max_lines(1).truncate())
+                .child(text(format!("{} links", node.degree)).font(micro()).color(dim()))));
+        }
+        let heading = if people.len() > 40 { "PEOPLE  ·  FIRST 40" } else { "PEOPLE" };
+        body = body.child(section_label(heading)).child(list).child(el().h(1.0).w_full().fill(line()));
+    }
+    body.child(section_label("GRAPH"))
+        .child(kv("Source", if ui.dev { "Demo data".into() } else { live_state(s).label().into() }))
         .child(kv("Nodes", engine.nodes.len().to_string()))
-        .child(kv("Edges", engine.edges.len().to_string()))
-        .child(kv("People", persons.to_string()))
-        .child(kv("Memories", memories.to_string()))
-        .child(kv("In review", review.to_string()))
-        .child(kv("Data revision", s.brain.graph().revision().to_string()))
-        .child(kv("Snapshot rev", s.brain.snapshot_rev().to_string()))
-        .child(kv("Last event", if s.brain_ui.last_seq == 0 { "–".to_string() } else { format!("#{}", s.brain_ui.last_seq) }))
-        .child(kv("Snapshot", if s.brain_ui.snapshot_error.is_empty() { "connected".to_string() } else { "unavailable".to_string() }))
-        .child(el().w_full().h(1.0).fill(line()))
-        .child(section_label("LEGEND"))
-        .child(legend_line(NodeKind::SelfNode, "The AI character"))
-        .child(legend_line(NodeKind::Person, "Discord people"))
-        .child(legend_line(NodeKind::Topic, "Topics and tags"))
-        .child(legend_line(NodeKind::Memory, "Stored memories"))
-        .child(legend_line(NodeKind::Candidate, "Proposed, not confirmed"))
-}
-
-fn legend_line(kind: NodeKind, label: &str) -> El {
-    let r = graph::base_radius(kind, 3).clamp(2.0, 10.0);
-    row().w_full().h(18.0).center().gap(7.0)
-        .child(el().size(r * 2.0, r * 2.0).radius(r).fill(oklcha(0.35, 0.0, 0.0, 0.15)).border(1.0, oklcha(0.95, 0.0, 0.0, 0.5)))
-        .child(text(label.to_string()).font(micro()).color(dim()))
+        .child(kv("Links", engine.edges.len().to_string()))
+        .child(kv("Revision", s.brain.graph().revision().to_string()))
+        .child(kv("Snapshot", s.brain.snapshot_rev().to_string()))
 }
 
 fn inspector_memories(s: &State) -> El {
@@ -2532,24 +2556,31 @@ fn capitalize(raw: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn activity_bar(s: &State, compact: bool) -> El {
-    let state = live_state(s);
-    let latest = s.brain_ui.activity.first();
-    let summary = latest.map(|r| r.summary.clone()).unwrap_or_else(|| "no brain events yet".to_string());
-    row().w_full().h(ACTIVITY_H).px(10.0).center().gap(7.0)
+    let ui = &s.brain_ui;
+    let engine = &ui.view;
+    let summary = format!("{} nodes   ·   {} links", engine.nodes.len(), engine.edges.len());
+    let review = engine.nodes.iter().filter(|n| n.status == "review" || n.kind == NodeKind::Candidate).count();
+    let mut bar = row().w_full().h(ACTIVITY_H).px(if compact { 10.0 } else { 20.0 }).center_y().gap(10.0)
         .fill(panel())
-        .child(el().size(5.0, 5.0).radius(3.0).fill(if state.active() { ink() } else { dim() }))
-        .child(text("LATEST").font(micro()).color(dim()))
-        .child(el().grow(1.0).min_w(0.0).center_y()
-            .child(text(summary).font(micro()).color(muted()).w_full().max_lines(1).truncate()))
-        .child(text(format!("{} events", s.brain.len())).font(micro()).color(dim()))
-        .child(pressable(el().key("activity-toggle").h(20.0).px(7.0).radius(5.0).center()
-            .fill(if s.brain_ui.drawer { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
-            .border(1.0, line())
-            .on_press(|st: &mut State| st.brain_ui.drawer = !st.brain_ui.drawer)
-            .child(row().center().gap(4.0)
-                .child(text("Activity").font(micro()).color(if s.brain_ui.drawer { ink() } else { muted() }))
-                .child(icon(if s.brain_ui.drawer { &ICON_CHEVRON_DOWN } else { &ICON_CHEVRON_UP }, 10.0).color(dim())))))
-        .child(if compact { zero() } else { text(s.brain_ui.origin.to_uppercase()).font(micro()).color(dim()) })
+        .child(icon(&crate::ICON_BRAIN, 16.0).color(s.tint.accent()))
+        .child(text(summary).font(micro()).color(muted()));
+    if !compact && review > 0 {
+        bar = bar.child(el().size(8.0, 8.0).radius(4.0).border(1.6, oklch(0.84, 0.115, 77.0)))
+            .child(text(format!("{review} in review")).font(micro()).color(muted()));
+    }
+    if compact && !ui.dev { bar = bar.child(text(live_state(s).label()).font(micro()).color(dim())); }
+    bar.child(el().grow(1.0).min_w(0.0))
+        .child(pressable(row().key("activity-toggle").h(26.0).px(8.0).radius(6.0).center().gap(7.0)
+            .fill(if ui.drawer { raised() } else { panel() })
+            .on_press(|st: &mut State| {
+                st.brain_ui.drawer = !st.brain_ui.drawer;
+                st.brain_ui.context = None;
+                st.brain_ui.panel = None;
+                st.brain_ui.inspector_open = false;
+            })
+            .child(icon(&crate::ICON_TEST_CENTER, 16.0).color(muted()))
+            .child(text(format!("Activity  {}", s.brain.len())).font(type_::LABEL).color(muted()))
+            .child(icon(if ui.drawer { &ICON_CHEVRON_DOWN } else { &ICON_CHEVRON_UP }, 13.0).color(dim()))))
 }
 
 /// Bottom-anchored drawer: an overlay on the graph, never a layout change of
@@ -2565,7 +2596,7 @@ fn drawer_layer(s: &State, view: [f32; 2]) -> El {
         return zero();
     }
     let height = drawer_height(view);
-    el().key("activity-drawer-layer").absolute(6.0, (view[1] - height - 6.0).max(6.0))
+    el().key("activity-drawer-layer").transition(rune::Transition::opacity()).absolute(6.0, (view[1] - height - 6.0).max(6.0))
         .w((view[0] - 12.0).max(120.0)).h(height)
         .child(activity_drawer(s))
 }
@@ -2579,7 +2610,7 @@ fn activity_drawer(s: &State) -> El {
         let active = s.brain_ui.activity_filter == i;
         chips = chips.child(pressable(el().key(*label).h(19.0).px(6.0).radius(4.0).center()
             .fill(if active { raised() } else { oklcha(0.0, 0.0, 0.0, 0.0) })
-            .on_press(move |st: &mut State| st.brain_ui.activity_filter = i)
+            .on_press(move |st: &mut State| { st.brain_ui.activity_filter = i; st.brain_ui.activity_rev = u64::MAX; })
             .child(text(*label).font(micro()).color(if active { ink() } else { dim() }))));
     }
     let count = s.brain_ui.activity.len();
@@ -2590,10 +2621,7 @@ fn activity_drawer(s: &State) -> El {
         .shadow(10.0, 28.0, oklcha(0.0, 0.0, 0.0, 0.55))
         .linear_gradient(std::f32::consts::PI, [(0.0, oklch(0.135, 0.0, 0.0)), (1.0, panel())])
         .child(row().w_full().h(28.0).px(10.0).center().gap(8.0)
-            .child(text("ACTIVITY").font(micro()).color(ink()))
-            .child(chips)
-            .child(el().grow(1.0))
-            .child(text(format!("{count} shown")).font(micro()).color(dim()))
+            .child(el().grow(1.0).min_w(0.0).scroll_x().child(chips))
             .child(pressable(el().size(18.0, 18.0).radius(4.0).center()
                 .on_press(|st: &mut State| st.brain_ui.drawer = false)
                 .child(icon(&ICON_CLOSE, 10.0).color(dim())))))

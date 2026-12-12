@@ -233,11 +233,11 @@ pub struct SimEdge {
     pub pulse: f32,
 }
 
-/// What the user lets through. An empty edge set means every edge kind.
+/// What the user lets through. Edges are excluded by kind so even a single kind can be hidden.
 #[derive(Clone, Debug)]
 pub struct Filter {
     pub kinds: BTreeSet<NodeKind>,
-    pub edges: BTreeSet<String>,
+    pub hidden_edges: BTreeSet<String>,
     /// Lower bound on node timestamps, epoch ms.
     pub since: Option<u64>,
     /// Lower-cased search text; empty shows everything.
@@ -246,7 +246,7 @@ pub struct Filter {
 
 impl Default for Filter {
     fn default() -> Self {
-        Self { kinds: ALL_KINDS.into(), edges: BTreeSet::new(), since: None, text: String::new() }
+        Self { kinds: ALL_KINDS.into(), hidden_edges: BTreeSet::new(), since: None, text: String::new() }
     }
 }
 
@@ -262,7 +262,7 @@ impl Filter {
     }
 
     pub fn edge_on(&self, kind: &str) -> bool {
-        self.edges.is_empty() || self.edges.contains(kind)
+        !self.hidden_edges.contains(kind)
     }
 
     pub fn node_ok(&self, node: &SimNode) -> bool {
@@ -288,7 +288,7 @@ pub struct Display {
 
 impl Default for Display {
     fn default() -> Self {
-        Self { node_scale: 1.0, edge_width: 1.0, labels: true, avatars: true, grid: false, relationships: true, orphans: true }
+        Self { node_scale: 1.0, edge_width: 1.0, labels: true, avatars: true, grid: true, relationships: true, orphans: true }
     }
 }
 
@@ -447,7 +447,29 @@ impl GraphView {
 
     /// The camera for this frame: auto-fitted while the user has not moved it.
     pub fn camera_at(&self, view: [f32; 2]) -> Camera {
-        self.camera.fitted(self.bounds(), view, 46.0)
+        if !self.camera.auto_fit { return self.camera; }
+        self.fit_target(view)
+    }
+
+    fn fit_target(&self, view: [f32; 2]) -> Camera {
+        if view[1] < 360.0 {
+            // Reserve the bottom row for controls without wasting the same space above.
+            Camera::default().fitted(self.bounds(), [view[0], (view[1] - 48.0).max(1.0)], 14.0)
+        } else {
+            Camera::default().fitted(self.bounds(), view, 56.0)
+        }
+    }
+
+    pub fn resize_camera(&mut self, old: [f32; 2], new: [f32; 2]) {
+        for axis in 0..2 {
+            let shift = (new[axis] - old[axis]) * 0.5;
+            self.camera.offset[axis] += shift;
+            if let Some(tween) = &mut self.camera_tween {
+                tween.from_offset[axis] += shift;
+                tween.to_offset[axis] += shift;
+            }
+            if let Some(ease) = &mut self.zoom_ease { ease.anchor[axis] += shift; }
+        }
     }
 
     /// Take over the camera (pan/drag) from a resolved starting point.
@@ -501,6 +523,11 @@ impl GraphView {
     /// Glide the camera to `to` over `seconds`; cancels a pending wheel ease.
     pub fn tween_camera(&mut self, to: Camera, seconds: f32) {
         self.cancel_zoom();
+        if self.reduced_motion {
+            self.camera = to;
+            self.camera_tween = None;
+            return;
+        }
         self.camera_tween = Some(CameraTween {
             from_offset: self.camera.offset,
             from_zoom: self.camera.zoom,
@@ -546,9 +573,9 @@ impl GraphView {
 
     /// Frame everything (explicit "fit" action).
     pub fn fit(&mut self, view: [f32; 2]) {
-        self.zoom_ease = None;
-        self.camera.auto_fit = true;
-        self.camera = self.camera.fitted(self.bounds(), view, 46.0);
+        self.camera = self.camera_at(view);
+        let target = self.fit_target(view);
+        self.tween_camera(target, 0.32);
     }
 
     /// Re-center on the self node at the current zoom.
@@ -559,14 +586,16 @@ impl GraphView {
             return;
         };
         let zoom = self.camera_at(view).zoom;
-        self.camera = Camera { offset: [view[0] * 0.5 - node.pos[0] * zoom, view[1] * 0.5 - node.pos[1] * zoom], zoom, auto_fit: false };
+        let target = Camera { offset: [view[0] * 0.5 - node.pos[0] * zoom, view[1] * 0.5 - node.pos[1] * zoom], zoom, auto_fit: false };
+        self.camera = self.camera_at(view);
+        self.tween_camera(target, 0.32);
     }
 
     /// Back to the default framing.
     pub fn reset_camera(&mut self, view: [f32; 2]) {
         self.zoom_ease = None;
-        self.camera = Camera::default();
-        self.fit(view);
+        self.camera_tween = None;
+        self.camera = self.fit_target(view);
     }
 
     /// Put one node in the middle at the current zoom.
@@ -631,7 +660,12 @@ impl GraphView {
             adjacency.entry(edge.to.as_str()).or_default().push(edge.from.as_str());
         }
         let mut ordered: Vec<&NodeMeta> = data.nodes.iter().collect();
-        ordered.sort_by_key(|n| place_rank(n.kind));
+        ordered.sort_by_key(|n| (place_rank(n.kind), &n.id));
+        // Lay out the first set of people around the character before relaxing.
+        // Never redistribute existing people on subsequent events.
+        let initial_people = !self.nodes.iter().any(|n| n.kind == NodeKind::Person);
+        let people = ordered.iter().filter(|n| n.kind == NodeKind::Person).count();
+        let mut slot = 0;
         for meta in ordered {
             if let Some(&i) = self.index.get(&meta.id) {
                 let node = &mut self.nodes[i];
@@ -649,7 +683,13 @@ impl GraphView {
                 }
                 continue;
             }
-            let pos = self.place_new(meta, &adjacency);
+            let pos = if initial_people && meta.kind == NodeKind::Person && people <= 32 {
+                let angle = std::f32::consts::TAU * slot as f32 / people as f32 + 0.12;
+                slot += 1;
+                [angle.cos() * 235.0, angle.sin() * 164.0]
+            } else {
+                self.place_new(meta, &adjacency)
+            };
             self.nodes.push(SimNode {
                 id: meta.id.clone(),
                 kind: meta.kind,
@@ -933,7 +973,7 @@ impl GraphView {
     /// node, so this stays linear on large graphs.
     pub fn needs_frame(&self) -> bool {
         if self.zoom_easing() || self.camera_tween.is_some() || (self.subgraph_fade < 1.0)
-            || self.alpha > MIN_ALPHA || self.edges.iter().any(|e| e.reveal < 1.0 || e.pulse > 0.0)
+            || (self.physics.enabled && self.alpha > MIN_ALPHA) || self.edges.iter().any(|e| e.reveal < 1.0 || e.pulse > 0.0)
         {
             return true;
         }
@@ -1075,6 +1115,8 @@ impl GraphView {
                     LayoutMode::Radial | LayoutMode::Hierarchy => 0.05,
                     _ => 0.09,
                 }
+            } else if focused.is_none() && self.layout == LayoutMode::Organic && self.nodes[i].depth > 1 {
+                0.0015 * self.physics.gravity
             } else {
                 match self.layout {
                     LayoutMode::Radial => 0.004,
@@ -1082,6 +1124,15 @@ impl GraphView {
                     _ => 0.008 * self.physics.gravity,
                 }
             };
+            // A soft radial constraint reserves room for each person's neighbours.
+            // Limit it to the organic overview so other layouts retain their own forces.
+            if focused.is_none() && self.layout == LayoutMode::Organic && self.nodes[i].kind == NodeKind::Person && self.nodes[i].depth == 1 {
+                let [x, y] = self.nodes[i].pos;
+                let distance = x.hypot(y * 1.42).max(1.0);
+                let pull = (240.0 * self.physics.link_distance / distance - 1.0) * 0.065 * alpha;
+                disp[i][0] += x * pull;
+                disp[i][1] += y * pull;
+            }
             disp[i][0] -= (self.nodes[i].pos[0] - center[0]) * g * alpha;
             disp[i][1] -= (self.nodes[i].pos[1] - center[1]) * g * alpha;
             if self.layout == LayoutMode::Hierarchy {
@@ -1135,7 +1186,8 @@ impl GraphView {
                             let rj = self.nodes[j].radius * self.display.node_scale + self.physics.collision * 2.0;
                             let mut delta = [pi[0] - pj[0], pi[1] - pj[1]];
                             let dist = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
-                            let min = ri + rj;
+                            let both_people = self.nodes[i].kind == NodeKind::Person && self.nodes[j].kind == NodeKind::Person;
+                            let min = if both_people { (ri + rj).max(92.0) } else { ri + rj };
                             if dist >= min || dist <= 0.0001 {
                                 continue;
                             }
@@ -1179,8 +1231,18 @@ impl GraphView {
 
     /// Screen radius in points at the resolved camera.
     pub fn screen_radius(&self, i: usize, view: [f32; 2]) -> f32 {
-        let zoom = self.camera_at(view).zoom;
-        (self.nodes[i].radius * self.display.node_scale * zoom).clamp(1.5, 64.0)
+        self.radius_at(i, self.camera_at(view).zoom)
+    }
+
+    /// Use the frame's resolved camera. Auto-fitting scans all nodes.
+    pub fn radius_at(&self, i: usize, zoom: f32) -> f32 {
+        let node = &self.nodes[i];
+        let (min, scale) = match node.kind {
+            NodeKind::SelfNode => (12.0, 1.26),
+            NodeKind::Person => (8.0, 1.16),
+            _ => (2.0, 1.20),
+        };
+        (node.radius * self.display.node_scale * zoom * scale).clamp(min, 64.0)
     }
 
     /// Nearest node under a canvas point, generous enough to grab small dots.
@@ -1197,7 +1259,7 @@ impl GraphView {
                     if !self.filter.node_ok(node) || self.subgraph.as_ref().is_some_and(|group| !group.ids.contains(&node.id)) {
                         continue;
                     }
-                    let hit_radius = (self.screen_radius(i, view).max(8.0) / camera.zoom).max(4.0);
+                    let hit_radius = (self.radius_at(i, camera.zoom).max(8.0) / camera.zoom).max(4.0);
                     let dx = world[0] - node.pos[0];
                     let dy = world[1] - node.pos[1];
                     let d = (dx * dx + dy * dy).sqrt();
@@ -1277,7 +1339,7 @@ impl GraphView {
                 continue;
             }
             let screen = camera.screen(self.nodes[i].pos);
-            let r = self.screen_radius(i, view) + 30.0;
+            let r = self.radius_at(i, camera.zoom) + 30.0;
             if screen[0] + r < 0.0 || screen[0] - r > view[0] || screen[1] + r < 0.0 || screen[1] - r > view[1] {
                 continue;
             }
@@ -1297,7 +1359,7 @@ impl GraphView {
             let node = &self.nodes[i];
             let selected = self.selected.as_deref() == Some(node.id.as_str());
             let hovered = self.hover.as_deref() == Some(node.id.as_str());
-            let radius = self.screen_radius(i, view);
+            let radius = self.radius_at(i, zoom);
             let mut priority = match node.kind {
                 NodeKind::SelfNode => 900.0,
                 NodeKind::Person => 700.0,
@@ -1395,6 +1457,10 @@ impl GraphView {
     /// Show the current data with no motion: used while the visualization is
     /// paused, so fresh data still appears but nothing eases or drifts.
     pub fn finish_animations(&mut self) {
+        self.subgraph_fade = 1.0;
+        if let Some(tween) = self.camera_tween.take() {
+            self.camera = Camera { offset: tween.to_offset, zoom: tween.to_zoom, auto_fit: false };
+        }
         if let Some(ease) = self.zoom_ease.take() {
             self.camera.zoom = ease.target;
             self.camera.offset = [
@@ -1533,6 +1599,19 @@ mod tests {
         assert!(high - mid < (mid - low) * 2.5, "sqrt, not linear growth");
         assert!(base_radius(NodeKind::Person, 100000) <= 19.0, "clamped");
         assert!(base_radius(NodeKind::Memory, 0) >= 2.4, "never vanishes");
+    }
+
+    #[test]
+    fn resize_preserves_the_world_center_during_camera_motion() {
+        let mut view = GraphView::new();
+        view.camera = Camera { offset: [100.0, 100.0], zoom: 1.0, auto_fit: false };
+        view.tween_camera(Camera { offset: [300.0, 200.0], zoom: 2.0, auto_fit: false }, 0.32);
+        view.resize_camera([800.0, 600.0], [600.0, 500.0]);
+        assert_eq!(view.camera.offset, [0.0, 50.0]);
+        assert_eq!(view.camera_tween.unwrap().to_offset, [200.0, 150.0]);
+        view.finish_animations();
+        assert_eq!(view.camera.offset, [200.0, 150.0]);
+        assert!(view.camera_tween.is_none());
     }
 
     #[test]
