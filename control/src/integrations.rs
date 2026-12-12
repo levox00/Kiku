@@ -429,7 +429,7 @@ pub(super) fn show_moderation(s: &mut State, safety: bool) {
         moderation::refresh(s);
         if was_safety && let Some(server) = s.integrations.current() {
             let id = server.id.clone();
-            moderation::Choice::Server.choose(s, &id);
+            moderation::sync_server(s, &id);
         }
     }
 }

@@ -3388,7 +3388,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(content(s, compact, cx))))
         .child(model_info_tooltip(s))
         .child(navigation::tooltip(s,width < 670.0));
-    discord_setup::overlay(s, dropdown::overlay(s, root, idle), width, height)
+    let root = moderation::overlay(s, dropdown::overlay(s, root, idle), width, height);
+    discord_setup::overlay(s, root, width, height)
 }
 
 // One pull at startup so the first frame already shows the bot's real state;
@@ -3397,6 +3398,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
+        if arg == "--scene" && scene == "moderation-permissions" { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -3448,7 +3450,7 @@ fn load_studio(s: &mut State) {
 // request per second in rotation (status, events, power, models) keeps the
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx);
+    let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx) | moderation::poll_permissions(s, tx);
     // Check after both the viewer and the bot. Either one can end the preview.
     waifu::call_view::sync(s, tx) || changed
 }
@@ -3688,6 +3690,7 @@ fn main() {
             ("studio", |s| { seed_brain(s); s.tab = Tab::Overview; }),
             ("appearance", |s| { seed_brain(s); s.tab = Tab::Settings; }),
             ("moderation", moderation::seed),
+            ("moderation-permissions", moderation::seed_permissions),
             ("integrations", integrations::seed),
             ("waifu", |s| { seed_workspace(s); s.tab = Tab::Waifu; }),
             ("test-preview", seed_test_center),

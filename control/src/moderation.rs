@@ -2,6 +2,10 @@
 use super::*;
 use serde_json::{Value, json};
 
+mod permission_refresh;
+mod permissions;
+pub(super) use permission_refresh::poll as poll_permissions;
+
 const API: &str = "/api/moderation";
 const VOICE: [(&str, &str); 4] = [
     ("move", "Move to channel"),
@@ -55,6 +59,8 @@ pub(super) struct Moderation {
     selected: usize,
     notice: String,
     pending: Option<Confirmation>,
+    popup: Option<permissions::Popup>,
+    check: Option<permission_refresh::Check>,
     points_notice: String,
 }
 
@@ -73,6 +79,7 @@ struct Server {
     id: String,
     name: String,
     channels: Vec<(String, String)>,
+    permissions: Value,
     bonds: Vec<Bond>,
     totals: Vec<Total>,
     last_result: String,
@@ -256,6 +263,15 @@ impl Rule {
 }
 
 impl Server {
+    fn voice_channels(row: &Value) -> Vec<(String, String)> {
+        row["voiceChannels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| Some((c["id"].as_str()?.into(), c["name"].as_str()?.into())))
+            .collect()
+    }
+
     fn payload(&self) -> Result<Value, String> {
         let d = &self.draft;
         let active = d.rules[1].enabled && d.rules[1].action == "points";
@@ -319,6 +335,7 @@ impl Moderation {
     fn edit(&mut self) -> &mut Draft {
         self.notice.clear();
         self.pending = None;
+        self.popup = None;
         let draft = &mut self.servers[self.selected].draft;
         draft.dirty = true;
         draft
@@ -327,7 +344,9 @@ impl Moderation {
     // Both GET and POST return the server list, which can change order. Never
     // attach a draft to a different server or overwrite another server's edits.
     fn update(&mut self, data: &Value, saved: Option<&str>) {
+        self.check = None;
         self.pending = None;
+        self.popup = None;
         self.points_notice.clear();
         let selected = self.current().map(|server| server.id.clone());
         let mut drafts: HashMap<_, _> = self
@@ -347,14 +366,8 @@ impl Moderation {
                 Some(Server {
                     id: id.into(),
                     name: s["name"].as_str()?.into(),
-                    channels: s["voiceChannels"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|c| {
-                            Some((c["id"].as_str()?.into(), c["name"].as_str()?.into()))
-                        })
-                        .collect(),
+                    permissions: s["permissions"].clone(),
+                    channels: Server::voice_channels(s),
                     bonds: s["bonds"]
                         .as_array()
                         .into_iter()
@@ -420,13 +433,38 @@ impl Moderation {
 
 pub(super) fn refresh(st: &mut State) {
     st.moderation.pending = None;
+    st.moderation.popup = None;
     if st.brain_ui.dev {
         return;
     }
     match bridge::get_private(API) {
-        Ok(data) => st.moderation.update(&data, None),
-        Err(error) => st.moderation.notice = format!("Could not refresh rules. {error}"),
+        Ok(data) => {
+            st.moderation.update(&data, None);
+            permission_refresh::request(st);
+        }
+        Err(error) => {
+            st.moderation.check = None;
+            for server in &mut st.moderation.servers {
+                server.permissions = Value::Null;
+            }
+            st.moderation.notice = format!("Could not refresh rules. {error}");
+        }
     }
+}
+
+// Returning from Safety follows its server silently. Only picking a server
+// in the Rules dropdown should open a new permission dialog.
+pub(super) fn sync_server(st: &mut State, id: &str) {
+    let panel = &mut st.moderation;
+    let Some(index) = panel.servers.iter().position(|server| server.id == id) else {
+        return;
+    };
+    panel.selected = index;
+    panel.pending = None;
+    panel.popup = None;
+    panel.points_notice.clear();
+    panel.notice.clear();
+    permission_refresh::request(st);
 }
 
 impl Moderation {
@@ -453,6 +491,13 @@ impl Moderation {
 }
 
 fn save(st: &mut State, confirmed: bool) {
+    if !confirmed && permissions::review_save(&mut st.moderation) {
+        return;
+    }
+    save_after_review(st, confirmed);
+}
+
+fn save_after_review(st: &mut State, confirmed: bool) {
     let panel = &mut st.moderation;
     let request = panel.save_request(confirmed).and_then(|body| {
         let Some(body) = body else { return Ok(None) };
@@ -620,16 +665,15 @@ impl Choice {
     }
 
     pub(super) fn choose(self, st: &mut State, id: &str) {
-        let Some(index) = self.items(st).iter().position(|(key, _)| key == id) else {
+        if !self.items(st).iter().any(|(key, _)| key == id) {
             return;
-        };
+        }
         let panel = &mut st.moderation;
         match self {
             Self::Server => {
-                panel.selected = index;
-                panel.pending = None;
-                panel.points_notice.clear();
-                panel.notice.clear();
+                sync_server(st, id);
+                permissions::show_for_server(st, self.key());
+                return;
             }
             Self::Cooldown => {
                 if let Ok(n) = id.parse() {
@@ -641,6 +685,12 @@ impl Choice {
             Self::Channel(kind) => panel.edit().rules[kind as usize].channel = id.into(),
             Self::StepAction(i) => panel.edit().steps[i].action = id.into(),
             Self::StepChannel(i) => panel.edit().steps[i].channel = id.into(),
+        }
+        if matches!(
+            self,
+            Self::Action(_) | Self::Channel(_) | Self::StepAction(_) | Self::StepChannel(_)
+        ) {
+            permissions::review(panel, self.key(), Some(self));
         }
     }
 
@@ -804,6 +854,13 @@ fn rule_card(s: &State, draft: &Draft, kind: Kind) -> El {
                     move |st| {
                         let r = &mut st.moderation.edit().rules[kind as usize];
                         r.enabled = !r.enabled;
+                        if r.enabled {
+                            permissions::review(
+                                &mut st.moderation,
+                                enable_key,
+                                Some(Choice::Action(kind)),
+                            );
+                        }
                     },
                 )),
         )
@@ -852,6 +909,13 @@ fn step_row(s: &State, d: &Draft, i: usize) -> El {
                     move |st| {
                         let step = &mut st.moderation.edit().steps[i];
                         step.enabled = !step.enabled;
+                        if step.enabled {
+                            permissions::review(
+                                &mut st.moderation,
+                                STEP_KEYS[i][0],
+                                Some(Choice::StepAction(i)),
+                            );
+                        }
                     },
                 ))
                 .child(
@@ -910,7 +974,10 @@ fn points_card(s: &State, d: &Draft) -> El {
     }
     let add = if d.steps.len() < STEP_KEYS.len() {
         button(s, "add-step", "Add step", |st| {
-            st.moderation.edit().add_step()
+            let d = st.moderation.edit();
+            d.add_step();
+            let i = d.steps.len() - 1;
+            permissions::review(&mut st.moderation, "add-step", Some(Choice::StepAction(i)));
         })
     } else {
         text("8 steps maximum").font(type_::LABEL).color(muted())
@@ -1157,6 +1224,9 @@ pub(super) fn page(s: &State) -> El {
             |st| {
                 let draft = st.moderation.edit();
                 draft.preview = !draft.preview;
+                if !draft.preview {
+                    permissions::review(&mut st.moderation, "moderation-preview", None);
+                }
             },
         ));
     let save_button = accent_button(
@@ -1209,6 +1279,7 @@ pub(super) fn page(s: &State) -> El {
                 .center_y()
                 .flex_wrap()
                 .child(col().grow(1.0).min_w(158.0).child(hint(status)))
+                .child(permissions::entry(s, server))
                 .child(refresh_button)
                 .child(save_button),
         );
@@ -1307,11 +1378,34 @@ pub(super) fn page(s: &State) -> El {
         .child(friendships(s, &server.bonds))
 }
 
+pub(super) fn permissions_open(s: &State) -> bool {
+    s.tab == Tab::Moderation
+        && !s.integrations.safety
+        && s.moderation.popup.is_some()
+        && s.moderation.current().is_some()
+}
+
+pub(super) fn overlay(s: &State, root: El, width: f32, height: f32) -> El {
+    if permissions_open(s) {
+        permissions::overlay(s, root, width, height)
+    } else {
+        root
+    }
+}
+
+pub(super) fn seed_permissions(st: &mut State) {
+    seed(st);
+    st.moderation.servers[0].permissions = permissions::fixture(true);
+    permissions::open(st);
+}
+
 pub(super) fn seed(st: &mut State) {
     st.brain_ui.dev = true;
     st.tab = Tab::Moderation;
+    st.integrations.safety = false;
     st.moderation.update(&json!({"servers":[{
         "id":"demo","name":"Demo server",
+        "permissions":permissions::fixture(false),
         "points":[{"key":"sample","name":"Robin","points":1}],
         "voiceChannels":[{"id":"lounge","name":"Lounge"},{"id":"quiet","name":"Quiet room"}],
         "bonds":[
@@ -1518,6 +1612,7 @@ mod tests {
                 "banter-off-1",
                 "bond-2",
                 "moderation-refresh",
+                "moderation-permissions",
                 "moderation-save",
             ] {
                 rt.update(move |_, tx| tx.scroll_into_view(key));
