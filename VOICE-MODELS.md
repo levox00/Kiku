@@ -44,6 +44,8 @@ Haru und PersonaPlex übernehmen den Ton beim Start eines Einzelgesprächs. Nach
 
 In der Seitenleiste von Studio findest du **Discord → Moderation** direkt unter **Call**. Unter **Rules** kannst du Funny und Serious einzeln einschalten. **Serious → Points** zählt Treffer erst im fertigen Transkript und speichert Strafpunkte pro Person und Server. Zitate und Fehler der Spracherkennung können ebenfalls einen Treffer auslösen. Probiere die Regeln mit **Preview only** aus. Dabei zählt Kiku getrennte Testpunkte. **Safety** hat eine eigene Vorschau für Wiederholungen, Lautstärke und Überschneidungen. Diese Signale vergeben keine Strafpunkte. [Regeln, Rechte und Grenzen](control/docs/UI.md#voice-moderation)
 
+Wählst du unter **Discord → Moderation → Rules** einen Server aus, öffnet sich die Rechteübersicht. Über **Check permissions** kannst du sie erneut öffnen. Bei einem Kanalwechsel berücksichtigt Kiku den Quell- und Zielkanal. Bei fehlenden, eingeschränkten oder unbekannten Rechten erscheint ein Hinweis für die betreffende Aktion. **Refresh** fragt die Rollen des Bots erneut ab. Die Live-Prüfung berücksichtigt zusätzlich die konkrete Person und ihre Rolle. [Vorschau der Rechteprüfung](docs/media/kiku-moderation-permissions.png)
+
 ### Discord-Integrationen ab v0.11.0
 
 - Für Chat-Antworten, Rückblicke und die optionale Erkennung von Umfrageoptionen nutzt Kiku das geladene Textmodell am Dialog-Endpunkt. Diese Anfragen enthalten keinen persönlichen Brain-Verlauf. Bei einem extern konfigurierten Dienst gehen die Eingaben an diesen Dienst. Der SOV-Omni-Audiopfad unterstützt diese Textanfragen hier nicht.

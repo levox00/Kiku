@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.13.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.14.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -61,7 +61,9 @@ START AND CHOOSE MODELS
    speaker in the voice channel chat. The second triggers a five-minute
    timeout. Edit the phrases, steps and duration to suit your server.
    Keep Preview only on, save, try a phrase in a transcribed call and click
-   Refresh. Review permissions and recognition errors before going live.
+   Refresh. Choose Check permissions to review the selected server, voice
+   channels and each enabled step. After changing Discord roles, click
+   Refresh in the dialog. Check recognition errors before going live.
    See control/docs/UI.md for details. Old rules keep their saved actions.
 5. Active time in calls builds one friendship per Discord account across
    servers on this installation. Older scores combine automatically.

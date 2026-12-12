@@ -74,15 +74,22 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.14.0** · Finish any call, close Studio and stop any
+separate bot process. Update the source, rebuild as in step 3 and reopen
+`KIKU-CONTROL.cmd`. Your rules, points and friendships carry over. Choosing
+a server in **Discord → Moderation → Rules** opens its
+[permission report](control/docs/UI.md#actions-and-permissions). Viewing
+the report requires no extra moderation privileges.
+
+<details>
+<summary>Upgrade notes for older versions</summary>
+
 **Upgrading to v0.12.0** · Finish any call, close Studio, stop any old
 `START.cmd` session and rebuild as in step 3. Keep your `.env`, models and
 data. Open `KIKU-CONTROL.cmd` once. To run the bot separately, switch off
 **Start with Studio** or set `KIKU_DISCORD_AUTOSTART=0` before launch.
 `START.cmd` remains available for manual startup and console diagnostics.
 [Setup and startup controls](control/docs/UI.md#connect-discord)
-
-<details>
-<summary>Upgrade notes for older versions</summary>
 
 **Upgrading to v0.11.0** · Keep your data directory, restart the bot and
 rebuild Studio as in step 3. Reopen `KIKU-CONTROL.cmd`. Your rules, points
@@ -342,6 +349,14 @@ It matches an entire spoken phrase such as “Kiku Abflug”. Serious looks for
 whole words anywhere in a speech segment and takes priority when both match.
 Both rules can move the speaker to a chosen voice channel, disconnect them,
 server mute them or server deafen them.
+
+Selecting a server opens its Discord permission report. Choose
+**Check permissions** to open it again.
+The dialog puts enabled rules first. It checks each point step, the
+current voice channel and the destination of a move. **Refresh** reads
+the bot's current roles again. A warning keeps your draft open so you can
+change the destination or try the rule in preview.
+[Permission report and limits](control/docs/UI.md#actions-and-permissions)
 
 For insults, enter specific phrases under **Serious**. Pick a fixed action
 or choose **Points**. The starter rules work as follows.

@@ -79,7 +79,7 @@ Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-i
 
 1. Start the bot. In the **Discord** group of the Studio sidebar, open **Moderation** directly below **Call** and select a server. Both rules start off. Enable **Funny** on its own for jokes, **Serious** on its own for moderation, or both. Switching a rule off keeps its settings. Upgrades preserve existing actions, points and disabled rules.
 2. Enter phrases separated by commas or line breaks. Use up to 12 phrases for Funny and 50 for Serious, each with 2–64 characters including at least two letters or digits. Pick an action. Each **Move to channel** needs a destination on the same server.
-3. Keep **Preview only** on and click **Save rules**. Test phrases in a transcribed call. **Refresh** shows the last result. Preview starts with zero test points on every save. It skips Discord permission checks and live cooldowns. The moderation log omits speaker IDs and spoken words.
+3. Keep **Preview only** on and click **Save rules**. Test phrases in a transcribed call. **Refresh** shows the last result. Preview starts with zero test points on every save. The permission report remains available. Preview skips live actions and cooldowns. The moderation log omits speaker IDs and spoken words.
 4. Check permissions and tell participants which rules apply. Turn off **Preview only** and save. Active kicks and bans need explicit confirmation on each live save. Changes apply to new transcript results, including during calls. Switching servers keeps unsaved edits separate. To pause live actions, enable preview and save again.
 
 [![The shield marks Moderation in the Discord group and beside the page title. Demo rules show a warning and timeout, active points and friendships.](../../docs/media/kiku-moderation.png)](../../docs/media/kiku-moderation.png)
@@ -102,6 +102,23 @@ Select **Points** under **Serious action**. The first point triggers a warning i
 - Cooldown defaults to 60 seconds per speaker and server. Pick **Off** or 10, 30, 60, 120 or 300 seconds. Fixed actions share the cooldown. In points mode the same step waits before repeating, but points still accumulate and a higher step can run immediately. A protected speaker, a stale call or a failed Discord action earns no points.
 
 ### Actions and permissions
+
+Selecting a server under **Moderation → Rules** opens its permission report. Choose **Check permissions** to reopen it. The status beside the button covers enabled rules, including individual point steps. The dialog lists those first, then other actions, role hierarchy and move destinations. A missing right for an unused action does not affect the rule status.
+
+![Discord permission report for a demo server showing a missing destination permission, available warning and timeout steps, and a missing server mute permission](../../docs/media/kiku-moderation-permissions.png)
+
+| Status | Meaning |
+| --- | --- |
+| Available | The bot has the checked rights. The current speaker and role order are checked again at execution. |
+| Limited | Access varies across channels, the destination is full or the current channel is also the destination. Check the explanation for that row. |
+| Missing | The bot lacks a required permission. Check its role and channel overrides in Discord. |
+| Unknown | Studio could not verify access. Check the bot connection and use **Refresh**. |
+
+When Kiku is in voice, the current channel is the source. Otherwise the report considers the server's regular voice channels. A move requires a different destination, with space and access for both Kiku and the speaker. After changing permissions in Discord, use **Refresh** in the dialog to check the bot's membership again. **Esc** returns to the rules.
+
+Choosing a restricted action or destination opens its report. You can continue editing and save a preview. When saving live rules with outstanding warnings, **Save anyway** accepts the warning. It grants no permissions and preserves the separate confirmation for kicks and bans.
+
+The Windows screenshots use synthetic data. Tests exercised simulated Discord roles, channel overrides, server changes, keyboard controls and the local bridge. No live server permissions or members were changed.
 
 Both rules support the four voice actions. Warning, timeout, kick and ban are exclusive to Serious. Only enable the permissions needed for the actions you choose.
 

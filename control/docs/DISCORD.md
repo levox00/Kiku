@@ -60,6 +60,8 @@ The default is 15 minutes and 30 entries per channel and format. The configurabl
 
 ## Voice safety
 
+Select the server under **Moderation → Rules** and choose [Check permissions](UI.md#actions-and-permissions). The report covers the bot's permissions for voice actions and point steps. The channel restrictions and review choices on **Safety** still apply independently.
+
 **Rules → Preview only** simulates phrase rules and points. **Safety → Preview signals only** separately controls the three conflict detectors. Keep both previews on when testing. The channel limits on Safety immediately apply to Rules when saved with Safety enabled. Switching Safety off restores server-wide Rules. Check the two pages together before enabling live penalties.
 
 1. Choose one voice channel or all channels independently for Serious and Funny. Optionally choose an exempt channel. The Serious scope also covers conflict signals. **Announce Studio joins** posts a call and privacy notice to voice chat before connecting from the desktop. With this enabled, Kiku needs Send Messages there.

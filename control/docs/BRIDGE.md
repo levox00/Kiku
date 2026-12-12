@@ -38,7 +38,7 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | POST | `/api/models/unload` | Begin unloading the app's managed models (bearer token) | [x] |
 | GET | `/api/models/unload/status` | Read progress and any unload warnings | [x] |
 | GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
-| GET | `/api/moderation` | Servers, voice channels, rules, friendships, active points and latest match per server (bearer token) | [x] |
+| GET | `/api/moderation` | Servers, voice channels, permission reports, rules, friendships, active points and latest match per server (bearer token) | [x] |
 | POST | `/api/moderation` | Replace one server's rules or clear one member's points (bearer token) | [x] |
 | GET | `/api/integrations` | Server pages, control definitions, options, settings and recent activity (bearer token) | [x] |
 | POST | `/api/integrations` | Save one integration page for one server with a revision check (bearer token) | [x] |
@@ -71,7 +71,12 @@ POST `{guildId, page, revision, settings}` with the full flat values for that pa
 ## Voice moderation
 
 Both methods return `{ok, servers}`. Each available server has `id`, `name`,
-`voiceChannels` (ID and name only), `settings`, `bonds`, `points` and a redacted `lastResult`.
+`voiceChannels` (ID and name only), `permissions`, `settings`, `bonds`, `points` and a redacted `lastResult`.
+
+The read-only `permissions` object includes `actions` keyed by action, `channels` keyed by destination ID within each row, a `roles` check and `sourceChannelId` (empty outside voice). Checks contain `status` (`ok`, `limited`, `missing` or `unknown`), a list of required permissions and a short `detail`. The bridge evaluates the current voice channel when connected and summarizes potential voice channels otherwise.
+
+Authenticated `GET /api/moderation?refreshPermissions=<guildId>` requests a fresh bot membership for one available server. Roles, channel overrides and voice state come from the gateway. A failed membership lookup yields unknown access. Studio applies asynchronous results only to the selected server and keeps draft settings intact. A report never authorizes Discord writes. Every live action still checks the current speaker and channel.
+
 The read-only `bonds` array covers up to 50 recent speakers on that server.
 The server determines membership, order and `name`. Each speaker's `score`,
 `level`, `sessions`, `seconds` and `banter` follow their Discord account
