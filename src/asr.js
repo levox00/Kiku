@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { safeChildEnv } from './safe-child-env.js';
 import { CaptureTimeline } from './asr-timeline.js';
 import { StreamingVad } from './streaming-vad.js';
+import { NEMOTRON_BACKEND, NEMOTRON_GAP_LIMIT_MS, nemotronArgs, observeNemotronAudio } from './nemotron.js';
 
 export const ASR_RATE = 24000;
 export const ASR_RING_MS = 30000;
@@ -28,7 +29,8 @@ function candidateKey(start, end) {
 }
 
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', language = 'en', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+    this.language = language;
     Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCandidate, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
@@ -51,6 +53,10 @@ export class AsrHub {
     const id = String(userId ?? '');
     if (!id || !signal || signal.aborted || !this.enabled || this.speakers.has(id) ||
         this.speakers.size >= this.maxSpeakers) return false;
+    if (this.backend === NEMOTRON_BACKEND) {
+      if (!this.nemotron || this.speakers.size || this.retiring.size) return false;
+      return !this.open(id, null, signal).dead;
+    }
     const cohere = this.cohereConfig(id);
     if (!cohere || signal.aborted || !this.enabled) return false;
     this.open(id, cohere, signal);
@@ -97,6 +103,8 @@ export class AsrHub {
       if (!id) return;
       let sp = this.speakers.get(id);
       if (!sp) {
+        // Never start a second copy of the full checkpoint for a group call.
+        if (this.backend === NEMOTRON_BACKEND && (this.speakers.size || this.retiring.size)) return;
         if (this.speakers.size >= this.maxSpeakers) return;
         sp = this.open(id);
       }
@@ -117,13 +125,17 @@ export class AsrHub {
       sp.lastAudioAt = Date.now();
       const duration = pcm.length / BYTES_PER_MS;
       const captureStart = sp.clockAnchor.wall + (mono - sp.clockAnchor.mono) - duration;
-      if (sp.cohere) {
-        const cohere = sp.cohere;
-        if (cohere.lastPacketAt !== null && mono - cohere.lastPacketAt >= this.flushAfterMs) {
-          this.fillCohereGap(sp, mono - duration);
+      if (sp.cohere || sp.nemotron) {
+        const stream = sp.cohere ?? sp.nemotron;
+        if (stream.lastPacketAt !== null && mono - stream.lastPacketAt >= this.flushAfterMs) {
+          this.fillStreamingGap(sp, mono - duration);
         }
-        cohere.lastPacketAt = mono;
-        cohere.gapSilenceMs = 0;
+        stream.lastPacketAt = mono;
+        stream.gapSilenceMs = 0;
+        if (sp.nemotron) {
+          observeNemotronAudio(stream, pcm, sp.sent + sp.buffered);
+          if (stream.candidate && stream.lastVoiceMs > stream.candidate.endMs + 40) this.revokeNative(sp);
+        }
       }
       this.buffer(sp, pcm, captureStart);
       this.pump(sp);
@@ -160,20 +172,22 @@ export class AsrHub {
   }
   start(sp, cohere = null) {
     const redux = this.backend === 'transcribe.cpp';
+    const native = this.backend === NEMOTRON_BACKEND;
     let continuationVad;
     if (!cohere && this.cpuParakeet) {
       try { continuationVad = this.continuationVadFor?.(sp.userId); } catch {}
     }
-    const exe = cohere?.python ?? (redux ? this.reduxExe : this.exe);
+    const exe = native ? this.nemotron?.python : cohere?.python ?? (redux ? this.reduxExe : this.exe);
     if (!exe) { sp.dead = true; return; }
-    sp.continuationProfile = !!(cohere || continuationVad);
-    sp.chunkBytes = cohere ? COHERE_FRAME_MS * BYTES_PER_MS :
+    sp.continuationProfile = !!(native || cohere || continuationVad);
+    sp.chunkBytes = native || cohere ? COHERE_FRAME_MS * BYTES_PER_MS :
       continuationVad ? (this.chunkMs ?? ASR_FAST_CHUNK_MS) * BYTES_PER_MS : this.chunkBytes;
-    const earlyVad = cohere ? null : continuationVad || this.earlyVad;
+    const earlyVad = native || cohere ? null : continuationVad || this.earlyVad;
+    if (native) sp.nemotron = { ready:false, lastPacketAt:null, gapSilenceMs:0, lastVoiceMs:0, candidate:null };
     if (cohere) sp.cohere = {audio:[], seen:0, bytes:0, committed:0, pending:new Set(),
       isCurrent:cohere.isCurrent, draft:cohere.draft === true, startedAt:performance.now(), readyAt:null, lastPacketAt:null, gapSilenceMs:0, awaitedItem:null};
     try {
-      const args = cohere ? cohere.args : redux ? [this.model] :
+      const args = native ? nemotronArgs(this.nemotron, this.model, this.language) : cohere ? cohere.args : redux ? [this.model] :
         ['asr', this.model, '-', '--rate', String(ASR_RATE), '--vad', this.vad, '--format', 'json', '--device', this.device];
       if (!cohere && (continuationVad || this.fastEndpointEnabled)) {
         args.push('--min-silence-duration-ms', '350', '--speech-pad-ms', continuationVad ? '300' : '90');
@@ -187,7 +201,7 @@ export class AsrHub {
       const child = this.spawnImpl(exe, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false, env });
       sp.child = child;
       const failed = reason => { if (sp.child === child) this.workerFailed(sp, reason); };
-      child.stdin.on('error', () => { if (cohere) failed('audio pipe closed'); });
+      child.stdin.on('error', () => { if (cohere || native) failed('audio pipe closed'); });
       child.stdin.on('drain', () => { if (sp.child === child) this.pump(sp); });
       child.stdout.setEncoding?.('utf8');
       let tail = '';
@@ -208,6 +222,7 @@ export class AsrHub {
       child.on('error', () => failed('could not start'));
       child.on('exit', () => failed('stopped'));
       if (cohere) this.armCohere(sp, 10000);
+      if (native) this.armCohere(sp, 90000);
       this.arm(sp);
     } catch { this.workerFailed(sp, 'could not start'); }
     if (!sp.dead && earlyVad) {
@@ -290,26 +305,30 @@ export class AsrHub {
     }
     if (!sp.buffered) sp.flushPending = false;
   }
-  fillCohereGap(sp, through) {
-    const {cohere} = sp;
-    const {lastPacketAt, gapSilenceMs} = cohere;
-    const elapsed = Math.floor((through - lastPacketAt) / COHERE_FRAME_MS) * COHERE_FRAME_MS;
-    const quiet = Math.min(COHERE_GAP_LIMIT_MS, elapsed);
+  fillCohereGap(sp, through) { this.fillStreamingGap(sp, through); }
+  fillStreamingGap(sp, through) {
+    const stream = sp.cohere ?? sp.nemotron;
+    const {lastPacketAt, gapSilenceMs} = stream;
+    // Fractional monotonic timestamps can subtract to 99.999999999 ms at
+    // an exact frame boundary. Only tolerate a nanosecond of round-off.
+    const elapsed = Math.floor((through - lastPacketAt + 1e-6) / COHERE_FRAME_MS) * COHERE_FRAME_MS;
+    const quiet = Math.min(sp.nemotron ? NEMOTRON_GAP_LIMIT_MS : COHERE_GAP_LIMIT_MS, elapsed);
     if (quiet <= gapSilenceMs) return;
-    cohere.gapSilenceMs = quiet;
+    stream.gapSilenceMs = quiet;
     this.buffer(sp, Buffer.alloc((quiet - gapSilenceMs) * BYTES_PER_MS), null, true);
     this.pump(sp);
   }
   flushAudio(sp) {
     if (sp.dead || !this.enabled || this.speakers.get(sp.userId) !== sp) return;
-    if (sp.cohere) {
-      const cohere = sp.cohere;
-      if (cohere.lastPacketAt === null) return;
+    if (sp.cohere || sp.nemotron) {
+      const stream = sp.cohere ?? sp.nemotron;
+      if (stream.lastPacketAt === null) return;
       // Leave one frame for the next arrival. Feeding the entire tail now
       // would tell Silero that more silence had elapsed than on the call.
-      this.fillCohereGap(sp, performance.now() - COHERE_FRAME_MS);
-      if (sp.cohere === cohere && cohere.gapSilenceMs < COHERE_GAP_LIMIT_MS) {
-        const nextAt = cohere.lastPacketAt + cohere.gapSilenceMs + 2 * COHERE_FRAME_MS;
+      this.fillStreamingGap(sp, performance.now() - COHERE_FRAME_MS);
+      const limit = sp.nemotron ? NEMOTRON_GAP_LIMIT_MS : COHERE_GAP_LIMIT_MS;
+      if ((sp.cohere ?? sp.nemotron) === stream && stream.gapSilenceMs < limit) {
+        const nextAt = stream.lastPacketAt + stream.gapSilenceMs + 2 * COHERE_FRAME_MS;
         sp.flushTimer = setTimeout(() => this.flushAudio(sp), Math.max(1, nextAt - performance.now()));
         sp.flushTimer.unref?.();
       }
@@ -337,6 +356,11 @@ export class AsrHub {
     try { msg = JSON.parse(line); } catch { return; }
     if (msg.error || msg.type === 'error') { this.workerFailed(sp, 'reported an error'); return; }
     const type = String(msg.type ?? msg.event ?? '');
+    if (sp.nemotron && type === 'ready') {
+      sp.nemotron.ready = true;
+      clearTimeout(sp.cohereTimer);
+      return;
+    }
     if (sp.cohere && type === 'ready') {
       sp.cohere.readyAt ??= performance.now();
       clearTimeout(sp.cohereTimer);
@@ -344,6 +368,20 @@ export class AsrHub {
     }
     if (type === 'transcription.candidate' || type === 'transcription.candidate_revoked') {
       const key = candidateKey(msg.audio_start_ms, msg.audio_end_ms);
+      if (sp.nemotron) {
+        const state = sp.nemotron;
+        if (type === 'transcription.candidate_revoked') {
+          if (state.candidate?.key === key) this.revokeNative(sp);
+          return;
+        }
+        if (!key || !state.ready || msg.item_id !== state.item || sp.dropped ||
+            typeof msg.text !== 'string' || !msg.text.trim() || msg.text.length > ASR_MAX_TRANSCRIPT ||
+            msg.audio_end_ms > sp.sent / BYTES_PER_MS || state.lastVoiceMs > msg.audio_end_ms + 40) return;
+        this.revokeNative(sp);
+        state.candidate = {key, text:msg.text, endMs:msg.audio_end_ms};
+        this.reportCandidate(sp, key, msg.text);
+        return;
+      }
       if (sp.cohere?.draft && key) {
         const text = type === 'transcription.candidate' && typeof msg.text === 'string'
           ? msg.text.slice(-ASR_MAX_TRANSCRIPT) : '';
@@ -352,6 +390,29 @@ export class AsrHub {
       return;
     }
     const key = typeof msg.item_id === 'string' && msg.item_id ? msg.item_id.slice(0,200) : '__legacy__';
+    if (sp.nemotron) {
+      const state = sp.nemotron;
+      if (!state.ready || key === '__legacy__') return;
+      if (type === 'speech_started') {
+        this.revokeNative(sp);
+        state.item = key;
+      } else if (type === 'transcription.completed' && key === state.item) {
+        state.item = null;
+        const end = msg.audio_end_ms;
+        if (!Number.isSafeInteger(end) || !Number.isSafeInteger(msg.audio_start_ms) ||
+            msg.audio_start_ms < 0 || msg.audio_start_ms >= end ||
+            end + 520 > sp.sent / BYTES_PER_MS || state.lastVoiceMs > end + 40 ||
+            !msg.text?.trim?.() || msg.text.length > ASR_MAX_TRANSCRIPT) {
+          this.revokeNative(sp);
+          sp.utterances.delete(key);
+          return;
+        }
+        const candidate = state.candidate;
+        if (candidate && candidate.text === msg.text && candidate.key === candidateKey(msg.audio_start_ms, end)) {
+          state.candidate = null;
+        } else this.revokeNative(sp);
+      } else return;
+    }
     let segment = sp.utterances.get(key);
     if (!segment) { segment = {text:'', startMs:null, endMs:null}; sp.utterances.set(key, segment); }
     // Bound incomplete or malformed worker events; never mix different IDs.
@@ -371,7 +432,7 @@ export class AsrHub {
     }
     const final = msg.final === true || msg.is_final === true || typeof msg.completed === 'string' || /completed|final/.test(type) || (!!text && /committed|stopped/.test(type));
     if (final) {
-      if (sp.cohere || sp.audio) {
+      if (sp.cohere || sp.nemotron || sp.audio) {
         if (Number.isFinite(msg.audio_start_ms)) segment.startMs=msg.audio_start_ms;
         if (Number.isFinite(msg.audio_end_ms)) segment.endMs=msg.audio_end_ms;
       }
@@ -425,7 +486,8 @@ export class AsrHub {
         streamId:sp.streamId, continuationProfile:sp.continuationProfile,
         ...(key!=='__legacy__' ? {moderationId:`${sp.streamId}:${key}`} : {}),
         ...(cohere ? {asrItemId:key,asrAudioDurationMs,followingSpeech} : {}),
-        ...(cohere?.draft ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),
+        ...(cohere?.draft || sp.nemotron ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),
+        ...(sp.nemotron ? {nativeStream:true} : {}),
         ...(sp.audio && said && this.captureTurnAudio() ? {audioPcm:this.turnAudio(sp,segment.startMs,segment.endMs)} : {}),
         seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}`,
       });
@@ -436,6 +498,12 @@ export class AsrHub {
   }
   reportCandidate(sp, key, text) {
     try { this.onCandidate?.({userId:sp.userId, name:sp.name, streamId:sp.streamId, key, text}); } catch {}
+  }
+  revokeNative(sp) {
+    const candidate = sp.nemotron?.candidate;
+    if (!candidate) return;
+    sp.nemotron.candidate = null;
+    this.reportCandidate(sp, candidate.key, '');
   }
 
   arm(sp) {
@@ -488,6 +556,8 @@ export class AsrHub {
 
   fail(sp, reason) {
     if (sp.dead) return;
+    this.revokeNative(sp);
+    if (sp.nemotron) this.trackRetiring(sp.child);
     sp.dead = true;
     clearTimeout(sp.timer);
     clearTimeout(sp.flushTimer);
@@ -501,6 +571,8 @@ export class AsrHub {
     if (!sp.logged) { sp.logged = true; this.log(`[ASR] Transcription for one speaker is off (${reason}); the call continues.`); }
   }
   kill(sp) {
+    this.revokeNative(sp);
+    if (sp.nemotron) this.trackRetiring(sp.child);
     if (sp.cohere?.draft) this.reportCandidate(sp, null, '');
     clearTimeout(sp.timer);
     clearTimeout(sp.flushTimer);

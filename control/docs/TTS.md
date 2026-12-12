@@ -1,5 +1,21 @@
 # Cascade voice
 
+## VoxCPM2
+
+In **Voices**, select VoxCPM2. Choose **Voice Design** and save a description
+or use the built-in design. To clone a voice, select **Reference WAV** and
+add a 1–30 second recording you have permission to use. VoxCPM2 needs no
+transcript. Selecting a saved preset or reference activates it. Opening the
+other editor alone keeps the active voice unchanged.
+
+Both modes share a CUDA BF16 worker. It requires at least 6,656 MiB free
+at startup and streams 48 kHz audio through the 24 kHz Cascade output.
+Allow headroom for other models and applications. If necessary, move
+Nemotron and the conversation model to CPU before starting the call.
+[Install the worker and weights](MODELS.md#kiku-nerve-and-upgrades)
+
+## Other voices
+
 In Voices → Cascade Voice, select Amy or Lessac for English female Piper speech. ZipVoice and MOSS TTS Nano use a selected reference recording instead. Choose a 1–30 second WAV, then select either model. For ZipVoice enter the recording's exact English transcript before adding the WAV; MOSS does not require it. Add further recordings in the same way; select a saved recording to switch for the next sentence. Only use recordings with the speaker's permission. References and transcripts are stored locally under `data/companion-studio/tts-references` and `tts-voices.json`. Piper voices cannot use reference audio.
 
 The selection applies to the cascade, not Haru's separate speech-to-speech architecture. Set the response language in Settings and select a voice that supports it. The first generation after starting ZipVoice loads its CPU model; subsequent requests reuse the worker. Inference is sentence-at-a-time and interruption stops its worker.

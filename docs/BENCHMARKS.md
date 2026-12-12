@@ -7,6 +7,59 @@ with 12 GB of VRAM. Treat results as observations for the configurations below.
 The replay runs measured local audio delivery. Game frame times and live
 Discord network latency were outside the measurement.
 
+## Nerve pause prediction
+
+A controlled local replay compared two pause policies on six paired English
+and German prompts with corrections. A small test memory contained two facts.
+The system generated fresh VoxCPM2 audio with a synthetic voice. Timing ran
+from the end of the input speech to the first active local audio samples.
+
+| Policy | Median |
+| --- | ---: |
+| Previous pause policy | 799 ms |
+| Revised continuation prediction | 682 ms |
+
+Four of six revised runs landed between 500 and 700 ms. Two prompts with a
+960 ms pause took 1,208 and 1,469 ms. A premature answer on those prompts
+would have missed the correction. This small replay cannot establish a
+typical live-call latency or error rate.
+
+The prototype used PyTorch for Qwen3 0.6B. Studio uses FP32 GGUF through
+llama.cpp and general pause rules with native Nemotron. Its Test Center WAV
+run processes complete input and does not reproduce this streaming experiment.
+A live Discord measurement would also need to include buffering and transport.
+
+### Studio component replay
+
+A separate Windows integration check ran the installed native Nemotron and
+VoxCPM2 workers on CUDA, with Qwen3 0.6B FP32 on CPU. A synthetic English
+recording asked “What color is my bicycle?” The test fed 24 kHz PCM in
+20 ms chunks to the ASR hub. A local test double supplied one Brain fact
+and counted writes. The clock ran from the last active input sample to
+the first active output buffer, using a 1% full-scale threshold. The test
+excluded Discord, physical playback, the full persona and real database I/O.
+
+| Run series | First active audio, in order | Median |
+| --- | --- | ---: |
+| Initial rules, CUDA ASR | 1,646 / 928 / 926 ms | 928 ms |
+| Short question rule, CUDA ASR | 1,467 / 2,136 / 638 / 665 ms | 1,066 ms |
+
+Streaming transcripts sometimes omit the question mark. The second version
+allows a 540 ms quiet window for some stable English and German questions.
+It waits longer if the speaker paused mid-sentence or the transcript changed
+recently. The two sets used different synthesized takes of the same words.
+They show variability and do not establish an overall speedup.
+
+All four runs in the second series returned the stored color and made one
+confirmed write each. Partial words caused repeated draft requests. In two
+replies the small model included the speaker label in the text sent for speech.
+GPU memory readings after these replies showed 2,643–2,692 MiB free. They
+are snapshots and cannot establish peak usage. A separate single run with
+CPU recognition took 3,819 ms. None of these checks establishes live call
+latency, production Brain reliability or general recognition accuracy.
+
+## Earlier Cascade measurements
+
 **Offline WAV test.** A single 5.17 s WAV through CPU Nemotron 3.5 ASR,
 Qwen3.5 4B Q6_K and Piper Amy reached the first generated PCM at **2.184 s**.
 This includes ASR and Piper startup and excludes dialog model loading.

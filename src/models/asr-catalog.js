@@ -1,6 +1,22 @@
 const asr=(id,label,name,repo,revision,file,size,sha256)=>({id,label,short:label,role:'asr',component:true,backend:'speech.cpp',speechName:name,repo,revision,dir:`asr/${id}`,files:[{name:file,size,sha256}],quantization:'Q8_0',languages:['en','de'],pipelines:['cascade','semi-full-duplex'],vramEstimateMb:0,capabilities:{asr:true,streaming:false},support:{status:'experimental',reason:'CPU VAD/segmented transcription; live latency must be measured.'}});
 export const ASR_MODELS=[
  {
+  id:'asr-nemotron35-stream',label:'Nemotron 3.5 ASR Streaming 0.6B · native',short:'Nemotron 3.5 native',
+  role:'asr',component:true,backend:'nemotron-stream',repo:'nvidia/nemotron-3.5-asr-streaming-0.6b',
+  revision:'ea30d66debe3740a08b573244286791d423d6b3e',dir:'asr/asr-nemotron35-stream',
+  quantization:'FP32 / BF16',languages:['en','de'],pipelines:['cascade','semi-full-duplex'],
+  vramEstimateMb:1800,license:'OpenMDW-1.1',capabilities:{asr:true,streaming:true},
+  support:{status:'experimental',reason:'One live speaker. Requires setup/install-nemotron.ps1. CUDA BF16 or CPU FP32.'},
+  files:[
+   {name:'model.safetensors',size:2552062944,sha256:'9eebdd6590289cb3030f310858f3df93256600a800a3e8200c5993d5f967e174'},
+   {name:'config.json',size:1376,sha256:'62d186fd91f518e00e7867500f1f5819225e8ee95ea3e21b546514bf2048e845'},
+   {name:'generation_config.json',size:193,sha256:'993e5d4cb74a6fe9d6e7084a76b3313c1446740679be4676570c23b664fdc07e'},
+   {name:'processor_config.json',size:2519,sha256:'ec47870f1091ea4f25539208387b45b902c92d0e3f997a30061ef88f73437ab0'},
+   {name:'tokenizer.json',size:752051,sha256:'3f3d481deb073b64c2082e8c7860d487a3a62774bf4e9e4faac83007e181f246'},
+   {name:'tokenizer_config.json',size:881,sha256:'5c641c5b3f50702a60082690d27c1ce7fcb5a92c4a624793bcae0f21eda3d6e0'},
+  ],
+ },
+ {
   id:'asr-parakeet-redux',label:'Parakeet Redux 0.6B 1.58-bit',short:'Parakeet Redux',role:'asr',component:true,
   backend:'transcribe.cpp',repo:'Nairod785/parakeet-redux-gguf',revision:'87cbc354ce32bc9fe144b5b7bcdd9c68538907a9',
   dir:'asr/asr-parakeet-redux',quantization:'TQ1_G128 + Q8_0',

@@ -1,4 +1,4 @@
-﻿# Windows 10/11 x64, local NVIDIA CUDA installation. No tokens are read here.
+# Windows 10/11 x64, local NVIDIA CUDA installation. No credentials required.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
@@ -71,7 +71,7 @@ try {
     if (-not (Node-OK $node)) { throw 'Node.js >=22.13 required. Install a supported version from nodejs.org and rerun.' }
     $npm = Join-Path (Split-Path -Parent $node) 'npm.cmd'
     if (-not (Test-Path -LiteralPath $npm)) { throw 'npm.cmd missing from Node.js install.' }
-    # The default GGUF backend needs no Python. Reuse an existing .venv or opt in
+    # The separate Haru backend has optional Python tools. Reuse .venv or opt in
     # with HARU_INSTALL_TORCH=1; never reinstall or clone over an existing setup.
     $venv = Join-Path $root '.venv\Scripts\python.exe'
     $withTorch = ($env:HARU_INSTALL_TORCH -eq '1') -or (Test-Path -LiteralPath $venv)
@@ -135,9 +135,23 @@ try {
         Run $venv @('setup/check-python.py','haru')
         & $venv -m pip freeze | Set-Content -Encoding Ascii setup/python-freeze.txt
         if ($LASTEXITCODE -ne 0) { throw 'pip freeze failed.' }
-    }    if (Test-Path -LiteralPath 'package-lock.json') { Run $npm @('ci','--no-audit','--no-fund') } else { Run $npm @('install','--no-audit','--no-fund') }
+    }
+    if (Test-Path -LiteralPath 'package-lock.json') { Run $npm @('ci','--no-audit','--no-fund') } else { Run $npm @('install','--no-audit','--no-fund') }
     Run $node @('setup/check-node.mjs','deps')
     Run $npm @('test')
+    # Only a fresh setup opts into the default voice stack. Never replace
+    # selections during an upgrade. A failed transfer can be resumed on retry.
+    $profile = & $node 'setup/nerve-models.mjs' '--fresh'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not check the current voice profile.' }
+    if ($profile -eq 'fresh' -and $env:KIKU_INSTALL_NERVE -ne '0') {
+        Write-Host 'Installing Kiku Nerve (about 9.9 GB for three models, plus CUDA runtimes).'
+        $nervePython = Find-Python
+        if (-not $nervePython) { Install-App 'Python.Python.3.12'; $nervePython = Find-Python }
+        if (-not $nervePython) { throw 'Python 3.12 x64 is required for the Nerve runtimes.' }
+        & (Join-Path $root 'setup\install-nerve.ps1') -Python $nervePython -Node $node
+    } else {
+        Write-Host 'Skipping default model downloads. Existing selections are unchanged.'
+    }
     $toolsPython = ''
     if (Test-Path -LiteralPath $venv) { $toolsPython = $venv }
     $tools = @{node=$node;python=$toolsPython;ffmpeg=$ffmpeg;ffprobe=$ffprobe}

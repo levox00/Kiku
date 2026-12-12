@@ -1134,3 +1134,105 @@ test('an unknown audience never triggers private memory retrieval', async () => 
   await cascade.drain();
   assert.equal(brain.calls.length,0);
 });
+
+const nerveCandidate = {userId:'20', name:'Alex', streamId:'worker', key:'100:800', text:'What color is my bicycle?'};
+
+test('a private voice draft streams one bounded sentence, without playback or memory before confirmation', async () => {
+  const brain = fakeBrain();
+  const fetchImpl = dialogFetch(() => sseResponse([delta('Your bicycle '), delta('is purple. '), delta('It has a bell.')]));
+  const spoken = [];
+  let produced = 0;
+  const tts = {sampleRate:24000, async *synthesize(text) {
+    spoken.push(text);
+    for (let i=0; i<10; i++) {
+      produced++;
+      yield Buffer.from([i+1, 0]);
+    }
+  }};
+  const {cascade, played} = setup({brain, tts, draftDialog:()=>true, draftVoice:()=>true, dialog:{fetchImpl}});
+  cascade.beginSession({sessionId:'call', ownerId:'20'});
+  cascade.onCandidate(nerveCandidate);
+  await cascade.dialogDraft.run;
+  await waitFor(()=>produced >= 3);
+  assert.ok(produced <= 4);
+  assert.deepEqual(spoken, ['Your bicycle is purple.']);
+  assert.deepEqual([played, brain.ingests, cascade.history], [[],[],[]]);
+  cascade.onTranscript({...nerveCandidate, asrDraftKey:nerveCandidate.key});
+  await cascade.drain();
+  assert.equal(fetchImpl.requests.length, 1);
+  assert.equal(brain.calls.length, 2);
+  assert.equal(brain.ingests.length, 1);
+  assert.deepEqual(spoken, ['Your bicycle is purple.', 'It has a bell.']);
+  assert.deepEqual(played.map(p=>p.pcm[0]), Array.from({length:20},(_,i)=>1+i%10));
+  cascade.endSession();
+});
+
+test('confirmation discards prepared voice on changed facts, model, input, language or resumed speech', async () => {
+  for (const reason of ['memory','model','correction','language','revoked']) {
+    let identity='model-1', language='en', value='purple';
+    const brain=fakeBrain(()=>[{value}]);
+    const fetchImpl = dialogFetch((_,index)=>reply(index ? 'Confirmed answer.' : 'Your bicycle is purple.'));
+    const signals=[];
+    const tts={sampleRate:24000, async *synthesize(_, {signal}) {
+      signals.push(signal);
+      yield Buffer.from([signals.length,0]);
+    }};
+    const {cascade,played}=setup({brain,tts,dialog:{fetchImpl},language:()=>language,
+      draftDialog:()=>true,draftVoice:()=>true,draftIdentity:()=>identity});
+    cascade.beginSession({sessionId:'call',ownerId:'20'});
+    const candidate={...nerveCandidate};
+    cascade.onCandidate(candidate);
+    await cascade.dialogDraft.run;
+    await cascade.dialogDraft.voice.run;
+    if(reason==='memory')value='blue';
+    if(reason==='model')identity='model-2';
+    if(reason==='correction')candidate.text='Actually, what color is my car?';
+    if(reason==='language')language='de';
+    if(reason==='revoked')cascade.onCandidate({...candidate,text:''});
+    cascade.onTranscript({...candidate,asrDraftKey:candidate.key});
+    await cascade.drain();
+    assert.equal(signals[0].aborted,true,reason);
+    assert.deepEqual(played.map(p=>p.pcm[0]),[2],reason);
+    assert.equal(brain.ingests.length,1,reason);
+    cascade.endSession();
+  }
+});
+
+test('an empty or failed voice preview retries once after confirmation without another dialogue request', async () => {
+  for(const fail of [true,false]){
+    let count=0;
+    const tts={sampleRate:24000,async *synthesize(){
+      if(++count===1){if(fail) throw Error('cold worker'); return;}
+      yield Buffer.from([7,0]);
+    }};
+    const fetchImpl=dialogFetch(()=>reply('Your bicycle is purple.'));
+    const {cascade,played}=setup({tts,dialog:{fetchImpl},draftDialog:()=>true,draftVoice:()=>true});
+    cascade.beginSession({sessionId:'call',ownerId:'20'});
+    cascade.onCandidate(nerveCandidate);
+    await cascade.dialogDraft.run;
+    await cascade.dialogDraft.voice.run;
+    cascade.onTranscript({...nerveCandidate,asrDraftKey:nerveCandidate.key});
+    await cascade.drain();
+    assert.equal(fetchImpl.requests.length,1);
+    assert.deepEqual(played.map(p=>p.pcm[0]),[7]);
+    cascade.endSession();
+  }
+});
+
+test('changing voice permissions also stops frames already waiting behind a blocked output', async () => {
+  const hold=deferred(), started=deferred(), played=[];
+  let allowed=true;
+  const tts={sampleRate:24000,async *synthesize(){for(let i=1;i<=9;i++)yield Buffer.from([i,0]);}};
+  const {cascade}=setup({tts,draftDialog:()=>true,draftVoice:()=>allowed,play:async pcm=>{
+    played.push(pcm[0]); started.resolve(); await hold.promise;
+  }});
+  cascade.beginSession({sessionId:'call',ownerId:'20'});
+  cascade.onCandidate(nerveCandidate);
+  await cascade.dialogDraft.run;
+  cascade.onTranscript({...nerveCandidate,asrDraftKey:nerveCandidate.key});
+  await started.promise;
+  allowed=false; hold.resolve();
+  await cascade.drain();
+  assert.deepEqual(played,[1]);
+  cascade.endSession();
+});

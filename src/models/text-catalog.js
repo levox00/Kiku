@@ -1,5 +1,15 @@
 const textModel=(id,label,role,repo,revision,name,size,sha256,vramEstimateMb)=>({id,label,short:label,role,component:true,backend:'llama.cpp',repo,revision,dir:`text/${id}`,files:[{name,size,sha256}],quantization:name.match(/Q(?:4_K_M|6_K|8_0)/)?.[0]??'',license:repo.includes('gemma-3')?'Gemma':'Apache-2.0',languages:['en','de'],pipelines:['cascade'],vramEstimateMb,capabilities:{text:true},support:{status:'experimental',reason:'Local llama.cpp server; model-specific compatibility, speed and VRAM must be tested.'}});
+export const DEFAULT_DIALOG_ID='dialog-qwen3-0.6b-f32';
 export const TEXT_MODELS=[
+ // Full precision GGUF of Qwen/Qwen3-0.6B. Preserve GPU memory for live
+ // recognition and synthesis under Auto. An explicit device still wins.
+ {
+   ...textModel(DEFAULT_DIALOG_ID,'Qwen3 0.6B FP32','dialog','prithivMLmods/Qwen3-0.6B-GGUF',
+     '3fa3255253c99e212675c0825241518cdba8e42c','Qwen3_0.6B.F32.gguf',2390151328,
+     'dbb142fd95e6201c7d859bf7b17b78220ffeb5315552e0cb907523d64c11ce7e',3328),
+   quantization:'FP32',preferredBackend:'cpu',
+   support:{status:'experimental',reason:'Qwen3 in full precision. Auto uses the CPU. Select CUDA or Vulkan to offload dialogue.'},
+ },
  // Community variants of the same model families. These are opt-in downloads;
  // revisions, sizes and SHA-256 digests are pinned to Hugging Face LFS metadata.
  textModel('dialog-gemma3-4b-heretic-q8','Gemma 3 4B IT Heretic Q8_0','dialog','saidutta69/gemma-3-4b-it-heretic','b4285fdd0048302e894c1057fbb85d27318c7452','gemma-3-4b-it-heretic-Q8_0.gguf',4138605440,'e5a416b4c70d9e627512d76c22f0a5fbdd3212e1dc27343b0c341331f35e3763',5632),

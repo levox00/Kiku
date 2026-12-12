@@ -5,6 +5,7 @@ import {join,resolve} from 'node:path';
 import {ASR_MODELS} from './asr-catalog.js';
 import {safeChildEnv} from '../safe-child-env.js';
 import {findAsrGguf} from './cascade.js';
+import {NEMOTRON_BACKEND,NEMOTRON_ID,nemotronRuntime,nemotronArgs} from '../nemotron.js';
 const execFileAsync=promisify(execFile);
 // Read only the RIFF headers, not the audio payload. This works for files with
 // metadata/JUNK chunks and padding, and avoids a fixed duration in RTF results.
@@ -49,13 +50,64 @@ function wavDuration(path){
 export class AsrModels {
   constructor({root,manager,hub,exe,exec=execFileAsync,env=process.env}){
     Object.assign(this,{root,manager,hub,exe,exec,env});this.statePath=join(manager.dataDir,'asr-model.json');
-    let id='';try{id=JSON.parse(readFileSync(this.statePath,'utf8')).id;}catch{id='asr-nemotron35';}
-    const m=ASR_MODELS.find(x=>x.id===id);if(!this.env.HARU_ASR_MODEL&&m&&this.path(m)){this.hub.model=this.path(m);this.hub.backend=m.backend;}
+    let id='';
+    try { id=JSON.parse(readFileSync(this.statePath,'utf8')).id; }
+    catch {
+      const native=ASR_MODELS.find(x=>x.id===NEMOTRON_ID);
+      id=nemotronRuntime(root,env)&&this.path(native)?NEMOTRON_ID:'asr-nemotron35';
+    }
+    const m=ASR_MODELS.find(x=>x.id===id);
+    if(!this.env.HARU_ASR_MODEL&&m&&this.path(m)){
+      const runtime=m.backend===NEMOTRON_BACKEND?nemotronRuntime(root,env):null;
+      if(m.backend!==NEMOTRON_BACKEND||runtime)this.select(m,this.path(m),runtime);
+    }
   }
-  path(m){const local=join(this.manager.dirFor(m),m.files[0].name);try{if(statSync(local).size===m.files[0].size)return local;}catch{}
+  select(m,path,runtime){
+    this.hub.model=path;
+    this.hub.backend=m.backend;
+    this.hub.nemotron=runtime;
+  }
+  path(m){
+    if(m.backend===NEMOTRON_BACKEND){
+      const dir=this.manager.dirFor(m);
+      try{
+        return m.files.every(f=>{
+          const entry=statSync(join(dir,f.name));
+          return entry.isFile()&&entry.size===f.size;
+        })?dir:null;
+      }catch{return null;}
+    }
+    const local=join(this.manager.dirFor(m),m.files[0].name);try{if(statSync(local).size===m.files[0].size)return local;}catch{}
     if(m.id==='asr-parakeet-v3'){const base=this.env.LOCALAPPDATA?join(this.env.LOCALAPPDATA,'speech.cpp','models'):'';return findAsrGguf(base)||null;}return null;}
-  list(bench={}){return ASR_MODELS.map(m=>{const path=this.path(m);const runtimeReady=m.backend==='transcribe.cpp'?!!this.hub.reduxExe&&existsSync(this.hub.reduxExe):undefined;return {...m,files:undefined,path:path??'',installed:!!path,...(runtimeReady===undefined?{}:{runtimeReady}),active:this.hub.model===path||this.hub.model===m.speechName,loaded:(this.hub.model===path||this.hub.model===m.speechName)&&[...this.hub.speakers.values()].some(s=>s.child&&!s.dead&&!s.cohere),benchmark:bench[m.id]??null};});}
-  async load(id){const m=ASR_MODELS.find(x=>x.id===id);const path=m&&this.path(m);if(!path)throw new Error('Download this ASR model first.');if(m.backend==='transcribe.cpp'&&(!this.hub.reduxExe||!existsSync(this.hub.reduxExe)))throw new Error('Install the Redux runtime: run setup/install-redux.ps1.');if(this.hub.speakers.size||this.hub.retiring.size)throw new Error('Speech recognition is still stopping.');this.hub.model=path;this.hub.backend=m.backend;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.statePath,JSON.stringify({id}));return {selected:true,id};}
+  list(bench={}){
+    return ASR_MODELS.map(m=>{
+      const path=this.path(m);
+      const runtimeReady=m.backend===NEMOTRON_BACKEND?!!nemotronRuntime(this.root,this.env):
+        m.backend==='transcribe.cpp'?!!this.hub.reduxExe&&existsSync(this.hub.reduxExe):undefined;
+      const active=!!((path&&this.hub.model===path)||(m.speechName&&this.hub.model===m.speechName));
+      const loaded=active&&[...this.hub.speakers.values()].some(s=>s.child&&!s.dead&&!s.cohere&&
+        (m.backend!==NEMOTRON_BACKEND||s.nemotron?.ready));
+      return {...m,files:undefined,path:path??'',installed:!!path,
+        ...(runtimeReady===undefined?{}:{runtimeReady}),active,loaded,benchmark:bench[m.id]??null};
+    });
+  }
+  runtime(m){
+    if(m.backend!==NEMOTRON_BACKEND)return null;
+    const value=nemotronRuntime(this.root,this.env);
+    if(!value)throw new Error('Install the Nemotron runtime with setup/install-nemotron.ps1. KIKU_NEMOTRON_DEVICE must be auto, cuda or cpu.');
+    return value;
+  }
+  async load(id){
+    const m=ASR_MODELS.find(x=>x.id===id),path=m&&this.path(m);
+    if(!path)throw new Error('Download this ASR model first.');
+    const runtime=this.runtime(m);
+    if(m.backend==='transcribe.cpp'&&(!this.hub.reduxExe||!existsSync(this.hub.reduxExe)))throw new Error('Install the Redux runtime: run setup/install-redux.ps1.');
+    if(this.hub.speakers.size||this.hub.retiring.size)throw new Error('Speech recognition is still stopping.');
+    mkdirSync(this.manager.dataDir,{recursive:true});
+    writeFileSync(this.statePath,JSON.stringify({id}));
+    this.select(m,path,runtime);
+    return {selected:true,id};
+  }
   benchmarkWav(){
     const config=join(this.manager.dataDir,'asr-benchmark.json');
     if(existsSync(config)){
@@ -77,11 +129,14 @@ export class AsrModels {
     const m=ASR_MODELS.find(x=>x.id===id),path=m&&this.path(m);
     if(!path)throw new Error('Download this ASR model first.');
     const redux=m.backend==='transcribe.cpp';
-    const exe=redux?this.hub.reduxExe:this.exe;
+    const native=this.runtime(m);
+    if(native&&(this.hub.speakers.size||this.hub.retiring.size))throw new Error('End the active call before testing Nemotron.');
+    const exe=native?.python??(redux?this.hub.reduxExe:this.exe);
     if(!exe||!existsSync(exe))throw new Error(redux?'Install the Redux runtime: run setup/install-redux.ps1.':'speech.cpp runtime is unavailable.');
     const {wav,audioSec}=this.testWav(wavPath);
     const start=Date.now();
-    const args=redux?[path,'--wav',wav]:['asr',path,'--format','json','--device','cpu','--threads','4',wav];
+    const args=native?nemotronArgs(native,path,this.hub.language,wav):
+      redux?[path,'--wav',wav]:['asr',path,'--format','json','--device','cpu','--threads','4',wav];
     const {stdout}=await this.exec(exe,args,{windowsHide:true,timeout:120000,maxBuffer:65536,env:safeChildEnv(this.env)});
     let parsed;try{parsed=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));}catch{throw new Error('ASR returned invalid benchmark output.');}
     if(!String(parsed.text??'').trim())throw new Error('ASR returned no transcription.');

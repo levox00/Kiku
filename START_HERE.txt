@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.12.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.13.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -21,7 +21,10 @@ FIRST SETUP
 1. Extract the whole source ZIP or clone the repository. Open README.md
    for requirements and the setup steps for Cascade or Duplex.
 2. Run INSTALL.cmd. It checks Node.js and FFmpeg and installs the Node
-   dependencies. Follow README.md for any additional model runtimes.
+   dependencies. New installations download Kiku Nerve (9.9 GB of models,
+   plus Python and CUDA libraries). VoxCPM2 requires BF16-capable CUDA.
+   To skip these downloads, set $env:KIKU_INSTALL_NERVE='0' in PowerShell
+   before running .\INSTALL.cmd. Existing setups keep saved selections.
 3. Create and invite a bot at https://discord.com/developers/applications
    with the bot and applications.commands scopes. Give it View Channel,
    Connect and Speak in the target channel. Get the token on the Bot page.
@@ -43,7 +46,11 @@ START AND CHOOSE MODELS
    If you prefer a standalone bot, run START.cmd with DISCORD_TOKEN and
    DISCORD_GUILD_ID in .env. Studio can connect to a running bot.
 2. In Models, choose a model and an available quantization. Cascade uses
-   separate components. Haru-4B for Duplex uses Q6_K (5.61 GB). Old Haru
+   separate components. Nerve pairs native Nemotron 3.5 for one microphone
+   with Qwen3 0.6B FP32 and VoxCPM2. Choose Parakeet for multiple speakers.
+   Voices offers Voice Design and Reference WAV with the same VoxCPM2 model.
+   See README.md for upgrade instructions.
+   Haru-4B for Duplex uses Q6_K (5.61 GB). Old Haru
    Q4, Q5, Q8 and PyTorch selections map to Q6_K. A Duplex launch can
    download missing model weights. See VOICE-MODELS.md for details.
 3. Set up a compatible voice. Use only recordings you have permission to

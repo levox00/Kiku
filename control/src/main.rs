@@ -243,6 +243,7 @@ struct State {
     tts_transcript: TextEdit,
     tts_preset_name: TextEdit,
     tts_edit_model: String,
+    tts_reference_editor: Option<bool>,
     tts_choose: bool,
     tts_notice: String,
     idle_unload: u32,
@@ -365,6 +366,7 @@ impl Default for State {
             tts_transcript: TextEdit::new(""),
             tts_preset_name: TextEdit::new(""),
             tts_edit_model: String::new(),
+            tts_reference_editor: None,
             tts_choose: false,
             tts_notice: String::new(),
             idle_unload: 15,
@@ -811,7 +813,7 @@ fn refresh_power(st: &mut State) {
 
 fn set_dialog_backend(st: &mut State, backend: &'static str) {
     match bridge::post("/api/power", &serde_json::json!({"dialogBackend": backend})) {
-        Ok(_) => { st.dialog_backend_notice = "Saved for the next dialog model load.".into(); refresh_power(st); }
+        Ok(_) => { st.dialog_backend_notice = "Saved for the next dialog model load.".into(); refresh_power(st); refresh_models(st); }
         Err(e) => st.dialog_backend_notice = e,
     }
 }
@@ -952,7 +954,7 @@ fn update_tts(st: &mut State, body: serde_json::Value) {
 
 fn tts_card(s: &State) -> El {
     let mut body = col().w_full().gap(10.0)
-        .child(text("English voices · changes apply to the next sentence").font(type_::LABEL).color(muted()));
+        .child(text("Changes apply to the next sentence").font(type_::LABEL).color(muted()));
     if let Some(models) = s.tts_view["models"].as_array() {
         let edit_model = if s.tts_edit_model.is_empty() { s.tts_view["model"].as_str().unwrap_or("amy") } else { &s.tts_edit_model };
         let key = if s.tts_choose { "voices-done" } else { "voices-choose" };
@@ -978,7 +980,7 @@ fn tts_card(s: &State) -> El {
             if s.tts_choose && (reference || model["prompt"].as_bool() == Some(true)) {
                 let edit_id = id.clone();
                 item = item.child(controls::button(s,&format!("tts-edit-{id}"),el().h(28.0).px(10.0).radius(7.0).center()
-                    .on_press(move |st: &mut State| { st.tts_edit_model = edit_id.clone(); st.tts_choose = false; st.tts_notice.clear(); st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new(""); })
+                    .on_press(move |st: &mut State| { st.tts_reference_editor = None; st.tts_edit_model = edit_id.clone(); st.tts_choose = false; st.tts_notice.clear(); st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new(""); })
                     .child(text(if edit_model == id { "Editing presets" } else { "Voice presets" }).font(type_::LABEL).color(ink()))));
             }
             if selected { item = item.child(text("Active").font(type_::LABEL).color(ink())); }
@@ -1001,7 +1003,27 @@ fn tts_card(s: &State) -> El {
         }
         if let Some(model) = models.iter().find(|m| !s.tts_choose && m["id"].as_str() == Some(edit_model)) {
             let name = model["label"].as_str().unwrap_or("Voice");
-            if model["reference"].as_bool() == Some(true) {
+            let dual = model["reference"] == true && model["prompt"] == true;
+            let reference_active = dual && s.tts_view["voxMode"] == "reference";
+            let editing_reference = dual && s.tts_reference_editor.unwrap_or(reference_active);
+            if dual {
+                let mut modes = row().w_full().flex_wrap().center_y().gap(8.0);
+                for (want_reference, label, key) in [(false, "Voice Design", "tts-design-tab"), (true, "Reference WAV", "tts-reference-tab")] {
+                    let current = editing_reference == want_reference;
+                    modes = modes.child(controls::button(s, key, el().h(32.0).px(12.0).radius(8.0).center()
+                        .fill(if current { raised() } else { panel() }).border(1.0, if current { rim() } else { line() })
+                        .on_press(move |st: &mut State| st.tts_reference_editor = Some(want_reference))
+                        .child(text(label).font(type_::LABEL).color(if current { ink() } else { muted() }))));
+                }
+                let current = if reference_active { "Active · Reference WAV" } else { "Active · Voice Design" };
+                body = body.child(modes.child(text(current).font(type_::LABEL).color(muted())));
+                if !editing_reference && (reference_active || s.tts_view["activePrompts"][edit_model].is_string()) {
+                    body = body.child(controls::button(s, "tts-default-design", el().h(30.0).px(12.0).self_start().radius(8.0).center()
+                        .on_press(|st: &mut State| update_tts(st,serde_json::json!({"action":"default-design","model":"voxcpm2"})))
+                        .child(text("Use built-in voice").font(type_::LABEL).color(ink()))));
+                }
+            }
+            if editing_reference || (!dual && model["reference"].as_bool() == Some(true)) {
                 let needs_transcript = model["transcriptRequired"].as_bool().unwrap_or(edit_model != "moss" && edit_model != "chatterbox-turbo");
                 let recording_hint = if edit_model == "chatterbox-turbo" { "Use a reference WAV longer than 5 seconds and up to 30 seconds." } else { "Use a reference WAV between 1 and 30 seconds." };
                 body = body.child(text(format!("{name} · voice presets")).font(type_::BODY).color(ink()))
@@ -1035,7 +1057,7 @@ fn tts_card(s: &State) -> El {
                     }
                     for reference in refs.iter().filter(|r| r["model"].as_str().unwrap_or("").is_empty() || r["model"].as_str() == Some(edit_model)) {
                         let id = reference["id"].as_str().unwrap_or("").to_string();
-                        let active = s.tts_view["activeReferences"][edit_model].as_str() == Some(id.as_str());
+                        let active = (!dual || reference_active) && s.tts_view["activeReferences"][edit_model].as_str() == Some(id.as_str());
                         let title = reference["name"].as_str().unwrap_or("Recording").to_string();
                         let transcript = reference["text"].as_str().unwrap_or("").to_string();
                         let target = edit_model.to_string();
@@ -1051,7 +1073,7 @@ fn tts_card(s: &State) -> El {
                 }
             } else if model["prompt"].as_bool() == Some(true) {
                 body = body.child(text(format!("{name} · voice descriptions")).font(type_::BODY).color(ink()))
-                    .child(text("Describe the English voice and save it under a name.").font(type_::LABEL).color(dim()))
+                    .child(text(if dual { "Save a description to use it. Try a warm, calm voice with a gentle pace." } else { "Describe the English voice and save it under a name." }).font(type_::LABEL).color(dim()))
                     .child(text("Preset name").font(type_::LABEL).color(muted()))
                     .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
                         .child(text_input(&s.tts_preset_name,type_::BODY).key("tts-prompt-name").label("Preset name").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_preset_name)))
@@ -1067,7 +1089,7 @@ fn tts_card(s: &State) -> El {
                 if let Some(presets) = s.tts_view["promptPresets"].as_array() {
                     for preset in presets.iter().filter(|p| p["model"].as_str() == Some(edit_model)) {
                         let id = preset["id"].as_str().unwrap_or("").to_string();
-                        let active = s.tts_view["activePrompts"][edit_model].as_str() == Some(id.as_str());
+                        let active = !reference_active && s.tts_view["activePrompts"][edit_model].as_str() == Some(id.as_str());
                         let title = preset["name"].as_str().unwrap_or("Voice").to_string();
                         let description = preset["text"].as_str().unwrap_or("").to_string();
                         let target = edit_model.to_string();
@@ -1924,7 +1946,7 @@ static ICON_DUPLEX: Icon = Icon { name: "model-duplex", view: 16.0, body: r#"<pa
 
 fn can_download(m: &ModelRow) -> bool {
     !m.installed && matches!(m.support.as_str(), "supported" | "experimental" | "download-only")
-        && !(m.id.starts_with("tts-") && !m.id.starts_with("tts-qwen-") && !m.id.starts_with("tts-piper-") && !m.id.starts_with("tts-kokoro-") && m.id != "tts-chatterbox-turbo")
+        && !(m.id.starts_with("tts-") && !m.id.starts_with("tts-qwen-") && !m.id.starts_with("tts-piper-") && !m.id.starts_with("tts-kokoro-") && m.id != "tts-chatterbox-turbo" && m.id != "tts-voxcpm2")
         && !m.id.starts_with("embedding-")
 }
 
@@ -2060,6 +2082,14 @@ fn download_rail(s: &State) -> El {
     rail
 }
 
+fn text_runtime_hint(backend: &str) -> &'static str {
+    match backend {
+        "vulkan" => r"Run .\setup\install-llama-vulkan.ps1",
+        "cuda" => r"Install the CUDA build of llama.cpp in vendor\llama.cpp or switch to CPU.",
+        _ => r"Install the CPU runtime in PowerShell with .\setup\install-nerve-dialog.ps1",
+    }
+}
+
 /// Stable model identity and separate download, use, and benchmark actions.
 fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool, pipeline: &str) -> El {
     let supported = matches!(m.support.as_str(), "supported" | "experimental");
@@ -2115,7 +2145,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         let supports_presets = s.tts_view["models"].as_array().is_some_and(|models| models.iter().any(|v| v["id"].as_str() == Some(&voice_id) && (v["reference"].as_bool() == Some(true) || v["prompt"].as_bool() == Some(true))));
         if supports_presets {
             actions = actions.child(model_action_button(s, &format!("model-voice-presets-{}", m.id), "Voice presets",true,move |st: &mut State| {
-                st.tts_edit_model = voice_id.clone(); st.tts_choose = false; st.tts_notice.clear();
+                st.tts_reference_editor = None; st.tts_edit_model = voice_id.clone(); st.tts_choose = false; st.tts_notice.clear();
                 st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new("");
                 Destination::Page(Tab::Voices).visit(st);
             }));
@@ -2137,10 +2167,13 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     if same_download_family(&s.model_job,m) { card=card.child(download_card_status(s,m)); }
     if m.runtime_ready == Some(false) {
         let hint = if m.id == "asr-parakeet-redux" { "Runtime missing · run setup/install-redux.ps1" }
+            else if m.id == "asr-nemotron35-stream" { "Run setup/install-nemotron.ps1" }
+            else if m.id == "tts-voxcpm2" { "Run setup/install-voxcpm2.ps1" }
+            else if is_text { text_runtime_hint(&s.dialog_backend) }
             else if m.id == "tts-chatterbox-turbo" { "Runtime missing · see VOICE-MODELS.md" }
             else if m.id.starts_with("tts-kokoro-") { "Runtime missing · install sherpa-onnx" }
             else { "Runtime missing" };
-        card = card.child(text(hint).font(micro_tok()).color(dim()).w_full().max_lines(2).truncate());
+        card = card.child(text(hint).font(micro_tok()).color(muted()).w_full().max_lines(if is_text { 4 } else { 2 }).truncate());
     } else if unsupported {
         card = card.child(text("Switch architecture to use").font(micro_tok()).color(dim()));
     } else if m.support == "download-only" || m.id == "moshiko" {
@@ -3364,7 +3397,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "discord-setup" | "discord-later" | "discord-connection")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
         return s;
@@ -3610,6 +3643,19 @@ fn seed_workspace(s:&mut State) {
     }];
 }
 
+fn seed_vox(s: &mut State) {
+    seed_workspace(s);
+    s.identity_name = "Kiku".into();
+    s.tab = Tab::Voices;
+    s.tts_view = serde_json::json!({
+        "model":"voxcpm2", "voxMode":"design",
+        "models":[{"id":"voxcpm2","label":"VoxCPM2","detail":"English and German · CUDA · Voice Design or reference WAV",
+            "available":true,"reference":true,"transcriptRequired":false,"prompt":true}],
+        "references":[], "activeReferences":{}, "activePrompts":{"voxcpm2":"studio"},
+        "promptPresets":[{"model":"voxcpm2","name":"Studio","text":"A warm, expressive voice with a relaxed conversational pace.","id":"studio"}]
+    });
+}
+
 // HARU_WINDOW=800x480 lets a resize be checked headlessly.
 fn window_size() -> (f32, f32) {
     let raw = std::env::var("HARU_WINDOW").unwrap_or_default();
@@ -3646,6 +3692,8 @@ fn main() {
             ("waifu", |s| { seed_workspace(s); s.tab = Tab::Waifu; }),
             ("test-preview", seed_test_center),
             ("workspace-preview", seed_workspace),
+            ("voice-design", seed_vox),
+            ("voice-reference", |s| { seed_vox(s); s.tts_reference_editor = Some(true); }),
             ("discord-setup", |s| { seed_workspace(s); discord_bot::open(s); }),
             ("discord-later", |s| { seed_workspace(s); discord_bot::later(s); }),
             ("discord-connection", |s| {
@@ -3725,6 +3773,14 @@ mod status_tests {
         assert_eq!(model_status(&model), ("RUNTIME MISSING", false));
         model.installed = false;
         assert_eq!(model_status(&model), ("MISSING", false));
+    }
+
+    #[test]
+    fn missing_text_runtime_hint_matches_the_selected_backend() {
+        assert_eq!(text_runtime_hint("auto"), text_runtime_hint("cpu"));
+        assert!(text_runtime_hint("cpu").contains(r".\setup\install-nerve-dialog.ps1"));
+        assert!(text_runtime_hint("vulkan").contains("install-llama-vulkan.ps1"));
+        assert!(text_runtime_hint("cuda").contains("CUDA build"));
     }
 
     fn variant(id: &str, active: bool, installed: bool) -> ModelRow {
@@ -3901,6 +3957,14 @@ mod status_tests {
         rt.update(|st, _| st.tts_edit_model = "qwen-design".into()); rt.frame(0.1);
         assert!(rt.presented("tts-prompt-name").is_some());
         assert!(rt.presented("tts-prompt-text").is_some());
+        rt.update(|st, _| { seed_vox(st); st.tts_edit_model.clear(); }); rt.frame(0.2);
+        assert!(rt.presented("tts-default-design").is_some());
+        assert!(rt.presented("tts-prompt-text").is_some());
+        assert!(rt.presented("tts-add-reference").is_none());
+        rt.update(|st, _| st.tts_reference_editor = Some(true)); rt.frame(0.3);
+        assert!(rt.presented("tts-add-reference").is_some());
+        assert!(rt.presented("tts-transcript").is_none());
+        assert!(rt.presented("tts-prompt-text").is_none());
     }
 
     #[test]
@@ -4047,6 +4111,7 @@ mod status_tests {
     fn download_affordance_requires_a_real_installer() {
         let mut model=variant("tts-qwen-0.6b",false,false);
         assert!(can_download(&model));
+        model.id="tts-voxcpm2".into(); assert!(can_download(&model));
         model.id="tts-amy".into(); assert!(!can_download(&model));
         model.id="embedding-e5-small".into(); assert!(!can_download(&model));
         model.id="asr-parakeet-v3".into(); assert!(can_download(&model));

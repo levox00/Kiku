@@ -5,6 +5,7 @@ import { Opus } from '../src/opus.js';
 const {AudioPlayerStatus, VoiceConnectionStatus, joinVoiceChannel, getVoiceConnection, createAudioPlayer, createAudioResource, StreamType, entersState}=voice;
 import { Readable } from 'node:stream';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Studio, commands, UserError } from '../src/index.js';
 import { LiveCalls, liveCommands, isLiveCommand, soloChannel } from '../src/live.js';
 import { VoiceModeration } from '../src/moderation.js';
@@ -27,6 +28,7 @@ import { createModelUnloader } from '../src/model-unload.js';
 import { ModelJobs } from '../src/model-jobs.js';
 import { ResidentModels } from '../src/model-resident.js';
 import { TestStudio } from '../src/test-studio.js';
+import { VOXCPM2 } from '../src/models/voxcpm2-tts.js';
 import { QWEN_TTS_MODELS } from '../src/models/qwen-tts.js';
 import { PIPER_VOICES } from '../src/models/piper-voices.js';
 import { KOKORO_MODELS } from '../src/models/kokoro-tts.js';
@@ -208,7 +210,7 @@ studio.haru=backend;
 const moderation=new VoiceModeration({dataDir,client,operators,store:studio.store});
 // Architecture switch: cascade is the default (duplex=false); Haru S2S stays
 // available with duplex=true. ASR is required by the cascade and stays an
-// opt-in side channel in duplex mode (CPU by default, so it costs no VRAM).
+// opt-in side channel in duplex mode. Native Nemotron may use CUDA.
 // Cascade never waits on the brain in the audio path.
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':!power.duplex;};
 const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
@@ -216,6 +218,10 @@ const cohereEndpoint = !sovOmni && process.env.KIKU_VOICE_ENDPOINT === 'cohere';
 const cohereDraftRequested = () => cohereEndpoint && process.env.KIKU_VOICE_DIALOG_DRAFT === '1' &&
   !process.env.HARU_DIALOG_URL && localBrain && power.languageMode==='de';
 const cohereDialogDraft = () => cohereDraftRequested() && textModels.running.get('dialog')?.id==='dialog-qwen35-4b-q6';
+// Only Kiku-owned local dialogue workers may process unconfirmed speech.
+const nerveDraft = () => asrHub.backend === 'nemotron-stream' && !sovOmni &&
+  !process.env.HARU_DIALOG_URL && localBrain && !!textModels.running.get('dialog')?.id &&
+  process.env.KIKU_NERVE_DRAFT !== '0';
 const soloCascade = userId => {
   const session = live?.lease?.current;
   if (session?.pipeline !== 'cascade' || session.group || session.owner !== userId) return false;
@@ -277,7 +283,10 @@ const cascade=new Cascade({
   reuseDialogContext:()=>!sovOmni && !process.env.HARU_DIALOG_URL &&
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
-  draftDialog:cohereDialogDraft,
+  draftDialog:()=>nerveDraft() || cohereDialogDraft(),
+  draftVoice:nerveDraft,
+  draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
+    textModels.running.get('dialog')?.id, ttsVoices.draftVoiceKey()]),
   savedClock:()=>(process.env.KIKU_VOICE_SAVED_CLOCK==='1'||process.env.KIKU_VOICE_DIRECT_MEMORY==='1') && cohereDialogDraft(),
   savedFacts:()=>process.env.KIKU_VOICE_DIRECT_MEMORY==='1' && cohereDialogDraft(),
   mergeContinuations:segment=>!sovOmni && segment.continuationProfile,
@@ -306,7 +315,10 @@ const cascade=new Cascade({
   onBargeIn:()=>live?.clearCascadeOutput?.(),
   log:console.log,
 });
-const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(integrations.candidate(candidate)),onSpeechStart:userId=>{integrationDialog.interrupt();cascade.onSpeechStart(userId);},log:console.log});
+// The dialog adapter retained its own copy. Workers do not need API credentials.
+delete process.env.HARU_DIALOG_KEY;
+delete process.env.KIKU_SOV_OMNI_KEY;
+const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(integrations.candidate(candidate)),onSpeechStart:userId=>{integrationDialog.interrupt();cascade.onSpeechStart(userId);},log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';
@@ -353,7 +365,7 @@ const ensureCascadeModels=async({name,signal})=>{
   const voiceWarm=ttsVoices.warmPiper(signal).catch(error=>{
     if(!signal.aborted)console.warn('[Voice] Prewarm unavailable: '+error.message);
   });
-  if(!sovOmni){
+  if(!sovOmni && !process.env.HARU_DIALOG_URL){
     const id=textModels.selected.dialog;
     if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
     else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
@@ -364,6 +376,24 @@ const ensureCascadeModels=async({name,signal})=>{
     }
   }
   await voiceWarm;
+  if (!signal.aborted && ttsVoices.state.model === VOXCPM2.voiceId) {
+    // A native recognizer can still be loading into the same CUDA device.
+    // Wait for this call's worker before VoxCPM2 checks the remaining VRAM.
+    const speaker = asrHub.speakers.get(session?.owner);
+    if (speaker?.nemotron) {
+      const deadline = Date.now() + 90000;
+      while (!speaker.nemotron.ready && !speaker.dead && Date.now() < deadline &&
+             asrHub.speakers.get(session.owner) === speaker) {
+        await delay(100, undefined, {signal});
+      }
+      if (!speaker.nemotron.ready || speaker.dead) {
+        throw new UserError('Nemotron could not start. Check its runtime or select Parakeet in Models.');
+      }
+    }
+    if (!await ttsVoices.warmVoxCPM2(signal) && !signal.aborted) {
+      throw new UserError('Check the VoxCPM2 installation and selected voice in Voices before joining.');
+    }
+  }
   if(!signal.aborted)ensureSharedBrain();
 };
 const ensureSharedBrain=()=>{
@@ -389,7 +419,7 @@ const textModels=new TextModels({root:process.cwd(),manager,log:console.log,back
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active,blocked:()=>!!testStudio?.status().running||!!residentModels?.status().running});
-const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
+const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
   installExtra:async(model,onProgress)=>{await manager.downloadFiles(model,{onProgress});return {installed:true};},
   disableExtra:async(model)=>{if(model.role!=='embedding')throw new Error('Only embeddings can be disabled here.');return embedding.disable();},
   loadExtra:async(model)=>{if(model.role==='embedding')return embedding.load(model.id);if(model.role==='asr')return asrModels.load(model.id);if(model.role==='dialog'&&manager.client)await manager.unload();return textModels.load(model.id);},
@@ -400,7 +430,7 @@ const modelJobs=new ModelJobs({manager,extraModels:[...QWEN_TTS_MODELS,...PIPER_
       if(id===E5_MODEL.id)return await embedding.benchmark(manager);
       if(ASR_MODELS.some(m=>m.id===id))return await asrModels.benchmark(id);
       if(TEXT_MODELS.some(m=>m.id===id))return await textModels.benchmark(id);
-      const ttsModel=QWEN_TTS_MODELS.find(m=>m.id===id)??PIPER_VOICES.find(m=>m.id===id)??KOKORO_MODELS.find(m=>m.id===id)??(CHATTERBOX_TURBO.id===id?CHATTERBOX_TURBO:null)??existingTts.find(m=>m.id===id);
+      const ttsModel=[VOXCPM2,...QWEN_TTS_MODELS].find(m=>m.id===id)??PIPER_VOICES.find(m=>m.id===id)??KOKORO_MODELS.find(m=>m.id===id)??(CHATTERBOX_TURBO.id===id?CHATTERBOX_TURBO:null)??existingTts.find(m=>m.id===id);
       if(ttsModel){
         const voiceId=ttsModel.voiceId??ttsModel.id.slice(4);
         if(ttsVoices.state.model!==voiceId||!ttsVoices.available(voiceId))throw new UserError('Select the installed voice and an authorized reference first.');
@@ -432,7 +462,9 @@ testStudio=new TestStudio({
     asrModels.testWav(wavPath);
     const asr=ASR_MODELS.find(m=>m.id===asrId),dialog=TEXT_MODELS.find(m=>m.id===dialogId&&m.role==='dialog');
     const asrExe=asr?.backend==='transcribe.cpp'?asrHub.reduxExe:speechExe;
-    if(!asrExe || !existsSync(asrExe))throw new Error(asr?.backend==='transcribe.cpp'?'Install the Redux runtime: run setup/install-redux.ps1.':'speech.cpp runtime is unavailable.');
+    if(asr?.backend==='nemotron-stream'){
+      if(!asrModels.list().find(m=>m.id===asrId)?.runtimeReady)throw new Error('Install Nemotron with setup/install-nemotron.ps1.');
+    } else if(!asrExe || !existsSync(asrExe))throw new Error(asr?.backend==='transcribe.cpp'?'Install the Redux runtime: run setup/install-redux.ps1.':'speech.cpp runtime is unavailable.');
     const voiceId=ttsId.startsWith('tts-')?ttsId.slice(4):'';
     if(!asr||!asrModels.path(asr))throw new Error('Download the selected speech recognition model first.');
     if(!dialog||!textModels.installed(dialog))throw new Error('Download the selected conversation model first.');
@@ -468,8 +500,13 @@ live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'
     const qwen=QWEN_TTS_MODELS.map(m=>({...m,files:undefined,short:m.label,installed:ttsVoices.qwenWeights(m),runtimeReady:ttsVoices.qwenRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:power.languageMode,benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m),support:{status:'experimental',reason:ttsVoices.qwenRuntime()?m.support.reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}}));
     const otherVoices=existingTts.map(m=>({...m,installed:ttsVoices.available(m.id.slice(4)),active:ttsVoices.state.model===m.id.slice(4),loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.id.slice(4),benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.id.slice(4))}));
     const piperVoices=PIPER_VOICES.map(m=>({...m,files:undefined,short:m.label,installed:manager.installed(m),runtimeReady:existsSync(piperExe),active:ttsVoices.state.model===m.voiceId,loaded:false,language:'en',benchmark:bench[m.id]??null,path:manager.dirFor(m)}));
+    const vox = {...VOXCPM2,files:undefined,short:VOXCPM2.label,installed:ttsVoices.extraWeights(VOXCPM2),
+      runtimeReady:ttsVoices.voxRuntime(),active:selected.model===VOXCPM2.voiceId,
+      loaded:!!ttsVoices.worker && ttsVoices.workerModel===VOXCPM2.voiceId,language:power.languageMode,
+      benchmark:bench[VOXCPM2.id]??null,configurationIssue:ttsVoices.configurationIssue(VOXCPM2.voiceId),
+      path:manager.dirFor(VOXCPM2)};
     const additionalVoices=[...KOKORO_MODELS,CHATTERBOX_TURBO].map(m=>({...m,files:undefined,short:m.label,installed:manager.installed(m),runtimeReady:m===CHATTERBOX_TURBO?ttsVoices.chatterRuntime():ttsVoices.kokoroRuntime(),active:ttsVoices.state.model===m.voiceId,loaded:!!ttsVoices.worker&&ttsVoices.workerModel===m.voiceId,language:'en',benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),path:manager.dirFor(m)}));
-    return {mode,models:mergeModelRoster(models,[...components.filter(c=>!['asr','tts','dialog','brain'].includes(c.role)),...asrModels.list(bench),...otherVoices,...qwen,...piperVoices,...additionalVoices,...textModels.list(bench),...embedding.list(bench)])};
+    return {mode,models:mergeModelRoster(models,[...components.filter(c=>!['asr','tts','dialog','brain'].includes(c.role)),...asrModels.list(bench),vox,...otherVoices,...qwen,...piperVoices,...additionalVoices,...textModels.list(bench),...embedding.list(bench)])};
   };
 residentModels=new ResidentModels({roster:modelRoster,manager,textModels,tts:ttsVoices,asr:asrHub,embedding,live,cascade,
   pipeline:()=>power.duplex?'semi-full-duplex':'cascade',
@@ -503,9 +540,11 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));
       else if(body?.action==='reference')ttsVoices.selectReference(String(body.id??''),String(body.model||ttsVoices.state.model));
       else if(body?.action==='import')ttsVoices.importReference(body.path,body.text,body.name,String(body.model||ttsVoices.state.model));
+      else if(body?.action==='default-design')ttsVoices.useDefaultDesign(String(body.model??''));
       else if(body?.action==='prompt-save')ttsVoices.savePrompt(String(body.model??''),body.name,body.text);
       else if(body?.action==='prompt-select')ttsVoices.selectPrompt(String(body.model??''),String(body.id??''));
       else throw new Error('Unknown TTS action.');
+      cascade.cancelDialogDraft();
       cascade.resetFailure('tts');
     }
     return {ok:true,...ttsVoices.view()};

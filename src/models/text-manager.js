@@ -4,7 +4,7 @@ import {existsSync, readFileSync, statSync, mkdirSync, writeFileSync} from 'node
 import {dirname,join} from 'node:path';
 import {constants as osConstants,setPriority} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
-import {TEXT_MODELS} from './text-catalog.js';
+import {DEFAULT_DIALOG_ID,TEXT_MODELS} from './text-catalog.js';
 
 // The standalone memory planner estimates the main context only.
 const MTP_VRAM_ALLOWANCE_MIB = 256;
@@ -18,14 +18,36 @@ export class TextModels {
     this.dialogOptions={gpuLayers:99,...dialogOptions};
     this.running=new Map();
     this.statePath=join(manager.dataDir,'cascade-text-models.json');
-    try{this.selected=JSON.parse(readFileSync(this.statePath,'utf8'));}catch{
-      // Prefer the requested baseline when its verified files are present.
-      const dialog=TEXT_MODELS.find(m=>m.id==='dialog-qwen35-4b-q6');
-      const brain=TEXT_MODELS.find(m=>m.id==='brain-qwen35-2b-q6');
-      this.selected={...(dialog&&this.installed(dialog)?{dialog:dialog.id}:{}),...(brain&&this.installed(brain)?{brain:brain.id}:{})};
+    try{
+      const saved=JSON.parse(readFileSync(this.statePath,'utf8'));
+      if(saved&&typeof saved==='object'&&!Array.isArray(saved))this.selection=saved;
+    }catch{}
+    if(!this.selection){
+      const brain=this.spec('brain-qwen35-2b-q6');
+      this.selection=this.installed(brain)?{brain:brain.id}:{};
     }
   }
+  // A fresh Studio can download its first model after this manager starts.
+  // A missing model must not block an existing external dialogue server.
+  get selected(){
+    if(!this.selection.dialog){
+      for(const id of [DEFAULT_DIALOG_ID,'dialog-qwen35-4b-q6']){
+        if(this.installed(this.spec(id))){this.selection.dialog=id;break;}
+      }
+    }
+    return this.selection;
+  }
   spec(id){return TEXT_MODELS.find(m=>m.id===id);}
+  cpuOnlyRuntime(){
+    const dir=dirname(this.runtimePath('cpu'));
+    // The pinned CPU installer marks its own runtime. Replacing it with
+    // the CUDA distribution must restore automatic GPU handling.
+    return existsSync(join(dir,'kiku-cpu-runtime'))&&!existsSync(join(dir,'ggml-cuda.dll'));
+  }
+  defaultBackend(){
+    return this.backend==='auto'&&this.cpuOnlyRuntime()?'cpu':this.backend;
+  }
+  backendFor(model,base=this.defaultBackend()){return base==='auto'&&model.preferredBackend?model.preferredBackend:base;}
   runtimePath(backend=this.backend){
     return join(this.root,'vendor',backend==='vulkan'?'llama.cpp-vulkan-b13075':'llama.cpp','llama-server.exe');
   }
@@ -33,7 +55,11 @@ export class TextModels {
   async inspectBackend(backend){
     if(!['auto','cpu','cuda','vulkan'].includes(backend))throw new Error('Choose Auto, CPU, CUDA or Vulkan.');
     const exe=this.runtimePath(backend);
-    if(!existsSync(exe))throw new Error(backend==='vulkan'?'Vulkan dialog runtime is not installed. Run setup/install-llama-vulkan.ps1.':`${backend} dialog runtime is not installed.`);
+    if(!existsSync(exe)){
+      if(backend==='vulkan')throw new Error('Vulkan dialog runtime is not installed. Run setup/install-llama-vulkan.ps1.');
+      if(backend==='cuda')throw new Error('CUDA dialog runtime is not installed. Install the CUDA llama.cpp build in vendor/llama.cpp.');
+      throw new Error('The local dialog runtime is not installed. Run setup/install-nerve-dialog.ps1.');
+    }
     if(backend!=='cuda'&&backend!=='vulkan')return {exe,device:null,free:null};
     const device=backend==='cuda'?'CUDA0':'Vulkan0';
     let output;
@@ -84,21 +110,31 @@ export class TextModels {
     return current;
   }
   installed(m){try{return statSync(this.path(m)).size===m.files[0].size;}catch{return false;}}
-  list(bench={}){return TEXT_MODELS.map(m=>({...m,files:undefined,path:this.path(m),installed:this.installed(m),active:this.selected[m.role]===m.id,loaded:this.running.get(m.role)?.id===m.id,benchmark:bench[m.id]??null}));}
+  list(bench={}){
+    const selected=this.selected,base=this.defaultBackend();
+    // Auto and CPU share a binary. Vulkan has a separate installation.
+    // Keep device probing on load, never during the UI's periodic refresh.
+    const runtimeReady=existsSync(this.runtimePath(base))&&!(base==='cuda'&&this.cpuOnlyRuntime());
+    return TEXT_MODELS.map(m=>({...m,files:undefined,path:this.path(m),installed:this.installed(m),
+      runtimeReady,
+      vramEstimateMb:this.backendFor(m,base)==='cpu'?0:m.vramEstimateMb,
+      active:selected[m.role]===m.id,loaded:this.running.get(m.role)?.id===m.id,benchmark:bench[m.id]??null}));
+  }
   async healthy(port){try{return !!(await this.fetchImpl(`http://127.0.0.1:${port}/health`,{signal:AbortSignal.timeout(600)})).ok;}catch{return false;}}
   async load(id){
     const m=this.spec(id);if(!m)throw new Error('Unknown text model.');
     if(!this.installed(m))throw new Error('Download this model first.');
     const role=m.role,port=this.port(role),old=this.running.get(role);
-    let runtime=await this.inspectBackend(this.backend);
+    const backend=this.backendFor(m);
+    let runtime=await this.inspectBackend(backend);
     if(old?.id===id&&old.process.exitCode===null&&await this.healthy(port))return {loaded:true};
     if(old){
       await this.unload(role);
-      if(role==='dialog'&&runtime.device)runtime=await this.inspectBackend(this.backend);
+      if(role==='dialog'&&runtime.device)runtime=await this.inspectBackend(backend);
     }
     if(await this.healthy(port))throw new Error(`Port ${port} is already used by an external server; stop it yourself before switching.`);
     const isDialog=role==='dialog';
-    const cpuDialog=isDialog&&this.backend==='cpu';
+    const cpuDialog=isDialog&&backend==='cpu';
     const args=['-m',this.path(m),'-c','8192','-np','1','-ngl',String(isDialog&&!cpuDialog?this.dialogOptions.gpuLayers:0),'-t',isDialog?(cpuDialog?'2':'6'):'4'];
     if(cpuDialog)args.push('--device','none','-tb','4','--poll','0');
     if(isDialog&&runtime.device)args.push('--device',runtime.device);

@@ -2,6 +2,25 @@ import { readFileSync, existsSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
 import { sovOmniDialog } from '../src/models/sov-omni.js';
+export function cascadeOverrides(config, env = process.env) {
+  const read = key => (env[key] ?? config[key] ?? '').trim();
+  const url = read('HARU_DIALOG_URL');
+  const overrides = {};
+  if (url) {
+    const target = URL.canParse(url) && new URL(url);
+    if (!target || target.username || target.password ||
+        !(target.protocol === 'https:' || (target.protocol === 'http:' &&
+            ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname))))
+      throw new Error('Use HTTPS or local HTTP for HARU_DIALOG_URL.');
+    overrides.HARU_DIALOG_URL = url;
+    overrides.HARU_DIALOG_MODEL = read('HARU_DIALOG_MODEL');
+    // Never mix an endpoint from one configuration with a key from the other.
+    overrides.HARU_DIALOG_KEY = ((env.HARU_DIALOG_URL != null ? env : config).HARU_DIALOG_KEY ?? '').trim();
+  }
+  for (const key of ['HARU_ASR_MODEL', 'HARU_ASR_DEVICE']) if (read(key)) overrides[key] = read(key);
+  return overrides;
+}
+
 export function loadConfig(root) {
   const file=resolve(root,'.env');
   if(!existsSync(file)) throw new Error('Missing .env. Run INSTALL.cmd first.');
@@ -16,6 +35,10 @@ export function loadConfig(root) {
   if (!['standard','continuation','cohere'].includes(voiceEndpoint)) throw new Error('KIKU_VOICE_ENDPOINT must be standard, continuation or cohere.');
   const voiceSentence = c.KIKU_VOICE_SENTENCE?.trim().toLowerCase() || 'sentence';
   if (!['sentence','clause'].includes(voiceSentence)) throw new Error('KIKU_VOICE_SENTENCE must be sentence or clause.');
+  const nerveDraft = c.KIKU_NERVE_DRAFT?.trim() || '1';
+  if (!['0','1'].includes(nerveDraft)) throw new Error('KIKU_NERVE_DRAFT must be 0 or 1.');
+  const nemotronDevice = c.KIKU_NEMOTRON_DEVICE?.trim().toLowerCase() || 'auto';
+  if (!['auto','cpu','cuda'].includes(nemotronDevice)) throw new Error('KIKU_NEMOTRON_DEVICE must be auto, cpu or cuda.');
   const voiceDialogDraft = c.KIKU_VOICE_DIALOG_DRAFT?.trim() || '0';
   if (!['0','1'].includes(voiceDialogDraft)) throw new Error('KIKU_VOICE_DIALOG_DRAFT must be 0 or 1.');
   const voiceSavedClock = c.KIKU_VOICE_SAVED_CLOCK?.trim() || '0';
@@ -33,7 +56,7 @@ export function loadConfig(root) {
     if (key.startsWith('KIKU_DISCORD_') && value && !['0','1'].includes(value)) throw new Error(key+' must be 0 or 1.');
     discordOptions[key] = value;
   }
-  return {discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
+  return {cascadeOverrides:cascadeOverrides(c),nerveDraft,nemotronDevice,discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

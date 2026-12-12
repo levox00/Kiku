@@ -172,7 +172,7 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 
 ### Voice and models
 
-In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. The speed test takes a separate WAV.
+In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. For VoxCPM2, switch between **Voice Design** and **Reference WAV**. The active label shows the choice used for synthesis. Select or save a preset to activate it. The speed test takes a separate WAV.
 
 The **Brain** summary shows people, memories and items in review, along with selected memory components when reported. Use **Open Brain** to explore the graph. The **GPU memory** card links to **Loaded models**. Use **Models** on the worker list to return to the library.
 

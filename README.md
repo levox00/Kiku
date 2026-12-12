@@ -29,8 +29,14 @@ The two avatar projects are optional. Voice chat works without them.
 
 Use 64-bit Windows 10 or 11 with a discrete NVIDIA GPU and a current driver
 with Vulkan support. Install Git, Rust and the Windows C++ build tools. Keep
-several gigabytes of free disk space for model downloads. The installer uses
-WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
+room for **9.9 GB of model files** plus two Python environments and their CUDA
+libraries. The default VoxCPM2 voice requires CUDA with BF16 support. Setup can
+use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
+
+> [!TIP]
+> To choose your own models from the start, set `$env:KIKU_INSTALL_NERVE='0'`
+> in PowerShell before running the installer. Existing installations and
+> configured external endpoints skip the default download automatically.
 
 1. Clone the repository and run the installer in PowerShell.
 
@@ -52,8 +58,9 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    cargo build --locked --manifest-path control/Cargo.toml
    ```
 
-4. For the default mode, follow **Cascade setup with llama.cpp and Piper**
-   below. For speech-to-speech, see **Duplex models and voices**.
+4. Fresh installations start with [Kiku Nerve](#kiku-nerve), a local Cascade
+   preset. To use a different stack, see **Alternative Cascade setup with
+   llama.cpp and Piper** or **Duplex models and voices**.
 
 5. Open **`KIKU-CONTROL.cmd`**. Studio starts the bundled bot with your saved
    token. On first setup, paste the bot token into **Connect Discord** and
@@ -114,7 +121,7 @@ desktop shortcuts to `KIKU-CONTROL.cmd`. Keep your existing `.env`,
 </details>
 
 <details>
-<summary>Cascade setup with llama.cpp and Piper</summary>
+<summary>Alternative Cascade setup with llama.cpp and Piper</summary>
 
 The launcher installs speech.cpp for speech recognition. For a fresh Vulkan
 llama.cpp and Piper setup, install Python 3.12 and run these commands from the
@@ -182,6 +189,45 @@ an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
 - [ ] Join a voice channel where the bot can connect and speak.
 - [ ] Run `/join`, say a short sentence and listen for Kiku's reply.
 - [ ] Run `/leave` to end the session.
+
+</details>
+
+## Kiku Nerve
+
+Choose the three stages independently in **Models**. The first call loads
+the selected workers. Allow extra time for the voice to warm up.
+
+| Stage | Fresh installation | Another option |
+| --- | --- | --- |
+| Speech recognition | Nemotron 3.5 ASR Streaming 0.6B · native | Parakeet v3 for multiple speakers |
+| Conversation | Qwen3 0.6B FP32 on CPU with Auto | Qwen3.5 4B Q6_K with a compatible llama.cpp backend |
+| Voice | VoxCPM2 on CUDA | Qwen3-TTS 1.7B Base with a reference and its transcript |
+
+In a solo call, native Nemotron can start a local answer while it checks
+whether you have finished speaking. Kiku holds the first spoken sentence
+until the final words, audience, model choices and Brain context match.
+Other recognizers can still run the usual Cascade. Brain has its own
+[setup](control/docs/MODELS.md#kiku-nerve-and-upgrades).
+[How the prototype was timed](docs/BENCHMARKS.md#nerve-pause-prediction)
+
+In **Voices**, use the built-in Voice Design, save a new description or
+select an authorized 1–30 second **Reference WAV**. Both modes use the
+same VoxCPM2 download. This preview uses synthetic workspace data.
+
+[![VoxCPM2 in Voices with Voice Design active and Reference WAV alongside it](docs/media/voxcpm2-voice-design.png)](docs/media/voxcpm2-voice-design.png)
+
+<details>
+<summary>Add Nerve to an existing installation</summary>
+
+Close Studio, install Python 3.12 x64 and run this from the repository root.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File setup/install-nerve.ps1
+```
+
+Rebuild Studio as in step 3 above. The installer verifies existing files
+and keeps saved selections. Choose the three components in **Models** to
+switch over. [Runtime settings and alternatives](control/docs/MODELS.md#kiku-nerve-and-upgrades)
 
 </details>
 

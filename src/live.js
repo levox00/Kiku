@@ -4,7 +4,9 @@ import { performance } from 'node:perf_hooks';
 import { ensure, UserError } from './store.js';
 import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames, trackParticipation } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
+import { NEMOTRON_BACKEND } from './nemotron.js';
 const script=fileURLToPath(new URL('../bridge/live_audio.py',import.meta.url));
+const NEMOTRON_CALL_NOTICE = 'Native Nemotron supports only the caller’s microphone. For multiple speakers, end the call, select Parakeet under Models → Speech recognition, then use /join again.';
 export const liveCommands=[
   {name:'join',description:'Talk to Kiku. Your microphone is processed live; no audio recording is saved.'},
   {name:'leave',description:'Stop your participation or disconnect Kiku if you started the call'},
@@ -51,7 +53,10 @@ export class LiveCalls {
         return;
       }
       if(old.channelId!==next.channelId&&(old.channelId===s.channelId||next.channelId===s.channelId))this.cascade?.audienceChanged?.();
-      if(!s.group&&next.id!==s.owner&&next.channelId===s.channelId){this.stop(s,'Another participant joined a private call. Start /join again for a group call.');return;}
+      if(!s.group&&next.id!==s.owner&&next.channelId===s.channelId){
+        this.stop(s,'Another participant joined a private call. '+(this.callerOnlyAsr?NEMOTRON_CALL_NOTICE:'Start /join again for a group call.'));
+        return;
+      }
       if(s.mics.has(next.id)&&(next.channelId!==s.channelId||next.serverMute))this.detachMic(s,next.id);
     };
     this.client.on('voiceStateUpdate',this.onVoiceState);
@@ -87,6 +92,11 @@ export class LiveCalls {
     const s=this.lease.current;
     if(s&&!s.closed&&s.pipeline)return s.pipeline==='cascade';
     try{return this.cascade?.enabled===true;}catch{return false;}
+  }
+  // Channel membership is not permission to capture a participant. Studio
+  // can target one caller in a populated room, even with a single ASR worker.
+  get callerOnlyAsr(){
+    return this.asr?.backend===NEMOTRON_BACKEND && (this.cascadeActive || this.asr.enabled===true);
   }
   // Milliseconds since the last audio in either direction (used by the idle timeout).
   callIdleMs(){const s=this.lease.current;return s&&!s.closed?Date.now()-(s.lastActivity??s.startedAt):0;}
@@ -142,8 +152,8 @@ export class LiveCalls {
       participants,
       state:s.state,
       startedAt:s.startedAt??null,
-      conversation:same?(s.setupPending?'Connecting':(s.group&&!joined?'Use /join to participate':s.state)):'Another session is active',
-      canJoin:same&&s.group&&!s.closed&&!s.setupPending&&!joined,
+      conversation:same?(s.setupPending?'Connecting':(s.group&&!joined?(this.callerOnlyAsr?NEMOTRON_CALL_NOTICE:'Use /join to participate'):s.state)):'Another session is active',
+      canJoin:same&&s.group&&!s.closed&&!s.setupPending&&!joined&&!this.callerOnlyAsr,
     };
   }
   async handle(i){
@@ -201,6 +211,7 @@ export class LiveCalls {
     if(current){
       if(current.owner===i.user.id||current.mics.has(i.user.id))return current.setupPending?'Kiku is connecting.':'You are already talking to Kiku. Use /leave to stop.';
       ensure(current.group&&!current.setupPending,'Kiku is connecting or in a private call. Try /join again shortly.');
+      ensure(!this.callerOnlyAsr,NEMOTRON_CALL_NOTICE);
       await notify('Joining the conversation. '+this.privacyNotice()+moderation+' Everyone in the call can hear Kiku.');
       const again=this.channelFor(i);
       ensure(this.lease.current===current&&!current.closed&&again?.id===current.channelId&&again.members.has(i.user.id),'The call changed. Use /join again.');
@@ -208,13 +219,14 @@ export class LiveCalls {
       return 'Kiku can hear you now. Use /leave to stop sharing your microphone.'+moderation;
     }
     const group=!soloChannel(ch,i.user.id,this.client.user.id);
-    await notify('Connecting Kiku. '+this.privacyNotice()+moderation+(group?' Everyone in the call can hear Kiku. Other people can use /join to participate.':''));
+    const groupNotice=()=>this.callerOnlyAsr?' '+NEMOTRON_CALL_NOTICE:' Other participants can use /join to let Kiku hear them.';
+    await notify('Connecting Kiku. '+this.privacyNotice()+moderation+(group?' Everyone in the call can hear Kiku.'+groupNotice():''));
     const again=this.channelFor(i);
     ensure(again?.id===ch.id&&again.members.has(i.user.id)&&(group||soloChannel(again,i.user.id,this.client.user.id)),'Your voice channel changed. Use /join again.');
     const started=await this.start(i,{group});
     const me=i.guild?.voiceStates?.cache?.get(this.client.user.id);
     const warn=[me?.serverMute?'Kiku is server-muted, so it cannot speak until you unmute it (right-click the bot in the member list).':'' ,me?.serverDeaf?'Kiku is server-deafened, so it cannot hear you until you undeafen it.':''].filter(Boolean).join(' ');
-    return 'Kiku is connected. Just talk naturally! Use /leave to disconnect.'+moderation+(group?' Other participants can use /join to let Kiku hear them.':'')+(warn?' '+warn:'')+(started?.degradedNote?' '+started.degradedNote:'');
+    return 'Kiku is connected. Just talk naturally! Use /leave to disconnect.'+moderation+(group?groupNotice():'')+(warn?' '+warn:'')+(started?.degradedNote?' '+started.degradedNote:'');
   }  async leave(i){
     const s=this.lease.current;if(!s)return 'Kiku is not in a call.';
     if(s.guildId===i.guildId&&s.owner!==i.user.id&&s.mics.has(i.user.id)){
@@ -231,6 +243,8 @@ export class LiveCalls {
   }
   attachMic(s,user){
     if(s.mics.has(user))return;
+    // Recheck synchronously after a guest's asynchronous privacy notice.
+    ensure(user===s.owner||!this.callerOnlyAsr,NEMOTRON_CALL_NOTICE);
     const Opus=this.OpusScript;
     const m={decoder:new Opus(48000,2,Opus.Application.VOIP),input:new PcmQueue({maxFrames:10,prebuffer:2}),errors:0};
     try{m.subscription=s.connection.receiver.subscribe(user,{end:{behavior:this.voice.EndBehaviorType.Manual}});}catch(e){try{m.decoder.delete();}catch{}throw e;}
@@ -260,7 +274,10 @@ export class LiveCalls {
           if(m.lastVoiceMs===capture.monotonicMs)s.lastAudible=capture.utcMs;
           try{if(this.asr?.enabled)this.integrations?.safety.audio(s,user,pcm);}catch{}
         }
-        try{this.asr?.tap?.(user,pcm,name,capture);}catch{}
+        // A duplex call can enable its ASR side channel after guests have
+        // already joined. Preserve their live audio without giving a guest
+        // the native worker just because their next packet arrived first.
+        try{if(user===s.owner||!this.callerOnlyAsr)this.asr?.tap?.(user,pcm,name,capture);}catch{}
         m.input.push(pcm);
       }catch{if(++m.errors>20)failed();}
     });

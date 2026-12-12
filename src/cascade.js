@@ -319,6 +319,8 @@ export class Cascade {
     enabled = () => true,
     reuseDialogContext = () => false,
     draftDialog = () => false,
+    draftVoice = () => false,
+    draftIdentity = () => '',
     savedClock = () => false,
     savedFacts = () => false,
     mergeContinuations = false,
@@ -335,7 +337,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { avatar, brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, savedClock, savedFacts, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { avatar, brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, draftVoice, draftIdentity, savedClock, savedFacts, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -679,6 +681,7 @@ export class Cascade {
     this.cancelDialogPrefill();
     const draft = {userId, streamId, key, text, scope, continuation, sessionId:this.sessionId,
       controller:new AbortController(), chunks:[], length:0};
+    draft.identity = this.draftIdentity();
     this.dialogDraft = draft;
     draft.timer = setTimeout(() => this.cancelDialogDraft(draft), 2500);
     draft.timer.unref?.();
@@ -694,7 +697,7 @@ export class Cascade {
   draftIsCurrent(draft) {
     return this.sessionId === draft.sessionId && !this.group && this.ownerId === draft.userId &&
       this.audienceKey() === draft.userId && String(this.scopeFor(draft.userId) ?? '') === draft.scope &&
-      this.enabled && this.draftDialog();
+      this.enabled && this.draftDialog() && draft.identity === this.draftIdentity();
   }
 
   cancelDialogDraft(draft = this.dialogDraft) {
@@ -702,12 +705,41 @@ export class Cascade {
     this.dialogDraft = null;
     clearTimeout(draft.timer);
     draft.controller.abort();
+    draft.voice?.stop();
     draft.chunks.length = 0;
   }
 
   async generateDialogDraft(draft, name) {
     const context = await this.dialogInput(draft, {userId:draft.userId, name, text:draft.text});
-    if (!context || context.directReply || !this.draftIsCurrent(draft)) return;
+    if (!context || context.directReply || draft.controller.signal.aborted || !this.draftIsCurrent(draft)) return;
+    // The preview has no route to playback or history. Keep one bounded first
+    // sentence only. The final pass repeats Brain lookup and prompt assembly.
+    const preview = this.draftVoice() && this.tts?.synthesize &&
+      new SentenceChunker({maxChars:this.maxSentenceChars, language:draft.language,
+        splitOpeningClause:draft.language === 'de' && this.splitOpeningClause()});
+    const prepare = ([text]) => {
+      if (!text || draft.voice || draft.forward || draft.controller.signal.aborted ||
+          !this.draftIsCurrent(draft) || !this.draftVoice()) return;
+      const controller = new AbortController();
+      const pipe = new AudioPipe(3);
+      const voice = draft.voice = {
+        text, language:draft.language, identity:draft.identity, pipe,
+        scope:draft.scope, userId:draft.userId, sessionId:draft.sessionId,
+        stop() { controller.abort(); pipe.close(true); },
+      };
+      voice.run = (async () => {
+        try {
+          for await (const chunk of this.tts.synthesize(text, {
+            signal:controller.signal, language:draft.language, firstSentence:true,
+            clausePart:preview.didSplitOpeningClause ? 'opening' : undefined,
+          })) {
+            if (controller.signal.aborted) break;
+            if (chunk?.length && !(await pipe.put(Buffer.from(chunk)))) break;
+          }
+        } catch (error) { voice.error = error; }
+        finally { pipe.close(); }
+      })();
+    };
     draft.prompt = JSON.stringify(context.messages);
     // Prompt progress lets the local server observe cancellation during prefill.
     await this.streamDialog(context.messages, draft, delta => {
@@ -716,7 +748,12 @@ export class Cascade {
       draft.length += delta.length;
       if (draft.length > 12_000) { this.cancelDialogDraft(draft); return; }
       draft.chunks.push(delta);
+      if (preview && !draft.voice) prepare(preview.push(draft.avatarFilter ? draft.avatarFilter.push(delta) : delta));
     }, {returnProgress:this.dialog.draftProgress === true});
+    if (preview && !draft.voice) {
+      const tail = draft.avatarFilter?.push('', true);
+      prepare([...(tail ? preview.push(tail) : []), ...preview.flush()]);
+    }
   }
 
   async streamConfirmedDialog(messages, turn, onDelta) {
@@ -737,6 +774,10 @@ export class Cascade {
       onDelta(delta);
     };
     try {
+      if (draft.voice && this.draftVoice() && draft.language === turn.language && !signal.aborted) {
+        turn.preview = draft.voice;
+        draft.voice = null;
+      }
       draft.forward = forward;
       for (const delta of draft.chunks) forward(delta);
       draft.chunks.length = 0;
@@ -939,7 +980,7 @@ export class Cascade {
   async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false }) {
     const res = await this.fetchImpl(this.dialog.url, {
       method: 'POST',
-      ...(this.dialog.audioInput ? {redirect:'error'} : {}),
+      redirect:'error',
       headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
       body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens, ...(stream && returnProgress ? { return_progress:true } : {}), ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
       signal,
@@ -990,6 +1031,47 @@ export class Cascade {
     }
   }
 
+  previewCurrent(preview, turn) {
+    return this.enabled && !this.group && this.sameAudience(turn) && this.ownerId === preview.userId &&
+      this.sessionId === preview.sessionId && preview.scope === String(this.scopeFor(preview.userId) ?? '') &&
+      this.draftDialog() && this.draftVoice() && this.draftIdentity() === preview.identity;
+  }
+
+  async *sentenceAudio(turn, text, options) {
+    const preview = turn.preview;
+    if (preview) {
+      turn.preview = null;
+      const valid = () => !options.signal.aborted && this.previewCurrent(preview, turn);
+      let sent = false;
+      options.signal.addEventListener('abort', preview.stop, {once:true});
+      try {
+        if (!valid()) { this.cancel('voice preview expired'); return; }
+        if (text === preview.text && options.language === preview.language) {
+          turn.previewPermission = preview;
+          while (valid()) {
+            const pcm = await preview.pipe.take();
+            if (!pcm || !valid()) break;
+            sent = true;
+            yield pcm;
+          }
+          if (!sent) {
+            if (!valid()) { this.cancel('voice preview expired'); return; }
+            turn.previewPermission = null;
+          }
+          if (sent) {
+            if (preview.error) throw preview.error;
+            if (!valid() && !options.signal.aborted) this.cancel('voice preview expired');
+            return;
+          }
+        }
+      } finally {
+        options.signal.removeEventListener('abort', preview.stop);
+        preview.stop();
+      }
+    }
+    if (!options.signal.aborted && this.sameAudience(turn)) yield* this.tts.synthesize(text, options);
+  }
+
   async runTts(turn, segment) {
     const { signal } = turn.controller;
     const beganAt = segment.utteranceStartedAt ?? segment.startedAt;
@@ -1018,6 +1100,12 @@ export class Cascade {
             if (signal.aborted || this.dead) break;
             if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
           }
+          // A frame may have waited in the output queue or through a quiet
+          // window while the model, preset, caller or permission changed.
+          if (turn.previewPermission && !this.previewCurrent(turn.previewPermission, turn)) {
+            this.cancel('voice preview expired');
+            break;
+          }
           let onFirstPlayout;
           if (!turn.playoutMarkerRegistered) {
             turn.playoutMarkerRegistered = true;
@@ -1039,7 +1127,7 @@ export class Cascade {
       if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
       try {
         turn.timing.firstTtsStartedAt ??= this.now();
-        for await (const pcm of this.tts.synthesize(text, {
+        for await (const pcm of this.sentenceAudio(turn, text, {
           signal, language:turn.language, firstSentence:turn.timing.firstTtsAt === null, clausePart,
         })) {
           if (signal.aborted || this.dead) break;
@@ -1054,6 +1142,7 @@ export class Cascade {
         if (!signal.aborted) { this.noteFailure('tts', e); break; }
       }
     }} finally {
+      turn.preview?.stop();
       audio.close(signal.aborted);
       await playback;
       signal.removeEventListener('abort', onAbort);

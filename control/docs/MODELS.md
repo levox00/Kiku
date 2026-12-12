@@ -33,24 +33,53 @@ Use **Loaded models** in the library to inspect running workers and available un
   completed audio segments and speaks the text reply with the selected TTS voice.
   [Setup and storage](../../VOICE-MODELS.md#salesforce-sov-omni-1-mini)
 
-### Chosen for the interface (first two)
+## Kiku Nerve and upgrades
 
-- [ ] **Parakeet TDT 0.6B** – `asr`, ONNX via sherpa-onnx, English + fast, tiny VRAM. Why: speaker-attributed transcripts for the brain and the cascade.
-- [ ] **Kokoro 82M** – `tts`, ONNX, Apache-2.0, very fast, small. Why: cheapest natural voice for the cascade; German via the multilingual voice pack where available.
+New installations fetch three pinned model repositories. Kiku verifies the
+file sizes and SHA-256 digests. The total is 9.9 GB before Python libraries
+and the llama.cpp runtime. `KIKU_INSTALL_NERVE=0` skips this installer step.
+A saved selection, an existing installation or a configured dialogue, ASR
+or SOV-Omni override also skips the automatic download.
 
-### Later
+| Selector | Default | Runtime |
+| --- | --- | --- |
+| Speech recognition | Nemotron 3.5 ASR Streaming 0.6B · native | Python 3.12, CUDA BF16 or CPU FP32 |
+| Conversation | Qwen3 0.6B FP32 | llama.cpp, CPU when set to Auto |
+| Voice | VoxCPM2 | Python 3.12, BF16-capable NVIDIA GPU |
 
-- [ ] Piper (German voices, CPU) – `tts`.
-- [ ] Qwen3-TTS – `tts` (quality tier).
-- [ ] Qwen3-ASR 0.6B / Nemotron streaming ASR – `asr` alternatives.
-- [ ] A text LLM for the cascade brain (Qwen3.5-4B class) – `brain`.
+For an upgrade, stop Studio and run the command below with Node.js and
+Python 3.12 x64 installed. Rebuild and reopen Studio, then select the
+three models separately. Saved preferences are preserved.
 
-## Swap rules
+```powershell
+powershell -ExecutionPolicy Bypass -File setup/install-nerve.ps1
+```
 
-- [x] A swap is `POST /api/models/activate` and reuses the bot's manager (rollback on failure, live swap during a call).
-- [x] The UI shows installed / loaded / active and the VRAM estimate per model.
-- [ ] Role slots: exactly one model per role is active per pipeline; switching a slot never touches the others.
-- [ ] Downloads happen in the bot's model directory with size + SHA checks (existing manager behaviour).
+Use `-RuntimeOnly` to install the runtimes and download weights later in
+**Models**. Each component also has its own setup script under `setup`
+(`install-nemotron.ps1`, `install-nerve-dialog.ps1`, `install-voxcpm2.ps1`).
+The [Brain service](../../Brain_Cascade_Starter/README.md), CPU memory
+model and embeddings remain separate. The default download includes none
+of these optional components.
+
+### Switching models
+
+- End the call before switching components. Select another supported
+  conversation model or an installed voice in the language you need.
+  Qwen3-TTS Base needs a WAV and transcript. [Voice setup](TTS.md)
+- Native Nemotron accepts a single live microphone. Select Parakeet v3
+  for multiple speakers. The older Nemotron Q8 version uses speech.cpp.
+- With native Nemotron, Kiku can privately generate text and prepare the
+  first sentence for a solo speaker. It needs a Studio-managed dialogue
+  model and a local Brain endpoint. The recognizer considers silence,
+  recent speech and transcript changes. Only a matching final turn with
+  the same context may use the draft.
+- Set `KIKU_NERVE_DRAFT=0` in `.env` and restart to disable this early
+  generation. `KIKU_NEMOTRON_DEVICE=cpu` leaves more VRAM for the voice.
+  Other device values are `auto` and `cuda`.
+- A configured `HARU_DIALOG_URL` takes precedence over local conversation
+  models. Configure any `HARU_DIALOG_KEY` in the same source as that URL.
+  External dialogue endpoints only receive confirmed turns.
 
 ## Dialog GPU offload
 

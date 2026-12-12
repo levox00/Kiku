@@ -8,6 +8,13 @@ For commercial uses not permitted by that license, contact the project owner thr
 
 The PolyForm terms apply only to material the project owner has the right to license. Third-party dependencies, tools, voices, models, and datasets are governed by their own respective licenses and notices, which are not replaced by this project's license. Downloading or connecting a model does not grant additional rights over it. Check the exact model and runtime before distribution or commercial use.
 
+Kiku Nerve downloads its weights separately. Check the upstream terms for
+[Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b),
+[Qwen3 0.6B](https://huggingface.co/Qwen/Qwen3-0.6B),
+[the FP32 GGUF conversion](https://huggingface.co/prithivMLmods/Qwen3-0.6B-GGUF)
+and [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2). A voice model license
+does not authorize use of another person's recording or likeness.
+
 The optional Cohere Nano installer fetches the MIT-licensed transcribe.cpp
 runtime and the Apache-2.0 Cohere Labs model in Handy's GGUF format.
 [Runtime release and notices](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) · [GGUF repository](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf)

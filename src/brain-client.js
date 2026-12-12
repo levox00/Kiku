@@ -66,7 +66,7 @@ export class BrainClient {
       const headers = { accept: 'application/json' };
       if (body !== null) headers['content-type'] = 'application/json';
       if (this.token) headers.authorization = `Bearer ${this.token}`;
-      const res = await this.fetchImpl(url, { method, headers, ...(body !== null ? { body: JSON.stringify(body) } : {}), signal: controller.signal });
+      const res = await this.fetchImpl(url, { method, redirect:'error', headers, ...(body !== null ? { body: JSON.stringify(body) } : {}), signal: controller.signal });
       const text = await res.text();
       if (!res.ok) {
         // The service answers {ok:false,error:{code,message}}. Surface its message

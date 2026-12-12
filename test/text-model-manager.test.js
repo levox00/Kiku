@@ -1,10 +1,13 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {copyFileSync,mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {TextModels} from '../src/models/text-manager.js';
+import {DEFAULT_DIALOG_ID,TEXT_MODELS} from '../src/models/text-catalog.js';
+import {safeEnv} from '../setup/config.mjs';
 
 function fixture(t, { occupied=false, free=12000 }={}) {
   const root=mkdtempSync(join(tmpdir(),'haru-text-'));t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -25,6 +28,125 @@ test('brain server uses CPU and unloads only its own child',async t=>{
   assert.equal(service.list().find(m=>m.id===id).loaded,true);
   assert.ok((await service.benchmark(id)).completionTokens>0);
   assert.deepEqual((await service.unloadAll()).unloaded,['brain']);
+});
+
+test('the first installed dialogue default is the pinned full precision Qwen, separate from Brain',t=>{
+  const {service}=fixture(t);
+  const available=new Set();
+  service.installed=m=>available.has(m.id);
+  assert.equal(service.selected.dialog,undefined,'an absent default does not block external servers');
+  const model=service.spec(DEFAULT_DIALOG_ID);
+  assert.equal(model.role,'dialog');
+  assert.equal(model.backend,'llama.cpp');
+  assert.equal(model.quantization,'FP32');
+  assert.equal(model.repo,'prithivMLmods/Qwen3-0.6B-GGUF');
+  assert.match(model.revision,/^[0-9a-f]{40}$/);
+  assert.deepEqual(model.files,[{
+    name:'Qwen3_0.6B.F32.gguf',size:2390151328,
+    sha256:'dbb142fd95e6201c7d859bf7b17b78220ffeb5315552e0cb907523d64c11ce7e',
+  }]);
+  assert.equal(service.spec('brain-qwen3-0.6b').role,'brain');
+  available.add(model.id);
+  assert.deepEqual(service.list().filter(m=>m.active).map(m=>m.id),[DEFAULT_DIALOG_ID]);
+});
+
+test('prior dialogue installs and explicitly saved choices retain their selection',t=>{
+  const {service}=fixture(t);
+  const legacy='dialog-qwen35-4b-q6';
+  service.installed=m=>m.id===legacy;
+  assert.equal(service.selected.dialog,legacy);
+  service.installed=()=>true;
+  assert.equal(service.selected.dialog,legacy);
+  mkdirSync(service.manager.dataDir,{recursive:true});
+  const saved={dialog:'dialog-gemma3-4b',brain:'brain-qwen3-0.6b'};
+  writeFileSync(service.statePath,JSON.stringify(saved));
+  const reopened=new TextModels({root:service.root,manager:service.manager});
+  reopened.installed=()=>true;
+  assert.deepEqual(reopened.selected,saved);
+});
+
+test('the model roster distinguishes downloaded GGUFs from available runtimes without spawning a server',async t=>{
+  const {service,calls}=fixture(t);
+  const exe=service.runtimePath('cpu');
+  rmSync(exe);
+  service.probeImpl=async()=>assert.fail('roster refresh must not launch a device probe');
+  const row=()=>service.list().find(m=>m.id===DEFAULT_DIALOG_ID);
+  assert.equal(row().installed,true);
+  assert.equal(row().runtimeReady,false);
+  assert.equal(service.list().find(m=>m.id==='dialog-gemma3-4b').runtimeReady,false);
+  await assert.rejects(service.load(DEFAULT_DIALOG_ID),/setup\/install-nerve-dialog\.ps1/);
+  writeFileSync(exe,'stub');
+  assert.equal(row().runtimeReady,true);
+  service.backend='vulkan';
+  assert.equal(row().runtimeReady,false);
+  await assert.rejects(service.load(DEFAULT_DIALOG_ID),/setup\/install-llama-vulkan\.ps1/);
+  mkdirSync(join(service.root,'vendor','llama.cpp-vulkan-b13075'),{recursive:true});
+  writeFileSync(service.runtimePath('vulkan'),'stub');
+  assert.equal(row().runtimeReady,true);
+  assert.deepEqual(calls,[]);
+});
+
+test('Qwen3 FP32 uses CPU under Auto and honors explicit CUDA or Vulkan offload',async t=>{
+  const {service,calls}=fixture(t,{free:0});
+  service.manager.gpuProbe=async()=>assert.fail('automatic Qwen3 CPU mode cannot require a GPU');
+  const model=()=>service.list().find(m=>m.id===DEFAULT_DIALOG_ID);
+  const value=(args,flag)=>args[args.indexOf(flag)+1];
+  await service.load(DEFAULT_DIALOG_ID);
+  assert.equal(value(calls[0],'-ngl'),'0');
+  assert.equal(value(calls[0],'--device'),'none');
+  assert.equal(value(calls[0],'--port'),'8081');
+  assert.equal(model().vramEstimateMb,0);
+  assert.equal(model().loaded,true);
+  await service.unload('dialog');
+  const vendor=join(service.root,'vendor','llama.cpp-vulkan-b13075');
+  mkdirSync(vendor,{recursive:true});
+  writeFileSync(join(vendor,'llama-server.exe'),'stub');
+  for(const [backend,device] of [['cuda','CUDA0'],['vulkan','Vulkan0']]){
+    service.backend=backend;
+    service.probeImpl=async()=>({stdout:device+': Test GPU (8192 MiB, 6200 MiB free)'});
+    service.dialogOptions.gpuLayers=12;
+    await service.load(DEFAULT_DIALOG_ID);
+    assert.ok(model().vramEstimateMb>0);
+    assert.equal(value(calls.at(-1),'-ngl'),'12');
+    assert.equal(value(calls.at(-1),'--device'),device);
+    await service.unload('dialog');
+  }
+});
+
+test('the bundled CPU-only runtime also supports alternative conversations under Auto',async t=>{
+  const {service,calls}=fixture(t,{free:0});
+  const dir=join(service.root,'vendor','llama.cpp');
+  const alternative='dialog-gemma3-4b';
+  writeFileSync(join(dir,'kiku-cpu-runtime'),'b13075');
+  assert.equal(service.list().find(m=>m.id===alternative).vramEstimateMb,0);
+  await service.load(alternative);
+  assert.equal(calls[0][calls[0].indexOf('--device')+1],'none');
+  await service.unload('dialog');
+  service.backend='cuda';
+  assert.equal(service.list().find(m=>m.id===alternative).runtimeReady,false);
+  service.probeImpl=async()=>({stdout:'Available devices: CPU'});
+  await assert.rejects(service.load(alternative),/No cuda device/);
+  writeFileSync(join(dir,'ggml-cuda.dll'),'stub');
+  assert.equal(service.list().find(m=>m.id===alternative).runtimeReady,true);
+  service.backend='auto';
+  await assert.rejects(service.load(alternative),/VRAM/);
+  assert.equal(calls.length,1);
+});
+
+test('Windows setup refuses a partial llama.cpp folder without replacing user files',{
+  skip:process.platform!=='win32'||process.arch!=='x64',
+},t=>{
+  const {service}=fixture(t);
+  const folder=join(service.root,'setup');
+  mkdirSync(folder);
+  const script=join(folder,'install-nerve-dialog.ps1');
+  copyFileSync(new URL('../setup/install-nerve-dialog.ps1',import.meta.url),script);
+  const result=spawnSync('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script],{
+    cwd:service.root,encoding:'utf8',timeout:15000,windowsHide:true,env:safeEnv(),
+  });
+  assert.equal(result.status,1,result.stdout+result.stderr);
+  assert.match(result.stderr,/Incomplete llama\.cpp runtime/);
+  assert.equal(readFileSync(service.runtimePath(),'utf8'),'stub');
 });
 test('the chosen GPU limit applies on the next dialog process, while Brain stays on CPU', async t=>{
   const {service,calls}=fixture(t);
@@ -163,7 +285,6 @@ test('replacing a dialog model checks free memory after the old model unloads',a
 });
 
 test('community variants have pinned and independently verifiable downloads',async()=>{
- const {TEXT_MODELS}=await import('../src/models/text-catalog.js');
  const ids=['dialog-gemma3-4b-heretic-q8','dialog-gemma3-4b-heretic-q4','dialog-qwen3-4b-heretic-q6','dialog-qwen3-4b-heretic-q4','dialog-qwen35-9b-heretic-q4'];
  for(const id of ids){const m=TEXT_MODELS.find(x=>x.id===id);assert.ok(m,id);assert.match(m.revision,/^[0-9a-f]{40}$/);assert.match(m.files[0].sha256,/^[0-9a-f]{64}$/);assert.ok(m.files[0].size>0);assert.equal(m.support.status,'experimental');}
  assert.notEqual(TEXT_MODELS.find(x=>x.id===ids[0]).files[0].name,TEXT_MODELS.find(x=>x.id===ids[1]).files[0].name);
