@@ -43,6 +43,7 @@ Wenn Platz fehlt, bewahre Symbol, Reihenfolge und zugängliche Beschriftung.
 | Modelle | **Models** bezeichnet die Bibliothek, **Loaded models** die geladenen Modelle. Der Status steht direkt beim Modell. | **Installed**, **Selected** und **Loaded** zeigen, ob ein Modell installiert, ausgewählt oder bereits in den Speicher geladen ist. Das Öffnen einer Liste verändert die Auswahl nicht. |
 | Brain | Name und Profilbild identifizieren dieselbe Person im Graphen und im Inspektor. Hohle Markierungen kennzeichnen Einträge zur Prüfung. | Beim Wechsel zwischen Person, Verbindung und Erinnerung bleibt der Bezug sichtbar. **Full brain** führt zur Übersicht zurück. |
 | Moderation | Das Schild kennzeichnet **Moderation** unter **Discord** in der Seitenleiste und im Seitentitel. Der gewählte Server, **Preview only** und **Save rules** stehen zusammen. | Vor dem Speichern ist klar, für welchen Server die Änderung gilt und ob Discord-Aktionen ausgeführt werden können. |
+| Discord-Integrationen | **Chat**, **AI Actions**, **Gaming**, **Events**, **Soundboard**, **Relationships** und **Moderation → Safety** verwenden dieselbe Serverauswahl mit **Refresh** und **Save**. | Speichern gilt nur für die gewählte Seite und den gewählten Server. Die Vorschau für Konfliktsignale ist von der Regelvorschau getrennt. |
 
 ### Beispiel für den Wechsel zwischen zwei Seiten
 

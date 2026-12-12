@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.10.2 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.11.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -51,6 +51,28 @@ START AND CHOOSE MODELS
    servers on this installation. Older scores combine automatically.
    Use /personality bond on the configured command server to check your
    score, reset it or disable banter across servers.
+
+OPTIONAL DISCORD FEATURES
+-------------------------
+Restart the bot and rebuild Studio when updating from 0.10.x. Keep your
+data directory. Existing rules, points and friendships carry over.
+
+1. Select the server on each page. Turn on the features you want and
+   click Save. New integrations start off. Settings is for the app.
+2. Try Discord > Chat with AI replies, a loaded text dialogue model
+   and one test channel. Mention the bot at the start of your message.
+   Kiku needs View Channel and Send Messages. Direct mentions work with
+   the default intents. Optional privileged intents need Discord setup.
+3. Use Discord > AI Actions for confirmed requests, Gaming for game
+   suggestions and shared images, Events for quiet moments, Soundboard
+   for sounds and Moderation > Safety for channel limits and warnings.
+4. In Companion > Relationships, enable Social memory. Say "Kiku social on"
+   in a transcribed call or send "@Kiku social on" with a real mention.
+   These optional profiles stay on the selected server. Friendship and
+   the banter preference still follow the account across servers.
+
+Read control/docs/DISCORD.md for commands, permissions, consent, model
+requirements and what is stored. Try moderation in preview first.
 
 HELP
 ----

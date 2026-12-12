@@ -32,6 +32,8 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
 | GET | `/api/moderation` | Servers, voice channels, rules, friendships, active points and latest match per server (bearer token) | [x] |
 | POST | `/api/moderation` | Replace one server's rules or clear one member's points (bearer token) | [x] |
+| GET | `/api/integrations` | Server pages, control definitions, options, settings and recent activity (bearer token) | [x] |
+| POST | `/api/integrations` | Save one integration page for one server with a revision check (bearer token) | [x] |
 | GET | `/api/settings` | Runtime settings (descriptors + current values) | [x] |
 | GET | `/api/power` | Idle unload / call idle minutes, call idle time, model loaded | [x] |
 | POST | `/api/power` | Set idle unload / call idle minutes (0–240, bearer token) | [x] |
@@ -51,6 +53,12 @@ process identity still matches; unregistered servers are reported, not killed.
 Other applications can continue using GPU memory. Reload a speech model from
 Models to resume an S2S call; the cascade needs its model servers restarted and
 a new call after unload.
+
+## Discord integrations
+
+Authenticated GET returns `{ok, servers: [{id, name, pages}]}`. Each page includes its ID, display text, sections of fields with defaults and choices, `settings`, `revision`, `rows` and `lastResult`. The available page IDs are `chat`, `actions`, `gaming`, `events`, `soundboard`, `relationships` and `safety`. The bridge never returns stored jokes, individual game diaries or reminder bodies here. Treat settings and recent moderation activity as private.
+
+POST `{guildId, page, revision, settings}` with the full flat values for that page from GET. The bot validates the fields against its current server schema and writes to SQLite only if the stored revision matches. Reload on conflict. A missing channel or role keeps its unavailable selection until explicitly replaced. All controls share the existing loopback authentication and 64 KiB request body limit. [Setup and permissions](DISCORD.md)
 
 ## Voice moderation
 

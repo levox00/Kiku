@@ -46,6 +46,10 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 | Voice | Active voice, full-duplex memory transcription and voice presets |
 | Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
 
+## Discord features
+
+Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-in recaps, roles and confirmation buttons, gaming, soundboard and events. Configure optional social details in **Companion → Relationships**. Choose a server on each page. **Save** applies to the selected page, and **Refresh** keeps other drafts. A changed revision requires you to review the draft before reloading.
+
 ## Voice moderation
 
 1. Start the bot. In the **Discord** group of the Studio sidebar, open **Moderation** directly below **Call** and select a server. Both rules start off. Enable **Funny** on its own for jokes, **Serious** on its own for moderation, or both. Switching a rule off keeps its settings. Upgrades preserve existing actions, points and disabled rules.
@@ -57,7 +61,9 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 
 **Funny** requires a whole speech segment, for example “Kiku, Abflug!” matches “Kiku Abflug”. **Serious** accepts a sequence of whole words inside a segment. “Hey, you idiot!” matches “you idiot”, while “you idiots” does not. Serious wins if both match. Matching ignores case, spacing and punctuation. It cannot infer intent, distinguish quotations or join words split across segments. Start with specific phrases.
 
-Only the current speaker's finalized transcript can trigger an action. Kiku checks the attached microphone and the listening policy in **Settings → Connection**. Cascade already transcribes speech. For speech-to-speech, enable transcription in **Settings → Voice** and reconnect. Automatic memory is independent. The bot reports configured rules during Discord `/join` and `/callstatus` when transcription is enabled. Desktop joins do not send a Discord notice.
+Only the current speaker's finalized transcript can trigger a voice moderation action. Kiku checks the attached microphone and the listening policy in **Settings → Connection**. Cascade already transcribes speech. For speech-to-speech, enable transcription in **Settings → Voice** and reconnect. Automatic memory is independent. The bot reports configured rules during Discord `/join` and `/callstatus` when transcription is enabled. Desktop joins can post a notice with **Safety → Announce Studio joins**.
+
+**Moderation → Rules** contains Funny and Serious. **Moderation → Safety** can restrict them to individual channels, hold live Serious matches for review and record optional history with speaker IDs. Its separate signal preview covers loud audio, repetition and interruptions. [How Safety and Rules interact](DISCORD.md#voice-safety)
 
 ### Serious points
 
@@ -126,8 +132,8 @@ The icon in a page title matches the one in the sidebar. A vertical mark identif
 | Sidebar group | Pages |
 | --- | --- |
 | Workspace | Overview |
-| Discord | Call, [Moderation](#voice-moderation) |
-| Companion | Voices, Brain, Personality, Kiku Waifu |
+| Discord | Call, [Moderation](#voice-moderation), [Chat](DISCORD.md#chat-and-recaps), [AI Actions](DISCORD-ACTIONS.md), [Gaming](DISCORD-SOCIAL.md#gaming), [Events](DISCORD-SOCIAL.md#events), [Soundboard](DISCORD-SOUNDBOARD.md) |
+| Companion | Voices, Brain, Personality, [Relationships](DISCORD-SOCIAL.md#relationships), Kiku Waifu |
 | Tools | Models, Test Center |
 | App | Settings, Logs |
 

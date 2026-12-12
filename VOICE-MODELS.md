@@ -40,7 +40,15 @@ Im Cascade-Modus richtet sich der Ton je Antwort nach dem Freundschaftsstatus de
 
 Haru und PersonaPlex übernehmen den Ton beim Start eines Einzelgesprächs. Nach einer Änderung in `/personality bond` ist dafür ein neuer Duplex-Anruf nötig. In Duplex-Gruppen bleibt persönliches Necken aus. Der Wortlaut hängt vom Modell ab. Die Prüfung vor einer Funny-Aktion greift sofort und läuft unabhängig vom Sprachmodell. Discord-Aktionen benötigen in beiden Modi eine aktive Transkription.
 
-In der Seitenleiste von Studio findest du **Discord → Moderation** direkt unter **Call**. Dort kannst du Funny und Serious einzeln einschalten. **Serious → Points** zählt Treffer erst im fertigen Transkript und speichert Strafpunkte pro Person und Server. Zitate und Fehler der Spracherkennung können ebenfalls einen Treffer auslösen. Probiere die Regeln mit **Preview only** aus. Dabei zählt Kiku getrennte Testpunkte. [Regeln, Rechte und Grenzen](control/docs/UI.md#voice-moderation)
+In der Seitenleiste von Studio findest du **Discord → Moderation** direkt unter **Call**. Unter **Rules** kannst du Funny und Serious einzeln einschalten. **Serious → Points** zählt Treffer erst im fertigen Transkript und speichert Strafpunkte pro Person und Server. Zitate und Fehler der Spracherkennung können ebenfalls einen Treffer auslösen. Probiere die Regeln mit **Preview only** aus. Dabei zählt Kiku getrennte Testpunkte. **Safety** hat eine eigene Vorschau für Wiederholungen, Lautstärke und Überschneidungen. Diese Signale vergeben keine Strafpunkte. [Regeln, Rechte und Grenzen](control/docs/UI.md#voice-moderation)
+
+### Discord-Integrationen ab v0.11.0
+
+- Für Chat-Antworten, Rückblicke und die optionale Erkennung von Umfrageoptionen nutzt Kiku das geladene Textmodell am Dialog-Endpunkt. Diese Anfragen enthalten keinen persönlichen Brain-Verlauf. Bei einem extern konfigurierten Dienst gehen die Eingaben an diesen Dienst. Der SOV-Omni-Audiopfad unterstützt diese Textanfragen hier nicht.
+- Vorlesen, gesprochene Rückblicke, Insider und spontane Beiträge verwenden die aktive Cascade-Stimme. Sie brauchen einen laufenden Anruf und freie Sprachausgabe. Ein Sprecherwechsel kann die Ausgabe abbrechen. Die nativen Discord-Sounds brauchen kein TTS-Modell. Befehle per Sprache erfordern eine fertige Transkription. In Duplex verarbeitet das Sprachmodell den Ton unabhängig davon weiter.
+- Für Bilder ist optional ein separat gestartetes, lokal erreichbares [Bildmodell](control/docs/DISCORD-VISION.md) nötig. Kiku sieht nur angeforderte Anhänge oder ein frisch exportiertes Einzelbild des Operators. Ein Discord-Livestream wird nicht ausgelesen.
+
+Die neuen Wege wurden mit simuliertem Discord, lokalen Testdaten, synthetischen Audiodaten und simulierten Modellantworten geprüft. Ein echter Anruf, Live-Bildanalyse und Ausgaben über Discord wurden für dieses Update nicht getestet. [Einrichtung und Befehle](control/docs/DISCORD.md)
 
 Nicht alle weiteren in der Wunschliste genannten Modelle besitzen bereits Adapter. Modelle ohne integrierte Runtime werden nicht als lauffähig ausgegeben. Vorhandene Gewichte bleiben erhalten. Downloads verwenden feste Revisionen und prüfen für große Dateien die veröffentlichte SHA-256-Prüfsumme.
 

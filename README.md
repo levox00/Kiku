@@ -8,7 +8,8 @@
 
 Kiku is a self-hosted AI voice companion for Discord on Windows. Run speech
 recognition, dialogue and voice synthesis on your PC. Use the desktop app to
-choose models, measure voice latency and browse saved memories.
+choose models, measure voice latency, browse saved memories and configure
+[Discord integrations](#discord-integrations) for each server.
 
 [Getting started](#getting-started) · [Desktop tour](#desktop-tour) · [How a reply works](#how-a-reply-works) · [Benchmarks](#benchmarks)
 
@@ -52,9 +53,10 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.10.2** · Close Studio, rebuild it as in step 3 and reopen
-it. The sidebar now groups **Call** and **Moderation** under **Discord**.
-Your rules, points and friendships carry over. No migration is needed.
+**Upgrading to v0.11.0** · Keep your data directory, restart the bot and
+rebuild Studio as in step 3. Reopen `KIKU-CONTROL.cmd`. Your rules, points
+and friendships carry over. The new integrations start off. Direct mentions
+work with the default intents. [Optional intents and model setup](control/docs/DISCORD.md)
 
 **Upgrading from v0.10.0 to v0.10.1** · Close Studio, rebuild it as in step 3
 and reopen it. The new Kiku Waifu backdrop uses your existing appearance
@@ -235,9 +237,34 @@ video. Right-clicking a name in the inspector opens the picker directly.
 
 [![Hovering over Alex in the inspector highlights linked memories on the lavender Brain graph](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
 
+### Discord integrations
+
+Start with **Discord → Chat**. Select a server and one channel, enable **Chat**
+and **AI replies**, then **Save**. Load a text dialogue model under **Models**.
+Mention the bot at the beginning of a message. In a transcribed call, say
+“Kiku” before a voice command. Each page has its own switch.
+
+| Open in Studio | What you can configure |
+| --- | --- |
+| [Chat](control/docs/DISCORD.md#chat-and-recaps) | AI replies, emoji reactions, reading your message aloud and temporary summaries with consent |
+| [AI Actions](control/docs/DISCORD-ACTIONS.md) | Access by role, private voice rooms, teams, voluntary moves, polls, reminders, a cosmetic role and temporary nicknames |
+| [Gaming](control/docs/DISCORD-SOCIAL.md#gaming) | Game suggestions, optional presence lookup, match diaries, challenges, achievements and [image requests](control/docs/DISCORD-VISION.md) |
+| [Events](control/docs/DISCORD-SOCIAL.md#events) | Greetings, conversation starters and mini events after a quiet spell, with a cooldown and a limit per call |
+| [Soundboard](control/docs/DISCORD-SOUNDBOARD.md) | Three Discord sounds with request names, automatic phrase reactions and friendship thresholds |
+| [Moderation → Safety](control/docs/DISCORD.md#voice-safety) | Channel exceptions, review of possible jokes, conflict warnings and optional moderation history |
+| [Companion → Relationships](control/docs/DISCORD-SOCIAL.md#relationships) | Opt-in names, birthdays, moods, familiar groups, inside jokes and gentle roasts |
+
+[![Chat page with AI replies, emoji reactions and temporary recaps enabled in a fictional game-night channel](docs/media/kiku-chat.png)](docs/media/kiku-chat.png)
+
+For example, enable **AI Actions → Chat mentions** and **Discord polls**.
+An authorized member can ask `@Kiku Umfrage Spiel? | Minecraft | Valorant`.
+Kiku shows the proposed action in Discord. The requester has 90 seconds to
+confirm. Each person chooses whether to move for team and group requests.
+The model cannot execute commands. [Setup, privacy and bilingual examples](control/docs/DISCORD.md)
+
 ### Voice moderation
 
-Open **Discord → Moderation** in the Studio sidebar. Choose a server and switch **Funny** and
+Open **Discord → Moderation → Rules** in the Studio sidebar. Choose a server and switch **Funny** and
 **Serious** on independently. Both start off. For jokes only, enable Funny.
 It matches an entire spoken phrase such as “Kiku Abflug”. Serious looks for
 whole words anywhere in a speech segment and takes priority when both match.
@@ -271,7 +298,9 @@ Use **`/personality bond`** on the configured Discord command server to see
 your score, reset it or turn off banter across servers. From 30 points Kiku can gently tease you when you play
 along. Turning off banter blocks Funny actions at every level and tells Kiku
 to avoid teasing. On a Serious match, Kiku can sound more familiar with friends.
-The same moderation rule applies to everyone.
+By default everyone follows the same Serious rule. **Safety** can hold
+possible quotes, friendly banter or all Serious matches for human review.
+Held matches receive no points or automatic punishment.
 
 Leave **Preview only** on, click **Save rules**, try a phrase in a transcribed
 call and click **Refresh** to see the last match. Preview uses separate test
