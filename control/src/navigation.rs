@@ -176,6 +176,7 @@ fn step(s: &mut State, forward: bool) {
 }
 
 pub(super) fn keyboard(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.discord.dialog { return false; }
     if s.dropdown.is_some() {
         return dropdown::keyboard(s, event, tx);
     }

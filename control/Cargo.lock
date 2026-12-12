@@ -1158,9 +1158,11 @@ dependencies = [
 name = "haru-control"
 version = "0.1.0"
 dependencies = [
+ "getrandom",
  "image",
  "rune",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]

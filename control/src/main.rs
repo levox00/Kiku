@@ -2,8 +2,8 @@
 //! Built with Rune (https://github.com/anomalyco/rune) on a wgpu renderer.
 
 #![forbid(unsafe_code)]
-// No console window next to the app in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The Windows launcher uses the dev build as well.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod brain;
 mod bridge;
@@ -16,6 +16,8 @@ use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
 mod moderation;
 mod integrations;
+mod discord_bot;
+mod discord_setup;
 mod waifu;
 mod waifu_service;
 mod mouse;
@@ -219,6 +221,7 @@ impl Default for PersonalityForm {
 }
 
 struct State {
+    discord: discord_bot::Bot,
     tab: Tab,
     history: navigation::History,
     waifu: waifu::Companion,
@@ -341,6 +344,7 @@ impl Default for State {
     fn default() -> Self {
         // Demo values until the bridge (docs/BRIDGE.md) provides live data.
         Self {
+            discord: discord_bot::Bot::default(),
             tab: Tab::Overview,
             history: navigation::History::default(),
             waifu: waifu::Companion::default(),
@@ -3011,7 +3015,7 @@ fn connection_settings(s: &State) -> El {
         .child(text("Refresh everything").font(type_::LABEL).color(ink())));
     let connection = col().w_full().gap(10.0)
         .child(metric("Bridge", if s.brain_ui.dev { "Demo".into() } else { bridge::endpoint_url() }))
-        .child(metric("Token file", if s.brain_ui.dev { "Unavailable in demo".into() } else { bridge::token_path() }))
+        .child(metric("Bridge token file", if s.brain_ui.dev { "Unavailable in demo".into() } else { bridge::token_path() }))
         .child(metric("Last update", if s.brain_ui.dev { "Demo".into() } else if s.snap.error.is_empty() { "reachable".to_string() } else { s.snap.error.clone() }))
         .child(row().w_full().center().child(el().grow(1.0)).child(refresh));
     let target = col().w_full().gap(10.0)
@@ -3031,6 +3035,7 @@ fn connection_settings(s: &State) -> El {
         .child(text("Join user connects to this person’s current voice channel. You can also choose a channel on the Call page.").font(type_::LABEL).color(dim()).w_full().max_lines(4));
     col().w_full().gap(16.0)
         .child(card(s, "TARGET USER", target))
+        .child(discord_setup::card(s))
         .child(card(s, "CONNECTION", connection))
         .child(listening_card(s))
 }
@@ -3344,12 +3349,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(header)
             .child(download_rail(s))
             .child(status_notice(s))
+            .child(discord_setup::notice(s))
             .child(row().w_full().grow(1.0).min_h(0.0)
                 .child(sidebar(s, compact, width < 670.0, height - top, idle))
                 .child(content(s, compact, cx))))
         .child(model_info_tooltip(s))
         .child(navigation::tooltip(s,width < 670.0));
-    dropdown::overlay(s, root, idle)
+    discord_setup::overlay(s, dropdown::overlay(s, root, idle), width, height)
 }
 
 // One pull at startup so the first frame already shows the bot's real state;
@@ -3358,7 +3364,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
         return s;
@@ -3384,6 +3390,7 @@ fn initial() -> State {
     } else {
         load_studio(&mut s);
     }
+    discord_bot::init(&mut s);
     s
 }
 
@@ -3408,7 +3415,7 @@ fn load_studio(s: &mut State) {
 // request per second in rotation (status, events, power, models) keeps the
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let changed = poll_studio(s, now, tx);
+    let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx);
     // Check after both the viewer and the bot. Either one can end the preview.
     waifu::call_view::sync(s, tx) || changed
 }
@@ -3614,6 +3621,7 @@ fn window_size() -> (f32, f32) {
 }
 
 fn main() {
+    discord_bot::prepare_directory();
     let spec = AppSpec::<State> {
         poll: Some(poll),
         scenes: &[
@@ -3638,6 +3646,17 @@ fn main() {
             ("waifu", |s| { seed_workspace(s); s.tab = Tab::Waifu; }),
             ("test-preview", seed_test_center),
             ("workspace-preview", seed_workspace),
+            ("discord-setup", |s| { seed_workspace(s); discord_bot::open(s); }),
+            ("discord-later", |s| { seed_workspace(s); discord_bot::later(s); }),
+            ("discord-connection", |s| {
+                seed_workspace(s);
+                s.tab = Tab::Settings;
+                s.settings_section = SettingsSection::Connection;
+                s.discord.has_token = true;
+                s.discord.ready = true;
+                s.discord.managed = true;
+                s.discord.status = "Online".into();
+            }),
             ("brain-person", |s| {
                 seed_brain(s);
                 s.brain_ui.level = brain_ui::FocusLevel::Person("person:Alex".to_string());
@@ -3650,13 +3669,15 @@ fn main() {
         ],
         ..AppSpec::new("Kiku", window_size(), initial, view)
     };
-    // Closing the studio frees the model's VRAM; a refusal (call active) is
-    // ignored and never blocks the exit for long.
+    // Managed hosts can defer shutdown while a call or job is in progress.
     let app = rune::App::new(spec);
     #[cfg(windows)]
     let app = app.titlebar(rune::Titlebar::new(58.0));
     app
-        .on_close(|st: &mut State, _: &mut Tx| { st.waifu.close(); if !st.brain_ui.dev { bridge::unload_on_close(); } })
+        .on_close(|st: &mut State, _: &mut Tx| {
+            st.waifu.close();
+            if !st.brain_ui.dev { discord_bot::close(st); }
+        })
         .run();
 }
 

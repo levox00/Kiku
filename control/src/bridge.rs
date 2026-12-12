@@ -41,6 +41,10 @@ fn request(method: &str, path: &str, body: Option<&str>, token: Option<&str>) ->
 /// Same request against an explicit base URL and timeout. The base is a
 /// parameter so the close-time path can be exercised against a local listener.
 fn request_at(base: &str, method: &str, path: &str, body: Option<&str>, token: Option<&str>, timeout: Duration) -> Result<serde_json::Value, String> {
+    request_with_session(base, method, path, body, token, timeout, None)
+}
+
+fn request_with_session(base: &str, method: &str, path: &str, body: Option<&str>, token: Option<&str>, timeout: Duration, session: Option<&str>) -> Result<serde_json::Value, String> {
     let host = base.trim_start_matches("http://").trim_end_matches('/');
     // A dead localhost port can be dropped rather than refused; never let the
     // UI thread wait on the OS connect timeout.
@@ -51,6 +55,9 @@ fn request_at(base: &str, method: &str, path: &str, body: Option<&str>, token: O
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nAccept: application/json\r\nConnection: close\r\n");
     if let Some(t) = token {
         head.push_str(&format!("Authorization: Bearer {t}\r\n"));
+    }
+    if let Some(key) = session {
+        head.push_str(&format!("X-Kiku-Session: {key}\r\n"));
     }
     if let Some(b) = body {
         head.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
@@ -80,6 +87,15 @@ fn request_at(base: &str, method: &str, path: &str, body: Option<&str>, token: O
 pub fn get(path: &str) -> Result<serde_json::Value, String> {
     let token = token().ok();
     request("GET", path, None, token.as_deref())
+}
+
+pub(super) fn discord_status(session: Option<&str>) -> Result<serde_json::Value, String> {
+    request_with_session(&endpoint(), "GET", "/api/discord", None, Some(&token()?), Duration::from_millis(650), session)
+}
+
+pub(super) fn stop_discord(session: &str) -> Result<serde_json::Value, String> {
+    let body = serde_json::json!({"session":session}).to_string();
+    request_at(&endpoint(), "POST", "/api/discord/stop", Some(&body), Some(&token()?), Duration::from_millis(650))
 }
 
 /// Authenticated reads for private local data such as reference transcripts.
