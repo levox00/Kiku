@@ -8,6 +8,7 @@ import { activeActions, defaults, escalation, match, validate } from './moderati
 const snowflake = /^\d{17,20}$/;
 const outcomes = new Map([
   ['preview', 'Preview only'],
+  ['review', 'Held for review · No action'],
   ['banter-off', 'Skipped · Banter off'],
   ['below-minimum', 'Skipped · Below the friendship minimum'],
   ['unavailable', 'Skipped · Friendship unavailable'],
@@ -98,9 +99,14 @@ export class VoiceModeration {
 
   // The model receives a tone cue only. It cannot change a rule, grant
   // friendship or decide whether to run a Discord action.
-  seriousTone(guildId, text) {
+  seriousTone(guildId, text, channelId) {
+    return !this.rules.get(guildId)?.previewOnly && this.seriousMatch(guildId,text,channelId);
+  }
+
+  seriousMatch(guildId, text, channelId) {
     const rules = this.rules.get(guildId);
-    return !!rules && !rules.previewOnly && !!text && match(rules, text)?.category === 'serious';
+    if (this.safety && channelId && !this.safety.allows(this.safety.settings(guildId,'safety'),channelId,'serious')) return false;
+    return !!rules && !!text && match(rules, text)?.category === 'serious';
   }
 
   funnyBlock(guildId, userId, settings) {
@@ -141,19 +147,25 @@ export class VoiceModeration {
   async onFinal({ session, userId, text, isCurrent, eventId }) {
     const { guildId } = session;
     const settings = this.rules.get(guildId);
-    if (!settings || !text || !isCurrent()) return;
-    const hit = match(settings, text);
-    if (!hit || this.duplicate(session, userId, eventId)) return;
+    if (!text || !isCurrent()) return;
+    const policy = this.safety?.settings(guildId,'safety');
+    const hit = settings && match(settings, text);
+    if ((!hit && !policy?.enabled) || this.duplicate(session,userId,eventId)) return;
+    if (!hit) return this.safety.observe({session,userId,text,isCurrent},policy);
     const { category, hits } = hit;
+    if (this.safety && !this.safety.allows(policy,session.channelId,category)) return;
     const key = `${guildId}:${userId}`;
     const now = this.now();
     const rule = settings[category];
-    const current = () => this.rules.get(guildId) === settings && this.now() - now < 10000 && isCurrent();
+    const current = () => this.rules.get(guildId) === settings && this.safety?.settings(guildId,'safety') === policy
+      && this.now() - now < 10000 && isCurrent();
     const report = (action, result, score = '') => {
       const summary = [category === 'funny' ? 'Funny' : 'Serious', score, action,
         outcomes.get(result) ?? 'Skipped'].filter(Boolean).join(' · ');
       if (this.rules.get(guildId) === settings) this.lastResult.set(guildId, summary);
       this.log(`[Moderation] ${summary}`);
+      if (this.safety && ['applied','review','already-set','cooldown'].includes(result))
+        this.safety.record(guildId,userId,summary,true,policy);
     };
     const blocked = () => category === 'funny' ? this.funnyBlock(guildId, userId, settings) : null;
     const block = blocked();
@@ -180,6 +192,12 @@ export class VoiceModeration {
           });
         } catch { return 'discord-error'; }
       };
+      if (category === 'serious' && this.safety?.hold(policy,guildId,userId,text)) {
+        if (this.cooldowns.get(key + ':review') > now) return;
+        this.cooldowns.set(key + ':review',now+Math.max(10,settings.cooldownSeconds)*1000);
+        const result = await perform({action:'count'},hits);
+        return report('review',result === 'applied' ? 'review' : result);
+      }
       if (rule.action === 'points') {
         return this.score({ guildId, userId, key, settings, hits, now, current, perform, report });
       }

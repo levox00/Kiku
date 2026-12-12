@@ -1,5 +1,5 @@
 // Studio host with opt-in Haru live calls; no recording persistence.
-import { Client, Events, GatewayIntentBits, ChannelType, PermissionFlagsBits } from 'discord.js';
+import { Client, Events, GatewayIntentBits, ChannelType, PermissionFlagsBits, Options, Partials } from 'discord.js';
 import * as voice from '@discordjs/voice';
 import { Opus } from '../src/opus.js';
 const {AudioPlayerStatus, VoiceConnectionStatus, joinVoiceChannel, getVoiceConnection, createAudioPlayer, createAudioResource, StreamType, entersState}=voice;
@@ -7,6 +7,8 @@ import { Readable } from 'node:stream';
 import { Studio, commands, UserError } from '../src/index.js';
 import { LiveCalls, liveCommands, isLiveCommand, soloChannel } from '../src/live.js';
 import { VoiceModeration } from '../src/moderation.js';
+import { DiscordIntegrations } from '../src/integrations.js';
+import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { startControlBridge } from './control-bridge.mjs';
@@ -122,7 +124,11 @@ const backend={
   preview(args){return manager.requireClient().preview(args);},
   get inputDrops(){return manager.client?.inputDrops??0;},
 };
-const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates],allowedMentions:{parse:[]}});
+const intents=[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates,GatewayIntentBits.GuildMessages,GatewayIntentBits.GuildExpressions];
+if(process.env.KIKU_DISCORD_PRESENCES==='1')intents.push(GatewayIntentBits.GuildPresences);
+if(process.env.KIKU_DISCORD_CONTENT==='1')intents.push(GatewayIntentBits.MessageContent);
+const client=new Client({intents,allowedMentions:{parse:[]},partials:[Partials.Message],
+  makeCache:Options.cacheWithLimits({...Options.DefaultMakeCacheSettings,MessageManager:0})});
 const operators=new Set(ids.split(',').map(id=>id.trim()).filter(Boolean));let active=false,closing=false,previewConnection=null,directModelOperations=0;
 async function directModelOperation(run){
   if(active)throw new UserError('Wait until the current voice operation finishes.');
@@ -283,16 +289,18 @@ const cascade=new Cascade({
     const p=studio.store.prefs(scope);
     let character=null;try{if(p.character)character=studio.store.get(scope,'character',p.character);}catch{}
     const server=live?.lease?.current?.guildId;
-    const serious=!!server && scope===`${server}:${userId}` && moderation.seriousTone(server,utterance);
-    return characterOptions(character??{},language==='auto'?(character?.language||'en'):language,
+    const serious=!!server && scope===`${server}:${userId}` && moderation.seriousTone(server,utterance,live.lease.current.channelId);
+    const persona=characterOptions(character??{},language==='auto'?(character?.language||'en'):language,
       {...p,group,serious,includeLanguageDirective:false},false,studio.store.identity().name).persona;
+    const extra=integrations.persona({guildId:server,userId,group,serious});
+    return extra ? persona.slice(0,1199-extra.length)+' '+extra : persona;
   },
   play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
   finishPlayback:()=>live?.finishCascadeOutput(),
   onBargeIn:()=>live?.clearCascadeOutput?.(),
   log:console.log,
 });
-const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(candidate),onSpeechStart:userId=>cascade.onSpeechStart(userId),log:console.log});
+const asrHub=new AsrHub({exe:speechExe,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(integrations.candidate(candidate)),onSpeechStart:userId=>{integrationDialog.interrupt();cascade.onSpeechStart(userId);},log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';
@@ -357,6 +365,19 @@ const ensureSharedBrain=()=>{
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
 live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:({guildId:g,userId,name})=>{if(!cascadeOn()&&!power.asrSidecar)return;grantFor(g,userId,name);}});
+function trackIntegration(work) {
+  const running=Promise.resolve(work).catch(()=>console.warn('[Discord] Integration request failed.'));
+  inflight.add(running);
+  running.finally(()=>inflight.delete(running));
+}
+const integrationDialog=new IntegrationDialog({live,cascade,tts:ttsVoices,client,touch});
+const integrations=new DiscordIntegrations({
+  client,store:studio.store,operators,dataDir,session:()=>live.lease.current,
+  ask:request=>integrationDialog.ask(request),speak:request=>integrationDialog.speak(request),
+  serious:(...args)=>moderation.seriousMatch(...args),track:trackIntegration,
+});
+live.integrations=integrations;
+moderation.safety=integrations.safety;
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,
   dialogOptions:{gpuLayers:power.dialogGpuLayers,multiTokenPrediction:process.env.KIKU_DIALOG_MTP==='1'&&!process.env.HARU_DIALOG_URL}});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
@@ -460,6 +481,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     return avatar.poll(call&&!call.closed&&!call.setupPending);
   },
   '/api/moderation':request=>moderation.control(request),
+  '/api/integrations':request=>integrations.control(request),
   '/api/tts':async({method,body,auth})=>{
     if(!auth)throw new Error('Unauthorized.');
     if(method==='POST'){
@@ -542,11 +564,14 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       if(!target)throw new UserError('Nobody is in that voice channel; the bot needs a member to join for.');
     }
     const member=await guild.members.fetch(target).catch(()=>null);
-    if(!member)throw new UserError('That user is not a member of the server.');
+    if(!member || member.user.bot || member.user.system)throw new UserError('Choose a person in this server’s voice channel.');
     const fake={guildId:guild.id,guild,user:{id:target},member,controlBridge:true,isChatInputCommand:()=>false,isButton:()=>false,isModalSubmit:()=>false};
     if(controlJoin.pending)throw new UserError('A call is already starting.');
     controlJoin={pending:true,error:'',message:'Loading models and joining the call…'};
-    const notify=async()=>{};
+    const notify=async text=>{
+      if(member.voice.channelId!==channel.id)throw new UserError('The voice channel changed. Try again.');
+      await integrations.announce(guild,channel,text);
+    };
     Promise.resolve().then(()=>live.join(fake,notify)).then(message=>{
       controlJoin={pending:false,error:'',message:String(message)};
     }).catch(error=>{
@@ -661,15 +686,31 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     return {ok:true,lines:text.split(/\r?\n/).filter(Boolean).slice(-n)};
   },
 }});
+client.on(Events.MessageCreate,message=>{
+  if(!closing)trackIntegration(integrations.message(message));
+});
+client.on(Events.MessageDelete,message=>integrations.chat.forgetMessage(message));
+client.on(Events.MessageUpdate,(_,message)=>integrations.chat.forgetMessage(message));
+client.on(Events.MessageBulkDelete,messages=>messages.forEach(message=>integrations.chat.forgetMessage(message)));
+client.on(Events.VoiceStateUpdate,(before,after)=>{
+  if(closing || before.channelId===after.channelId)return;
+  for(const state of [before,after]){
+    if(state.channelId)integrations.chat.voiceChanged(state.guild.id,state.channelId);
+  }
+  const call=live.lease.current;
+  if(call?.guildId===before.guild.id && [before.channelId,after.channelId].includes(call.channelId))integrationDialog.interrupt();
+});
 client.on(Events.InteractionCreate,i=>{
   touch();
+  if(!closing && i.isButton() && i.customId.startsWith('kiku-act:'))return trackIntegration(integrations.actions.interaction(i));
   if(closing||i.guildId!==guildId)return;
   const p=(isLiveCommand(i)?live.handle(i):studio.handle(i)).catch(()=>console.warn('[Discord] Interaction failed.'));inflight.add(p);p.finally(()=>inflight.delete(p));
 });
-async function shutdown(code=0){if(closing)return;closing=true;clearInterval(headroom);clearInterval(powerTimer);brainEvents.close();try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}await textModels.unloadAll().catch(()=>{});await control.close().catch(()=>{});await live.shutdown();await brainVoiceQueue;await manager.unload();client.destroy();await Promise.race([Promise.allSettled([...inflight]),new Promise(r=>setTimeout(r,2000))]);if(!inflight.size)studio.close();process.exitCode=code;}
+async function shutdown(code=0){if(closing)return;closing=true;clearInterval(headroom);clearInterval(powerTimer);brainEvents.close();integrations.close();integrationDialog.close();try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}await textModels.unloadAll().catch(()=>{});await control.close().catch(()=>{});await live.shutdown();await brainVoiceQueue;await manager.unload();client.destroy();await Promise.race([Promise.allSettled([...inflight]),new Promise(r=>setTimeout(r,2000))]);if(!inflight.size)studio.close();process.exitCode=code;}
 process.on('SIGINT',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());
 client.once(Events.ClientReady,async()=>{
   try{
+    integrations.start();
     const guild=await client.guilds.fetch(guildId);
     // Individual guild-scoped upserts: never bulk-delete other bot commands.
     for(const command of [...commands,...liveCommands])await guild.commands.create(command);

@@ -36,6 +36,21 @@ function fakeSpawn({consume=true}={}){
 }
 const hub=(s,spawnImpl,opts={})=>new AsrHub({exe:'speech.exe',store:s,scopeFor:(id)=>'10:'+id,enabled:()=>true,spawnImpl,log:()=>{},idleTimeoutMs:10000,...opts});
 
+test('a consumed integration final skips the optional transcript copy',async()=>{
+  const noted=[],routed=[],spawn=fakeSpawn();
+  const h=hub({prefs:()=>({autoMemory:true}),notePerson:(_,value)=>noted.push(value.transcript)},spawn,
+    {onFinal:seg=>{routed.push(seg.text);return {integration:seg.text.startsWith('Kiku')};}});
+  try{
+    h.tap('20',pcm(20),'Alex');
+    for (const text of ['Kiku insider privat example','Regular speech']) {
+      spawn.children[0].stdout.write(line({type:'transcription',text,final:true}));
+      await tick();
+    }
+    assert.deepEqual(routed,['Kiku insider privat example','Regular speech']);
+    assert.deepEqual(noted,['Regular speech']);
+  }finally{h.close();}
+});
+
 test('pause stops all ASR workers and prevents respawning until resume', async t => {
   const s=await store(t),spawnImpl=fakeSpawn(),h=hub(s,spawnImpl,{device:'gpu'});
   h.tap('20',pcm(20),'Alex');h.tap('21',pcm(20),'Sam');

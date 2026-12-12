@@ -61,19 +61,25 @@ export class LiveCalls {
   // and never use generated text, memory, or a spoken name to pick a target.
   onTranscript(segment){
     const session=this.lease.current;
-    if(this.moderation && session && segment.text && segment.streamId){
+    if((this.moderation||this.integrations) && session && segment.text && segment.streamId){
       const {userId,streamId,text}=segment;
       const mic=session.mics.get(userId);
       const isCurrent=()=>!!mic && this.lease.current===session && !session.closed && !session.setupPending
         && session.mics.get(userId)===mic && this.asr.enabled && this.canListen(userId)
         && this.asr.speakers.get(userId)?.streamId===streamId;
-      this.moderation.onFinal({session,userId,text,isCurrent,eventId:segment.moderationId??segment.externalId})
+      const final={session,userId,text,isCurrent,eventId:segment.moderationId??segment.externalId};
+      this.moderation?.onFinal(final)
         .catch(()=>this.log('[Moderation] Rule check failed.'));
+      if(this.integrations?.onFinal(final)){
+        this.cascade?.cancelDialogDraft?.();
+        return {queued:false,integration:true};
+      }
     }
     return this.cascade?.onTranscript(segment);
   }
   moderationNotice(guildId){
-    return this.cascadeActive||this.asr?.enabled ? this.moderation?.notice(guildId)??'' : '';
+    return this.cascadeActive||this.asr?.enabled ?
+      [this.moderation?.notice(guildId),this.integrations?.notice(guildId)].filter(Boolean).join(' ') : '';
   }
   // Cascade is the default architecture; Haru S2S remains behind duplex=true.
   // During a call the session's own pipeline wins over a later setting change.
@@ -102,7 +108,7 @@ export class LiveCalls {
       const count=Math.min(available,bytes.length-offset);
       s.output.push(bytes.subarray(offset,offset+count),offset===0?{onPlay:onFirstPlayout,audible:true}:undefined);
       offset+=count;
-      s.lastActivity=Date.now();
+      s.lastAudible=s.lastActivity=Date.now();
     }
     return true;
   }
@@ -246,9 +252,14 @@ export class LiveCalls {
       let allowed=true;try{allowed=this.canListen(user)!==false;}catch{}
       if(!allowed){m.lastVoiceMs=undefined;if(!m.filtered){m.filtered=true;this.log('[Live] Not listening to '+user+': the listening allow-list does not include this user.');}return;}
       try{
+        m.filtered=false;
         const pcm=downsample(Buffer.from(m.decoder.decode(packet)));
         s.lastActivity=Date.now();
-        if(!s.setupPending)trackParticipation(m,pcm,capture.monotonicMs);
+        if(!s.setupPending){
+          trackParticipation(m,pcm,capture.monotonicMs);
+          if(m.lastVoiceMs===capture.monotonicMs)s.lastAudible=capture.utcMs;
+          try{if(this.asr?.enabled)this.integrations?.safety.audio(s,user,pcm);}catch{}
+        }
         try{this.asr?.tap?.(user,pcm,name,capture);}catch{}
         m.input.push(pcm);
       }catch{if(++m.errors>20)failed();}
@@ -262,6 +273,7 @@ export class LiveCalls {
   }
   detachMic(s,user){
     const m=s.mics.get(user);if(!m)return;s.mics.delete(user);
+    this.integrations?.chat?.voiceChanged(s.guildId,s.channelId);
     try{this.asr?.detach?.(user);}catch{}
     try{m.subscription.destroy();}catch{}try{m.decoder.delete();}catch{}m.input.clear();
     // Guests can leave before the caller. Commit each mic once on detach.
@@ -350,7 +362,7 @@ export class LiveCalls {
       this.log(cascade?'[Live] Cascade conversation connected.':'[Live] Conversation connected.');
       return s;
     }catch(e){await this.stop(s,'Call setup failed.');throw e;}
-    finally{s.setupPending=false;s.setupAbort=null;if(s.closed)this.lease.release(s);}
+    finally{s.lastAudible=Date.now();s.setupPending=false;s.setupAbort=null;if(s.closed)this.lease.release(s);}
   }
   async openBridge(s,args){
     const session=await this.studio.haru.session(args);

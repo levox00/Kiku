@@ -27,7 +27,13 @@ export function loadConfig(root) {
   const sovOmniUrl = (process.env.KIKU_SOV_OMNI_URL ?? c.KIKU_SOV_OMNI_URL)?.trim() || '';
   const sovOmniKey = (process.env.KIKU_SOV_OMNI_KEY ?? c.KIKU_SOV_OMNI_KEY)?.trim() || '';
   sovOmniDialog(sovOmniUrl, sovOmniKey);
-  return {sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
+  const discordOptions = {};
+  for (const key of ['KIKU_DISCORD_PRESENCES','KIKU_DISCORD_CONTENT','KIKU_VISION_URL','KIKU_VISION_MODEL']) {
+    const value = (process.env[key] ?? c[key] ?? '').trim();
+    if (key.startsWith('KIKU_DISCORD_') && value && !['0','1'].includes(value)) throw new Error(key+' must be 0 or 1.');
+    discordOptions[key] = value;
+  }
+  return {discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

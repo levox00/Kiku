@@ -1,0 +1,136 @@
+import { ChannelType } from 'discord.js';
+import { toggle, select, option, number, input as field } from './integration-settings.js';
+
+const text = (key, label, help, value) => field(key, label, help, value, 300);
+const named = item => option(item.id, item.name);
+const empty = option('none', 'Not selected');
+
+export function cosmetic(guild, role) {
+  return !!role && role.guild === guild && role.id !== guild.id && !role.managed && !role.tags
+    && role.permissions.bitfield === 0n && ![...guild.channels.cache.values()].some(channel =>
+      channel.permissionOverwrites?.cache.get(role.id)?.allow?.bitfield > 0n);
+}
+
+export function actionPage({ guild }) {
+  const channels = [...guild.channels.cache.values()];
+  const voice = [empty, ...channels.filter(c => c.type === ChannelType.GuildVoice).map(named)];
+  const roles = [...(guild.roles?.cache?.values() ?? [])].filter(r => r.id !== guild.id);
+  return {
+    id: 'actions', title: 'Discord actions',
+    description: 'Mention Kiku in chat or say its name in a call. Confirm requests in the same channel within 90 seconds.',
+    sections: [
+      { title: 'Who can ask', description: 'Only enabled requests from the selected sources are accepted.', fields: [
+        toggle('enabled', 'Discord actions', 'Turn on the actions below for this server. Pending nickname restores remain active when turned off.'),
+        toggle('chatEnabled', 'Chat mentions', 'Start the message with a direct mention of Kiku.'),
+        select('chatChannel', 'Chat channel', 'Applies to mentions, including voice channel chats.', [
+          option('any', 'All text and voice channels'),
+          ...channels.filter(c => [ChannelType.GuildText, ChannelType.GuildVoice].includes(c.type)).map(named),
+        ]),
+        toggle('voiceEnabled', 'Voice requests', 'Use final speech from a participant in the current call. Buttons appear in the voice chat.'),
+        select('requestRole', 'Request access', 'The selected role applies to all actions. Only operators can request by default.', [
+          option('operators', 'Kiku operators'), option('staff', 'Manage Server'), option('everyone', 'Everyone'), ...roles.map(named),
+        ]),
+        number('cooldownSeconds', 'Cooldown in seconds', 'Per requester and action on this server.', 30, 5, 3600),
+      ] },
+      { title: 'Voice rooms and teams', description: 'People choose whether to move. The requester starts the move after people opt in.', fields: [
+        toggle('privateEnabled', 'Create private rooms', '“Erstell uns einen privaten Gaming-Channel.” Shared rooms include the active call participants.'),
+        toggle('teamsEnabled', 'Make two teams', '“Mach zwei Teams.” Kiku shuffles the participants in its call.'),
+        toggle('moveTeams', 'Offer team moves', 'Let each member choose to move to their assigned team room.'),
+        toggle('moveEnabled', 'Offer group moves', '“Verschieb uns alle in den zweiten Channel.” Only the two destinations below can be used.'),
+        select('firstChannel', 'First channel', 'Team one or the first group destination.', voice),
+        select('secondChannel', 'Second channel', 'Team two or the second group destination.', voice),
+      ] },
+      { title: 'Polls and reminders', description: 'Polls are public in the source channel. Kiku sends reminders by direct message.', fields: [
+        toggle('pollEnabled', 'Discord polls', '“Mach eine Abstimmung, was wir heute spielen.” Or start with “Poll” and separate choices with |.'),
+        text('pollChoices', 'Default poll answers', 'Separate 2–10 options with |. Each answer can contain up to 55 characters.', 'Minecraft | Valorant | Rocket League'),
+        number('pollHours', 'Poll duration in hours', 'Discord closes the poll automatically.', 24, 1, 168),
+        toggle('modelChoices', 'Extract spoken options', 'For explicit polls, let the dialogue model identify answers quoted in the question. Check the preview.'),
+        toggle('reminderEnabled', 'Personal reminders', '“Erinnere mich morgen um 18 Uhr ans Training.” Uses the time zone of this computer.'),
+      ] },
+      { title: 'Roles and nicknames', description: 'Roles need the recipient’s consent. Nicknames apply only to the requester.', fields: [
+        toggle('roleEnabled', 'Grant a cosmetic role', '“Gib Max die Minecraft-Rolle.” Granting to others also requires Manage Roles.'),
+        select('grantRole', 'Allowed role', 'Choose one role with no permissions or channel grants below Kiku’s role.', [
+          empty, ...roles.filter(r => cosmetic(guild, r)).map(named),
+        ]),
+        toggle('nicknameEnabled', 'Temporary nickname', '“Ändere meinen Discord-Namen in Pixel.” Kiku restores the previous nickname unless someone has changed it.'),
+        toggle('rouletteEnabled', 'Nickname roulette', '“Spitznamen-Roulette.” You see the suggested nickname before accepting.'),
+        text('rouletteNames', 'Roulette names', 'Separate the available nicknames with |. Each can contain up to 32 characters.', 'Pixel | Nebula | Kiwi | Mochi'),
+        number('nicknameMinutes', 'Nickname duration in minutes', 'Also applies to roulette. Restores survive restarts.', 15, 1, 1440),
+      ] },
+    ],
+  };
+}
+
+export const choices = value => String(value).split('|').map(v => v.trim());
+const unique = list => new Set(list.map(s => s.toLowerCase())).size === list.length;
+export const validChoices = list => Array.isArray(list) && list.length >= 2 && list.length <= 10
+  && list.every(v => typeof v === 'string' && v.trim() && v.length <= 55) && unique(list);
+export const validName = name => typeof name === 'string' && name.length <= 32
+  && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._'-]*$/u.test(name)
+  && !/\b(?:admin|administrator|moderator|discord|support|staff|kiku)\b/i.test(name);
+
+export function validate(settings, guild) {
+  if (!settings.enabled) return;
+  const room = id => guild.channels.cache.get(id)?.type === ChannelType.GuildVoice;
+  if (settings.teamsEnabled && settings.moveTeams && (!room(settings.firstChannel) || !room(settings.secondChannel)
+      || settings.firstChannel === settings.secondChannel)) throw new Error('Choose two different team channels.');
+  if (settings.moveEnabled && !room(settings.firstChannel) && !room(settings.secondChannel)) throw new Error('Choose at least one group destination.');
+  if (settings.roleEnabled && (settings.grantRole === settings.requestRole || !cosmetic(guild, guild.roles.cache.get(settings.grantRole)))) {
+    throw new Error('Select a separate role without guild permissions or channel grants.');
+  }
+  if (settings.pollEnabled && !validChoices(choices(settings.pollChoices))) throw new Error('Enter 2–10 distinct poll answers of 1–55 characters.');
+  if (settings.rouletteEnabled) {
+    const list = choices(settings.rouletteNames);
+    if (list.length < 2 || !unique(list) || !list.every(validName)) throw new Error('Enter at least two distinct safe nickname choices.');
+  }
+}
+
+const amounts = { ein: 1, eine: 1, einer: 1, eins: 1, zwei: 2, drei: 3, fünf: 5, zehn: 10, one: 1, two: 2, three: 3, five: 5, ten: 10 };
+function reminder(input, now) {
+  const relative = /^in (\d{1,5}|[\p{L}]+) (min(?:uten?)?|std|stunde[n]?|hours?|hrs?|minutes?|mins?)\b[\s,:-]+(.+)$/iu.exec(input);
+  if (relative) {
+    const amount = Number(relative[1]) || amounts[relative[1].toLowerCase()];
+    const minutes = amount * (/^m/i.test(relative[2]) ? 1 : 60);
+    if (minutes > 0 && minutes <= 43200) return { due: now + minutes * 60000, text: relative[3] };
+    return null;
+  }
+  const clock = /^(morgen|heute|tomorrow|today) (?:um |at )?(\d\d?)(?::(\d\d))?(?:\s*(Uhr|am|pm))?[\s,:-]+(.+)$/i.exec(input);
+  if (!clock) return null;
+  const [, day, h, m = '0', marker = '', message] = clock;
+  let hour = Number(h);
+  if (/^[ap]m$/i.test(marker)) {
+    if (hour < 1 || hour > 12) return null;
+    hour = hour % 12 + (/^p/i.test(marker) ? 12 : 0);
+  }
+  if (hour > 23 || +m > 59) return null;
+  const date = new Date(now);
+  if (/^(morgen|tomorrow)$/i.test(day)) date.setDate(date.getDate() + 1);
+  date.setHours(hour, Number(m), 0, 0);
+  return date > now && date.getHours() === hour ? { due: date.getTime(), text: message } : null;
+}
+
+// Only imperative, addressed commands reach the action handler. An answer
+// from a model cannot choose the command, member, role, time or destination.
+export function parseAction(text, now) {
+  if (typeof text !== 'string' || text.length > 900) return;
+  const input = text.normalize('NFC').replace(/\s+/g, ' ').trim().replace(/^(?:bitte|please)\s+/i, '').replace(/[.!?]+$/, '').trim();
+  let m = /^(?:erstell(?:e)?|mach(?:e)?) (uns|mir) (?:einen? )?privaten? (?:([\p{L}\p{N} _-]{1,40}?)[ -])?(?:sprachkanal|voice[ -]?channel|channel|kanal)$/iu.exec(input);
+  if (m) return { kind: 'private', group: /^uns$/i.test(m[1]), name: m[2] || 'Gaming' };
+  m = /^(?:make|create) (?:(us|me) )?(?:a )?private (?:([\p{L}\p{N} _-]{1,40}?)[ -])?(?:voice[ -]?)?(?:channel|room)$/iu.exec(input);
+  if (m) return { kind: 'private', group: /^us$/i.test(m[1]), name: !m[2] || /^voice$/i.test(m[2]) ? 'Gaming' : m[2] };
+  if (/^(?:mach(?:e)?|bild(?:e)?|erstell(?:e)?|make|create|split us into|teil(?:e)? uns in) (?:(?:zwei|two|2) )?teams(?: ein)?$/i.test(input)) return { kind: 'teams' };
+  m = /^(?:verschieb(?:e)?|zieh(?:e)?|move) (?:uns|us)(?: alle| all)? (?:in|nach|to|into) (?:den |the )?(.+)$/i.exec(input);
+  if (m) return { kind: 'move', destination: m[1] };
+  m = /^(?:(?:mach(?:e)?|start(?:e)?|erstell(?:e)?) (?:eine )?|(?:make|create|start) (?:a )?)?(?:abstimmung|umfrage|poll)[\s,:-]+(.+)$/i.exec(input);
+  if (m) {
+    const [question, ...answers] = choices(m[1]);
+    return { kind: 'poll', question, answers };
+  }
+  m = /^(?:erinnere? mich|remind me) (.+)$/i.exec(input);
+  if (m) return { kind: 'reminder', ...reminder(m[1], now) };
+  m = /^(?:gib|give) (\S+(?: \S+)*?) (?:die |the )?(.+?)[ -](?:rolle|role)$/i.exec(input);
+  if (m) return { kind: 'role', person: m[1], role: m[2] };
+  m = /^(?:ändere meinen discord[ -](?:namen|nickname) (?:in|zu)|discord[ -]nickname|(?:change|set) my discord nickname to) (.+)$/i.exec(input);
+  if (m) return { kind: 'nickname', name: m[1] };
+  if (/^(?:spitznamen?|nicknamen?)[ -]?roulette$/i.test(input)) return { kind: 'roulette' };
+}

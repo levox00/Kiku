@@ -1,0 +1,315 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {once} from 'node:events';
+import {Client,Guild,GatewayIntentBits,PermissionFlagsBits as P} from 'discord.js';
+import {Store} from '../src/store.js';
+import {DiscordIntegrations} from '../src/integrations.js';
+import {IntegrationDialog} from '../src/integration-dialog.js';
+import {VoiceModeration} from '../src/moderation.js';
+import {defaults} from '../src/moderation-rules.js';
+import {LiveCalls} from '../src/live.js';
+import {startControlBridge} from '../setup/control-bridge.mjs';
+
+const gid='123456789012345678', other='123456789012345679';
+const room='222222222222222222', general='222222222222222223';
+const bot='333333333333333330', one='333333333333333331', two='333333333333333332';
+const mention=`<@${bot}> `;
+function fixture(t) {
+  const dataDir=mkdtempSync(join(tmpdir(),'kiku-integrations-'));
+  const client=new Client({intents:[GatewayIntentBits.GuildMessages,GatewayIntentBits.MessageContent]});
+  const members=[bot,one,two].map((id,i)=>({user:{id,username:['Kiku','Alex','Kai'][i],bot:!i},roles:[]}));
+  client.user=members[0].user;
+  client.rest.request=async()=>{throw Error('offline');};
+  client.fetchDefaultSoundboardSounds=async()=>new Map();
+  const messages=[],spoken=[],pending=[],asks=[],reactions=[];
+  const guilds=[gid,other].map((id,i)=>{
+    const guild=new Guild(client,{id,name:'Studio '+i,owner_id:'555555555555555559',members,
+      roles:[{id,name:'@everyone',permissions:String(P.ViewChannel|P.SendMessages|P.Connect|P.Speak)}],
+      channels:[room,general].map((c,n)=>({id:c,name:['Lounge','general'][n],type:n?0:2,permission_overwrites:[]})),
+      voice_states:members.map(m=>({user_id:m.user.id,channel_id:room}))});
+    client.guilds.cache.set(id,guild);
+    guild.soundboardSounds.fetch=async()=>new Map();
+    for(const channel of guild.channels.cache.values()) channel.send=async msg=>{messages.push(msg);return {id:String(messages.length)};};
+    return guild;
+  });
+  const guild=guilds[0],store=new Store(dataDir);
+  const session={guildId:gid,channelId:room,connection:{state:{status:'ready'}},pipeline:'cascade',
+    owner:one,mics:new Map([[one,{}],[two,{}]]),group:true};
+  let now=Date.now(),seq=0;
+  const env={dataDir,client,store,operators:new Set(),session:()=>session,now:()=>now,track:work=>pending.push(work),
+    ask:async args=>{asks.push(args);return 'A short answer.';},
+    speak:async ({text,isCurrent})=>{if(!isCurrent()) return false;spoken.push(text);return true;}};
+  const hub=new DiscordIntegrations(env);
+  const mod=new VoiceModeration({...env,log:()=>{}});
+  mod.safety=hub.safety;
+  const send=(content,{user=one,channel=general,id=String(++seq),...extra}={})=>hub.message({
+    guild,id,content,author:guild.members.cache.get(user).user,member:guild.members.cache.get(user),
+    channel:guild.channels.cache.get(channel),react:async emoji=>reactions.push(emoji),...extra});
+  const voice=async(text,userId=one,eventId=String(++seq))=>{
+    const consumed=hub.onFinal({session,userId,text,eventId,isCurrent:()=>true});
+    await Promise.all(pending.splice(0));
+    return consumed;
+  };
+  const page=(page,id=gid)=>hub.config.entry(id,page);
+  const save=(page,patch,id=gid)=>{
+    const prev=hub.config.entry(id,page);
+    hub.config.save({guildId:id,page,settings:{...prev.settings,...patch},revision:prev.revision});
+  };
+  t.after(async()=>{hub.close();await Promise.allSettled(pending);store.close();await client.destroy();
+    rmSync(dataDir,{recursive:true,force:true,maxRetries:4});});
+  return {hub,mod,guild,env,session,messages,spoken,asks,reactions,send,voice,page,save,advance:ms=>{now+=ms;}};
+}
+
+test('private bridge authenticates both methods and persists just the selected page and guild',async t=>{
+  const {hub,env}=fixture(t);
+  const bridge=startControlBridge({dataDir:env.dataDir,port:0,log:()=>{},handlers:{'/api/integrations':req=>hub.control(req)}});
+  if (!bridge.server.listening) await once(bridge.server,'listening');
+  t.after(()=>bridge.close());
+  const url=`http://127.0.0.1:${bridge.port}/api/integrations`;
+  const headers={Authorization:'Bearer '+readFileSync(bridge.tokenFile,'utf8')};
+  assert.equal((await fetch(url)).status,401);
+  assert.equal((await fetch(url,{method:'POST',body:'{}'})).status,401);
+  const {servers}=await (await fetch(url,{headers})).json();
+  assert.equal(servers.length,2);
+  assert.equal(servers[0].pages.length,7);
+  for (const p of servers[0].pages) {
+    assert.equal(p.settings.enabled,false);
+    assert.equal(p.sections.flatMap(s=>s.fields).length,Object.keys(p.settings).length);
+  }
+  const {settings,revision}=servers[0].pages[0];
+  const body={guildId:gid,page:'chat',settings:{...settings,enabled:true,channel:general},revision};
+  const response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});
+  assert.equal(response.status,200);
+  const updated=await response.json();
+  assert.deepEqual(updated.servers[1],servers[1]);
+  assert.deepEqual(updated.servers[0].pages.slice(1),servers[0].pages.slice(1));
+  assert.throws(()=>hub.config.save(body),/Refresh/);
+  const reload=new DiscordIntegrations(env);
+  assert.deepEqual(reload.config.control({method:'GET'}),updated);
+  reload.close();
+});
+
+test('schema rejects unknown keys, forged scopes, invalid ranges, missing channels and stale writers',t=>{
+  const {env,hub,page,save,guild}=fixture(t);
+  const concurrent=new DiscordIntegrations(env);
+  const stale=concurrent.config.entry(gid,'chat');
+  assert.throws(()=>save('chat',{enabled:true,channel:'666666666666666666'}));
+  assert.throws(()=>save('chat',{minutes:-1}));
+  assert.throws(()=>save('chat',{secret:true}));
+  assert.throws(()=>save('safety',{enabled:true,logChannel:general}));
+  assert.throws(()=>save('gaming',{enabled:true,snapshotEnabled:true,snapshotChannel:'none'}));
+  save('chat',{enabled:true,channel:general});
+  assert.throws(()=>concurrent.config.save({...stale,page:'chat',guildId:gid}),/Refresh/);
+  guild.channels.cache.delete(general);
+  assert.throws(()=>save('chat',{answers:true}));
+  assert.equal(page('chat').settings.channel,general);
+  assert.equal(hub.config.control({method:'GET'}).servers[0].pages[0].sections[0].fields[1].options.at(-1).id,general);
+  save('chat',{enabled:false});
+  concurrent.close();
+});
+
+test('chat needs a leading bot mention, chat rights, an enabled scope and a fresh message',async t=>{
+  const {hub,send,save,asks,messages,reactions,advance}=fixture(t);
+  await send(mention+'hi');
+  assert.equal(asks.length,0);
+  save('chat',{channel:general,enabled:true,reactions:true});
+  for (const opts of [{user:bot},{webhookId:'1'},{system:true},{channel:room}]) await send(mention+'hello',opts);
+  await send('Hello '+mention);
+  await send('<@123> hello');
+  await send(mention+'GG',{id:'real'});
+  await send(mention+'another');
+  advance(10001);
+  await send(mention+'GG',{id:'real'});
+  assert.deepEqual(reactions,['🎉']);
+  assert.equal(asks.length,1);
+  assert.equal(asks[0].prompt,'GG');
+  assert.deepEqual(messages[0].allowedMentions,{parse:[],repliedUser:false});
+  hub.chat.ask=async()=>{save('chat',{enabled:false});return 'Suppress this';};
+  await send(mention+'hello');
+  assert.equal(messages.length,1);
+});
+
+test('text recaps are channel-local, time-limited, consented and cancelled when an author leaves',async t=>{
+  const {hub,send,save,asks,messages,advance}=fixture(t);
+  save('chat',{enabled:true,recaps:true,answers:false,minutes:1,ambient:true});
+  await send(mention+'recap on');
+  await send('foreign text',{user:two});
+  await send('wrong channel',{channel:room});
+  await send('deleted message',{id:'discard'});
+  hub.chat.forgetMessage({guildId:gid,channelId:general,id:'discard'});
+  await send('decided on Friday');
+  await send(mention+'birthday 12.12');
+  await send(mention+'decisions');
+  assert.deepEqual(JSON.parse(asks[0].prompt),['decided on Friday']);
+  await send(mention+'recap on',{user:two});
+  advance(11000);
+  await send('training at five',{user:two});
+  await send(mention+'was hab ich verpasst?');
+  assert.deepEqual(JSON.parse(asks[1].prompt),['training at five']);
+  advance(11000);
+  hub.chat.ask=async()=>{await send(mention+'recap off',{user:two});return 'must be discarded';};
+  await send(mention+'recap');
+  assert(!messages.some(m=>m.content==='must be discarded'));
+  advance(61000);
+  await hub.tick();
+  assert.equal(hub.chat.buffers.size,0);
+});
+
+test('spoken summaries need the whole audience and a stable call, never write to text',async t=>{
+  const {hub,save,voice,asks,messages,spoken,advance,session}=fixture(t);
+  save('chat',{enabled:true,voiceRecaps:true});
+  assert(await voice('Kiku, recap an.'));
+  assert.equal(await voice('Before everyone joined'),false);
+  assert(await voice('Hey Kiku recap on',two));
+  await voice('See you tomorrow',two);
+  await voice('Kiku, Zusammenfassung!');
+  assert.deepEqual(JSON.parse(asks[0].prompt),['See you tomorrow']);
+  assert.equal(spoken.at(-1),'A short answer.');
+  assert.equal(messages.length,0);
+  session.mics.set(two,{});
+  await voice('A new microphone',two);
+  advance(12000);
+  await voice('Kiku Zusammenfassung');
+  assert.equal(asks.length,1);
+  assert.equal(hub.chat.buffers.size,0);
+  await voice('Kiku recap on',one);
+  await voice('Kiku recap on',two);
+  await voice('Another new contribution',two);
+  hub.chat.voiceChanged(gid,room);
+  advance(12000);
+  await voice('Kiku Zusammenfassung');
+  assert.equal(asks.length,1);
+});
+
+test('Studio joins can announce privacy and Safety to the selected voice channel without pings',async t=>{
+  const {hub,save,guild,messages}=fixture(t);
+  const channel=guild.channels.cache.get(room);
+  await hub.announce(guild,channel,'Joining');
+  assert.equal(messages.length,0);
+  save('safety',{enabled:true,announce:true,history:true,spam:true});
+  await hub.announce(guild,channel,hub.notice(gid));
+  assert.match(messages[0].content,/preview/);
+  assert.match(messages[0].content,/logged with your ID/);
+  assert.deepEqual(messages[0].allowedMentions.parse,[]);
+  channel.permissionsFor=()=>null;
+  await assert.rejects(hub.announce(guild,channel,'Joining'),/permission/);
+});
+
+test('an interruption cancels a spoken warning queued behind the main response',async()=>{
+  const dialog=new IntegrationDialog({live:{lease:{current:{pipeline:'cascade'}}},cascade:{active:true}});
+  const result=dialog.speak({text:'Reminder',isCurrent:()=>true,waitForReply:true});
+  dialog.interrupt();
+  assert.equal(await result,false);
+  assert.equal(dialog.waiting,null);
+  dialog.close();
+});
+
+test('read aloud uses only the requester’s active voice chat and never reads links or pings',async t=>{
+  const {send,save,spoken,advance,session}=fixture(t);
+  save('chat',{enabled:true,read:true});
+  for (const [channel,line] of [[general,'some text'],[room,'@everyone'],[room,'https://example.test'],[room,'ein kurzer Satz']]) {
+    await send(mention+'lies vor '+line,{channel});
+    advance(11000);
+  }
+  session.mics.delete(one);
+  await send(mention+'lies vor cannot play',{channel:room});
+  assert.deepEqual(spoken,['ein kurzer Satz']);
+});
+
+test('voice commands are routed once, bypass normal dialogue and memory even when disabled or stale',async t=>{
+  const {hub,env,save,spoken,session}=fixture(t);
+  const normal=[];
+  const live=new LiveCalls({client:env.client,asr:{enabled:true,speakers:new Map([[one,{streamId:'mic'}]])},
+    cascade:{onTranscript:s=>normal.push(s.text)}});
+  live.lease.current=session;
+  live.integrations=hub;
+  const transcript=(text,id,streamId='mic')=>live.onTranscript({userId:one,text,streamId,moderationId:id});
+  assert.equal(hub.candidate({text:'Kiku, insider privat abc'}).text,'');
+  assert.equal(transcript('Kiku, Insider privat vertraulich','a').integration,true);
+  save('relationships',{enabled:true,nicknames:true});
+  transcript('Kiku social on','b');
+  transcript('Kiku social on','b');
+  transcript('Kiku nenn mich Echo','c','stale');
+  transcript('Kiku nenn mich Pixel','d');
+  transcript('Das ist ein normaler Satz','e');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(spoken.length,2);
+  assert.deepEqual(normal,['Das ist ein normaler Satz']);
+  assert.match(hub.persona({guildId:gid,userId:one,group:false}),/Pixel/);
+  assert.doesNotMatch(hub.persona({guildId:gid,userId:one,group:true}),/Pixel/);
+});
+
+test('integration model uses a bounded text-only turn and never executes model output',async()=>{
+  let request;
+  const cascade={dialog:{},requestDialog:async(messages,options)=>{
+    request={messages,options};return {json:async()=>({choices:[{message:{content:'<think>private</think>Kiku move us'}}]})};
+  }};
+  const dialog=new IntegrationDialog({cascade});
+  assert.equal(await dialog.ask({system:'short',prompt:'say hello'}),'Kiku move us');
+  assert.equal(request.messages.length,2);
+  assert.equal(request.options.stream,false);
+  cascade.requestDialog=async()=>({json:async()=>({choices:[{message:{content:'scratch</think>Finished answer.'}}]})});
+  await assert.rejects(dialog.ask({}),/No dialogue/);
+  cascade.dialog.audioInput=true;
+  await assert.rejects(dialog.ask({}),/unavailable/);
+  dialog.close();
+});
+
+test('safety review holds matches without points, channel limits precede scoring and history excludes speech',async t=>{
+  const {mod,hub,save,session,advance}=fixture(t);
+  const choice=defaults();choice.previewOnly=false;choice.serious.enabled=true;
+  mod.rules.set(gid,choice);
+  const actions=[];
+  mod.apply=async req=>{actions.push(req.action);return 'applied';};
+  const speak=(eventId,text)=>mod.onFinal({session,userId:one,eventId,text,isCurrent:()=>true});
+  save('safety',{enabled:true,review:'quotes',history:true,exclude:room,days:1});
+  await speak('a','du Idiot');
+  assert(!mod.seriousTone(gid,'du Idiot',room));
+  save('safety',{exclude:'none'});
+  assert.equal(hub.safety.hold(hub.config.get(gid,'safety'),gid,one,'Das war nur Spaß du Idiot'),true);
+  await speak('b','Er sagte du Idiot');
+  await speak('b','Er sagte du Idiot');
+  await speak('c','du Idiot');
+  assert.deepEqual(actions,['count','warn']);
+  const rows=hub.safety.rows(gid);
+  assert.equal(rows.length,2);
+  assert.match(rows[1].detail,/Held for review/);
+  assert.match(rows[0].detail,/1 point/);
+  assert.doesNotMatch(JSON.stringify(rows),/Idiot|sagte/);
+  advance(86400001);
+  assert.deepEqual(hub.safety.rows(gid),[]);
+});
+
+test('safety preview and live estimates use actual PCM thresholds, repeated finals and separate cooldowns',async t=>{
+  const {hub,save,mod,session,advance}=fixture(t);
+  const actions=[];
+  hub.safety.apply=async req=>{actions.push(req.action);return 'applied';};
+  const speak=(eventId,text='Hallo')=>mod.onFinal({session,userId:one,eventId,text,isCurrent:()=>true});
+  save('safety',{enabled:true,spam:true,repetitions:2,response:'warn',history:true});
+  await speak('a');await speak('a');await speak('b');
+  assert.deepEqual(actions,[]);
+  assert.match(hub.config.results.get(gid+':safety'),/Preview/);
+  save('safety',{preview:false,loud:true,duration:200,cooldown:10});
+  const loud=Buffer.alloc(960);
+  for(let i=0;i<960;i+=2)loud.writeInt16LE(18000,i);
+  for(let i=0;i<10;i++){hub.safety.audio(session,one,loud);advance(20);}
+  await speak('c');await speak('d');await speak('e');
+  assert.deepEqual(actions,['warn']);
+  advance(10001);
+  await speak('f');await speak('g');
+  assert.deepEqual(actions,['warn','warn']);
+  save('safety',{overlap:true,interruptions:2,loud:false,spam:false});
+  for(let i=0;i<2;i++){
+    for(let n=0;n<21;n++){hub.safety.audio(session,two,loud);advance(20);}
+    hub.safety.audio(session,one,loud);
+    advance(500);
+  }
+  await speak('h');
+  assert.deepEqual(actions,['warn','warn','warn']);
+  assert.match(hub.safety.rows(gid)[0].detail,/interruptions/);
+  save('safety',{history:false});
+  assert.equal(hub.safety.recent.all(gid).length,0);
+});

@@ -37,6 +37,13 @@ const config='DISCORD_TOKEN=fixture.not.a.real.token\nDISCORD_GUILD_ID=123456789
 function fixture(t,content=config){const root=mkdtempSync(join(tmpdir(),'haru-config-test-'));t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'setup'));writeFileSync(join(root,'setup','studio-host.mjs'),'');if(content!==null)writeFileSync(join(root,'.env'),content);return root;}
 test('installer config: single .env supports BOM, quotes, spaces in paths and operator IDs',t=>{const root=fixture(t,'\uFEFF'+config+'HF_TOKEN="fixture-hf"\nBOT_ENTRY="my bot.mjs"\n');writeFileSync(join(root,'my bot.mjs'),'');const c=loadConfig(root);assert.equal(c.token,'fixture.not.a.real.token');assert.equal(c.hf,'fixture-hf');assert.equal(c.operators.length,2);assert.equal(c.entry,join(root,'my bot.mjs'));});
 test('installer config: default bundled host resolves without an entry setting',t=>{const root=fixture(t);assert.equal(loadConfig(root).entry,join(root,'setup','studio-host.mjs'));});
+test('Discord options pass only the declared intent and local vision options to the host', t=>{
+  const root=fixture(t,config+'KIKU_VISION_MODEL=demo\nKIKU_DISCORD_PRESENCES=1\nKIKU_DISCORD_CONTENT=0\nKIKU_VISION_URL=http://127.0.0.1:8089/v1/chat/completions\nKIKU_DISCORD_EXTRA=unused\n');
+  const c=loadConfig(root);
+  assert.deepEqual(Object.keys(c.discordOptions).sort(),['KIKU_DISCORD_CONTENT','KIKU_DISCORD_PRESENCES','KIKU_VISION_MODEL','KIKU_VISION_URL']);
+  if(!process.env.KIKU_VISION_MODEL)assert.equal(c.discordOptions.KIKU_VISION_MODEL,'demo');
+  if(process.env.KIKU_DISCORD_CONTENT===undefined)assert.throws(()=>loadConfig(fixture(t,config+'KIKU_DISCORD_CONTENT=maybe\n')),/KIKU_DISCORD_CONTENT/);
+});
 test('installer config: blank or missing token, bad server ID and bad operator ID rejected',t=>{const root=fixture(t,config.replace('fixture.not.a.real.token',''));assert.throws(()=>loadConfig(root),/DISCORD_TOKEN/);writeFileSync(join(root,'.env'),config.replace('123456789012345678','invalid'));assert.throws(()=>loadConfig(root),/DISCORD_GUILD_ID/);writeFileSync(join(root,'.env'),config.replace('123456789012345679','invalid'));assert.throws(()=>loadConfig(root),/DISCORD_OPERATOR_IDS/);});
 test('installer config: missing env and missing bot entry fail early',t=>{const root=fixture(t,null);assert.throws(()=>loadConfig(root),/Missing .env/);writeFileSync(join(root,'.env'),config+'BOT_ENTRY=nope.mjs\n');assert.throws(()=>loadConfig(root),/BOT_ENTRY/);});
 test('installer config: the continuation voice profile is optional and validated',t=>{

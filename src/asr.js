@@ -418,7 +418,7 @@ export class AsrHub {
     const elapsed=endMono===null ? null : performance.now()-endMono;
     const audioEndToTranscriptMs=Number.isFinite(elapsed) && elapsed>=0 ? Math.round(elapsed) : null;
     try {
-      this.onFinal?.({
+      const result = this.onFinal?.({
         userId:sp.userId, name:sp.name, text:said, at:times?.startedAt ?? finalizedAt,
         startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt,
         timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs,
@@ -429,6 +429,7 @@ export class AsrHub {
         ...(sp.audio && said && this.captureTurnAudio() ? {audioPcm:this.turnAudio(sp,segment.startMs,segment.endMs)} : {}),
         seq, externalId: `asr:${sp.userId}:${sp.streamId}:${seq}`,
       });
+      if (result?.integration) return;
     } catch {}
     if (!said || !this.store) return;
     try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
