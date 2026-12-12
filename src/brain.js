@@ -274,18 +274,27 @@ export function extractMemories(text,{limit=8}={}){
   }
   return found;
 }
+export const FRIENDSHIP_LEVELS = Object.freeze({anyone:0, acquaintance:10, friend:30, close:60});
 export function familiarityLabel(score,language='en'){
   const s=clamp(score,0,100);
-  if(language==='de')return s<10?'fremd':s<30?'bekannt':s<60?'vertraut':'eng befreundet';
-  return s<10?'stranger':s<30?'acquaintance':s<60?'friend':'close friend';
+  const {acquaintance,friend,close}=FRIENDSHIP_LEVELS;
+  if(language==='de')return s<acquaintance?'fremd':s<friend?'bekannt':s<close?'befreundet':'eng befreundet';
+  return s<acquaintance?'stranger':s<friend?'acquaintance':s<close?'friend':'close friend';
 }
 export function bondAfterSession(bond={},seconds=0,now=Date.now()){
-  const b={sessions:0,seconds:0,familiarity:0,lastAt:null,...bond};
+  const b=bondAfterIdle(bond,now);
   const minutes=clamp(seconds/60,0,180);
   return {...b,sessions:b.sessions+1,seconds:b.seconds+Math.round(clamp(seconds,0,4*3600)),familiarity:+clamp(b.familiarity+Math.min(6,minutes*0.35),0,100).toFixed(1),lastAt:now};
 }
 export function bondAfterIdle(bond={},now=Date.now()){
-  const b={sessions:0,seconds:0,familiarity:0,lastAt:null,...bond};
+  // Use the same validated, decayed score in prompts, UI and action checks.
+  const counter=value=>Number.isSafeInteger(value)&&value>=0?value:0;
+  const score=bond?.familiarity;
+  const b={
+    sessions:counter(bond?.sessions),seconds:counter(bond?.seconds),
+    familiarity:Number.isFinite(score)&&score>=0&&score<=100?score:0,
+    lastAt:counter(bond?.lastAt)||null,
+  };
   if(!b.lastAt)return b;
   const days=Math.max(0,(now-b.lastAt)/86400000);
   return {...b,familiarity:+clamp(b.familiarity-Math.max(0,days-3)*1.2,0,100).toFixed(1)};
@@ -308,20 +317,43 @@ export function languageDirective(mode='auto', metaLanguage='en'){
   const name=LANGUAGE_NAMES[code]??code;
   return de?`Antworte auf ${name} (${code}), auch wenn die Person eine andere Sprache benutzt.`:`Reply in ${name} (${code}) even if the user writes in another language.`;
 }
-export function personalityBrief({language='en',stable={},adaptive={},mood=null,bond=null,name='',languageMode='auto',includeLanguage=true}={}){
+// Use only the speaker's current tone in a group. Never put a private score,
+// participation history, or names of other people into the instructions.
+export function friendshipTone({language='en',bond,banter=true,serious=false,group=false}={}){
+  const de=language==='de';
+  const score=bondAfterIdle(bond).familiarity;
+  const {acquaintance,friend,close}=FRIENDSHIP_LEVELS;
+  if(serious){
+    if(score>=friend)return de
+      ? 'Sprich vertraut, aber setze ruhig und klar eine Grenze. Keine Neckerei, keine Beleidigungen und keine Behauptungen über Moderationsaktionen.'
+      : 'Use a familiar tone but set a calm, clear boundary. No teasing, insults or claims about moderation actions.';
+    return de
+      ? 'Bleib sachlich und setze ruhig eine Grenze. Keine Neckerei, keine Beleidigungen und keine Behauptungen über Moderationsaktionen.'
+      : 'Stay matter-of-fact and set a calm boundary. No teasing, insults or claims about moderation actions.';
+  }
+  const tone=de
+    ? (score<acquaintance?'Sei freundlich und neugierig, erfinde keine gemeinsame Geschichte.':score<friend?'Bleib locker und frag nach.':score<close?'Sprich vertraut und direkt.':'Sprich sehr vertraut und locker, lass auch mal Stille zu.')
+    : (score<acquaintance?'Be friendly and curious, never invent shared history.':score<friend?'Keep it light and ask questions.':score<close?'Be warm, familiar and direct.':'Be relaxed and very familiar, comfortable with silence.');
+  const playful=banter!==false && score>=friend;
+  const boundary=de
+    ? (playful?'Necke nur die sprechende Person gelegentlich liebevoll, wenn sie mitmacht. Bei Unbehagen oder ernsten Themen sofort aufhören.':'Keine persönlichen Witze oder Neckereien, auch bei frechem Charakter.')
+    : (playful?'Occasional gentle teasing of the current speaker is welcome only if reciprocated. Stop at discomfort or a serious topic.':'Avoid personal jokes and teasing, even with a cheeky character.');
+  if(group)return [tone, boundary, de?'Bleib beim aktuellen Gespräch. Keine privaten Details oder Anspielungen.':'Stick to this conversation. No private details or inside references.'].join(' ');
+  const closeness=de
+    ? (score<acquaintance?'Ihr kennt euch kaum.':score<friend?'Ihr lernt euch kennen.':score<close?'Ihr seid befreundet.':'Ihr seid eng befreundet. Nutze nur echte gemeinsame Erinnerungen für Insider.')
+    : (score<acquaintance?'You barely know each other.':score<friend?'You are getting to know each other.':score<close?'You are friends.':'You are close friends. Base inside references only on real shared memories.');
+  return [closeness, tone, boundary].join(' ');
+}
+export function personalityBrief({language='en',stable={},adaptive={},mood=null,bond=null,banter=true,serious=false,group=false,name='',languageMode='auto',includeLanguage=true}={}){
   const de=language==='de',parts=[],who=String(name??'').trim().slice(0,40),role=who?(de?`Du bist ${who}, ein Freund`:`You are ${who}, a friend`):(de?'Du bist ein Freund':'You are a friend');
   // Behaviour guidance, never an identity declaration the model can parrot.
   parts.push(de
-    ?`Rolle: ${role} in einem Live-Sprachcall. Sprich wie ein Freund: warm, direkt, locker. Reagiere, necke, widerspreche, scherze, nutze Füllwörter, statt Hilfe-Menüs oder Listen anzubieten. Halte deine Turns kurz. Erinnere dich an das, was dir gesagt wurde, und bring es ein, wenn es passt. Wenn dich jemand fragt, was du bist, antworte kurz und ehrlich - komm von selbst nie darauf zu sprechen.`
-    :`Role: ${role} in a live voice call. Talk like a friend: warm, direct, casual. React, tease, disagree, joke, use filler words instead of offering help menus or lists. Keep your turns short. Remember what you were told and bring it up when it fits. If someone asks what you are, answer briefly and honestly - never bring it up unprompted.`);
+    ?`Rolle: ${role} in einem Live-Sprachcall. Sprich wie ein Freund: warm, direkt, locker. Reagiere natürlich und halte deine Antworten kurz. Wenn dich jemand fragt, was du bist, antworte ehrlich. Komm von selbst nie darauf zu sprechen.`
+    :`Role: ${role} in a live voice call. Talk like a friend: warm, direct, casual. React naturally and keep your turns short. If someone asks what you are, answer honestly and never bring it up unprompted.`);
+  parts.push(friendshipTone({language,bond,banter,serious,group}));
   if(includeLanguage)parts.push(languageDirective(languageMode, language));
-  const f=clamp(bond?.familiarity??0,0,100);
-  const behavior=de
-    ?(f<10?'Ihr kennt euch kaum. Sei freundlich und neugierig, erfinde keine gemeinsame Geschichte.':f<30?'Ihr lernt euch kennen. Nutze, was du erinnerst, bleib locker und frag nach.':f<60?'Ihr seid befreundet. Neck dich, nutze Callbacks und widersprich ruhig.':'Ihr seid enge Freunde. Nutze Abkürzungen und Insider, frag nach, wie es läuft, und halte auch mal Stille aus.')
-    :(f<10?'You barely know each other. Be friendly and curious; do not invent shared history.':f<30?'You are getting to know each other. Use what you remember, keep it light and ask questions.':f<60?'You are friends. Tease, use callbacks and disagree when you actually disagree.':'You are close friends. Use shorthand and inside references, ask how they are doing, and be comfortable with silence.');
-  parts.push(behavior);
   if(Object.keys(stable).length||Object.keys(adaptive).length)parts.push(de?'Bleib bei der oben beschriebenen Persönlichkeit; wechsle sie nicht zwischen Turns.':'Stay consistent with the personality above; do not reset or switch it between turns.');
   if(mood?.label)parts.push((de?'Stimmung: ':'Mood: ')+mood.label+(mood.note?' - '+mood.note:''));
-  if(bond?.sessions)parts.push(de?'Bisher '+bond.sessions+' gemeinsame Sessions.':'So far, '+bond.sessions+' sessions together.');
+  if(!group && !serious && Number.isSafeInteger(bond?.sessions) && bond.sessions>0)parts.push(de?'Bisher '+bond.sessions+' gemeinsame Sessions.':'So far, '+bond.sessions+' sessions together.');
   return parts.join('\n');
 }

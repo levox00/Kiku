@@ -6,7 +6,7 @@ import { Store, UserError, ensure, fail, fields, scope, text, languages } from '
 import { AudioFiles, downloadAttachment } from './audio.js';
 import { HaruClient } from './haru.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
-import { MEMORY_KINDS, PRESETS, similarity, retrievability, heat, familiarityLabel, evictionCandidates, coreMemories, personalityBrief } from './brain.js';
+import { MEMORY_KINDS, PRESETS, similarity, retrievability, heat, bondAfterIdle, familiarityLabel, evictionCandidates, coreMemories, personalityBrief } from './brain.js';
 const E=EPHEMERAL; // Discord MessageFlags.Ephemeral
 const names=['dashboard','character','voice','personality','memory','settings','model'];
 const titles={dashboard:'Companion Dashboard',character:'Character Studio',voice:'Voice Studio',personality:'Personality Studio',memory:'Memory Studio',settings:'Companion Settings',model:'Model Studio'};
@@ -23,7 +23,7 @@ export const commands=[cmd('dashboard',[opt('restore','Restore a personal backup
   sub('preset','Apply a personality preset',[choice('preset','Stable starting point; voice and memory stay unchanged',['warm','tsundere','chaotic','calm','mentor'],true)]),
   sub('mode','Choose how learned behavior is proposed',[choice('mode','Manual never adapts; adaptive needs 3 observations; hybrid 5',['manual','adaptive','hybrid'],true)]),
   sub('mood','Set or clear the current mood',[opt('label','Short label; leave empty to clear',3,false),opt('note','Optional detail',3,false),num('energy','Energy 0-100',0,100),num('warmth','Warmth 0-100',0,100)]),
-  sub('bond','Show or reset the familiarity bond',[choice('action','Bond action',[{name:'Show',value:'show'},{name:'Reset',value:'reset'}],false)])
+  sub('bond','View your friendship score, manage banter or reset your bond on this server',[choice('action','Bond action',[{name:'Show',value:'show'},{name:'Reset',value:'reset'}],false)])
 ]),cmd('settings'),cmd('voice',[
   sub('studio','Open Voice Studio'),sub('upload','Create a voice from a reference recording',[opt('audio','WAV, MP3, FLAC or M4A',11,true),opt('permission','I have permission and the recording contains one speaker',5,true),opt('name','Name for this voice',3,false)]),
   sub('preview','Preview the active voice',[opt('channel','Play in your current voice channel (audible to others)',5,false)]),sub('compare','Compare two saved voice profiles'),sub('describe','Save a voice design description (metadata, not voice synthesis)'),sub('import','Import voice metadata with a newly authorized audio file',[opt('configuration','Exported voice JSON file',11,true),opt('audio','Authorized reference recording',11,true),opt('permission','I have permission and this is one speaker',5,true)])]),cmd('memory',[
@@ -48,7 +48,7 @@ export const commands=[cmd('dashboard',[opt('restore','Restore a personal backup
 // routable; anything that mutates stays on the in-memory action table.
 const ROUTES=new Set(['dashboard','voiceStudio','voiceManage','profiles','personality','memories','settings','modelStudio','modelDetail','modelCompare','diagnostics','detail','memoryDetail','memoryStatsPage','memoryContext','memoryPeople','coreMemoriesPage','categories','memoryBriefPage','memoryCandidates','weakMemories','moodEditor','bondPage','friendBriefPage','personalityHistory','relatedMemories','compare','previewActiveVoice','previewProfile','manageProfiles','modelActiveDetails','exportPersonalBackup','exportMemories','activateProfile','memoryReflect','memoryConsolidate','retrievalTest','clearMemories','callAction','callJoin','voiceUploadModal','confirmVoicePreview','modelRemove','modelFallback','modelAction','memoriesPage','acceptProposal','rejectProposal','acceptCandidate','rejectCandidate','togglePin','toggleShare','toggleAutoMemory','toggleConfirmMemory','createCharacterModal','importCharacterModal','addMemoryModal','searchMemoriesModal','clearMemoryModal','editMemoryModal','runAction','confirmClearLearned','confirmPruneLearned','confirmResetBond','importHelp']);
 const SELECTABLE=new Set(['detail','activateVoice','profileAction','editFieldModal','restoreVersionConfirm','pickCompare','setAdaptationMode','editStableModal','personalityPreset','learnedTrait','proposal','setMemoryLimit','setMemoryChars','memoryDetail','openPerson','confirmRestorePersonality','memoryCandidate','browseCategory','settings','modelPick']);
-const CONFIRMABLE=new Set(['clearLearned','pruneLearned','resetBond','forgetMemory','applyPreset','restorePersonality','clearMemorySelection','clearEverything','consolidateMemories']);
+const CONFIRMABLE=new Set(['clearLearned','pruneLearned','forgetMemory','applyPreset','restorePersonality','clearMemorySelection','clearEverything','consolidateMemories']);
 const row=(...components)=>({type:1,components});
 const embed=(title,description,fs=[])=>{const t=cut(title,256),d=cut(description||' ',4000);let budget=3700-t.length-d.length;const fields=[];for(const [name,value] of fs.slice(0,20)){const n=cut(name,256);if(budget<=n.length+1)break;const v=cut(value||'—',Math.min(1000,budget-n.length));fields.push({name:n,value:v});budget-=n.length+v.length;}return {title:t,description:d,color:0x7878ba,fields};};
 const jsonFile=(name,value)=>({attachment:Buffer.from(JSON.stringify(value,null,2)),name});
@@ -154,12 +154,18 @@ export class Studio {
   }
   clearLearned(c){this.store.personality(c.s,{adaptive:{}});return this.changed(c,'personality').then(msg=>this.send(c,note(msg)));}
   pruneLearned(c){const r=this.store.personalityDecay(c.s,{maxAgeDays:45});return this.personality(c,r.removed?'Removed '+r.removed+' stale trait(s); '+r.remaining+' remain.':'No stale learned traits.');}
-  resetBond(c){this.store.resetBond(c.s);return this.changed(c,'personality').then(msg=>this.personality(c,msg));}
   forgetMemory(c,id){this.store.forgetMemory(c.s,id);return this.memories(c,{},'Memory forgotten.');}
   applyPreset(c,name){this.store.personalityPreset(c.s,name);return this.changed(c,'personality').then(msg=>this.personality(c,msg));}
   restorePersonality(c,id){this.store.revertPersonality(c.s,id);return this.changed(c,'personality').then(msg=>this.send(c,note(msg)));}  confirmClearLearned(c){return this.confirm(c,'Clear learned personality','Stable personality is retained.',this.go('clearLearned'));}
   confirmPruneLearned(c){return this.confirm(c,'Prune learned personality','Removes learned traits with no new evidence for 45 days. Stable personality, voice and memories stay.',this.go('pruneLearned'));}
-  confirmResetBond(c){return this.confirm(c,'Reset bond','Sessions, minutes and familiarity return to zero. Memories and personality stay.',this.go('resetBond'));}
+  confirmResetBond(c){
+    return this.confirm(c,'Reset bond','Reset your sessions, minutes and friendship score on this server to zero? Your memories, personality and banter preference stay the same.',async x=>{
+      this.store.resetBond(x.s);
+      this.runtime.resetParticipation?.(x.guild,x.user);
+      await this.changed(x,'personality');
+      return this.bondPage(x);
+    },x=>this.bondPage(x));
+  }
   importHelp(c,offset=0){return this.voiceStudio(c,Number(offset)||0,'Use /voice import with a voice configuration JSON and an authorized audio recording.');}  clearMemorySelection(c,category='',about=''){let n=0;const rs=this.store.list(c.s,'memory',{limit:1000,category});for(const r of rs)if(!about||r.about===about){this.store.remove(c.s,'memory',r.id,r.rev);n++;}return this.memories(c,{},'Deleted '+n+' memories.');}
   clearEverything(c){const n=this.store.clearAllMemories(c.s);return this.memories(c,{},'Deleted '+n+' memories.');}
   consolidateMemories(c){const r=this.store.consolidate(c.s,{language:this.memoryLanguage(c)});return this.memoryStatsPage(c,'Merged '+r.merged+', created '+r.insights+' insight suggestion(s). '+r.weak.length+' weak memories can be reviewed.');}
@@ -460,8 +466,8 @@ export class Studio {
     if(proposals.length)rows.push(row(this.select(c,'Review proposed change',proposals.map(r=>({label:cut(r.reason,100),value:r.id})),this.goSelect('proposal'))));
     const summary=layer=>Object.entries(layer).filter(([,v])=>v).map(([k,v])=>label(k)+': '+v).join('\n')||'Not configured';
     const learned=Object.entries(p.adaptive).filter(([,v])=>v).map(([k,v])=>{const m=p.adaptiveMeta?.[k];const age=m?.updated?Math.round((Date.now()-m.updated)/86400000):null;return label(k)+': '+v+(m?' ('+Math.round((m.confidence??0.6)*100)+'%'+(age!=null?', '+age+'d':'')+')':'');}).join('\n')||'Not configured';
-    const bond=p.bond??{},mood=p.mood??{},ms=this.store.memoryStats(c.s);
-    const brain=[['Role','Friend in a live call: warm, direct, casual'],['Active memories',String(ms.active)+' ('+ms.insights+' insights, '+ms.superseded+' superseded)'],['Recall strength',String(ms.averageRetrievability)+' average retrievability'],['Bond',bond.sessions?`${bond.sessions} sessions · ${Math.round((bond.seconds??0)/60)} min · ${familiarityLabel(bond.familiarity??0)}`:'No sessions recorded'],['Mood',mood.label?mood.label+(mood.note?' - '+mood.note:''):'Neutral']];
+    const bond=bondAfterIdle(p.bond),mood=p.mood??{},ms=this.store.memoryStats(c.s);
+    const brain=[['Role','Friend in a live call: warm, direct, casual'],['Active memories',String(ms.active)+' ('+ms.insights+' insights, '+ms.superseded+' superseded)'],['Recall strength',String(ms.averageRetrievability)+' average retrievability'],['Bond',bond.sessions?`${bond.sessions} sessions · ${Math.round(bond.seconds/60)} min · ${familiarityLabel(bond.familiarity)} · ${bond.familiarity} / 100`:'No sessions recorded'],['Mood',mood.label?mood.label+(mood.note?' - '+mood.note:''):'Neutral']];
     const view=embed(titles.personality,`Mode: ${p.mode}. Adaptive: 3 distinct observations; hybrid: 5. All learned changes require approval; the stable foundation always takes precedence. Manual mode excludes the learned layer.`,[['Stable foundation',summary(p.stable)],['Learned layer',learned],['Pending proposals',String(proposals.length)],...brain]);
     return this.send(c,{...page(view,[...rows,row(this.button(c,'Memory brain',this.go('memoryStatsPage')),this.button(c,'Mood',this.go('moodEditor')),this.button(c,'Friend prompt',this.go('friendBriefPage')))]),...(status?{content:status}:{})});
   }
@@ -470,7 +476,7 @@ export class Studio {
     if(sub==='preset')return this.personalityPreset(c,o.getString('preset'));
     if(sub==='mode'){const mode=o.getString('mode');ensure(['manual','adaptive','hybrid'].includes(mode),'Unknown adaptation mode.');this.store.personality(c.s,{mode});return this.personality(c,await this.changed(c,'personality'));}
     if(sub==='mood')return this.moodCommand(c,o);
-    if(sub==='bond'){const action=o.getString('action')??'show';if(action==='reset')return this.confirm(c,'Reset bond','Sessions, minutes and familiarity return to zero. Memories and personality stay.',this.go('resetBond'));return this.personality(c);}
+    if(sub==='bond')return o.getString('action')==='reset'?this.confirmResetBond(c):this.bondPage(c);
     return this.personality(c);
   }
   async personalityPreset(c,name){
@@ -480,13 +486,25 @@ export class Studio {
   async friendBriefPage(c){
     const p=this.store.prefs(c.s),language=this.memoryLanguage(c);
     const identity=this.store.identity();let name=identity.name;try{if(p.character)name=this.store.get(c.s,'character',p.character).name||identity.name;}catch{}
-    const role=personalityBrief({language,name,stable:p.stable,adaptive:p.mode==='manual'?{}:p.adaptive,mood:p.mood??null,bond:p.bond??null,languageMode:this.runtime.languageMode?.()??'auto'});
+    const role=personalityBrief({language,name,stable:p.stable,adaptive:p.mode==='manual'?{}:p.adaptive,mood:p.mood??null,bond:p.bond,banter:p.banter,languageMode:this.runtime.languageMode?.()??'auto'});
     const brief=this.store.memoryBriefing(c.s,{language});
     return this.send(c,page(embed('Friend brief','This is the context that turns the model from an assistant into a friend in the call. It is rebuilt from the character, bond, mood and remembered facts for every session.',[['Role and behavior',role],['Memory',brief.text||'No memory yet.'],['Rule','No service tone, no help menu, no invented shared history']]),[row(this.button(c,'Personality',this.go('personality')),this.button(c,'Memory Studio',this.go('memories'))),this.nav(c)]));
   }
   async bondPage(c){
-    const b=this.store.prefs(c.s).bond??{},last=b.lastAt?new Date(b.lastAt).toISOString().slice(0,16):'Never';
-    return this.send(c,page(embed('Familiarity bond','Bond grows with shared sessions and idles down slowly. It never changes memory, personality or voice.',[['Sessions',String(b.sessions??0)],['Minutes',String(Math.round((b.seconds??0)/60))],['Familiarity',familiarityLabel(b.familiarity??0)],['Score',String(Math.round((b.familiarity??0)*100))+' / 100'],['Last session',last]]),[row(this.button(c,'Reset bond',this.go('confirmResetBond'),4),this.button(c,'Personality',this.go('personality'))),this.nav(c)]));
+    const p=this.store.prefs(c.s),bond=bondAfterIdle(p.bond),banter=p.banter!==false;
+    const view=embed('Familiarity bond','Your score grows with active call time and starts falling after three days away. At 30 points Kiku may tease you if you play along. The bot operator can see your score, call totals and banter setting in Studio.',[
+      ['Score',`${bond.familiarity} / 100`],['Level',familiarityLabel(bond.familiarity)],
+      ['Sessions',String(bond.sessions)],['Minutes',String(Math.round(bond.seconds/60))],
+      ['Last session',bond.lastAt?`<t:${Math.floor(bond.lastAt/1000)}:f>`:'Never'],
+      ['Banter on this server',`${banter?'On':'Off'} for you. Turning it off blocks Funny actions and asks Kiku to avoid teasing. Rejoin a Duplex call to update the voice prompt. Serious rules still apply.`],
+    ]);
+    // Store the displayed choice explicitly so two open pages cannot invert it twice.
+    const toggle=this.button(c,banter?'Disable banter':'Enable banter',async x=>{
+      this.store.setPrefs(x.s,{banter:!banter});
+      await this.changed(x,'personality');
+      return this.bondPage(x);
+    },banter?2:1);
+    return this.send(c,page(view,[row(toggle,this.button(c,'Reset bond',this.go('confirmResetBond'),4),this.button(c,'Personality',this.go('personality'))),this.nav(c)]));
   }
   async learnedTrait(c,key){
     const p=this.store.prefs(c.s);ensure(Object.hasOwn(fields.personality,key),'Unknown personality trait.');

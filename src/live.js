@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { ensure, UserError } from './store.js';
-import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames } from './live-audio.js';
+import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames, trackParticipation } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
 const script=fileURLToPath(new URL('../bridge/live_audio.py',import.meta.url));
 export const liveCommands=[
@@ -23,7 +23,7 @@ export function liveProfile(snapshot,group=false,callerName=''){
   // tends to talk about 'the other person' instead of addressing them.
   if(!group&&!card.otherName&&callerName)card.otherName=String(callerName).slice(0,80);
   // Group calls receive only memories each participant marked as group-visible.
-  const personality=group?{mode:'manual',stable:snapshot.preferences?.stable??{},memoryBrief:snapshot.memoryBrief??'',languageMode:snapshot.languageMode??'auto'}:{...snapshot.preferences,memoryBrief:snapshot.memoryBrief??'',languageMode:snapshot.languageMode??'auto'};
+  const personality=group?{mode:'manual',group:true,banter:false,stable:snapshot.preferences?.stable??{},memoryBrief:snapshot.memoryBrief??'',languageMode:snapshot.languageMode??'auto'}:{...snapshot.preferences,memoryBrief:snapshot.memoryBrief??'',languageMode:snapshot.languageMode??'auto'};
   return {card,voice:snapshot.voice,bytes:snapshot.reference,personality};
 }
 // Testable, explicit lease: only one live conversation; released after teardown.
@@ -179,7 +179,7 @@ export class LiveCalls {
     ensure(!this.closing&&!i.user.bot,'Kiku is unavailable.');
     const ch=this.channelFor(i);ensure(ch?.members?.has(i.user.id),'Join a voice channel where Kiku can connect and speak.');
     const notice=this.moderationNotice(i.guildId);
-    const moderation=notice?' '+notice:'';
+    const moderation=' Active call time builds your friendship score here. Use /personality bond to reset it or disable banter.'+(notice?' '+notice:'');
     if(this.staleSession(i)){await this.stop(this.lease.current,'Stale live session cleaned up.');}
     let current=this.lease.current;
     if(current){
@@ -243,15 +243,29 @@ export class LiveCalls {
       const capture={utcMs:Date.now(),monotonicMs:performance.now()};
       // The listening filter is re-read per packet, so changing it applies without a restart.
       let allowed=true;try{allowed=this.canListen(user)!==false;}catch{}
-      if(!allowed){if(!m.filtered){m.filtered=true;this.log('[Live] Not listening to '+user+': the listening allow-list does not include this user.');}return;}
-      try{const pcm=downsample(Buffer.from(m.decoder.decode(packet)));s.lastActivity=Date.now();try{this.asr?.tap?.(user,pcm,name,capture);}catch{}m.input.push(pcm);}catch{if(++m.errors>20)failed();}
+      if(!allowed){m.lastVoiceMs=undefined;if(!m.filtered){m.filtered=true;this.log('[Live] Not listening to '+user+': the listening allow-list does not include this user.');}return;}
+      try{
+        const pcm=downsample(Buffer.from(m.decoder.decode(packet)));
+        s.lastActivity=Date.now();
+        if(!s.setupPending)trackParticipation(m,pcm,capture.monotonicMs);
+        try{this.asr?.tap?.(user,pcm,name,capture);}catch{}
+        m.input.push(pcm);
+      }catch{if(++m.errors>20)failed();}
     });
     m.subscription.on('error',failed);m.subscription.on('close',failed);
+  }
+  resetParticipation(guildId,user){
+    const s=this.lease.current;
+    const mic=s?.guildId===guildId && s.mics.get(user);
+    if(mic){mic.activeMs=0;mic.lastVoiceMs=undefined;}
   }
   detachMic(s,user){
     const m=s.mics.get(user);if(!m)return;s.mics.delete(user);
     try{this.asr?.detach?.(user);}catch{}
     try{m.subscription.destroy();}catch{}try{m.decoder.delete();}catch{}m.input.clear();
+    // Guests can leave before the caller. Commit each mic once on detach.
+    const seconds=Math.floor((m.activeMs??0)/1000);
+    if(seconds>0)try{this.studio.noteSession?.(s.guildId,user,seconds);}catch{this.log('[Live] Could not update friendship.');}
   }
   async start(i,{group=false}={}){
     ensure(!this.unloadBusy(),'Models are unloading. Try again when it finishes.');
@@ -479,7 +493,6 @@ export class LiveCalls {
       for(const user of participants)this.detachMic(s,user);try{s.playout?.destroy();}catch{}try{s.player?.stop(true);}catch{}
       try{s.connection?.destroy();}catch{}
       try{s.encoder?.delete();}catch{}s.output?.clear();
-      if(s.audio){const seconds=Math.round((Date.now()-s.audio.startedAt)/1000);for(const user of participants)try{this.studio.noteSession?.(s.guildId,user,seconds);}catch{}}
       const p=s.bridge;if(p){try{p.stdin.end();}catch{}if(p.exitCode===null&&p.signalCode===null){await new Promise(ok=>{let done=false;const finish=()=>{if(done)return;done=true;clearTimeout(t);p.off('exit',finish);ok();};const t=setTimeout(()=>{try{p.kill('SIGKILL');}catch{}finish();},1500);p.once('exit',finish);try{p.kill('SIGTERM');}catch{finish();}});}}
       this.log('[Live] '+reason);
     }).finally(()=>{if(!s.setupPending)this.lease.release(s);});

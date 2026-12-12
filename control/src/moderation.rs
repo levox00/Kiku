@@ -10,6 +10,12 @@ const ACTIONS: [(&str, &str); 5] = [
     ("mute", "Server mute"),
     ("deafen", "Server deafen"),
 ];
+const MIN_BONDS: [(&str, &str); 4] = [
+    ("anyone", "Anyone"),
+    ("acquaintance", "Acquaintances (10+)"),
+    ("friend", "Friends (30+)"),
+    ("close", "Close friends (60+)"),
+];
 
 pub(super) static SHIELD: Icon = Icon {
     name: "voice-moderation",
@@ -28,12 +34,60 @@ struct Server {
     id: String,
     name: String,
     channels: Vec<(String, String)>,
+    bonds: Vec<Bond>,
     last_result: String,
     draft: Draft,
 }
 
+// Refresh member summaries independently of the local rules draft.
+struct Bond {
+    name: String,
+    level: &'static str,
+    score: f32,
+    history: String,
+    banter: bool,
+}
+
+impl Bond {
+    fn parse(value: &Value) -> Self {
+        let name = value["name"].as_str().unwrap_or_default().trim();
+        let has_id = name
+            .split(|c: char| !c.is_ascii_digit())
+            .any(|part| part.len() >= 17);
+        let sessions = value["sessions"].as_u64().unwrap_or_default();
+        let seconds = value["seconds"].as_u64().unwrap_or_default();
+        let time = match seconds {
+            0..60 => format!("{seconds}s"),
+            60..3600 => format!("{}m", seconds / 60),
+            _ => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
+        };
+        let unit = if sessions == 1 { "session" } else { "sessions" };
+        Self {
+            name: if name.is_empty() || has_id {
+                "Member"
+            } else {
+                name
+            }
+            .to_owned(),
+            level: match value["level"].as_str() {
+                Some("close friend") => "Close friend",
+                Some("friend") => "Friend",
+                Some("acquaintance") => "Acquaintance",
+                _ => "Stranger",
+            },
+            score: value["score"]
+                .as_f64()
+                .unwrap_or_default()
+                .clamp(0.0, 100.0) as f32,
+            history: format!("{sessions} {unit} · {time}"),
+            banter: value["banter"].as_bool().unwrap_or(true),
+        }
+    }
+}
+
 struct Draft {
     rules: [Rule; 2],
+    funny_min_bond: String,
     preview: bool,
     cooldown: u64,
     dirty: bool,
@@ -87,6 +141,7 @@ impl Server {
         Ok(json!({"guildId": self.id, "settings": {
             "previewOnly": self.draft.preview,
             "cooldownSeconds": self.draft.cooldown,
+            "funnyMinBond": self.draft.funny_min_bond,
             "funny": self.draft.rules[0].payload(),
             "serious": self.draft.rules[1].payload(),
         }}))
@@ -133,12 +188,24 @@ impl Moderation {
                             Some((c["id"].as_str()?.into(), c["name"].as_str()?.into()))
                         })
                         .collect(),
+                    bonds: s["bonds"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .take(50)
+                        .map(Bond::parse)
+                        .collect(),
                     last_result: s["lastResult"].as_str().unwrap_or_default().into(),
                     draft: drafts.remove(id).unwrap_or_else(|| Draft {
                         rules: [
                             Rule::parse(&settings["funny"]),
                             Rule::parse(&settings["serious"]),
                         ],
+                        funny_min_bond: settings["funnyMinBond"]
+                            .as_str()
+                            .filter(|value| MIN_BONDS.iter().any(|(id, _)| id == value))
+                            .unwrap_or("friend")
+                            .into(),
                         preview: settings["previewOnly"].as_bool().unwrap_or(true),
                         cooldown: settings["cooldownSeconds"].as_u64().unwrap_or(60),
                         dirty: false,
@@ -195,6 +262,7 @@ pub(super) enum Kind {
 pub(super) enum Choice {
     Server,
     Cooldown,
+    MinBond,
     Action(Kind),
     Channel(Kind),
 }
@@ -204,6 +272,7 @@ impl Choice {
         match self {
             Self::Server => "moderation-server",
             Self::Cooldown => "moderation-cooldown",
+            Self::MinBond => "funny-min-bond",
             Self::Action(Kind::Funny) => "funny-action",
             Self::Action(Kind::Serious) => "serious-action",
             Self::Channel(Kind::Funny) => "funny-channel",
@@ -215,6 +284,7 @@ impl Choice {
         match self {
             Self::Server => "Discord server",
             Self::Cooldown => "Cooldown per speaker",
+            Self::MinBond => "Who can trigger Funny",
             Self::Action(Kind::Funny) => "Funny action",
             Self::Action(Kind::Serious) => "Serious action",
             Self::Channel(_) => "Destination channel",
@@ -235,6 +305,7 @@ impl Choice {
             Self::Cooldown => [10, 30, 60, 120, 300]
                 .map(|n| (n.to_string(), format!("{n} seconds")))
                 .into(),
+            Self::MinBond => MIN_BONDS.map(|(id, name)| (id.into(), name.into())).into(),
             Self::Action(_) => ACTIONS.map(|(id, name)| (id.into(), name.into())).into(),
             Self::Channel(kind) if server.draft.rules[kind as usize].action == "move" => {
                 server.channels.clone()
@@ -250,6 +321,7 @@ impl Choice {
         match self {
             Self::Server => server.id.clone(),
             Self::Cooldown => server.draft.cooldown.to_string(),
+            Self::MinBond => server.draft.funny_min_bond.clone(),
             Self::Action(kind) => server.draft.rules[kind as usize].action.clone(),
             Self::Channel(kind) => {
                 let id = &server.draft.rules[kind as usize].channel;
@@ -279,6 +351,7 @@ impl Choice {
                     panel.edit().cooldown = n;
                 }
             }
+            Self::MinBond => panel.edit().funny_min_bond = id.into(),
             Self::Action(kind) => panel.edit().rules[kind as usize].action = id.into(),
             Self::Channel(kind) => panel.edit().rules[kind as usize].channel = id.into(),
         }
@@ -313,6 +386,14 @@ fn rule_card(s: &State, draft: &Draft, kind: Kind) -> El {
         ),
     };
     let rule = &draft.rules[kind as usize];
+    let mut actions = row()
+        .w_full()
+        .gap(12.0)
+        .flex_wrap()
+        .child(Choice::Action(kind).select(s));
+    if kind == Kind::Funny {
+        actions = actions.child(Choice::MinBond.select(s));
+    }
     let mut body = col()
         .w_full()
         .gap(10.0)
@@ -337,11 +418,93 @@ fn rule_card(s: &State, draft: &Draft, kind: Kind) -> El {
                         }),
                 ),
         )
-        .child(Choice::Action(kind).select(s));
+        .child(actions);
     if rule.action == "move" {
         body = body.child(Choice::Channel(kind).select(s));
     }
+    if kind == Kind::Serious {
+        body = body.child(hint(
+            "The same rule applies at every friendship level, even when banter is off.",
+        ));
+    }
     col().min_w(258.0).grow(1.0).child(card(s, title, body))
+}
+
+fn friendships(s: &State, members: &[Bond]) -> El {
+    let mut body = col().w_full().gap(9.0).child(hint(
+        "Members can use /personality bond in Discord to check their score or opt out of teasing and Funny actions.",
+    ));
+    if members.is_empty() {
+        body = body.child(hint("No friendship scores yet for this server."));
+    }
+    for (index, member) in members.iter().enumerate() {
+        let mut identity = row().grow(1.0).min_w(172.0).center_y().gap(8.0).child(
+            text(member.name.clone())
+                .font(type_::BODY)
+                .color(ink())
+                .min_w(0.0)
+                .grow(1.0)
+                .max_lines(1)
+                .truncate(),
+        );
+        if !member.banter {
+            identity = identity.child(
+                text("Banter off")
+                    .key(format!("banter-off-{index}"))
+                    .font(type_::LABEL)
+                    .color(muted()),
+            );
+        }
+        let usage = row()
+            .min_w(214.0)
+            .grow(1.0)
+            .gap(12.0)
+            .center_y()
+            .flex_wrap()
+            .child(identity)
+            .child(
+                text(member.history.clone())
+                    .font(type_::LABEL)
+                    .color(muted()),
+            );
+        let bar = row()
+            .grow(1.0)
+            .min_w(32.0)
+            .h(5.0)
+            .radius(3.0)
+            .fill(line())
+            .child(
+                el().grow(member.score)
+                    .h(5.0)
+                    .radius(3.0)
+                    .fill(s.tint.accent()),
+            )
+            .child(el().grow(100.0 - member.score));
+        let rating = row()
+            .min_w(214.0)
+            .grow(1.0)
+            .gap(10.0)
+            .center_y()
+            .child(text(member.level).font(type_::LABEL).color(ink()).w(92.0))
+            .child(bar)
+            .child(
+                text(format!("{} / 100", member.score))
+                    .font(type_::LABEL)
+                    .color(muted())
+                    .w(66.0),
+            );
+        body = body.child(el().w_full().h(1.0).fill(line())).child(
+            row()
+                .key(format!("bond-{index}"))
+                .w_full()
+                .gap(16.0)
+                .center_y()
+                .flex_wrap()
+                .child(usage)
+                .child(rating),
+        );
+    }
+    card(s, "FRIENDSHIPS · PRIVATE", body)
 }
 
 pub(super) fn page(s: &State) -> El {
@@ -482,6 +645,7 @@ pub(super) fn page(s: &State) -> El {
             .child(refresh_button)
             .child(save_button),
     )
+    .child(friendships(s, &server.bonds))
 }
 
 pub(super) fn seed(st: &mut State) {
@@ -491,8 +655,13 @@ pub(super) fn seed(st: &mut State) {
     st.moderation.update(&json!({"servers":[{
         "id":"demo","name":"Demo server",
         "voiceChannels":[{"id":"lounge","name":"Lounge"},{"id":"quiet","name":"Quiet room"}],
+        "bonds":[
+            {"name":"Mika","score":74.5,"level":"close friend","sessions":16,"seconds":15660,"banter":true},
+            {"name":"Robin","score":36,"level":"friend","sessions":8,"seconds":6240,"banter":false},
+            {"name":"Alex","score":14,"level":"acquaintance","sessions":3,"seconds":2400,"banter":true}
+        ],
         "settings":{
-            "previewOnly":true,"cooldownSeconds":60,
+            "previewOnly":true,"cooldownSeconds":60,"funnyMinBond":"friend",
             "funny":{"action":"move","channelId":"quiet","phrases":["Kiku Abflug","Kiku eject me"]},
             "serious":{"action":"mute","channelId":"","phrases":["du Idiot","you idiot"]}
         }
@@ -511,6 +680,8 @@ mod tests {
         let b = json!({"id":"b", "name":"B", "voiceChannels":[]});
         let data = json!({"servers":[a, b]});
         s.moderation.update(&data, None);
+        assert_eq!(Choice::MinBond.selection(&s), "friend");
+        Choice::MinBond.choose(&mut s, "close");
         Choice::Action(Kind::Funny).choose(&mut s, "move");
         let channel = Choice::Channel(Kind::Funny);
         channel.choose(&mut s, "unknown");
@@ -522,6 +693,7 @@ mod tests {
         let body = s.moderation.current().unwrap().payload().unwrap();
         assert_eq!(body["guildId"], "b");
         assert_eq!(body["settings"]["previewOnly"], true);
+        assert_eq!(body["settings"]["funnyMinBond"], "friend");
         assert_eq!(body["settings"]["cooldownSeconds"], 120);
         assert_eq!(body["settings"]["funny"]["action"], "off");
         assert_eq!(body["settings"]["funny"]["channelId"], "");
@@ -537,6 +709,34 @@ mod tests {
             })
         );
         assert_eq!(body["settings"]["cooldownSeconds"], 60);
+        assert_eq!(body["settings"]["funnyMinBond"], "close");
+    }
+
+    #[test]
+    fn refresh_updates_private_scores_without_overwriting_or_uploading_drafts() {
+        let mut s = State::default();
+        let mut data = json!({"servers":[{
+            "id":"a", "name":"A", "settings":{"funnyMinBond":"anyone"},
+            "bonds":[{"name":"<@123456789012345678>","level":"stranger","score":0,"sessions":1,"seconds":42,"banter":false}]
+        }]});
+        s.moderation.update(&data, None);
+        assert_eq!(Choice::MinBond.selection(&s), "anyone");
+        let first = &s.moderation.current().unwrap().bonds[0];
+        assert_eq!(first.name, "Member");
+        assert_eq!(first.history, "1 session · 42s");
+        assert!(!first.banter);
+        Choice::MinBond.choose(&mut s, "acquaintance");
+        Choice::MinBond.choose(&mut s, "invalid");
+        data["servers"][0]["bonds"] = json!([{"name":"Alex","level":"friend","score":35.5,"sessions":8,"seconds":6180,"banter":true}]);
+        s.moderation.update(&data, None);
+        let server = s.moderation.current().unwrap();
+        assert_eq!(server.bonds[0].name, "Alex");
+        assert_eq!(server.bonds[0].score, 35.5);
+        assert_eq!(server.bonds[0].history, "8 sessions · 1h 43m");
+        let body = server.payload().unwrap();
+        assert_eq!(body["settings"]["funnyMinBond"], "acquaintance");
+        assert!(body.get("bonds").is_none() && body["settings"].get("bonds").is_none());
+        assert!(body["settings"]["serious"].get("minBond").is_none());
     }
 
     fn click(rt: &mut Runtime<State>, key: &str, time: f64) {
@@ -549,6 +749,24 @@ mod tests {
         rt.pointer_up(x + w * 0.5, y + h * 0.5);
         rt.frame(time);
         rt.frame(time + 0.3);
+    }
+
+    #[test]
+    fn friendship_filter_only_applies_to_funny_and_shows_opt_outs() {
+        let mut s = State::default();
+        seed(&mut s);
+        s.animations = false;
+        let mut rt = Runtime::new(s, view, (1320.0, 1000.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("banter-off-1").is_some());
+        assert!(rt.presented("banter-off-0").is_none());
+        let [_, y, _, h] = rt.presented("bond-2").unwrap().0;
+        assert!(y + h <= 1000.0);
+        click(&mut rt, "funny-min-bond", 0.1);
+        click(&mut rt, "funny-min-bond-close", 0.6);
+        let body = rt.state.moderation.current().unwrap().payload().unwrap();
+        assert_eq!(body["settings"]["funnyMinBond"], "close");
+        assert_eq!(body["settings"]["serious"]["action"], "mute");
     }
 
     #[test]
@@ -591,9 +809,13 @@ mod tests {
                 "moderation-preview",
                 "funny-phrases",
                 "funny-action",
+                "funny-min-bond",
                 "funny-channel",
                 "serious-phrases",
                 "serious-action",
+                "bond-0",
+                "banter-off-1",
+                "bond-2",
                 "moderation-refresh",
                 "moderation-save",
             ] {

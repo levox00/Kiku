@@ -37,6 +37,15 @@ export function createVoicePlayout(session, onError, onFrame){
   }});
 }
 const rms=frame=>{let sum=0;for(let i=0;i<frame.length;i+=2){const n=frame.readInt16LE(i)/32768;sum+=n*n;}return Math.sqrt(sum/(frame.length/2));};
+// Estimate conversation time separately for each subscribed speaker. Count
+// short pauses between audible packets, but never setup time or long absences.
+// The mic holds two numbers, no speech samples or transcript.
+export function trackParticipation(mic, pcm, monotonicMs) {
+  if (!pcm.length || rms(pcm) < AUDIBLE_RMS) return;
+  const gap = monotonicMs - mic.lastVoiceMs;
+  mic.activeMs = (mic.activeMs ?? 0) + (gap >= 0 && gap <= 60000 ? gap : pcm.length / 48);
+  mic.lastVoiceMs = monotonicMs;
+}
 // Adaptive jitter buffer. An underrun is an episode, not every silent pull: after a
 // real gap the buffer re-primes instead of emitting chopped partial frames.
 export class PcmQueue {

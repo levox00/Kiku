@@ -791,8 +791,9 @@ export class Cascade {
       return {directReply, userText};
     }
 
-    // 2. Personality brief (character + learned traits + bond).
-    const brief = await this.personalityText({ scope, userId, name, language });
+    // Include only the current speaker's tone. Unknown audiences get group boundaries.
+    const group = this.group || listeners.length !== 1 || listeners[0].id !== userId;
+    const brief = await this.personalityText({ scope, userId, name, language, group, utterance: segment.text });
     if (signal.aborted) return;
 
     // Re-check the actual listeners after retrieval and personality I/O.

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import {MEMORY_KINDS,memoryMeta,normalizeMemory,rankMemories,memoryBrief,peopleBrief,shouldMerge,mergeInto,extractMemories,bondAfterSession,bondAfterIdle,moodAfterIdle,preset,reconcile,supersedePatch,linkCandidates,coreMemories,reinforce,retrievability,reflect,evictionCandidates,baseStrength} from './brain.js';
+import {MEMORY_KINDS,memoryMeta,normalizeMemory,rankMemories,memoryBrief,peopleBrief,shouldMerge,mergeInto,extractMemories,bondAfterSession,bondAfterIdle,familiarityLabel,moodAfterIdle,preset,reconcile,supersedePatch,linkCandidates,coreMemories,reinforce,retrievability,reflect,evictionCandidates,baseStrength} from './brain.js';
 export class UserError extends Error {}
 export const fail = s => { throw new UserError(s); };
 export const ensure = (condition, msg) => { if (!condition) fail(msg); };
@@ -222,7 +222,48 @@ export class Store {
     // memory is off, but only keep a transcript excerpt when it is on.
     if(userId)this.notePerson(s,{userId,name,transcript:p.autoMemory?text:null});
     if(!p.autoMemory)return {state:'disabled',saved:0,pending:0};const found=extractMemories(text);let saved=0,pending=0;for(const m of found){const r=this.offerMemory(s,m,{important:(m.importance??3)>=5});if(r.state==='saved')saved++;else if(r.state==='pending')pending++;}return {state:'captured',saved,pending};}
-  recordSession(s,seconds){const p=this.prefs(s),now=Date.now();const bond=bondAfterSession(bondAfterIdle(p.bond??{},now),seconds,now);return this.setPrefs(s,{bond});}
+  friendship(guildId,userId) {
+    const p = this.prefs(scope(guildId,userId));
+    return {score: bondAfterIdle(p.bond).familiarity, banter: p.banter !== false};
+  }
+  friendships(guildId) {
+    ensure(/^\d{1,20}$/.test(guildId ?? ''), 'Open Studio in a server.');
+    const prefix = `${guildId}:`, pattern = prefix + '[0-9]*';
+    const at = now();
+    // Include new speakers before their first completed session and older
+    // session records without a matching person. SQLite's single MAX picks
+    // the name from the latest matching row. No transcript leaves SQLite.
+    const rows = this.db.prepare(`
+      WITH speakers AS (
+        SELECT scope, json_extract(body,'$.name') AS name, updated AS seen
+        FROM items
+        WHERE scope GLOB ? AND kind='person' AND json_valid(body)
+          AND scope = ? || json_extract(body,'$.userId')
+        UNION ALL
+        SELECT scope, NULL, 0 FROM prefs
+        WHERE scope GLOB ? AND json_valid(body) AND json_type(body,'$.bond.sessions')='integer'
+          AND json_extract(body,'$.bond.sessions') > 0
+      ), latest AS (
+        SELECT scope, name, MAX(seen) AS seen FROM speakers
+        WHERE length(scope) <= ? AND substr(scope, ?) NOT GLOB '*[^0-9]*'
+        GROUP BY scope
+      )
+      SELECT l.scope, l.name, json_extract(p.body,'$.bond','$.banter') AS settings
+      FROM latest l LEFT JOIN prefs p ON p.scope=l.scope AND json_valid(p.body)
+      ORDER BY MAX(l.seen, CASE WHEN json_type(p.body,'$.bond.lastAt')='integer'
+        THEN json_extract(p.body,'$.bond.lastAt') ELSE 0 END) DESC, l.scope LIMIT 50
+    `).all(pattern, prefix, pattern, prefix.length + 20, prefix.length + 1);
+    return rows.map(row => {
+      const [raw, banter] = row.settings ? parse(row.settings) : [];
+      const {familiarity: score, sessions, seconds} = bondAfterIdle(raw, at);
+      const uid = row.scope.slice(prefix.length);
+      const label = typeof row.name === 'string' ? row.name.trim() : '';
+      const name = !label || label === uid || label === 'User ' + uid || /\d{17,}/.test(label)
+        ? 'Unknown speaker' : label;
+      return {name, score, level: familiarityLabel(score), sessions, seconds, banter: banter !== false};
+    });
+  }
+  recordSession(s,seconds){return this.setPrefs(s,{bond:bondAfterSession(this.prefs(s).bond,seconds)});}
   setMood(s,mood){if(mood==null){this.setPrefs(s,{mood:null});return null;}ensure(typeof mood==='object','Invalid mood.');const label=text(mood.label,40,true),note=text(mood.note??'',200),energy=Math.round(Number(mood.energy??50)),warmth=Math.round(Number(mood.warmth??50));ensure(Number.isFinite(energy)&&energy>=0&&energy<=100&&Number.isFinite(warmth)&&warmth>=0&&warmth<=100,'Mood values must be 0-100.');const next={label,note,energy,warmth,updated:Date.now()};this.setPrefs(s,{mood:next});return next;}
   // Learned traits fade like memories. Only traits with no new evidence for
   // maxAgeDays are pruned; the stable foundation and the voice never change.
@@ -261,6 +302,8 @@ export class Store {
   importMemories(s,doc){ensure(doc?.schema===1&&doc.kind==='memories'&&Array.isArray(doc.data)&&doc.data.length<=1000,'Invalid memory export.');return this.tx(()=>doc.data.map(x=>this.create(s,'memory',x)));}
   exportMemories(s){return {schema:1,kind:'memories',data:this.list(s,'memory',{limit:1000}).map(r=>memoryPatch(r))};}
   exportPersonal(s){const p=this.prefs(s),rows=this.list(s,'memory',{limit:1000});return {schema:1,kind:'personalBackup',data:{characters:this.list(s,'character',{limit:100}).map(r=>({key:r.id,data:clean('character',r)})),activeCharacter:p.character,memories:rows.map(r=>memoryPatch(r)),personality:{mode:p.mode,stable:p.stable,adaptive:p.adaptive,adaptiveMeta:p.adaptiveMeta??{},mood:p.mood??null,bond:p.bond??null,memoryLimit:p.memoryLimit??8,memoryChars:p.memoryChars??900},privacy:{autoMemory:p.autoMemory,confirmMemory:p.confirmMemory}}};}
-  importPersonal(s,doc){ensure(doc?.schema===1&&doc.kind==='personalBackup'&&doc.data&&typeof doc.data==='object','Invalid personal backup.');const d=doc.data;ensure(Array.isArray(d.characters)&&d.characters.length<=100&&Array.isArray(d.memories)&&d.memories.length<=1000,'Invalid backup limits.');ensure(['manual','adaptive','hybrid'].includes(d.personality?.mode)&&typeof d.privacy?.autoMemory==='boolean'&&typeof d.privacy?.confirmMemory==='boolean','Invalid backup settings.');const stable=clean('personality',d.personality.stable,true),adaptive=clean('personality',d.personality.adaptive,true);const mood=d.personality.mood&&typeof d.personality.mood==='object'?{label:text(d.personality.mood.label??'',40),note:text(d.personality.mood.note??'',200),energy:Math.round(Number(d.personality.mood.energy??50)),warmth:Math.round(Number(d.personality.mood.warmth??50)),updated:now()}:null;const bond=d.personality.bond&&typeof d.personality.bond==='object'?{sessions:Math.max(0,Math.round(Number(d.personality.bond.sessions??0))),seconds:Math.max(0,Math.round(Number(d.personality.bond.seconds??0))),familiarity:Math.max(0,Math.min(100,Number(d.personality.bond.familiarity??0))),lastAt:Number(d.personality.bond.lastAt)||null}:null;return this.tx(()=>{const ids=new Map();for(const item of d.characters){ensure(typeof item.key==='string'&&!ids.has(item.key),'Invalid character identifier.');ids.set(item.key,this.create(s,'character',item.data).id);}for(const item of d.memories)this.create(s,'memory',item);this.setPrefs(s,{stable,adaptive,mode:d.personality.mode,autoMemory:d.privacy.autoMemory,confirmMemory:d.privacy.confirmMemory,...(d.personality.adaptiveMeta&&typeof d.personality.adaptiveMeta==='object'?{adaptiveMeta:d.personality.adaptiveMeta}:{}),...(mood?{mood}:{}),...(bond?{bond}:{}),...(['number'].includes(typeof d.personality.memoryLimit)?{memoryLimit:Math.max(1,Math.min(20,d.personality.memoryLimit))}:{}),...(['number'].includes(typeof d.personality.memoryChars)?{memoryChars:Math.max(200,Math.min(1600,d.personality.memoryChars))}:{}),...(ids.has(d.activeCharacter)?{character:ids.get(d.activeCharacter)}:{})});return {characters:d.characters.length,memories:d.memories.length};});}
+  // Backups are user-editable. Keep the locally earned bond and banter
+  // preference even when a backup includes these fields.
+  importPersonal(s,doc){ensure(doc?.schema===1&&doc.kind==='personalBackup'&&doc.data&&typeof doc.data==='object','Invalid personal backup.');const d=doc.data;ensure(Array.isArray(d.characters)&&d.characters.length<=100&&Array.isArray(d.memories)&&d.memories.length<=1000,'Invalid backup limits.');ensure(['manual','adaptive','hybrid'].includes(d.personality?.mode)&&typeof d.privacy?.autoMemory==='boolean'&&typeof d.privacy?.confirmMemory==='boolean','Invalid backup settings.');const stable=clean('personality',d.personality.stable,true),adaptive=clean('personality',d.personality.adaptive,true);const mood=d.personality.mood&&typeof d.personality.mood==='object'?{label:text(d.personality.mood.label??'',40),note:text(d.personality.mood.note??'',200),energy:Math.round(Number(d.personality.mood.energy??50)),warmth:Math.round(Number(d.personality.mood.warmth??50)),updated:now()}:null;return this.tx(()=>{const ids=new Map();for(const item of d.characters){ensure(typeof item.key==='string'&&!ids.has(item.key),'Invalid character identifier.');ids.set(item.key,this.create(s,'character',item.data).id);}for(const item of d.memories)this.create(s,'memory',item);this.setPrefs(s,{stable,adaptive,mode:d.personality.mode,autoMemory:d.privacy.autoMemory,confirmMemory:d.privacy.confirmMemory,...(d.personality.adaptiveMeta&&typeof d.personality.adaptiveMeta==='object'?{adaptiveMeta:d.personality.adaptiveMeta}:{}),...(mood?{mood}:{}),...(['number'].includes(typeof d.personality.memoryLimit)?{memoryLimit:Math.max(1,Math.min(20,d.personality.memoryLimit))}:{}),...(['number'].includes(typeof d.personality.memoryChars)?{memoryChars:Math.max(200,Math.min(1600,d.personality.memoryChars))}:{}),...(ids.has(d.activeCharacter)?{character:ids.get(d.activeCharacter)}:{})});return {characters:d.characters.length,memories:d.memories.length};});}
   snapshot(s){const p=this.prefs(s);return {preferences:p,character:p.character?this.get(s,'character',p.character):null,voice:p.voice?this.get(s,'voice',p.voice):null,memories:this.list(s,'memory',{limit:1000})};}
 }

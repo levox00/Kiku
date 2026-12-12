@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { ChannelType } from 'discord.js';
 import { startControlBridge } from '../setup/control-bridge.mjs';
 import { VoiceModeration } from '../src/moderation.js';
+import { Store } from '../src/store.js';
 import { LiveCalls } from '../src/live.js';
 import { AsrHub } from '../src/asr.js';
 
@@ -16,7 +17,7 @@ const userId = '555555555555555555';
 const rules = () => ({
   funny: { action: 'move', channelId, phrases: ['Kiku Abflug', 'Kiku eject me'] },
   serious: { action: 'mute', channelId: '', phrases: ['du Idiot', 'you idiot'] },
-  cooldownSeconds: 30, previewOnly: false,
+  funnyMinBond: 'friend', cooldownSeconds: 30, previewOnly: false,
 });
 
 function fixture(t, options = {}) {
@@ -34,6 +35,7 @@ function fixture(t, options = {}) {
   let time = 0;
   const load = () => new VoiceModeration({
     client, dataDir, log: line => logs.push(line), now: () => time,
+    store: { friendship: () => ({ score: 30, banter: true }), friendships: () => [] },
     apply: async request => { calls.push(request); return 'applied'; }, ...options,
   });
   const mod = load();
@@ -74,6 +76,7 @@ test('bad settings, unsupported channels and write failures never activate new r
   f.save(rules());
   for (const patch of [
     { previewOnly: 0 }, { cooldownSeconds: 0 }, { cooldownSeconds: '60' }, { serious: null },
+    { funnyMinBond: 'stranger' }, { funnyMinBond: ['friend'] }, { funnyMinBond: 'toString' },
     ...[{ action: 'kick' }, { channelId: '' }, { channelId: otherRoom }, { channelId: '666666666666666666' },
       { phrases: ['x'] }, { phrases: [',,'] }, { phrases: ['!!!'] }, { phrases: ['a'.repeat(65)] },
       { phrases: [null] }, { phrases: [] }, { phrases: Array(13).fill('test') },
@@ -123,6 +126,85 @@ test('funny requires an entire utterance, serious uses whole words and wins over
   assert.deepEqual(f.calls.map(x => [x.userId, x.category, x.action]), [
     [userId, 'funny', 'move'], ['second', 'serious', 'mute'], ['third', 'serious', 'mute'],
   ]);
+});
+
+test('existing rules default to friends and every Funny threshold is inclusive', async t => {
+  const member = { score: 0, banter: true };
+  const f = fixture(t, { store: { friendship: () => member, friendships: () => [] } });
+  const legacy = rules();
+  delete legacy.funnyMinBond;
+  writeFileSync(join(f.dataDir, 'moderation.json'), JSON.stringify({ [guildId]: legacy }));
+  assert.deepEqual(f.load().control({ method: 'GET' }).servers[0].settings, rules());
+  for (const [level, min] of [['anyone', 0], ['acquaintance', 10], ['friend', 30], ['close', 60]]) {
+    f.save({ ...rules(), funnyMinBond: level });
+    const before = f.calls.length;
+    if (min) {
+      member.score = min - 0.1;
+      await f.speak('Kiku Abflug');
+      assert.match(f.logs.at(-1), /Below the friendship minimum/);
+      assert.equal(f.calls.length, before);
+    }
+    member.score = min;
+    await f.speak('Kiku Abflug');
+    assert.equal(f.calls.length, before + 1);
+    assert.equal(f.load().control({ method: 'GET' }).servers[0].settings.funnyMinBond, level);
+    f.advance(30000);
+  }
+});
+
+test('earned friendship, opt-out and reset affect only the speaker on their own server', async t => {
+  const f = fixture(t);
+  const store = new Store(f.dataDir);
+  try {
+    f.mod.store = store;
+    const key = guildId + ':' + userId;
+    store.notePerson(key, { userId, name: 'Alex', transcript: 'private speech' });
+    f.save({ ...rules(), previewOnly: true });
+    await f.speak('Kiku Abflug');
+    assert.match(f.logs.at(-1), /Below the friendship minimum/);
+    for (let i=0; i<5; i++) store.recordSession(key, 1200);
+    await f.speak('Kiku Abflug');
+    assert.match(f.logs.at(-1), /Preview only/);
+    assert.equal(f.mod.seriousTone(guildId, 'du Idiot'), false);
+    const { servers } = f.save(rules());
+    assert.deepEqual(servers[0].bonds, [
+      { name: 'Alex', score: 30, level: 'friend', sessions: 5, seconds: 6000, banter: true },
+    ]);
+    assert.deepEqual(servers[1].bonds, []);
+    assert.equal(f.mod.seriousTone(guildId, 'hey du Idiot'), true);
+    assert.equal(f.mod.seriousTone(otherGuild, 'hey du Idiot'), false);
+    await f.speak('Kiku Abflug');
+    assert.deepEqual(f.calls.map(x => x.category), ['funny']);
+    const pending = f.calls[0];
+    assert.equal(pending.isCurrent(), true);
+    store.setPrefs(key, { banter: false });
+    assert.equal(pending.isCurrent(), false);
+    f.advance(30000);
+    f.save({ ...rules(), funnyMinBond: 'anyone' });
+    await f.speak('Kiku Abflug');
+    assert.match(f.logs.at(-1), /Banter off/);
+    await f.speak('du Idiot');
+    assert.deepEqual(f.calls.map(x => x.category), ['funny', 'serious']);
+    assert.equal(f.calls[1].isCurrent(), true);
+    store.resetBond(key);
+    store.setPrefs(key, { banter: true });
+    f.advance(30000);
+    f.save(rules());
+    await f.speak('Kiku Abflug');
+    assert.match(f.logs.at(-1), /Below the friendship minimum/);
+    assert.equal(f.calls.length, 2);
+  } finally { store.close(); }
+});
+
+test('a failed friendship read blocks only Funny and never discloses a private error', async t => {
+  const f = fixture(t, { store: { friendship() { throw new Error('Private error'); }, friendships: () => [] } });
+  f.save(rules());
+  await f.speak('Kiku Abflug');
+  assert.match(f.logs.at(-1), /Friendship unavailable/);
+  assert.doesNotMatch(f.logs.at(-1), /Private error/);
+  await f.speak('du Idiot');
+  assert.deepEqual(f.calls.map(x => x.category), ['serious']);
+  assert.equal(f.calls[0].isCurrent(), true);
 });
 
 test('a live attempt holds the per-speaker cooldown across both rules and reconnects', async t => {

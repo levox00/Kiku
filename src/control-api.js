@@ -1,7 +1,7 @@
 // Helpers for the control bridge routes in setup/studio-host.mjs. They keep
 // the HTTP wiring thin and make the endpoint contracts testable without Discord.
 import { ensure } from './store.js';
-import { PRESETS } from './brain.js';
+import { PRESETS, bondAfterIdle } from './brain.js';
 
 export function gpuStats(gpu) {
   return gpu ? { used: gpu.used, total: gpu.total, free: gpu.free, util: gpu.util, temp: gpu.temp ?? null } : null;
@@ -34,7 +34,7 @@ export function personalityView(store, scope = '@bot') {
   const history = store.personalityHistory(s).map((row) => ({
     id: row.id, updated: row.updated, mode: row.body?.mode ?? p.mode, summary: personalitySummary(row.body),
   }));
-  return { scope: s, mode: p.mode, stable: p.stable ?? {}, adaptive: p.adaptive ?? {}, adaptiveMeta: p.adaptiveMeta ?? {}, mood: p.mood ?? null, bond: p.bond ?? null, presets: Object.keys(PRESETS), history };
+  return { scope: s, mode: p.mode, stable: p.stable ?? {}, adaptive: p.adaptive ?? {}, adaptiveMeta: p.adaptiveMeta ?? {}, mood: p.mood ?? null, bond: p.bond ? bondAfterIdle(p.bond) : null, presets: Object.keys(PRESETS), history };
 }
 
 // POST /api/personality: only mode/stable go through store.personality; mood

@@ -2,6 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ChannelType } from 'discord.js';
 import { applyVoiceAction } from './voice-actions.js';
+import { FRIENDSHIP_LEVELS } from './brain.js';
 
 const snowflake = /^\d{17,20}$/;
 const categories = ['serious', 'funny'];
@@ -9,6 +10,9 @@ const actions = ['off', 'move', 'disconnect', 'mute', 'deafen'];
 const cooldowns = [10, 30, 60, 120, 300];
 const outcomes = new Map([
   ['preview', 'Preview only'],
+  ['banter-off', 'Skipped · Banter off'],
+  ['below-minimum', 'Skipped · Below the friendship minimum'],
+  ['unavailable', 'Skipped · Friendship unavailable'],
   ['applied', 'Applied'],
   ['protected', 'Skipped a protected member'],
   ['inactive', 'Call or permissions changed'],
@@ -22,7 +26,7 @@ function defaults() {
   return {
     funny: { action: 'off', channelId: '', phrases: ['Kiku Abflug', 'Kiku eject me'] },
     serious: { action: 'off', channelId: '', phrases: ['du Idiot', 'you idiot'] },
-    previewOnly: true, cooldownSeconds: 60,
+    funnyMinBond: 'friend', previewOnly: true, cooldownSeconds: 60,
   };
 }
 
@@ -34,7 +38,12 @@ function validate(input, guild) {
   if (typeof input?.previewOnly !== 'boolean' || !cooldowns.includes(input.cooldownSeconds)) {
     throw new Error('Choose a preview mode and a supported cooldown.');
   }
-  const settings = { previewOnly: input.previewOnly, cooldownSeconds: input.cooldownSeconds };
+  // Existing rules gain the same conservative minimum as new rules.
+  const { funnyMinBond = 'friend' } = input;
+  if (typeof funnyMinBond !== 'string' || !Object.hasOwn(FRIENDSHIP_LEVELS, funnyMinBond)) {
+    throw new Error('Choose a minimum friendship level for Funny.');
+  }
+  const settings = { funnyMinBond, previewOnly: input.previewOnly, cooldownSeconds: input.cooldownSeconds };
   for (const category of categories) {
     const rule = input[category];
     if (!actions.includes(rule?.action)) throw new Error('Choose a valid voice action.');
@@ -70,8 +79,8 @@ function match(settings, text) {
 }
 
 export class VoiceModeration {
-  constructor({ dataDir, client, operators, apply = applyVoiceAction, log = console.log, now = Date.now }) {
-    Object.assign(this, { client, operators, apply, log, now });
+  constructor({ dataDir, client, operators, store, apply = applyVoiceAction, log = console.log, now = Date.now }) {
+    Object.assign(this, { client, operators, store, apply, log, now });
     this.file = join(dataDir, 'moderation.json');
     this.rules = new Map();
     this.lastResult = new Map();
@@ -114,8 +123,26 @@ export class VoiceModeration {
       voiceChannels: [...g.channels.cache.values()].filter(c => c.type === ChannelType.GuildVoice)
         .map(c => ({ id: c.id, name: c.name })),
       settings: this.rules.get(g.id) ?? defaults(),
+      bonds: this.store?.friendships(g.id) ?? [],
       lastResult: this.lastResult.get(g.id) ?? '',
     })) };
+  }
+
+  // The model receives a tone cue only. It cannot change a rule, grant
+  // friendship or decide whether to run a Discord action.
+  seriousTone(guildId, text) {
+    const rules = this.rules.get(guildId);
+    return !!rules && !rules.previewOnly && !!text && match(rules, text) === 'serious';
+  }
+
+  funnyBlock(guildId, userId, settings) {
+    try {
+      const { score, banter } = this.store.friendship(guildId, userId);
+      if (!Number.isFinite(score) || typeof banter !== 'boolean') return 'unavailable';
+      if (!banter) return 'banter-off';
+      if (score < FRIENDSHIP_LEVELS[settings.funnyMinBond]) return 'below-minimum';
+      return null;
+    } catch { return 'unavailable'; }
   }
 
   notice(guildId) {
@@ -138,15 +165,17 @@ export class VoiceModeration {
     for (const [id, until] of this.cooldowns) if (until <= now) this.cooldowns.delete(id);
     // Reserve before any Discord I/O so duplicate finals cannot race. Preview
     // never contacts Discord, including role lookups, or consumes a live cooldown.
-    let result = 'preview';
-    if (!settings.previewOnly) {
+    const blocked = () => category === 'funny' ? this.funnyBlock(guildId, userId, settings) : null;
+    let result = blocked();
+    if (!result && settings.previewOnly) result = 'preview';
+    if (!result) {
       if (this.pending.has(key) || this.cooldowns.has(key)) return;
       this.pending.add(key);
       this.cooldowns.set(key, now + settings.cooldownSeconds * 1000);
       try {
         result = await this.apply({
           client: this.client, operators: this.operators, session, userId, category, action, channelId,
-          isCurrent: () => this.rules.get(guildId) === settings && this.now() - now < 10000 && isCurrent(),
+          isCurrent: () => this.rules.get(guildId) === settings && this.now() - now < 10000 && isCurrent() && !blocked(),
         });
       } catch {
         result = 'discord-error';

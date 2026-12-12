@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.8.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.8.1 - WINDOWS QUICK START
 ===============================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -38,7 +38,11 @@ START AND CHOOSE MODELS
    use. Join a voice channel, run /join and use /leave to disconnect.
 4. Optional voice rules are off by default. In Settings > Moderation,
    select a server, set an action and save with Preview only on first.
+   Funny now requires 30 friendship points by default, even for existing
+   rules. Choose Anyone to remove the minimum. Serious applies at all levels.
    Check README.md for Discord permissions before enabling live actions.
+5. Active time in calls builds friendship separately on each server.
+   Use /personality bond to see or reset your score and manage banter.
 
 HELP
 ----

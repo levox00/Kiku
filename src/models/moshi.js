@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { ensure, UserError } from '../store.js';
 import { gpuSampler } from './gpu.js';
-import { languageDirective } from '../brain.js';
+import { friendshipTone, languageDirective } from '../brain.js';
 
 export const RATE = 24000;
 const BLOCK = 1920;              // 80 ms, moshi's 12.5 frames per second
@@ -280,7 +280,8 @@ export class MoshiWorker {
     const intro = preview ? 'Greet the other person first and say a short sentence.' : 'Talk naturally with the other person. Keep every reply short.';
     const who = name ? `You are ${name}, a voice companion in a live voice chat.` : 'You are a voice companion in a live voice chat.';
     const memory = String(personality.memoryBrief ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
-    const parts = [`${who} ${intro}`, memory ? `Relevant memories: ${memory}` : '', persona.slice(0, 380), traits ? `Traits: ${traits.slice(0, 160)}` : '', mood ? `Current mood: ${mood.slice(0, 80)}` : '', languageDirective(personality.languageMode ?? 'auto', card?.language ?? 'en')];
+    const tone = friendshipTone({bond:personality.bond, banter:personality.banter, group:personality.group});
+    const parts = [`${who} ${intro}`, languageDirective(personality.languageMode ?? 'auto', card?.language ?? 'en'), tone, memory ? `Relevant memories: ${memory}` : '', persona.slice(0, 380), traits ? `Traits: ${traits.slice(0, 160)}` : '', mood ? `Current mood: ${mood.slice(0, 80)}` : ''];
     return parts.filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 900).trim();
   }
 

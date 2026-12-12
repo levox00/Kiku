@@ -124,7 +124,6 @@ const backend={
 };
 const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates],allowedMentions:{parse:[]}});
 const operators=new Set(ids.split(',').map(id=>id.trim()).filter(Boolean));let active=false,closing=false,previewConnection=null,directModelOperations=0;
-const moderation=new VoiceModeration({dataDir,client,operators});
 async function directModelOperation(run){
   if(active)throw new UserError('Wait until the current voice operation finishes.');
   directModelOperations++;
@@ -172,6 +171,7 @@ const runtime={
   voiceMode:()=>cascadeOn()?'cascade':'speech-to-speech',
   async joinCall(i,notify){return live.join(i,notify);},
   async leaveCall(i){return live.leave(i);},
+  resetParticipation:(guildId,userId)=>live?.resetParticipation(guildId,userId),
   async changed(){return {applied:false};}, // Profiles are snapshotted at /join or preview, not mutated mid-session.
   async status({guildId,userId}={}){
     const h=await manager.health();
@@ -193,6 +193,7 @@ const runtime={
 };
 const studio=new Studio({dataDir,runtime,audioOptions:{python,ffmpeg,ffprobe},isOperator:i=>operators.has(i.user.id),liveStats:true,log:entry=>console.warn('[Studio]',typeof entry==='string'?entry:JSON.stringify(entry))});
 studio.haru=backend;
+const moderation=new VoiceModeration({dataDir,client,operators,store:studio.store});
 // Architecture switch: cascade is the default (duplex=false); Haru S2S stays
 // available with duplex=true. ASR is required by the cascade and stays an
 // opt-in side channel in duplex mode (CPU by default, so it costs no VRAM).
@@ -278,10 +279,13 @@ const cascade=new Cascade({
     if(!channel?.members)return []; // Unknown audience must never retrieve private memories.
     return [...channel.members.entries()].filter(([id,m])=>id!==client.user.id&&!m.user?.bot&&/^\d{17,20}$/.test(String(id))).map(([id,m])=>({id,name:m.displayName||''}));
   },
-  personality:async({scope,userId,name,language})=>{
+  personality:async({scope,userId,language,utterance,group})=>{
     const p=studio.store.prefs(scope);
     let character=null;try{if(p.character)character=studio.store.get(scope,'character',p.character);}catch{}
-    return characterOptions(character??{},language==='auto'?(character?.language||'en'):language,{...p,includeLanguageDirective:false},false,studio.store.identity().name).persona;
+    const server=live?.lease?.current?.guildId;
+    const serious=!!server && scope===`${server}:${userId}` && moderation.seriousTone(server,utterance);
+    return characterOptions(character??{},language==='auto'?(character?.language||'en'):language,
+      {...p,group,serious,includeLanguageDirective:false},false,studio.store.identity().name).persona;
   },
   play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
   finishPlayback:()=>live?.finishCascadeOutput(),

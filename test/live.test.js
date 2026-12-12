@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {setTimeout as delay} from 'node:timers/promises';
-import {downsample,upsample,PcmQueue,FRAME_BYTES,SILENCE,mixFrames} from '../src/live-audio.js';
+import {downsample,upsample,PcmQueue,FRAME_BYTES,SILENCE,mixFrames,trackParticipation} from '../src/live-audio.js';
 import {LiveCalls,LiveLease,soloChannel,mayStop,liveProfile,liveCommands,isLiveCommand} from '../src/live.js';
 const v2text=(p)=>p?.content??(Array.isArray(p?.components)?p.components.map((x)=>x?.content??(Array.isArray(x?.components)?x.components.map((y)=>y?.content??'').join('\n'):'')).join('\n'):'');
 const mono=(v,n=FRAME_BYTES/2)=>{const b=Buffer.alloc(n*2);for(let i=0;i<n;i++)b.writeInt16LE(v,i*2);return b;};
@@ -59,6 +59,47 @@ test('a failed connection does not announce a call to the brain',async t=>{
   const f=fixture(t),states=[];f.calls.notifyBrain=state=>states.push(state);
   f.calls.voice.entersState=async()=>{throw new Error('test');};
   await assert.rejects(f.calls.start(f.i));assert.deepEqual(states,[]);
+});
+test('active time includes conversational pauses, excludes silence and gaps over a minute',()=>{
+  const mic={};
+  trackParticipation(mic,SILENCE,0);
+  assert.deepEqual(mic,{});
+  trackParticipation(mic,mono(1000),10000);
+  trackParticipation(mic,mono(1000),40000);
+  trackParticipation(mic,SILENCE,80000);
+  trackParticipation(mic,mono(1000),100001);
+  assert.equal(mic.activeMs,30040);
+});
+test('each guest earns their own time once, even when leaving early or resetting in the call',async t=>{
+  const f=fixture(t),records=[];
+  f.calls.studio.noteSession=(...args)=>records.push(args);
+  const s=await f.calls.start(f.i,{group:true});
+  const owner=s.mics.get('20');
+  f.mic.write(upsample(mono(1000)));
+  assert.equal(owner.activeMs,20);
+  owner.activeMs=90000;
+  f.ch.members.set('21',{});
+  f.calls.attachMic(s,'21');
+  const guest=s.mics.get('21');
+  guest.activeMs=61000;
+  f.calls.resetParticipation('11','21');
+  f.calls.detachMic(s,'21');
+  f.calls.detachMic(s,'21');
+  assert.deepEqual(records,[['10','21',61]]);
+  f.calls.resetParticipation('10','20');
+  assert.equal(owner.lastVoiceMs,undefined);
+  assert.equal(owner.activeMs,0);
+  f.calls.attachMic(s,'21');
+  owner.activeMs=10000;
+  await f.calls.stop(s,'test');
+  assert.deepEqual(records,[['10','21',61],['10','20',10]]);
+});
+test('a microphone outside the listening filter earns no friendship time',async t=>{
+  const f=fixture(t,{canListen:()=>false});
+  const s=await f.calls.start(f.i);
+  f.mic.write(upsample(mono(1000)));
+  assert.equal(s.mics.get('20').activeMs,undefined);
+  await f.calls.stop(s,'test');
 });
 test('voice packets carry locally captured UTC and monotonic times into ASR',async t=>{
   const received=[];const asr={tap:(...args)=>received.push(args),resume:()=>true,detach:()=>{}};

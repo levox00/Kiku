@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {Store,Studio,HaruClient,renderCard,characterOptions,commands,scope,fullBackup,fullRestore,oggPages} from '../src/index.js';
+import {personalityBrief} from '../src/brain.js';
 import {inspectAudio,normalizeAudio,pcmQuality,downloadAttachment,identifyContainer} from '../src/audio.js';
 const exec=promisify(execFile);
 const A=scope('10','20'), B=scope('10','21'), C=scope('11','20');
@@ -242,6 +243,83 @@ test('Personality Studio exposes presets, learned trait editing, bond and memory
   await st.handle(bondPage);
   const bond = await click(st, bondPage, button(bondPage, 'Bond'));
   assert.equal(bond.response.embeds[0].title, 'Familiarity bond');
+});
+
+test('Discord bond and personality pages show the same current friendship score without applying decay twice', async t=>{
+  const st=await ui(t),i=interaction({name:'personality',sub:'bond'});
+  const bond={sessions:8,seconds:3600,familiarity:31.1,lastAt:Date.now()-4*86400000};
+  st.store.setPrefs(A,{bond});
+  await st.handle(i);
+  assert.equal(i.raw.flags,32832);
+  const view=i.response.embeds[0];
+  assert.equal(view.title,'Familiarity bond');
+  const values=Object.fromEntries(view.fields.map(f=>[f.name,f.value]));
+  assert.equal(values.Score,'29.9 / 100');
+  assert.equal(values.Level,'acquaintance');
+  assert.equal(values.Sessions,'8');
+  assert.equal(values.Minutes,'60');
+  assert.match(view.description,/30 points/);
+  assert.match(values['Banter on this server'],/On for you.*Funny.*Serious rules still apply/);
+  const profile=await click(st,i,button(i,'Personality'));
+  assert.match(profile.response.embeds[0].fields.find(f=>f.name==='Bond').value,/acquaintance · 29\.9 \/ 100/);
+  assert.deepEqual(st.store.prefs(A).bond,bond);
+});
+
+test('banter opt-out is private to the caller and server and a repeated disable does not enable banter',async t=>{
+  const st=await ui(t),options={name:'personality',sub:'bond',options:{action:'show'}};
+  const bond={sessions:12,seconds:7200,familiarity:31.3,lastAt:Date.now()-4*86400000};
+  st.store.setPrefs(A,{bond});
+  const i=interaction(options),second=interaction(options);
+  await st.handle(i);
+  await st.handle(second);
+  const disable=button(i,'Disable banter');
+  for(const other of [{user:'21'},{guild:'11'}]){
+    const denied=await click(st,i,disable,other);
+    assert.match(denied.response.content,/another user/);
+  }
+  assert.notEqual(st.store.prefs(A).banter,false);
+  const off=await click(st,i,disable);
+  assert.equal(st.store.prefs(A).banter,false);
+  assert.match(off.response.embeds[0].fields.find(f=>f.name==='Banter on this server').value,/Off for you/);
+  for(const s of [B,C])assert.notEqual(st.store.prefs(s).banter,false);
+  const repeated=await click(st,second,button(second,'Disable banter'));
+  assert.equal(st.store.prefs(A).banter,false);
+  const profile=await click(st,repeated,button(repeated,'Personality'));
+  const brief=await click(st,profile,button(profile,'Friend prompt'));
+  const role=brief.response.embeds[0].fields.find(f=>f.name==='Role and behavior').value;
+  assert.equal(role,personalityBrief({name:'Kiku',bond,banter:false}).slice(0,900));
+  const on=await click(st,off,button(off,'Enable banter'));
+  assert.ok(button(on,'Disable banter'));
+  assert.equal(st.store.prefs(A).banter,true);
+});
+
+test('bond reset needs the caller’s confirmation and keeps the banter preference and memories',async t=>{
+  const st=await ui(t);
+  const resets=[];
+  st.runtime.resetParticipation=(guild,user)=>resets.push([guild,user]);
+  const bond={sessions:16,seconds:12000,familiarity:72,lastAt:Date.now()};
+  for(const s of [A,B,C])st.store.setPrefs(s,{bond,banter:false});
+  st.store.create(A,'memory',{category:'food',content:'Tea'});
+  const i=interaction({name:'personality',sub:'bond',options:{action:'reset'}});
+  await st.handle(i);
+  assert.equal(i.response.embeds[0].title,'Reset bond');
+  const back=await click(st,i,button(i,'Cancel'));
+  assert.equal(back.response.embeds[0].title,'Familiarity bond');
+  assert.match((await click(st,i,button(i,'Confirm'))).response.content,/expired/);
+  const confirm=await click(st,back,button(back,'Reset bond'));
+  for(const other of [{user:'21'},{guild:'11'}]){
+    const denied=await click(st,confirm,button(confirm,'Confirm'),other);
+    assert.match(denied.response.content,/another user/);
+  }
+  assert.deepEqual(st.store.prefs(A).bond,bond);
+  const done=await click(st,confirm,button(confirm,'Confirm'));
+  assert.deepEqual(resets,[['10','20']]);
+  assert.equal(done.response.embeds[0].fields.find(f=>f.name==='Score').value,'0 / 100');
+  assert.ok(button(done,'Enable banter'));
+  assert.deepEqual(st.store.prefs(A).bond,{sessions:0,seconds:0,familiarity:0,lastAt:null});
+  assert.equal(st.store.prefs(A).banter,false);
+  assert.equal(st.store.list(A,'memory').length,1);
+  for(const s of [B,C])assert.deepEqual(st.store.prefs(s).bond,bond);
 });
 
 test('Personality preset and memory settings are reachable without command arguments', async (t) => {

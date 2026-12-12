@@ -28,7 +28,7 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | POST | `/api/models/unload` | Begin unloading the app's managed models (bearer token) | [x] |
 | GET | `/api/models/unload/status` | Read progress and any unload warnings | [x] |
 | GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
-| GET | `/api/moderation` | Servers, voice channels, saved rules and latest match per server (bearer token) | [x] |
+| GET | `/api/moderation` | Servers, voice channels, saved rules, friendships and latest match per server (bearer token) | [x] |
 | POST | `/api/moderation` | Replace one server's voice rules (bearer token) | [x] |
 | GET | `/api/settings` | Runtime settings (descriptors + current values) | [x] |
 | GET | `/api/power` | Idle unload / call idle minutes, call idle time, model loaded | [x] |
@@ -53,7 +53,10 @@ a new call after unload.
 ## Voice moderation
 
 Both methods return `{ok, servers}`. Each available server has `id`, `name`,
-`voiceChannels` (ID and name only), `settings` and a redacted `lastResult`.
+`voiceChannels` (ID and name only), `settings`, `bonds` and a redacted `lastResult`.
+The read-only `bonds` array covers up to 50 recent speakers on that server.
+Each item contains `name`, `score`, `level`, `sessions`, `seconds` and `banter`.
+It excludes speaker IDs and transcripts. Treat names and preferences as private.
 Send the selected server's ID as `guildId` and the complete `settings` object.
 The example below enables only a preview of the Funny rule.
 
@@ -63,6 +66,7 @@ The example below enables only a preview of the Funny rule.
   "settings": {
     "funny": { "action": "move", "channelId": "222222222222222222", "phrases": ["Kiku Abflug"] },
     "serious": { "action": "off", "channelId": "", "phrases": [] },
+    "funnyMinBond": "friend",
     "previewOnly": true,
     "cooldownSeconds": 60
   }
@@ -75,6 +79,12 @@ and permissions again when acting. Supported cooldowns are 10, 30, 60, 120
 and 300 seconds. Each enabled rule requires 1–12 phrases, each containing
 at least two letters or digits and at most 64 characters. Commas separate
 phrases in the UI and cannot be part of a phrase.
+
+`funnyMinBond` accepts `anyone` (0), `acquaintance` (10), `friend` (30) or
+`close` (60). An omitted field defaults to `friend` on load and save.
+The host checks the speaker's own score and banter preference before a Funny
+action and again after the Discord lookup. A blocked match consumes no
+cooldown if skipped before the lookup. Serious bypasses the friendship check.
 
 The host replaces `moderation.json` in the studio data directory before activating
 the new rules. A failed save keeps the previous settings active. Results and

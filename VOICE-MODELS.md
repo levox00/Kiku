@@ -36,6 +36,8 @@ Cohere-Profil. [Dialogentwurf aktivieren](control/docs/ASR-SIDECHANNEL.md#experi
 - Embedding: Multilingual E5 Small auf der CPU. Mit einem geprüften lokalen Export nutzt Kiku ONNX Runtime und hält Passage-Vektoren im Arbeitsspeicher. Beim Nachschlagen prüft Brain erneut, welche Einträge für die Zuhörer freigegeben sind. E5 bewertet bis zu 50 aktive Einträge und bevorzugt unterschiedliche Inhalte bei der Trefferauswahl. Startet der Worker noch oder fällt er aus, übernimmt die freigegebene Textsuche. [Einrichtung und Messwerte](control/docs/TEST_STUDIO.md)
 - Duplex: Haru-4B Q6_K über speech.cpp und Vulkan sowie PersonaPlex, Moshika und Moshiko über moshi.cpp. PersonaPlex kann beim Start einen kurzen Charakter- und autorisierten Erinnerungskontext übernehmen. Moshika und Moshiko unterstützen in Kiku keine Charakterprompts.
 
+Im Cascade-Modus richtet sich der Ton je Antwort nach dem Freundschaftsstatus der sprechenden Person. Haru und PersonaPlex übernehmen den Ton beim Start eines Einzelgesprächs. Nach einer Änderung in `/personality bond` ist dafür ein neuer Duplex-Anruf nötig. In Duplex-Gruppen bleibt persönliches Necken aus. Der Wortlaut hängt vom Modell ab. Die Prüfung vor einer Funny-Aktion greift sofort und läuft unabhängig vom Sprachmodell. Discord-Aktionen benötigen in beiden Modi eine aktive Transkription.
+
 Nicht alle weiteren in der Wunschliste genannten Modelle besitzen bereits Adapter. Modelle ohne integrierte Runtime werden nicht als lauffähig ausgegeben. Vorhandene Gewichte bleiben erhalten. Downloads verwenden feste Revisionen und prüfen für große Dateien die veröffentlichte SHA-256-Prüfsumme.
 
 ### Moshiko 7B
