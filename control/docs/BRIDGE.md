@@ -26,6 +26,7 @@
 | GET | `/api/settings` | Runtime settings (descriptors + current values) | [x] |
 | GET | `/api/power` | Idle unload / call idle minutes, call idle time, model loaded | [x] |
 | POST | `/api/power` | Set idle unload / call idle minutes (0–240, bearer token) | [x] |
+| GET | `/api/brain/avatars?ids=ID1,ID2&scope=S` | Static Discord pictures for up to four people in the scoped graph | [x] |
 | GET | `/api/brain/events?since=N&limit=M&scope=S` | Durable brain event stream (seq, type, payload) | [x] |
 | GET | `/api/brain/events/stream?since=N` | SSE push of the same events (replay + live; `Last-Event-ID` also honoured) | [x] |
 | POST | `/api/call/join` | Join the authorized voice channel | [x] |
@@ -41,6 +42,12 @@ process identity still matches; unregistered servers are reported, not killed.
 Other applications can continue using GPU memory. Reload a speech model from
 Models to resume an S2S call; the cascade needs its model servers restarted and
 a new call after unload.
+
+## Brain portraits
+
+The avatar route requires the control bearer token. It applies the snapshot's scope and audience, checks the requested IDs against person nodes, then fetches individual guild members via the bot. It accepts no caller-supplied image URLs. The response maps IDs to hex-encoded PNG data under `avatars`. Unavailable images are omitted.
+
+The bot requests static 128 px pictures from Discord's CDN, refuses redirects and caps downloads at 192 KiB per picture. Its in-memory cache holds up to 128 guild and user pairs for ten minutes, with a one-minute retry delay on failure. Local overrides stay on the desktop.
 
 ## Brain event stream
 

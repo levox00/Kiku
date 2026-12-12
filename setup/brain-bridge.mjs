@@ -41,7 +41,7 @@ const wrap = (result) => (result && typeof result === 'object' && !Array.isArray
 const tail = (url, prefix) => decodeURIComponent(url.pathname.slice(prefix.length));
 export const serviceEvent = (event, scope) => ({...event, scope, source:'brain-service'});
 
-export function brainBridgeHandlers({ client, defaultScope = () => '', log = () => {} } = {}) {
+export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor, log = () => {} } = {}) {
   if (!client) throw new Error('brainBridgeHandlers needs a brain client.');
   const guarded = (fn) => async (ctx) => {
     try { return wrap(await fn(ctx)); }
@@ -74,6 +74,22 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', log = () 
     }
     throw new Error('Brain changed while loading its graph. Try again.');
   };
+  const graphAvatars = async ctx => {
+    const scope = scopeOf(ctx, defaultScope());
+    const ids = [...new Set((ctx.url.searchParams.get('ids') ?? '').split(','))];
+    if (ids.length > 4 || !ids.every(id => SNOWFLAKE.test(id))) throw new Error('Invalid avatar batch.');
+    if (!avatarFor) return {avatars:{}};
+    // The Rust service includes the complete person roster on every memory page.
+    const {nodes} = await client.snapshot({scope, users:audienceOf(ctx,scope), limit:1});
+    const people = new Set(nodes.filter(n => n.kind === 'person' && n.id === 'person:' + n.user_id)
+      .map(n => n.user_id));
+    const avatars = {};
+    await Promise.all(ids.filter(id => people.has(id)).map(async id => {
+      const image = await avatarFor(scope.split(':')[0], id);
+      if (image) avatars[id] = image;
+    }));
+    return {avatars};
+  };
   const graphEvents = async ctx => {
     const scope=scopeOf(ctx,defaultScope());
     const result=await client.events({scope,users:audienceOf(ctx,scope),after:Number(ctx.url.searchParams.get('since'))||0,limit:Number(ctx.url.searchParams.get('limit'))||200});
@@ -89,6 +105,7 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', log = () 
   };
   return {
     '/api/brain/snapshot': guarded(graphSnapshot),
+    '/api/brain/avatars': guarded(graphAvatars),
     '/api/brain/events': guarded(graphEvents),
     '/api/brain/node/*': guarded(graphNode),
     '/api/brain/service/health': guarded(() => client.health()),

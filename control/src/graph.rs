@@ -1239,7 +1239,7 @@ impl GraphView {
         let node = &self.nodes[i];
         let (min, scale) = match node.kind {
             NodeKind::SelfNode => (12.0, 1.26),
-            NodeKind::Person => (8.0, 1.16),
+            NodeKind::Person => (8.0, if self.display.avatars { 1.58 + 0.14 * node.hot } else { 1.16 }),
             _ => (2.0, 1.20),
         };
         (node.radius * self.display.node_scale * zoom * scale).clamp(min, 64.0)

@@ -8,7 +8,7 @@ Open **Settings → Appearance**. Drag across the hue strip, then use the large 
 
 Kiku stores the chosen color in `%LOCALAPPDATA%\Kiku\tint.txt` for the current Windows user. **Reset** restores the white accent (`#FFFFFF`) on black. A missing or invalid preference uses that default. An existing custom color stays selected across updates. The swatch and hex field retain the exact selection. Kiku lightens very dark accents for contrast.
 
-The tint affects the logo, navigation, switches, VRAM meter, background, AI node and graph links. White and gray tints keep the graph monochrome. A colored tint gives each person and their linked memories a shared hue. Items in review use hollow markers, white in monochrome and amber in color.
+The tint affects the logo, navigation, switches, VRAM meter, background, AI node and graph links. White and gray tints keep the graph markers monochrome. Pictures retain their own colors. A colored tint gives each person and their linked memories a shared hue. Items in review use hollow markers, white in monochrome and amber in color.
 
 Sidebars, cards and toolbars share a fine-grained WGSL texture. The navigation and inspector reflect light along opposite edges. The picker swatches still show the exact colors.
 
@@ -36,9 +36,21 @@ The graph uses the authorized snapshot and event stream. The overview includes l
 
 Drag the background to pan, drag a node to move it, and scroll to zoom around the pointer. The lower-right controls zoom, frame the graph and center the AI. Right-click a node to inspect, focus or pin it. The toolbar opens filters, graph controls and the inspector. On smaller windows the inspector overlays the canvas. The **Activity** drawer shows recent events. Pausing the visualization leaves data ingestion running.
 
+### People and pictures
+
+Open **Inspector** from the full graph to browse up to 40 people by name. Select a row to zoom to the person's memories. The bot requests each member's server avatar, falling back to their global picture or Discord's default image. Kiku uses IDs to keep people with identical display names separate. Initials appear while loading or when a picture is unavailable. The desktop keeps up to 128 profiles in memory and prioritizes the selected person.
+
+Right-click a Discord person and select **Open inspector → Overview → Choose picture**. Choose a PNG, JPEG or WebP up to 8 MB and 4096 pixels per side. The app center-crops a 128 × 128 copy into `%LOCALAPPDATA%\Kiku\portraits\<user-id>.png`. This replaces the picture locally for that Discord account across servers. **Use Discord** deletes the local copy. The original file stays in place. Kiku never uploads your replacement. **Graph controls → Display → Profile pictures and AI mark** hides the pictures and stops new requests.
+
+### Motion
+
+Reflections follow curved links and rotate around portraits. Hovered connections take priority over idle links. These highlights are decorative. **Graph controls → Animation** includes **Connection glints**, speed, intensity and reduced motion. Pause, reduced motion and disabling **Settings → Appearance → Idle animations** stop the idle effects.
+
 ## Preview checks
 
-The current screenshots come from the Windows debug build with synthetic in-memory data. The inspector preview uses the fourth swatch, lavender. Run these commands from the project root to capture the default tint.
+The current screenshots come from the Windows debug build with synthetic in-memory data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. Run these commands from the project root to capture the default tint.
+
+The portrait tests used the installed Discord library with synthetic members and simulated downloads. An isolated bridge and desktop run showed a picture and an initial for two members with the same name. Rust tests exercised thumbnail creation, invalid input and local reset in a temporary directory. No live Discord account or private memories were used.
 
 ```powershell
 cargo build --locked --manifest-path control/Cargo.toml

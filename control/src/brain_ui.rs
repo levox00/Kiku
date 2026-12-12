@@ -100,6 +100,7 @@ impl FocusLevel {
 
 /// Everything the Brain workspace keeps besides the reducer and the engine.
 pub struct BrainUi {
+    pub portraits: crate::portraits::Portraits,
     pub view: GraphView,
     /// Last laid-out canvas size, needed by pointer/wheel handlers.
     pub canvas: [f32; 2],
@@ -136,6 +137,7 @@ pub struct BrainUi {
     pub paused: bool,
     pub animate_new: bool,
     pub animate_edges: bool,
+    pub connection_glints: bool,
     pub highlight_retrieval: bool,
     pub follow_selected: bool,
     pub follow_new: bool,
@@ -169,6 +171,7 @@ pub struct BrainUi {
 impl Default for BrainUi {
     fn default() -> Self {
         Self {
+            portraits: Default::default(),
             view: GraphView::new(),
             canvas: [0.0, 0.0],
             pointer: [0.0, 0.0],
@@ -202,6 +205,7 @@ impl Default for BrainUi {
             paused: false,
             animate_new: true,
             animate_edges: true,
+            connection_glints: true,
             highlight_retrieval: true,
             follow_selected: false,
             follow_new: false,
@@ -349,7 +353,8 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
         (graph.revision(), graph.node_count() as u64, graph.edge_count() as u64)
     };
     let mut changed = search_changed;
-    if s.brain_ui.graph_signature != Some(signature) {
+    let sync = s.brain_ui.graph_signature != Some(signature);
+    if sync {
         s.brain_ui.graph_signature = Some(signature);
         let data = s.brain.graph().data();
         changed = s.brain_ui.view.sync(&data);
@@ -366,6 +371,9 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
                 }
             }
         }
+    }
+    if !s.brain_ui.dev && !s.offline {
+        changed |= s.brain_ui.portraits.poll(&s.brain_ui.view, sync, tx);
     }
     // Focus only after syncing: otherwise a person opened at startup would
     // capture an empty set of memories before the graph is projected.
@@ -487,6 +495,7 @@ pub fn invalidate_scope(s: &mut State) {
     s.brain_ui.last_seq = 0;
     s.brain_ui.activity_rev = u64::MAX;
     s.brain_ui.node_colors.clear();
+    s.brain_ui.portraits = Default::default();
     s.brain_ui.graph_signature=None;
     s.brain_ui.retry_at=None;
     s.brain_ui.snapshot_tried=false;
@@ -1099,6 +1108,10 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     let edge_width = engine.display.edge_width;
     let intensity = s.brain_ui.intensity;
     let accent = s.tint.accent();
+    let motion = idle_enabled(s, system_reduced_motion);
+    let reflections = if motion && s.brain_ui.connection_glints && intensity > 0.0 {
+        connection_layer(&draw_edges, tint, s.brain_ui.speed, intensity, view)
+    } else { zero() };
     let shape = move |_size: [f32; 2], _scale: f32| build_shape(&draw_edges, edge_width, intensity, accent);
     let mut area = el().key("brain-canvas").grow(1.0).min_w(0.0).min_h(0.0).h_full()
         .fill(oklch(0.085, 0.0, 0.0))
@@ -1138,14 +1151,14 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             }
         })
         .on_escape(|st: &mut State, _tx: &mut Tx| escape(st));
-    let motion = idle_enabled(s, system_reduced_motion);
     area = area.child(crate::ribbon_layer(tint, pointer, motion, false).key("brain-background"));
     if engine.display.grid {
         area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera)));
     }
     area = area
         .child(el().absolute(0.0, 0.0).w_full().h_full().shape_with(shape))
-        .child(node_layer(&draw_nodes, intensity, motion))
+        .child(reflections)
+        .child(node_layer(&draw_nodes, intensity, motion, s.brain_ui.speed))
         .child(if engine.display.avatars { monogram_layer(s, view) } else { zero() })
         .child(label_layer(s, view, &labels))
         .child(hover_tip(s, view))
@@ -1296,6 +1309,34 @@ fn escape(s: &mut State) {
 
 // -- shape ------------------------------------------------------------------
 
+// Limit shader passes even in a dense graph. Hovered connections take priority.
+fn connection_layer(edges: &[EdgeDraw], tint: [f32; 3], speed: f32, intensity: f32, view: [f32; 2]) -> El {
+    let mut layer = el().key("brain-reflections").absolute(0.0, 0.0).w_full().h_full();
+    let hot = edges.iter().enumerate().filter(|(_, e)| e.heat > 0.15);
+    let idle = edges.iter().enumerate().filter(|(_, e)| e.trunk && e.heat <= 0.15);
+    for (i, edge) in hot.chain(idle).filter(|(_, e)| e.reveal >= 0.99 && e.alpha > 0.15).take(12) {
+        let [x, y] = edge.a;
+        let [u, v] = edge.b;
+        let (dx, dy) = (u - x, v - y);
+        let len = dx.hypot(dy);
+        if len < 46.0 { continue; }
+        let bend = (len * 0.115).min(34.0);
+        let pad = 14.0 + 0.5 * bend;
+        let left = (x.min(u) - pad).max(0.0);
+        let top = (y.min(v) - pad).max(0.0);
+        let w = (x.max(u) + pad).min(view[0]) - left;
+        let h = (y.max(v) + pad).min(view[1]) - top;
+        if w <= 0.0 || h <= 0.0 { continue; }
+        let shader = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("connection.wgsl")))
+            .uniform_vec4([x - left, y - top, dx, dy])
+            .uniform_vec4([tint[0], tint[1], tint[2], intensity * edge.alpha * (0.75 + 0.35 * edge.heat)])
+            .uniform_vec4([bend, speed * (0.21 + 0.012 * (i % 4) as f32), 0.32 + i as f32 * 0.618, 0.0])
+            .with_clock();
+        layer = layer.child(el().absolute(left, top).size(w, h).shader(shader));
+    }
+    layer
+}
+
 fn build_shape(edges: &[EdgeDraw], edge_width: f32, intensity: f32, accent: rune::Color) -> Shape {
     let mut shape = Shape::new();
     for edge in edges {
@@ -1364,10 +1405,18 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     if (code & 32u) != 0u {
         color = mix(color, vec3<f32>(1.0), 1.0 - smoothstep(0.8, 1.9, length(p - vec2<f32>(0.55, -0.55) * radius)));
     }
+    let t = u_rune.time * rune_param(8);
     let ring = 1.0 - smoothstep(0.2, 1.05, abs(d - 4.0));
     var outer = ring * max(selected, 0.37 * root + hot * 0.45) + exp(-max(d, 0.0) * 0.32) * (root * 0.18 + hot * 0.13);
+    if root > 0.0 && !ai {
+        let angle = t * 0.72 + hot * 0.28 + rune_param(9);
+        let normal = p / max(length(p), 0.01);
+        let glint = pow(abs(dot(normal, vec2<f32>(cos(angle), sin(angle)))), 9.0);
+        let power = rune_param(10);
+        let halo = exp(-0.055 * d * d);
+        outer += power * (ring * 0.60 * glint + halo * (0.19 * glint + 0.18 * hot));
+    }
     if ai {
-        let t = u_rune.time * 0.85;
         let axis = vec2<f32>(cos(t), sin(t));
         let alignment = abs(dot(p / max(length(p), 0.01), axis));
         let orbit = 1.0 - smoothstep(0.25, 1.15, abs(d - 7.5));
@@ -1379,9 +1428,9 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
 }
 "#;
 
-fn node_layer(nodes: &[NodeDraw], intensity: f32, motion: bool) -> El {
+fn node_layer(nodes: &[NodeDraw], intensity: f32, motion: bool, speed: f32) -> El {
     let mut layer = el().absolute(0.0, 0.0).w_full().h_full();
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         if node.alpha <= 0.01 { continue; }
         // Plain memory dots batch with normal rounded UI geometry. Reserve a
         // separate shader pass for marked nodes and the larger identity discs.
@@ -1402,8 +1451,9 @@ fn node_layer(nodes: &[NodeDraw], intensity: f32, motion: bool) -> El {
         let side = (r + 10.0) * 2.0;
         let shader = rune::ElementShader::new(rune::ShaderSpec::new(NODE_WGSL))
             .uniform_vec4([r, node.alpha, code, (node.hot + node.proximity * 0.25 + node.pulse * 0.3) * intensity])
-            .uniform_vec4([node.tint[0], node.tint[1], node.tint[2], if node.root { 1.0 } else { 0.0 }]);
-        let shader = if node.ai && motion { shader.with_clock() } else { shader };
+            .uniform_vec4([node.tint[0], node.tint[1], node.tint[2], if node.root { 1.0 } else { 0.0 }])
+            .uniform_vec4([speed * 0.85, index as f32 * 2.4, intensity, 0.0]);
+        let shader = if node.root && motion && intensity > 0.0 { shader.with_clock() } else { shader };
         layer = layer.child(el().absolute(node.pos[0] - side * 0.5, node.pos[1] - side * 0.5)
             .size(side, side).shader(shader));
     }
@@ -1560,8 +1610,12 @@ fn monogram_width(size: f32) -> f32 {
     size + 8.0
 }
 
-/// The initial inside nodes large enough for it - the neutral stand-in the
-/// brief allows when no character image or Discord avatar is in the data.
+fn portrait(s: &State, id: &str, size: f32) -> Option<El> {
+    if !s.brain_ui.view.display.avatars { return None; }
+    let pixels = s.brain_ui.portraits.get(id)?;
+    Some(el().size(size, size).radius(size * 0.5).clip_rounded(size * 0.5).pixels(pixels))
+}
+
 fn monogram_layer(s: &State, view: [f32; 2]) -> El {
     let engine = &s.brain_ui.view;
     let camera = engine.camera_at(view);
@@ -1580,6 +1634,13 @@ fn monogram_layer(s: &State, view: [f32; 2]) -> El {
         }
         let Some(initial) = display_name(&node.label, node.kind).chars().next().map(|c| c.to_uppercase().to_string()) else { continue };
         let at = camera.screen(node.pos);
+        let side = (radius - 2.0) * 2.0;
+        if let Some(face) = portrait(s, &node.id, side) {
+            layer = layer.child(face.key(format!("portrait-{}", node.id))
+                .absolute(at[0] - side * 0.5, at[1] - side * 0.5)
+                .opacity(alpha).transition(crate::page_transition(s.brain_ui.reduced_motion || s.brain_ui.system_reduced_motion || s.brain_ui.paused)));
+            continue;
+        }
         let size = monogram_size(radius);
         let is_ai = node.kind == NodeKind::SelfNode;
         let width = if is_ai { radius * 1.48 } else { monogram_width(size) };
@@ -1903,7 +1964,8 @@ fn controls_panel(s: &State, view: [f32; 2]) -> El {
         3 => live_tab(s),
         _ => animation_tab(s),
     };
-    panel_shell(s, view, "GRAPH CONTROLS", col().w_full().gap(8.0).child(tab_row).child(body))
+    panel_shell(s, view, "GRAPH CONTROLS", col().w_full().gap(8.0).child(tab_row)
+        .child(body.key(format!("graph-controls-{}", s.brain_ui.panel_tab))))
 }
 
 fn layout_tab(s: &State) -> El {
@@ -1955,7 +2017,7 @@ fn display_tab(s: &State) -> El {
         .child(slider("Node size", d.node_scale, 0.5, 1.8, |st, v| st.brain_ui.view.display.node_scale = v))
         .child(slider("Edge thickness", d.edge_width, 0.4, 2.4, |st, v| st.brain_ui.view.display.edge_width = v))
         .child(toggle("Labels", d.labels, |st| st.brain_ui.view.display.labels = !st.brain_ui.view.display.labels))
-        .child(toggle("Initials and AI mark", d.avatars, |st| st.brain_ui.view.display.avatars = !st.brain_ui.view.display.avatars))
+        .child(toggle("Profile pictures and AI mark", d.avatars, |st| st.brain_ui.view.display.avatars = !st.brain_ui.view.display.avatars))
         .child(toggle("Grid", d.grid, |st| st.brain_ui.view.display.grid = !st.brain_ui.view.display.grid))
         .child(toggle("Relationships", d.relationships, |st| st.brain_ui.view.display.relationships = !st.brain_ui.view.display.relationships))
         .child(toggle("Orphan nodes", d.orphans, |st| st.brain_ui.view.display.orphans = !st.brain_ui.view.display.orphans))
@@ -2017,6 +2079,7 @@ fn animation_tab(s: &State) -> El {
     col().w_full().gap(6.0)
         .child(slider("Animation speed", ui.speed, 0.3, 2.0, |st, v| st.brain_ui.speed = v))
         .child(slider("Motion intensity", ui.intensity, 0.0, 1.6, |st, v| st.brain_ui.intensity = v))
+        .child(toggle("Connection glints", ui.connection_glints, |st| st.brain_ui.connection_glints = !st.brain_ui.connection_glints))
         .child(toggle("Reduced motion", ui.reduced_motion, |st| {
             st.brain_ui.reduced_motion = !st.brain_ui.reduced_motion;
             if st.brain_ui.reduced_motion {
@@ -2121,7 +2184,7 @@ fn toggle(label: &str, on: bool, press: impl Fn(&mut State) + 'static) -> El {
     row().w_full().h(22.0).center()
         .child(text(label.to_string()).font(micro()).color(if on { muted() } else { dim() }))
         .child(el().grow(1.0))
-        .child(pressable(el().w(30.0).h(17.0).radius(9.0).fill(if on { oklcha(0.92, 0.0, 0.0, 0.85) } else { oklch(0.27, 0.0, 0.0) })
+        .child(pressable(el().key(label.to_owned()).w(30.0).h(17.0).radius(9.0).fill(if on { oklcha(0.92, 0.0, 0.0, 0.85) } else { oklch(0.27, 0.0, 0.0) })
             .on_press(press)
             .child(el().absolute(if on { 15.0 } else { 2.0 }, 2.0).size(13.0, 13.0).radius(7.0).fill(if on { base() } else { muted() }))))
 }
@@ -2192,6 +2255,7 @@ fn inspector_panel(s: &State, idle: bool) -> El {
         .fill(panel()).border(1.0, line())
         .child(crate::surface(s, crate::Surface::Inspector, idle).key("inspector-texture"))
         .child(row().w_full().px(16.0).py(14.0).center_y().gap(6.0)
+            .child(selected.and_then(|n| portrait(s, &n.id, 42.0)).unwrap_or_else(zero))
             .child(col().gap(3.0).grow(1.0).min_w(0.0)
                 .child(text(title).font(TextStyle::new(16.0, 620.0)).color(ink()).w_full().max_lines(1).truncate())
                 .child(text(kind_line).font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()))
@@ -2217,6 +2281,34 @@ fn inspector_tabs(s: &State) -> Vec<&'static str> {
     }
 }
 
+fn portrait_controls(s: &State, id: &str) -> El {
+    let custom = s.brain_ui.portraits.custom(id);
+    let key = id.to_owned();
+    let mut buttons = row().w_full().gap(6.0).flex_wrap()
+        .child(pressable(el().key("change-portrait").h(29.0).px(10.0).center().radius(7.0).fill(raised())
+            .on_press_tx(move |_: &mut State, tx: &mut Tx| {
+                let key = key.clone();
+                let options = rune::FileDialogOptions { title: "Choose local profile picture".into(), ..Default::default() }
+                    .filter("Profile pictures", &["png", "jpg", "jpeg", "webp"]).add_to_recent(false);
+                tx.open_file(options, move |st: &mut State, result, _| match result {
+                    Ok(Some(file)) => crate::portraits::choose(st, &key, Some(&file)),
+                    Ok(None) => (),
+                    Err(_) => st.brain_ui.notice = "Could not open the image picker.".into(),
+                });
+            })
+            .child(text("Choose picture").font(type_::LABEL).color(ink()))));
+    if custom {
+        let key = id.to_owned();
+        buttons = buttons.child(pressable(el().key("reset-portrait").h(29.0).px(10.0).center().radius(7.0).border(1.0, line())
+            .on_press(move |st: &mut State| crate::portraits::choose(st, &key, None))
+            .child(text("Use Discord").font(type_::LABEL).color(ink()))));
+    }
+    col().w_full().gap(6.0)
+        .child(section_label(if custom { "LOCAL PICTURE" } else { "DISCORD PICTURE" }))
+        .child(buttons)
+        .child(text("Changes stay on this PC.").font(micro()).color(dim()))
+}
+
 fn inspector_overview(s: &State) -> El {
     let Some(id) = &s.brain_ui.view.selected else {
         return overview_summary(s);
@@ -2235,6 +2327,9 @@ fn inspector_overview(s: &State) -> El {
     }
     match node.kind {
         NodeKind::Person => {
+            if !s.brain_ui.dev && crate::portraits::discord_id(id).is_some() && s.brain_ui.view.display.avatars {
+                body = body.child(portrait_controls(s, id));
+            }
             if let Some(person) = detail.as_ref().map(|d| &d["person"]).filter(|v| v.is_object()) {
                 body = body.child(kv("User", text_of(person, &["userId", "id"])));
                 body = body.child(kv("Platform", "Discord".to_string()));
@@ -2324,15 +2419,18 @@ fn overview_summary(s: &State) -> El {
             let initial = label.chars().next().unwrap_or('?').to_uppercase().to_string();
             let [r, g, b] = owner_tint(s.tint.shader_rgb(), person_color(&id)).map(rune::color::srgb_decode);
             let color = rune::Color { r, g, b, a: 1.0 }.mix(ink(), 0.18);
+            let face = portrait(s, &id, 32.0).unwrap_or_else(|| el().size(32.0, 32.0).radius(16.0).center()
+                .fill(color.alpha(0.12)).border(1.0, color.alpha(0.4))
+                .child(text(initial).font(type_::LABEL).color(color)));
             list = list.child(pressable(row().key(format!("browse-{id}")).w_full().h(44.0).px(6.0).gap(10.0).center_y().radius(8.0)
                 .on_press(move |st: &mut State| open_person(st, &id))
-                .child(el().size(30.0, 30.0).radius(15.0).center().fill(color.alpha(0.12)).border(1.0, color.alpha(0.4))
-                    .child(text(initial).font(type_::LABEL).color(color)))
+                .child(face)
                 .child(text(label.to_string()).font(type_::BODY).color(ink()).min_w(0.0).grow(1.0).max_lines(1).truncate())
                 .child(text(format!("{} links", node.degree)).font(micro()).color(dim()))));
         }
         let heading = if people.len() > 40 { "PEOPLE  ·  FIRST 40" } else { "PEOPLE" };
-        body = body.child(section_label(heading)).child(list).child(el().h(1.0).w_full().fill(line()));
+        body = body.child(col().key("inspector-people").w_full().gap(14.0)
+            .child(section_label(heading)).child(list).child(el().h(1.0).w_full().fill(line())));
     }
     body.child(section_label("GRAPH"))
         .child(kv("Source", if ui.dev { "Demo data".into() } else { live_state(s).label().into() }))
@@ -2689,6 +2787,25 @@ static ICON_CHEVRON_DOWN: Icon = Icon { name: "chevron-down", view: 16.0, body: 
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
+
+    #[test]
+    fn portraits_clear_on_scope_change_and_motion_respects_pause_and_accessibility() {
+        let mut s = State::default();
+        crate::seed_brain(&mut s);
+        assert!(s.brain_ui.portraits.get("person:Alex").is_some());
+        assert!(idle_enabled(&s, false));
+        assert!(!idle_enabled(&s, true));
+        s.brain_ui.paused = true;
+        assert!(!idle_enabled(&s, false));
+        s.brain_ui.paused = false;
+        s.brain_ui.reduced_motion = true;
+        assert!(!idle_enabled(&s, false));
+        s.brain_ui.reduced_motion = false;
+        s.animations = false;
+        assert!(!idle_enabled(&s, false));
+        invalidate_scope(&mut s);
+        assert!(s.brain_ui.portraits.get("person:Alex").is_none());
+    }
 
     #[test]
     fn default_graph_is_monochrome_including_people_and_review() {

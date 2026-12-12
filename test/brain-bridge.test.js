@@ -59,6 +59,7 @@ test('bridge proxies brain reads and token-gates mutations', async (t) => {
   const token = (await readFile(bridge.tokenFile, 'utf8')).trim();
 
   const headers = { authorization: `Bearer ${token}` };
+  assert.equal((await fetch(`${base}/api/brain/avatars?ids=${OWNER}`)).status, 401);
   const snapshot = await (await fetch(`${base}/api/brain/service/snapshot?scope=${SCOPE}&users=${OWNER},${GUEST}`, {headers})).json();
   assert.equal(snapshot.ok, true);
   assert.equal(snapshot.revision, 1);

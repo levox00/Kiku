@@ -1158,6 +1158,7 @@ dependencies = [
 name = "haru-control"
 version = "0.1.0"
 dependencies = [
+ "image",
  "rune",
  "serde_json",
 ]

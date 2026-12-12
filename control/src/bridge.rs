@@ -128,6 +128,14 @@ pub fn brain_snapshot(scope: &str, users: &str, limit: usize) -> Result<serde_js
     get_quick(&format!("/api/brain/snapshot?{query}"))
 }
 
+/// Called only on the portrait worker, never on the render thread.
+pub fn brain_avatars(ids: &[&str]) -> Result<serde_json::Value, String> {
+    let mut query = format!("ids={}", ids.join(","));
+    configured_brain_context(&mut query);
+    request_at(&endpoint(), "GET", &format!("/api/brain/avatars?{query}"), None,
+        Some(&token()?), Duration::from_secs(8))
+}
+
 /// Event rows after `after` from the same service as the snapshot.
 pub fn brain_events(after: u64, limit: usize) -> Result<serde_json::Value, String> {
     let mut query=format!("since={after}&limit={}",limit.max(1));

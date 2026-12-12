@@ -9,6 +9,7 @@ mod brain;
 mod bridge;
 mod brain_ui;
 mod graph;
+mod portraits;
 mod tint;
 
 use rune::tok::{motion, type_};
@@ -3650,6 +3651,7 @@ fn seed_brain(s: &mut State) {
         }
     }
     s.brain.apply_snapshot(&serde_json::json!({"revision":25,"nodes":nodes,"edges":edges}));
+    s.brain_ui.portraits.demo();
     s.brain_ui.origin = "demo";
     s.brain_ui.dev = true;
     s.tab = Tab::Brain;

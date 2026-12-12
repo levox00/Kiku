@@ -32,6 +32,7 @@ import { ASR_MODELS } from '../src/models/asr-catalog.js';
 import { AsrModels } from '../src/models/asr-manager.js';
 import { EmbeddingSearch, E5_MODEL } from '../src/models/embedding.js';
 import { searchMembers } from '../src/members.js';
+import { discordAvatars } from './discord-avatars.mjs';
 import { projectGraph } from '../src/brain-graph.js';
 import { cascadeComponents, mergeModelRoster } from '../src/models/cascade.js';
 import { BrainClient } from '../src/brain-client.js';
@@ -460,7 +461,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   // Brain service proxy for the Rune graph workspace. Mutations go through the
   // bridge's bearer-token check (control-token); the service itself stays on 127.0.0.1.
-  ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,log:console.log}),
+  ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,avatarFor:discordAvatars(client),log:console.log}),
   '/api/status':async()=>{
     const h=await manager.health();
     const owner=[...operators][0]??client.user.id,scopeId=`${guildId}:${owner}`;
