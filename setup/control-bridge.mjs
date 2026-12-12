@@ -7,7 +7,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const MAX_BODY = 64 * 1024;
-const PRIVATE_GETS = new Set(['/api/personality', '/api/members', '/api/log', '/api/live-timing', '/api/servers', '/api/moderation', '/api/integrations']);
+const PRIVATE_GETS = new Set(['/api/personality', '/api/members', '/api/log', '/api/live-timing', '/api/servers',
+  '/api/moderation', '/api/integrations', '/api/discord', '/api/discord/stop']);
 const privateGet = path => path.startsWith('/api/brain/') || PRIVATE_GETS.has(path);
 // A route returns STREAM after taking over the response itself (SSE, ...).
 export const STREAM = Symbol('stream');
@@ -68,7 +69,7 @@ export function startControlBridge({ dataDir, port = 8765, handlers = {}, onRequ
         res.once('close', () => streams.delete(res));
         return;
       }
-      return send(res, 200, out ?? { ok: true });
+      return send(res, res.statusCode, out ?? { ok: true });
     } catch (e) {
       if (!res.headersSent) return send(res, 500, { error: String(e?.message ?? e).slice(0, 300) });
       try { res.end(); } catch {}

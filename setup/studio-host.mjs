@@ -1,9 +1,10 @@
 // Studio host with opt-in Haru live calls; no recording persistence.
-import { Client, Events, GatewayIntentBits, ChannelType, PermissionFlagsBits, Options, Partials } from 'discord.js';
+import { Client, Events, GatewayIntentBits, ChannelType, PermissionFlagsBits, Options, Partials, Status } from 'discord.js';
 import * as voice from '@discordjs/voice';
 import { Opus } from '../src/opus.js';
 const {AudioPlayerStatus, VoiceConnectionStatus, joinVoiceChannel, getVoiceConnection, createAudioPlayer, createAudioResource, StreamType, entersState}=voice;
 import { Readable } from 'node:stream';
+import { once } from 'node:events';
 import { Studio, commands, UserError } from '../src/index.js';
 import { LiveCalls, liveCommands, isLiveCommand, soloChannel } from '../src/live.js';
 import { VoiceModeration } from '../src/moderation.js';
@@ -12,6 +13,7 @@ import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { startControlBridge } from './control-bridge.mjs';
+import { connectStudioBot, takeStudioSession, studioLifecycle, startupStatus, studioMarker } from './studio-session.mjs';
 import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
 import { AsrHub } from '../src/asr.js';
@@ -47,9 +49,13 @@ import { brainBridgeHandlers } from './brain-bridge.mjs';
 import { characterOptions } from '../src/haru.js';
 const { DISCORD_TOKEN:token, DISCORD_GUILD_ID:guildId, DISCORD_OPERATOR_IDS:ids='', HARU_PYTHON:python, HARU_SPEECH_EXE:speechExe, HARU_MODEL_DEVICE:modelDevice='gpu', FFMPEG_PATH:ffmpeg='ffmpeg', FFPROBE_PATH:ffprobe='ffprobe', HARU_DATA_DIR, HARU_HF_TOKEN:hfToken='' }=process.env;
 const dataDir=HARU_DATA_DIR||resolve(process.cwd(),'data/companion-studio');
+const studioSession=takeStudioSession();
 // The Studio does not need the token in FFmpeg/Python child processes.
 delete process.env.DISCORD_TOKEN;
-if(!token||!guildId||!dataDir){console.error('Run START.cmd instead of starting the host directly.');process.exit(1);}
+if(!token||!guildId||!dataDir){
+  studioMarker(studioSession,!token?'token':'guild');
+  console.error('Run START.cmd instead of starting the host directly.');process.exit(1);
+}
 const sovOmni = sovOmniDialog(process.env.KIKU_SOV_OMNI_URL,process.env.KIKU_SOV_OMNI_KEY);
 const manager=new ModelManager({root:process.cwd(),dataDir,exe:speechExe,device:modelDevice,python,ffmpeg,hfToken,env:process.env,log:console.log});
 // Idle power policy (Settings → Idle & Power in the Rune app):
@@ -474,7 +480,15 @@ residentModels=new ResidentModels({roster:modelRoster,manager,textModels,tts:tts
 // Snapshots, polling and SSE all use the same scoped Rust service cursor.
 const defaultBrainScope=()=>`${guildId}:${[...operators][0]??''}`;
 const brainEvents=createServiceBrainEventStream({client:brainClient,defaultScope:defaultBrainScope,log:console.log});
-const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:{
+const discord=studioLifecycle({
+  session:studioSession,shutdown,
+  // The client's aggregate status can remain Ready while a shard reconnects.
+  connected:()=>client.isReady()&&client.ws.shards.size>0&&client.ws.shards.every(shard=>shard.status===Status.Ready),
+  busy:()=>closing||active||live.busy||!!previewConnection||controlJoin.pending||inflight.size>0||
+    manager.switching||directModelOperations>0||modelJobs.status().running||testStudio.status().running||
+    residentModels.status().running||unloadController.status().running||integrations.actions.pending.size>0,
+});
+const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:discord.handlers({
   '/api/waifu/drive':({method,auth})=>{
     if(method!=='POST'||!auth)throw new UserError('Authenticated POST required.');
     const call=live.lease.current;
@@ -501,7 +515,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,avatarFor:discordAvatars(client),log:console.log}),
   '/api/status':async()=>{
     const h=await manager.health();
-    const owner=[...operators][0]??client.user.id,scopeId=`${guildId}:${owner}`;
+    const owner=[...operators][0]??client.user?.id,scopeId=`${guildId}:${owner}`;
     let voice=null;try{const p=studio.store.prefs(scopeId);voice=p.voice?studio.store.get(scopeId,'voice',p.voice):null;}catch{}
     return {ok:true,uptime:Math.round(process.uptime()),voice:voice?{configured:true,name:voice.name}:{configured:false},model:{id:h.active.id??null,label:h.active.label??null,loaded:h.ready,switching:h.switching,autoDegrade:h.active.autoDegrade,preferred:h.active.preferredLabel??null,degraded:h.active.degraded,lastError:h.active.lastError??null},gpu:h.gpu?{total:h.gpu.total,used:h.gpu.used,free:h.gpu.free,util:h.gpu.util}:null,gpuStats:gpuStats(h.gpu),modelState:modelState({health:h,manager}),join:controlJoin,call:globalCallStatus()};
   },
@@ -685,7 +699,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}
     return {ok:true,lines:text.split(/\r?\n/).filter(Boolean).slice(-n)};
   },
-}});
+})});
 client.on(Events.MessageCreate,message=>{
   if(!closing)trackIntegration(integrations.message(message));
 });
@@ -706,17 +720,52 @@ client.on(Events.InteractionCreate,i=>{
   if(closing||i.guildId!==guildId)return;
   const p=(isLiveCommand(i)?live.handle(i):studio.handle(i)).catch(()=>console.warn('[Discord] Interaction failed.'));inflight.add(p);p.finally(()=>inflight.delete(p));
 });
-async function shutdown(code=0){if(closing)return;closing=true;clearInterval(headroom);clearInterval(powerTimer);brainEvents.close();integrations.close();integrationDialog.close();try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}await textModels.unloadAll().catch(()=>{});await control.close().catch(()=>{});await live.shutdown();await brainVoiceQueue;await manager.unload();client.destroy();await Promise.race([Promise.allSettled([...inflight]),new Promise(r=>setTimeout(r,2000))]);if(!inflight.size)studio.close();process.exitCode=code;}
+async function shutdown(code=0){
+  if(closing)return;
+  closing=true;
+  discord.closing();
+  clearInterval(headroom);clearInterval(powerTimer);
+  brainEvents.close();integrations.close();integrationDialog.close();
+  try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}
+  await textModels.unloadAll().catch(()=>{});
+  await control.close().catch(()=>{});
+  await live.shutdown().catch(()=>{});
+  await brainVoiceQueue;
+  await manager.unload().catch(()=>{});
+  await client.destroy().catch(()=>{});
+  if(inflight.size)await Promise.race([Promise.allSettled([...inflight]),new Promise(r=>setTimeout(r,2000))]);
+  if(!inflight.size)studio.close();
+  process.exitCode=code;
+}
 process.on('SIGINT',()=>void shutdown());process.on('SIGTERM',()=>void shutdown());
-client.once(Events.ClientReady,async()=>{
+client.on(Events.Error,()=>console.warn('[Discord] Gateway error.'));
+
+async function startDiscord(){
+  // An owned bot must have its authenticated stop endpoint before login.
+  // A manual START.cmd retains its independent Discord-only fallback.
+  if(studioSession&&!control.server.listening){
+    control.server.ref();
+    try { await once(control.server,'listening'); }
+    catch { studioMarker(studioSession,'port');return shutdown(1); }
+    finally { control.server.unref(); }
+  }
+  discord.login();
+  if(closing)return;
   try{
+    await connectStudioBot({client,events:Events,token,guildId,commands:[...commands,...liveCommands],lifecycle:discord});
+    if(closing)return;
     integrations.start();
-    const guild=await client.guilds.fetch(guildId);
-    // Individual guild-scoped upserts: never bulk-delete other bot commands.
-    for(const command of [...commands,...liveCommands])await guild.commands.create(command);
     console.log(`[Discord] Studio online; ${commands.length+liveCommands.length} guild commands registered. Use /dashboard.`);
     console.log('[Discord] Live voice mode: /join and /leave. In a group, each participant can use /join to opt in.');
-  }catch{console.error('[Discord] Command registration failed. Check guild ID and bot invitation.');await shutdown(1);}
-});
-client.on(Events.Error,()=>console.warn('[Discord] Gateway error.'));
-try{await client.login(token);}catch{console.error('[Discord] Login failed. Check your bot token and network.');await shutdown(1);}
+  }catch(error){
+    if(closing)return;
+    const reason=startupStatus(error,'network');
+    studioMarker(studioSession,reason);
+    console.error(reason==='guild'?'[Discord] Command registration failed. Check guild ID and bot invitation.':
+      '[Discord] Login failed. Check your bot token, gateway intents and network.');
+    await shutdown(1);
+  }
+}
+// A close while the gateway connects may deliberately prevent ClientReady.
+// The pending event promise must not hold module evaluation open on shutdown.
+void startDiscord();
