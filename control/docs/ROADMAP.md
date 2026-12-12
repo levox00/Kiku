@@ -70,5 +70,5 @@ See [Kiku Waifu setup and controls](KIKU_WAIFU.md).
 - [x] Embed the local viewer in Companion, Overview and Call with an optional window.
 - [x] Drive the model from Kiku's outgoing voice level and Cascade gestures.
 - [x] Keep camera controls separate and verify the service with local test exports.
-- [x] Keep the optional transparent call preview inside Kiku Waifu with two framings and a shortcut back to the avatar controls.
+- [x] Keep the optional call preview inside Kiku Waifu with a tinted background, two framings and a shortcut back to the avatar controls.
 - [ ] Check the full camera and speech path in a live Discord call.

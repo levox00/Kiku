@@ -52,6 +52,10 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading from v0.10.0 to v0.10.1** · Close Studio, rebuild it as in step 3
+and reopen it. The new Kiku Waifu backdrop uses your existing appearance
+settings. You can leave the bot running.
+
 **Upgrading to v0.10.0** · Keep your data directory, restart the bot and
 rebuild Studio as in step 3. Existing voice rules keep their actions and
 enabled state. Select **Points** under **Serious action** to try escalation.
@@ -176,7 +180,9 @@ Live2D model and start it inside Studio. **Test movement** works offline.
 During calls, Kiku can drive mouth movement and choose gestures. Use
 **Open window** for a second view of the same model. Camera output starts off.
 
-During a call, **Kiku Waifu** shows a transparent live preview inside the tab.
+During a call, **Kiku Waifu** shows the live model against a dark backdrop
+inside the tab. The light follows your interface tint. Turn off **Idle animations**
+in **Settings → Appearance** to keep the backdrop still while the avatar moves.
 The sidebar and title bar stay available. Switch between **Full view** and
 **Close-up**, or press **Esc** to show the avatar controls while you talk.
 **Call view** on Overview or Call takes you straight to the preview.

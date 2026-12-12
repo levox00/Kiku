@@ -11,7 +11,9 @@ Once linked, the same ∞ icon in Overview takes you to the avatar tab. Click th
 live avatar in Overview or Call to open Kiku Waifu. A camera icon in
 the sidebar indicates active local output. [Setup and controls](KIKU_WAIFU.md)
 
-**Auto call view** is on by default. Change it here or under **Settings → Appearance**. Once a call connects and the viewer supplies a visible frame, only the content of **Kiku Waifu** fades to a transparent preview. If another tab is open, it stays active. The sidebar, window controls and **Leave call** remain available.
+**Auto call view** is on by default. Change it here or under **Settings → Appearance**. Once a call connects and the viewer supplies a visible frame, the large preview appears inside **Kiku Waifu**. If another tab is open, it stays active. The sidebar, window controls and **Leave call** remain available.
+
+The preview has an opaque graphite background. Its lighting follows the interface tint and the fine lines at the sides respond to the pointer. Turning off **Idle animations** or enabling reduced motion keeps the background still. The avatar continues to move independently.
 
 The preview shows call time, speaking activity when available and a camera icon during active output. Use the bottom bar to change framing or select **Controls**. **Esc** also returns to the avatar controls without leaving the call. [Call view details](KIKU_WAIFU.md#call-view)
 

@@ -3277,11 +3277,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let compact = width < 860.0;
     let idle = if s.tab == Tab::Brain { brain_ui::idle_enabled(s, cx.system_reduced_motion()) }
         else { s.animations && !cx.system_reduced_motion() };
-    // The title bar, navigation and notices paint opaque surfaces. Only the
-    // avatar's content pane can expose the desktop through the backing layer.
-    let preview = waifu::call_view::visible(s);
-    let root = col().key("studio-workspace").w_full().h_full()
-        .fill(if preview { rune::Color::TRANSPARENT } else { base() })
+    // Both the graph and the live avatar paint their own backgrounds.
+    let local_background = s.tab == Tab::Brain || waifu::call_view::visible(s);
+    let root = col().key("studio-workspace").w_full().h_full().fill(base())
         .on_key_preview(navigation::keyboard)
         .on_any_press(move |st: &mut State, button, ev, tx| {
             if idle && button == rune::PointerButton::Primary {
@@ -3305,7 +3303,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 tx.wake_after(std::time::Duration::from_millis(16));
             }
         })
-        .child(if preview || s.tab == Tab::Brain { el().size(0.0, 0.0) } else { ribbon_layer(s, idle, false, "global-background") })
+        .child(if local_background { el().size(0.0, 0.0) } else { ribbon_layer(s, idle, false, "global-background") })
         .child(col().w_full().h_full().min_h(0.0)
             .child(header)
             .child(download_rail(s))

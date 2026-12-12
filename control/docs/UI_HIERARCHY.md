@@ -19,10 +19,12 @@ welche Frage sie für den Nutzer beantworten.
 | 2 · Zustand und Steuerung | Was passiert gerade und was kann ich ändern? | Platziere Status und häufige Aktionen direkt am betroffenen Inhalt. Halte ihre Reihenfolge stabil. |
 | 3 · Details | Was brauche ich nur gelegentlich? | Verschiebe Erklärungen, Diagnosen und seltene Optionen in den Inspektor, ein Menü oder die Einstellungen. |
 
-Die **transparente Anrufansicht** gehört ausschließlich in den Inhaltsbereich
+Die **Anrufansicht** gehört ausschließlich in den Inhaltsbereich
 von **Kiku Waifu**. Wer bei Anrufbeginn in **Brain** arbeitet, bleibt dort.
 Seitenleiste, Kopfzeile und Fenstersteuerung behalten ihren Platz.
-Im Tab steht das Live-Modell im Mittelpunkt. Oben zeigt eine kleine Anzeige,
+Im Tab steht das Live-Modell im Mittelpunkt. Der deckende Hintergrund greift
+die Akzentfarbe auf. Feine Linien bleiben am Rand, damit das Gesicht auch bei
+Mausbewegungen gut erkennbar ist. Oben zeigt eine kleine Anzeige,
 ob Kiku spricht. Unten stehen **Controls** als hervorgehobener Rückweg und
 die Wahl des Bildausschnitts. **Leave call** bleibt in der Kopfzeile.
 
@@ -84,7 +86,7 @@ bereits vor dem Klick sichtbar.
 | Ziele, Symbole und Verlauf | [navigation.rs](../src/navigation.rs) |
 | Anrufbanner und Sprachstufen | [dashboard.rs](../src/dashboard.rs) |
 | Schaltflächen, Menüs und Tastatur | [controls.rs](../src/controls.rs) und [dropdown.rs](../src/dropdown.rs) |
-| Transparente Anrufansicht und Rückkehr | [call_view.rs](../src/waifu/call_view.rs) |
+| Anrufansicht, Hintergrund und Rückkehr | [call_view.rs](../src/waifu/call_view.rs) und [backdrop.wgsl](../src/waifu/backdrop.wgsl) |
 | Personen und Erinnerungen | [brain_ui.rs](../src/brain_ui.rs) |
 
 ## 5. Abnahme vor dem Zusammenführen

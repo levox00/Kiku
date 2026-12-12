@@ -17,7 +17,9 @@ Studio remembers the two file locations and the AI control and Auto call view pr
 
 ## Call view
 
-With **Auto call view** on, the transparent preview replaces the controls inside **Kiku Waifu** once the call connects and the viewer supplies a visible frame. It also works if you start the viewer during the call. If you are in another tab, you stay there. Open **Kiku Waifu** when you want to see the large avatar. Loading a voice model or playing a voice sample alone does not trigger the preview.
+With **Auto call view** on, the live preview replaces the controls inside **Kiku Waifu** once the call connects and the viewer supplies a visible frame. It also works if you start the viewer during the call. If you are in another tab, you stay there. Open **Kiku Waifu** when you want to see the large avatar. Loading a voice model or playing a voice sample alone does not trigger the preview.
+
+Studio draws an opaque background behind the avatar. The default is monochrome. Choose **Settings → Appearance → Interface tint** to color the light and flowing lines. Turn off **Idle animations** to freeze the background and its mouse effects. The separate viewer window and virtual camera keep their own backgrounds.
 
 - Use the sidebar to switch tabs at any time. The call and avatar keep running. Drag the title bar to move the window.
 - The status shows when Kiku is speaking if AI control and tracking are available. An active camera adds a camera icon.
@@ -53,4 +55,4 @@ Studio uses one uniquely named local session and verifies the model identifier o
 - **No mouth input** — Check the model's mouth mapping. A model without supported inputs can still be displayed.
 - **Camera unavailable** — Check OBS Virtual Camera and close other senders before trying again.
 
-Windows tests used a real renderer, authorized test exports and a local bridge with simulated calls, voice levels and gestures. Frame captures confirmed transparency inside Kiku Waifu in both framings. The sidebar and header stayed opaque, and the tab returned to full opacity after dismissal. Checks also covered navigating during a call, connecting while Settings was open, manual entry, voice samples, leaving a call, the optional window and stopping the service. Camera commands were tested with a stand-in. No live Discord call or camera transmission was made from Studio. The screenshot above uses synthetic Studio data and contains no model artwork.
+Windows tests used a real renderer, authorized test exports and a local bridge with simulated calls, voice levels and gestures. Frame captures confirmed full opacity in **Close-up** and **Full view**. With **Idle animations** off, the sampled background region remained identical after moving the pointer. Checks also covered interface tint, narrow windows, tab changes and dismissal. No live Discord call or camera transmission was made. The screenshot above uses synthetic Studio data and contains no model artwork.

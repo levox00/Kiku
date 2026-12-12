@@ -142,9 +142,6 @@ fn set_open(s: &mut State, tx: &mut Tx, open: bool) -> bool {
         return false;
     }
     s.waifu.call.open = open;
-    // Rune needs an alpha-capable surface for the transparent part of the tab.
-    // Leave the shell, caption controls and focus on other pages untouched.
-    tx.set_window_transparent(open);
     if open {
         tx.focus("preview-controls", false);
     }
@@ -320,6 +317,33 @@ fn dock(s: &State, compact: bool, motion: bool) -> El {
         ))
 }
 
+// Composite the transparent viewer frame over a local surface. The camera
+// and detached viewer receive only the original model and their own background.
+fn backdrop(s: &State, motion: bool) -> El {
+    const KEY: &str = "preview-backdrop";
+    let spot = if motion {
+        mouse::local(s, KEY)
+    } else {
+        mouse::Spot::default()
+    };
+    let [r, g, b] = s.tint.shader_rgb();
+    let shader = rune::ElementShader::new(rune::ShaderSpec::new(concat!(
+        include_str!("../ripple.wgsl"),
+        "\n",
+        include_str!("backdrop.wgsl")
+    )))
+    .uniform_vec4(spot.uniform())
+    .uniform_vec4([r, g, b, if motion { 1.0 } else { 0.0 }])
+    .uniform_vec4([spot.trail[0], spot.trail[1], 0.0, 0.0])
+    .uniform_vec4(spot.ripple)
+    .clock(motion);
+    el().key(KEY)
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .shader(shader)
+}
+
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     let reduced = !s.animations || cx.system_reduced_motion();
     // Use the actual pane after layout, including any download or notice bars.
@@ -342,7 +366,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .min_h(0.0)
         .h_full()
         .clip_rounded(0.0)
-        .fill(rune::Color::TRANSPARENT)
+        .fill(base())
         .transition(if reduced {
             Transition::none()
         } else {
@@ -351,7 +375,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         .transition_motion(
             Curve::tween(0.26, Easing::EASE_OUT),
             Curve::tween(0.14, Easing::EASE_IN),
-        );
+        )
+        .child(backdrop(s, !reduced));
     if let Some(frame) = &s.waifu.image {
         root = root.child(
             el().key("preview-avatar")
@@ -422,7 +447,6 @@ mod tests {
 
     fn runtime(s: State, size: (f32, f32)) -> Runtime<State> {
         let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
-        rt.set_transparent(true);
         rt.update(|st, tx| {
             sync(st, tx);
         });
@@ -484,7 +508,9 @@ mod tests {
     fn escape_dismisses_one_call_and_manual_open_does_not_change_the_setting() {
         let mut rt = runtime(sample(), (1100.0, 750.0));
         assert!(rt.state.waifu.in_preview());
-        assert_eq!(rt.clear_color(), [0.0; 4]);
+        assert_eq!(rt.clear_color()[3], 1.0);
+        assert!(rt.presented("preview-backdrop").is_some());
+        assert!(rt.presented("global-background").is_none());
         rt.key(KeyEvent {
             key: Key::Escape,
             mods: Default::default(),
@@ -497,6 +523,8 @@ mod tests {
         rt.frame(1.0);
         assert!(rt.state.joined && rt.state.tab == Tab::Waifu);
         assert!(!rt.state.waifu.in_preview());
+        assert!(rt.presented("preview-backdrop").is_none());
+        assert!(rt.presented("global-background").is_some());
         assert!(rt.state.waifu.call.auto);
         rt.update(|st, tx| {
             ready(st, 43);
@@ -538,6 +566,7 @@ mod tests {
             assert!(!rt.state.waifu.in_preview());
             assert!(rt.state.tab == tab && !mode(&rt.state).detail);
             assert!(rt.presented("preview-avatar").is_none());
+            assert!(rt.presented("preview-backdrop").is_none());
             click(&mut rt, "Kiku Waifu", 1.0);
             rt.update(|st, tx| {
                 sync(st, tx);
@@ -593,6 +622,10 @@ mod tests {
             assert!(rt.presented("Kiku Waifu").is_some());
             assert!(rt.presented("status-dismiss").is_some());
             let [left, top, width, height] = rt.presented("call-preview").unwrap().0;
+            assert_eq!(
+                rt.presented("preview-backdrop").unwrap().0,
+                [left, top, width, height]
+            );
             assert!(left >= 60.0 && top > 58.0 && width < size.0 && height < size.1);
             assert!((left + width - size.0).abs() < 1.0 && (top + height - size.1).abs() < 1.0);
             for key in [
