@@ -143,7 +143,7 @@ try {
     $tools = @{node=$node;python=$toolsPython;ffmpeg=$ffmpeg;ffprobe=$ffprobe}
     $tools | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 setup/tools.json
     Write-Host 'Installation successful. Fill in .env, then double-click START.cmd.' -ForegroundColor Green
-    Write-Host 'The model downloads on first START, not during installation.'
+    Write-Host 'Choose models and available quantizations in Models. All variants use START.cmd.'
 } catch {
     Write-Host 'Installation failed. Full PowerShell diagnostic:' -ForegroundColor Red
     Write-Host ($_ | Format-List * -Force | Out-String) -ForegroundColor Red

@@ -1,5 +1,5 @@
 // Client for the local brain service (Brain_Cascade_Starter, 127.0.0.1:8766).
-// See BRAIN_CASCADE_INTEGRATION.md section 3 for the endpoint contract.
+// See docs/BRAIN_CASCADE_INTEGRATION.md section 3 for the endpoint contract.
 //
 // Hard rules:
 // - Every request has a bounded timeout (AbortController, default 2 s). The

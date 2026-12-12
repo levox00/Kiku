@@ -64,7 +64,7 @@ export class SpeechWorker {
   fail(e){if(this.dead)return;this.dead=true;clearTimeout(this.readyTimer);this.readyNo(e);for(const r of this.pending.values()){clearTimeout(r.timer);r.no(e);}this.pending.clear();try{this.p.kill();}catch{}this.log(`[${this.label}] `+(e instanceof UserError?e.message:'Worker protocol failed.'));}
   close(){this.fail(bad('Model worker closed.'));}
   async unload(){this.close();await Promise.race([this.exited,new Promise(ok=>setTimeout(ok,3000))]);}
-  async addVoice(bytes){ensure(Buffer.isBuffer(bytes)&&bytes.length>=44&&bytes.length<=10*1024*1024&&bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WAVE','Invalid prepared reference WAV.');const name='v_'+createHash('sha256').update(bytes).digest('hex').slice(0,32);if(this.voices.has(name))return name;const dir=await mkdtemp(join(tmpdir(),'haru-q8-reference-'));try{const path=join(dir,'reference.wav');await writeFile(path,bytes,{mode:0o600});await this.request({type:'add_voice',name,path}).promise;this.voices.add(name);return name;}finally{await rm(dir,{recursive:true,force:true});}}
+  async addVoice(bytes){ensure(Buffer.isBuffer(bytes)&&bytes.length>=44&&bytes.length<=10*1024*1024&&bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WAVE','Invalid prepared reference WAV.');const name='v_'+createHash('sha256').update(bytes).digest('hex').slice(0,32);if(this.voices.has(name))return name;const dir=await mkdtemp(join(tmpdir(),'haru-voice-reference-'));try{const path=join(dir,'reference.wav');await writeFile(path,bytes,{mode:0o600});await this.request({type:'add_voice',name,path}).promise;this.voices.add(name);return name;}finally{await rm(dir,{recursive:true,force:true});}}
   async session(args){
     await this.ready();ensure(!this.active,'Model is busy.');this.active=true;
     try{
@@ -74,7 +74,7 @@ export class SpeechWorker {
       bridge.stdout.on('error',()=>{});bridge.stderr.on('error',()=>{});
       const finish=(code)=>{if(closed)return;closed=true;clearTimeout(watch);bridge.exitCode=code;this.active=false;bridge.stdin.destroy();bridge.stdout.end();bridge.stderr.end();bridge.emit('exit',code);};
       const arm=()=>{clearTimeout(watch);watch=timeout(45000,()=>this.fail(bad('Conversation stalled. Restart the bot.')));};
-      const onChunk=m=>{if(closed)return;ensure(m.seq===expected++&&typeof m.pcm==='string','Invalid model audio frame sequence.');const pcm=Buffer.from(m.pcm,'base64');ensure(pcm.length===FRAME,'Invalid Q8 PCM frame.');receivedBytes+=FRAME;bridge.stdout.write(pcm);if(!first){first=true;bridge.stderr.write('HARU_LIVE_READY\n');}arm();};
+      const onChunk=m=>{if(closed)return;ensure(m.seq===expected++&&typeof m.pcm==='string','Invalid model audio frame sequence.');const pcm=Buffer.from(m.pcm,'base64');ensure(pcm.length===FRAME,'Invalid speech PCM frame.');receivedBytes+=FRAME;bridge.stdout.write(pcm);if(!first){first=true;bridge.stderr.write('HARU_LIVE_READY\n');}arm();};
       const begin=()=>{
         expected=0;seq=0;inputBytes=0;receivedBytes=0;startedAt=Date.now();
         req=this.request({type:'dialogue',...options,voice,max_seconds:3600},{ms:0,onChunk,onError:m=>{

@@ -1,9 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, loadTools, safeEnv } from '../setup/config.mjs';
+
+test('Windows launchers handle a fresh checkout and start without a fixed quantization', {
+  skip: process.platform !== 'win32',
+}, t => {
+  const root = mkdtempSync(join(tmpdir(), 'Kiku launcher test '));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  for (const name of ['START.cmd', 'KIKU-CONTROL.cmd']) {
+    copyFileSync(new URL('../' + name, import.meta.url), join(root, name));
+  }
+  const run = name => spawnSync('cmd.exe', ['/d', '/c', name], {
+    cwd: root, input: '\r\n', encoding: 'utf8', windowsHide: true, timeout: 15000,
+  });
+  const bot = run('START.cmd');
+  assert.equal(bot.status, 1);
+  assert.match(bot.stdout, /INSTALL\.cmd/);
+  const desktop = run('KIKU-CONTROL.cmd');
+  assert.equal(desktop.status, 1);
+  assert.match(desktop.stdout, /cargo build --locked --manifest-path control\/Cargo\.toml/);
+
+  // Exercise the real batch entry point without loading a token or starting Discord.
+  mkdirSync(join(root, 'setup'));
+  writeFileSync(join(root, 'setup', 'tools.json'), '{}');
+  writeFileSync(join(root, 'setup', 'start.ps1'), 'if ($args.Count) { exit 2 }\nWrite-Output "Launcher OK"\n');
+  const started = run('START.cmd');
+  assert.equal(started.status, 0, started.stderr);
+  assert.match(started.stdout, /Launcher OK/);
+});
+
 const config='DISCORD_TOKEN=fixture.not.a.real.token\nDISCORD_GUILD_ID=123456789012345678\nDISCORD_OPERATOR_IDS=123456789012345679, 123456789012345680\n';
 function fixture(t,content=config){const root=mkdtempSync(join(tmpdir(),'haru-config-test-'));t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'setup'));writeFileSync(join(root,'setup','studio-host.mjs'),'');if(content!==null)writeFileSync(join(root,'.env'),content);return root;}
 test('installer config: single .env supports BOM, quotes, spaces in paths and operator IDs',t=>{const root=fixture(t,'\uFEFF'+config+'HF_TOKEN="fixture-hf"\nBOT_ENTRY="my bot.mjs"\n');writeFileSync(join(root,'my bot.mjs'),'');const c=loadConfig(root);assert.equal(c.token,'fixture.not.a.real.token');assert.equal(c.hf,'fixture-hf');assert.equal(c.operators.length,2);assert.equal(c.entry,join(root,'my bot.mjs'));});

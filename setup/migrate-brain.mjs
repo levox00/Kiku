@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One-time (and repeatable) migration of the existing app database into the
-// Brain Cascade schema (BRAIN_CASCADE_INTEGRATION.md section 2).
+// Brain Cascade schema (docs/BRAIN_CASCADE_INTEGRATION.md section 2).
 //
 //   1. checkpoint the WAL, so studio.sqlite is self-contained
 //   2. copy studio.sqlite (+ -wal/-shm if present) to data/backups/studio-<ts>.sqlite

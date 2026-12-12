@@ -1,21 +1,15 @@
+# Local configuration and installation records
 .env
 .env.*
 !.env.example
-node_modules/
-.venv/
-.venv-tts/
-.venv-qwen-tts/
-__pycache__/
 setup/tools.json
 setup/installed-revision.txt
 setup/python-freeze.txt
-/vendor/
-/models/
-/data/
 *.log
 
 # Build outputs, downloaded runtimes and models at any depth.
 target/
+/control/target-*/
 /models/
 /Brain_Cascade_Starter/models/
 /vendor/

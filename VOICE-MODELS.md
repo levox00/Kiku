@@ -4,6 +4,8 @@ Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den C
 
 ## Start und Auswahl
 
+Für alle Quantisierungen gibt es einen gemeinsamen Bot-Start über `START.cmd`. Öffne die Desktop-App über `KIKU-CONTROL.cmd` und wähle unter **Models** die gewünschte Variante. Haru-4B ist als Q6_K verfügbar. Die bisherigen Haru-Auswahlen Q4, Q5, Q8 und PyTorch werden beim Laden auf Q6_K abgebildet.
+
 1. `START.cmd` startet den Bot und, wenn die vorhandene SQLite-Datenbank bereits migriert wurde, bei Bedarf auch den lokalen Brain-Dienst. Ein fehlender oder nicht migrierter Datenbestand wird dabei nicht automatisch migriert.
 2. In **Models** können unterstützte Modelle einzeln heruntergeladen, ausgewählt und gemessen werden. Ein Wechsel zu einem Dialogmodell entlädt das aktive Duplexmodell; beim Wechsel zu einem Duplexmodell wird der von der App gestartete Dialogprozess beendet. Fremde Prozesse werden nicht beendet.
 3. Die erste Cascade-Auswahl ist Nemotron 3.5 ASR Q8, Qwen3.5 4B Q6 und Qwen3.5 2B Q6 als CPU-Brain. Falls die Dateien noch nicht vorhanden sind, zuerst **Download** wählen. Dialog und Brain werden beim Callstart geladen; der Brain-Worker läuft ausschließlich auf CPU.

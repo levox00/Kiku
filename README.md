@@ -47,8 +47,14 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
 
 4. For the default mode, follow **Cascade setup with llama.cpp and Piper**
    below. For speech-to-speech, see **Duplex models and voices**. Run
-   `KIKU-START.cmd`, then open `KIKU-CONTROL.cmd` once the bot is online.
-   In **Models**, download and select the models for your chosen mode.
+   `START.cmd`, then open `KIKU-CONTROL.cmd` once the bot is online.
+   Choose the model and available quantization in **Models**. All variants
+   use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
+   Q4, Q5, Q8 and PyTorch map to Q6_K.
+
+**Upgrading to v0.3.1** · Point existing bot shortcuts to `START.cmd` and
+desktop shortcuts to `KIKU-CONTROL.cmd`. Keep your existing `.env`,
+`data` and `models` directories in place. [Windows quick start](START_HERE.txt)
 
 <details>
 <summary>Cascade setup with llama.cpp and Piper</summary>

@@ -21,4 +21,4 @@ Use `KIKU_VOICE_SENTENCE=sentence` for standard sentence playback.
 
 [Replay measurements](../../docs/BENCHMARKS.md#starting-piper-at-an-opening-clause)
 
-After updating source, restart the bot via `START.cmd` once the current call can be interrupted, then start `HARU-CONTROL.cmd`. The previous running bot keeps its original code until restarted. No model is downloaded during ordinary startup.
+After updating source, restart the bot via `START.cmd` once the current call can be interrupted, then start `KIKU-CONTROL.cmd`. Cascade models are downloaded in **Models**. In Duplex mode the launcher can download missing weights for the selected speech model.

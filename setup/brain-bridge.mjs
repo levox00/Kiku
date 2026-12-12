@@ -1,5 +1,5 @@
 // Bridge routes from the Rune UI to the local brain service
-// (BRAIN_CASCADE_INTEGRATION.md sections 3-4, control/docs/BRIDGE.md).
+// (docs/BRAIN_CASCADE_INTEGRATION.md sections 3-4, control/docs/BRIDGE.md).
 //
 // Read routes are GET; mutations (process/approve/revoke) are POST and are only
 // reachable through the control bridge's bearer-token check (startControlBridge
