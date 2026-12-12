@@ -52,8 +52,8 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.4.0** · Rebuild the desktop app as in step 3 and restart the
-bot and desktop app together to enable Discord portraits.
+**Upgrading to v0.4.1** · Rebuild the desktop app as in step 3 and reopen it.
+If upgrading from before v0.4.0, restart the bot too to enable Discord portraits.
 
 **Upgrading from versions before v0.3.1** · Point existing bot shortcuts to `START.cmd` and
 desktop shortcuts to `KIKU-CONTROL.cmd`. Keep your existing `.env`,
@@ -152,8 +152,9 @@ items in review. **Graph controls → Animation → Connection glints** switches
 off the moving highlights independently.
 
 The bot loads Discord pictures for people in the current graph. Right-click a
-person and select **Open inspector → Overview → Choose picture** for a local
-replacement. **Use Discord** restores the automatic picture.
+person and select **Change picture…** to pick an image or the first frame of a
+video. Right-clicking a name in the inspector opens the picker directly.
+**Use Discord** restores the automatic picture.
 [More about the interface](control/docs/UI.md)
 
 [![Lavender Brain graph with six illustrated portraits and a clickable people list in the inspector](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)

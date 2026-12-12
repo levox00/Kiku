@@ -20,6 +20,7 @@ use crate::brain::{BrainEvent, NodeKind};
 use crate::graph::{self, GraphView, LayoutMode};
 use crate::{State, ago, base, card_bottom, card_top, dim, flatten_pairs, ink, line, muted, panel, pressable, raised, rim};
 
+const CONTEXT_W: f32 = 190.0;
 const TOOLBAR_H: f32 = 64.0;
 const ACTIVITY_H: f32 = 38.0;
 const LABEL_BUDGET: usize = 220;
@@ -373,6 +374,7 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
         }
     }
     if !s.brain_ui.dev && !s.offline {
+        changed |= crate::portraits::finish_import(s, tx);
         changed |= s.brain_ui.portraits.poll(&s.brain_ui.view, sync, tx);
     }
     // Focus only after syncing: otherwise a person opened at startup would
@@ -496,6 +498,7 @@ pub fn invalidate_scope(s: &mut State) {
     s.brain_ui.activity_rev = u64::MAX;
     s.brain_ui.node_colors.clear();
     s.brain_ui.portraits = Default::default();
+    s.brain_ui.notice.clear();
     s.brain_ui.graph_signature=None;
     s.brain_ui.retry_at=None;
     s.brain_ui.snapshot_tried=false;
@@ -1140,7 +1143,16 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             let view = [ev.w, ev.h];
             let hit = st.brain_ui.view.hit([ev.x, ev.y], view);
             let node = hit.map(|i| st.brain_ui.view.nodes[i].id.clone());
-            st.brain_ui.context = Some(ContextMenu { at: [ev.x, ev.y], node });
+            // Keep the portrait visible beside the menu. Freeze the anchor at click time.
+            let mut at = [ev.x, ev.y];
+            if let Some(i) = hit.filter(|&i| st.brain_ui.view.nodes[i].kind == NodeKind::Person) {
+                let graph = &st.brain_ui.view;
+                let camera = graph.camera_at(view);
+                let x = camera.screen(graph.nodes[i].pos)[0];
+                let gap = graph.radius_at(i, camera.zoom) + 14.0;
+                at[0] = if x + gap + CONTEXT_W <= view[0] - 4.0 { x + gap } else { x - gap - CONTEXT_W };
+            }
+            st.brain_ui.context = Some(ContextMenu { at, node });
             st.brain_ui.panel = None;
         })
         .on_double_press(|st: &mut State| {
@@ -1629,10 +1641,6 @@ fn monogram_layer(s: &State, view: [f32; 2]) -> El {
             continue;
         }
         let radius = engine.radius_at(i, camera.zoom);
-        if radius < 11.0 {
-            continue;
-        }
-        let Some(initial) = display_name(&node.label, node.kind).chars().next().map(|c| c.to_uppercase().to_string()) else { continue };
         let at = camera.screen(node.pos);
         let side = (radius - 2.0) * 2.0;
         if let Some(face) = portrait(s, &node.id, side) {
@@ -1641,6 +1649,9 @@ fn monogram_layer(s: &State, view: [f32; 2]) -> El {
                 .opacity(alpha).transition(crate::page_transition(s.brain_ui.reduced_motion || s.brain_ui.system_reduced_motion || s.brain_ui.paused)));
             continue;
         }
+        // Keep the picture clickable at overview zoom. Only text needs a larger disc.
+        if radius < 11.0 { continue; }
+        let Some(initial) = display_name(&node.label, node.kind).chars().next().map(|c| c.to_uppercase().to_string()) else { continue };
         let size = monogram_size(radius);
         let is_ai = node.kind == NodeKind::SelfNode;
         let width = if is_ai { radius * 1.48 } else { monogram_width(size) };
@@ -1836,15 +1847,36 @@ fn memory_strip(s: &State, view: [f32; 2]) -> El {
 
 fn context_menu(s: &State, view: [f32; 2]) -> El {
     let Some(ctx) = &s.brain_ui.context else { return zero() };
-    let w = 184.0f32.min(view[0] - 8.0);
-    let x = ctx.at[0].clamp(4.0, (view[0] - w - 4.0).max(4.0));
-    let y = ctx.at[1].clamp(4.0, (view[1] - 190.0).max(4.0));
     let node = ctx.node.clone();
-    let mut menu = col().absolute(x, y).w(w).padding(4.0).radius(8.0)
-        .fill(oklch(0.15, 0.0, 0.0))
-        .gradient(card_top(), card_bottom())
-        .border(1.0, line())
-        .shadow(12.0, 30.0, oklcha(0.0, 0.0, 0.0, 0.6));
+    let picture = node.as_deref().filter(|id| can_change_portrait(s, id));
+    let custom = picture.is_some_and(|id| s.brain_ui.portraits.custom(id));
+    let rows = if node.is_none() { 4 } else { 7 + usize::from(picture.is_some()) + usize::from(custom) };
+    let compact = view[1] < 250.0;
+    let padding = if compact { 3.0 } else { 4.0 };
+    let margin = if compact { 1.0 } else { 3.0 };
+    let separators = usize::from(node.is_some()) + usize::from(picture.is_some());
+    let height = 2.0 + padding * 2.0 + rows as f32 * 24.0 + separators as f32 * (1.0 + margin * 2.0);
+    let w = CONTEXT_W.min((view[0] - 8.0).max(1.0));
+    let h = height.min((view[1] - 8.0).max(1.0));
+    let x = ctx.at[0].clamp(4.0, (view[0] - w - 4.0).max(4.0));
+    let y = ctx.at[1].clamp(4.0, (view[1] - h - 4.0).max(4.0));
+    let mut menu = col().w_full().padding(padding);
+    if let Some(id) = picture {
+        let key = id.to_owned();
+        menu = menu.child(pressable(el().key("Change picture").w_full().h(24.0).px(8.0).radius(5.0).center_y()
+            .on_press_tx(move |st: &mut State, tx: &mut Tx| pick_portrait(st, &key, tx))
+            .child(text("Change picture…").font(type_::LABEL).color(ink()))));
+        if custom {
+            let key = id.to_owned();
+            menu = menu.child(pressable(el().key("Use Discord").w_full().h(24.0).px(8.0).radius(5.0).center_y()
+                .on_press_tx(move |st: &mut State, tx: &mut Tx| {
+                    st.brain_ui.context = None;
+                    crate::portraits::choose(st, &key, None, tx);
+                })
+                .child(text("Use Discord").font(micro()).color(muted()))));
+        }
+        menu = menu.child(el().w_full().h(1.0).fill(line()).my(margin));
+    }
     if let Some(id) = node {
         let pinned = s.brain_ui.view.pinned.contains(&id);
         let focus = s.brain_ui.view.focus.as_deref() == Some(id.as_str());
@@ -1883,7 +1915,7 @@ fn context_menu(s: &State, view: [f32; 2]) -> El {
                     st.brain_ui.view.center_on_node(&id, view);
                 }
             }))
-            .child(el().w_full().h(1.0).fill(line()).my(3.0))
+            .child(el().w_full().h(1.0).fill(line()).my(margin))
             .child(menu_item("Clear selection", true, |st: &mut State| st.brain_ui.view.selected = None));
     } else {
         menu = menu
@@ -1901,7 +1933,12 @@ fn context_menu(s: &State, view: [f32; 2]) -> El {
             }))
             .child(menu_item("Replay layout", true, |st: &mut State| st.brain_ui.view.settle_now()));
     }
-    menu
+    col().key("node-context").absolute(x,y).w(w).h(h).radius(8.0)
+        .fill(oklch(0.15, 0.0, 0.0)).gradient(card_top(), card_bottom())
+        .border(1.0, line()).shadow(12.0, 30.0, oklcha(0.0, 0.0, 0.0, 0.6))
+        .clip_rounded(8.0)
+        .child(crate::panel_surface(s, 8.0))
+        .child(col().w_full().h_full().scroll(ScrollSpec::default()).child(menu))
 }
 
 fn menu_item(label: &str, enabled: bool, press: impl Fn(&mut State) + 'static) -> El {
@@ -2255,7 +2292,8 @@ fn inspector_panel(s: &State, idle: bool) -> El {
         .fill(panel()).border(1.0, line())
         .child(crate::surface(s, crate::Surface::Inspector, idle).key("inspector-texture"))
         .child(row().w_full().px(16.0).py(14.0).center_y().gap(6.0)
-            .child(selected.and_then(|n| portrait(s, &n.id, 42.0)).unwrap_or_else(zero))
+            .child(selected.and_then(|n| portrait(s, &n.id, 42.0)
+                .map(|face| portrait_shortcut(s, &n.id, face.key("inspector-picture")))).unwrap_or_else(zero))
             .child(col().gap(3.0).grow(1.0).min_w(0.0)
                 .child(text(title).font(TextStyle::new(16.0, 620.0)).color(ink()).w_full().max_lines(1).truncate())
                 .child(text(kind_line).font(type_::LABEL).color(dim()).w_full().max_lines(1).truncate()))
@@ -2281,32 +2319,52 @@ fn inspector_tabs(s: &State) -> Vec<&'static str> {
     }
 }
 
+fn can_change_portrait(s: &State, id: &str) -> bool {
+    !s.brain_ui.dev && crate::portraits::discord_id(id).is_some()
+        && s.brain_ui.view.node(id).is_some_and(|n| n.kind == NodeKind::Person)
+}
+
+fn pick_portrait(st: &mut State, id: &str, tx: &mut Tx) {
+    st.brain_ui.context = None;
+    if !can_change_portrait(st, id) { return; }
+    let key = id.to_owned();
+    let all = [crate::portraits::IMAGES, crate::portraits::VIDEOS].concat();
+    let options = rune::FileDialogOptions {
+        title: "Choose picture or first frame of a video".into(), ..Default::default()
+    }.filter("Pictures and videos", &all)
+        .filter("Pictures", crate::portraits::IMAGES)
+        .filter("Videos (first frame)", crate::portraits::VIDEOS).add_to_recent(false);
+    tx.open_file(options, move |st: &mut State, result, tx| match result {
+        Ok(Some(file)) => crate::portraits::choose(st, &key, Some(file), tx),
+        Ok(None) => (),
+        Err(_) => st.brain_ui.notice = "Could not open the media picker.".into(),
+    });
+}
+
+fn portrait_shortcut(s: &State, id: &str, item: El) -> El {
+    if !can_change_portrait(s, id) { return item; }
+    let key = id.to_owned();
+    item.on_secondary_press_local(move |st: &mut State, _, tx: &mut Tx| pick_portrait(st, &key, tx))
+        .help("Right-click to change picture")
+}
+
 fn portrait_controls(s: &State, id: &str) -> El {
     let custom = s.brain_ui.portraits.custom(id);
     let key = id.to_owned();
     let mut buttons = row().w_full().gap(6.0).flex_wrap()
         .child(pressable(el().key("change-portrait").h(29.0).px(10.0).center().radius(7.0).fill(raised())
-            .on_press_tx(move |_: &mut State, tx: &mut Tx| {
-                let key = key.clone();
-                let options = rune::FileDialogOptions { title: "Choose local profile picture".into(), ..Default::default() }
-                    .filter("Profile pictures", &["png", "jpg", "jpeg", "webp"]).add_to_recent(false);
-                tx.open_file(options, move |st: &mut State, result, _| match result {
-                    Ok(Some(file)) => crate::portraits::choose(st, &key, Some(&file)),
-                    Ok(None) => (),
-                    Err(_) => st.brain_ui.notice = "Could not open the image picker.".into(),
-                });
-            })
+            .on_press_tx(move |st: &mut State, tx: &mut Tx| pick_portrait(st, &key, tx))
             .child(text("Choose picture").font(type_::LABEL).color(ink()))));
     if custom {
         let key = id.to_owned();
         buttons = buttons.child(pressable(el().key("reset-portrait").h(29.0).px(10.0).center().radius(7.0).border(1.0, line())
-            .on_press(move |st: &mut State| crate::portraits::choose(st, &key, None))
+            .on_press_tx(move |st: &mut State, tx: &mut Tx| crate::portraits::choose(st, &key, None, tx))
             .child(text("Use Discord").font(type_::LABEL).color(ink()))));
     }
     col().w_full().gap(6.0)
         .child(section_label(if custom { "LOCAL PICTURE" } else { "DISCORD PICTURE" }))
         .child(buttons)
-        .child(text("Changes stay on this PC.").font(micro()).color(dim()))
+        .child(text("Saved on this PC. GIFs and videos use the first frame.").font(micro()).color(dim()).w_full())
 }
 
 fn inspector_overview(s: &State) -> El {
@@ -2327,7 +2385,7 @@ fn inspector_overview(s: &State) -> El {
     }
     match node.kind {
         NodeKind::Person => {
-            if !s.brain_ui.dev && crate::portraits::discord_id(id).is_some() && s.brain_ui.view.display.avatars {
+            if can_change_portrait(s, id) {
                 body = body.child(portrait_controls(s, id));
             }
             if let Some(person) = detail.as_ref().map(|d| &d["person"]).filter(|v| v.is_object()) {
@@ -2422,11 +2480,11 @@ fn overview_summary(s: &State) -> El {
             let face = portrait(s, &id, 32.0).unwrap_or_else(|| el().size(32.0, 32.0).radius(16.0).center()
                 .fill(color.alpha(0.12)).border(1.0, color.alpha(0.4))
                 .child(text(initial).font(type_::LABEL).color(color)));
-            list = list.child(pressable(row().key(format!("browse-{id}")).w_full().h(44.0).px(6.0).gap(10.0).center_y().radius(8.0)
+            list = list.child(portrait_shortcut(s, &node.id, pressable(row().key(format!("browse-{id}")).w_full().h(44.0).px(6.0).gap(10.0).center_y().radius(8.0)
                 .on_press(move |st: &mut State| open_person(st, &id))
                 .child(face)
                 .child(text(label.to_string()).font(type_::BODY).color(ink()).min_w(0.0).grow(1.0).max_lines(1).truncate())
-                .child(text(format!("{} links", node.degree)).font(micro()).color(dim()))));
+                .child(text(format!("{} links", node.degree)).font(micro()).color(dim())))));
         }
         let heading = if people.len() > 40 { "PEOPLE  ·  FIRST 40" } else { "PEOPLE" };
         body = body.child(col().key("inspector-people").w_full().gap(14.0)
@@ -2787,6 +2845,34 @@ static ICON_CHEVRON_DOWN: Icon = Icon { name: "chevron-down", view: 16.0, body: 
 #[cfg(test)]
 mod presentation_tests {
     use super::*;
+
+    #[test]
+    fn picture_action_opens_picker_in_small_canvas_for_discord_person_only() {
+        let mut s = State::default();
+        let key = "person:100000000000000001";
+        s.brain_ui.view.sync(&graph::GraphData {
+            revision: 1,
+            nodes: vec![graph::NodeMeta::new(key, NodeKind::Person)],
+            edges: vec![],
+        });
+        s.brain_ui.context = Some(ContextMenu { at: [359.0,237.0], node: Some(key.into()) });
+        assert!(!can_change_portrait(&s,"self"));
+        let scene = |st: &State, _: &mut Cx<State>| el().w_full().h_full().child(context_menu(st, [360.0,238.0]));
+        let mut rt = rune::Runtime::new(s, scene, (360.0,238.0), rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        let [x,y,w,h] = rt.presented("Change picture").unwrap().0;
+        assert!(x > 0.0 && y > 0.0 && x+w <= 360.0);
+        let [_,y2,_,h2] = rt.presented("Clear selection").unwrap().0;
+        assert!(y2+h2 <= 238.0);
+        rt.pointer_down(x+w/2.0,y+h/2.0);
+        rt.pointer_up(x+w/2.0,y+h/2.0);
+        rt.frame(0.1);
+        let (_,options) = rt.file_dialog().expect("picture picker");
+        assert_eq!(options.filters.len(), 3);
+        rt.resolve_file_dialog(None).unwrap();
+        rt.frame(0.35);
+        assert!(rt.presented("node-context").is_none());
+    }
 
     #[test]
     fn portraits_clear_on_scope_change_and_motion_respects_pause_and_accessibility() {

@@ -40,7 +40,18 @@ Drag the background to pan, drag a node to move it, and scroll to zoom around th
 
 Open **Inspector** from the full graph to browse up to 40 people by name. Select a row to zoom to the person's memories. The bot requests each member's server avatar, falling back to their global picture or Discord's default image. Kiku uses IDs to keep people with identical display names separate. Initials appear while loading or when a picture is unavailable. The desktop keeps up to 128 profiles in memory and prioritizes the selected person.
 
-Right-click a Discord person and select **Open inspector → Overview → Choose picture**. Choose a PNG, JPEG or WebP up to 8 MB and 4096 pixels per side. The app center-crops a 128 × 128 copy into `%LOCALAPPDATA%\Kiku\portraits\<user-id>.png`. This replaces the picture locally for that Discord account across servers. **Use Discord** deletes the local copy. The original file stays in place. Kiku never uploads your replacement. **Graph controls → Display → Profile pictures and AI mark** hides the pictures and stops new requests.
+Right-click a Discord person in the graph and select **Change picture…**. In the inspector, right-click a person in the list or their header picture to open the picker directly. **Overview → Choose picture** remains available.
+
+[![The Change picture action beside a fictional person's portrait in the Brain graph](../../docs/media/kiku-picture-menu.png)](../../docs/media/kiku-picture-menu.png)
+
+*Windows debug build connected to an isolated local test bridge. The Live badge indicates the bridge connection. All people and memories in this preview are synthetic.*
+
+| Input | Limits | Result |
+| --- | --- | --- |
+| PNG, JPEG (including JFIF), WebP, GIF, BMP, ICO, TIFF | 8 MiB and 4096 pixels per side | Static image, first frame for animations |
+| MP4, MOV, WebM, MKV | 64 MiB, up to 16,777,216 pixels per frame, eight-second import timeout | First video frame, using an FFmpeg-supported codec. Requires `ffmpeg` on PATH. |
+
+Kiku crops the center to a square and saves a 128 × 128 PNG in `%LOCALAPPDATA%\Kiku\portraits\<user-id>.png`. This replaces the picture locally for that Discord account across servers. A successful import turns on picture display. Canceling or choosing an unreadable file keeps the previous picture. **Use Discord** deletes only the local copy. The original file stays in place. Kiku never uploads your replacement. **Graph controls → Display → Profile pictures and AI mark** hides the pictures and stops new requests.
 
 ### Motion
 
@@ -48,9 +59,11 @@ Reflections follow curved links and rotate around portraits. Hovered connections
 
 ## Preview checks
 
-The current screenshots come from the Windows debug build with synthetic in-memory data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. Run these commands from the project root to capture the default tint.
+The screenshots come from the Windows debug build with synthetic data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. The picture menu was captured separately using the isolated bridge to exercise the Discord person actions.
 
-The portrait tests used the installed Discord library with synthetic members and simulated downloads. An isolated bridge and desktop run showed a picture and an initial for two members with the same name. Rust tests exercised thumbnail creation, invalid input and local reset in a temporary directory. No live Discord account or private memories were used.
+The portrait tests used the installed Discord library with synthetic members and simulated downloads. An isolated bridge and desktop run showed a picture and an initial for two members with the same name. Rust tests exercised the image decoders, thumbnail creation, invalid input and local reset. Scripted desktop runs used synthetic video files and simulated picker responses to check the four video containers, cancellation and reset. No live Discord account or private memories were used.
+
+Run these commands from the project root to capture the default tint.
 
 ```powershell
 cargo build --locked --manifest-path control/Cargo.toml
