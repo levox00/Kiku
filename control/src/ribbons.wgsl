@@ -22,10 +22,18 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let radius = select(clamp(size.y * 0.34, 134.0, 260.0), 122.0, banner);
     let influence = exp(-dot(delta, delta) / (radius * radius)) * rune_param(2);
     // Pull both folds toward the light. The travelling crease relaxes after a stop.
-    let pull = (delta * 0.41 - trail * 0.26) * influence;
-    let uv = in.uv + pull / size;
-    let x = uv.x;
-    let y = uv.y;
+    let wave = click_wave(in.uv * size);
+    let grab = vec2<f32>(rune_param(10), rune_param(11));
+    let stretch = select(0.0, exp(-delta.x * delta.x / 55000.0), banner);
+    let pull = (delta * 0.41 - trail * 0.26) * influence - grab * stretch
+        + vec2<f32>(0.36, 0.62) * wave.y;
+    let x = in.uv.x + pull.x / size.x;
+    // Keep the fabric anchored at both edges even on a short banner.
+    // Compress large pulls gradually so that the lines never hit a hard cap.
+    let dy = pull.y / size.y;
+    let anchor = 4.0 * in.uv.y * (1.0 - in.uv.y);
+    let y = in.uv.y + select(dy, 0.235 * tanh(dy / 0.235) * anchor, banner);
+    let uv = vec2<f32>(x, y);
     let t = u_rune.time * rune_param(3) * 0.54;
     let tint = vec3<f32>(rune_param(4), rune_param(5), rune_param(6));
     let phase = x * 12.0 - t;
@@ -58,6 +66,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let filaments = pow(0.5 + 0.5 * cos(arc * 0.64 + 0.018 * along), 4.0);
     light *= 1.0 + influence * select(0.95, 0.36, banner);
     glow += influence * (0.047 + 0.038 * influence) + wake * (0.035 + 0.066 * filaments);
+    glow += wave.x;
     // Roll the brightest strands off gently where two folds cross.
     let peak = max(light + glow - 0.62, 0.0);
     light -= influence * peak * peak / (0.28 + peak);

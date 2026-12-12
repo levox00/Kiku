@@ -12,6 +12,8 @@ pub struct Tint {
     hsv: [f32; 3],
     input: TextEdit,
     error: &'static str,
+    // Hover changes only paint. The edited text, picker and saved value stay intact.
+    preview: Option<&'static str>,
 }
 
 impl Default for Tint {
@@ -54,6 +56,7 @@ impl Tint {
             hsv: [h / 6.0, if v > 0.0 { d / v } else { 0.0 }, v],
             input: TextEdit::new(&format!("#{rgb:06X}")),
             error: "",
+            preview: None,
         })
     }
 
@@ -73,6 +76,9 @@ impl Tint {
     }
 
     fn color(&self) -> Color {
+        if let Some(hex) = self.preview {
+            return rune::color::hex(hex).unwrap();
+        }
         let [r, g, b] = self.rgb().map(rune::color::srgb_decode);
         Color { r, g, b, a: 1.0 }
     }
@@ -88,7 +94,11 @@ impl Tint {
     }
 
     pub fn monochrome(&self) -> bool {
-        self.hsv[1] == 0.0
+        self.preview.map_or(self.hsv[1] == 0.0, |hex| hex == WHITE)
+    }
+
+    pub fn clear_preview(&mut self) {
+        self.preview = None;
     }
 
     pub fn shader_rgb(&self) -> [f32; 3] {
@@ -178,6 +188,7 @@ fn field(tint: &Tint, strip: bool) -> El {
         .h(if strip { 22.0 } else { 160.0 })
         .clip_rounded(9.0)
         .on_drag(move |st: &mut State, d: &mut Drag, _: &mut Tx| {
+            st.tint.clear_preview();
             let unit =
                 |coord: f32, size: f32| ((coord - 9.0) / (size - 18.0).max(1.0)).clamp(0.0, 1.0);
             if strip {
@@ -197,9 +208,11 @@ fn field(tint: &Tint, strip: bool) -> El {
 
 pub fn picker(s: &State) -> El {
     let tint = &s.tint;
+    let current = tint.hex();
     let mut presets = row().w_full().gap(7.0).flex_wrap();
     for hex in PRESETS {
-        let selected = tint.hex() == hex;
+        let selected = current == hex;
+        let previewing = tint.preview == Some(hex);
         presets = presets.child(pressable(
             el().key(format!("tint-{hex}"))
                 .role("button")
@@ -208,9 +221,18 @@ pub fn picker(s: &State) -> El {
                 .center()
                 .radius(15.0)
                 .border(1.5, if selected { ink() } else { Color::TRANSPARENT })
+                .cursor(rune::Cursor::Pointer)
+                .on_hover_change(move |st: &mut State, inside, _| {
+                    if inside {
+                        st.tint.preview = Some(hex);
+                    } else if st.tint.preview == Some(hex) {
+                        st.tint.clear_preview();
+                    }
+                })
                 .on_press(move |st: &mut State| choose(st, hex))
                 .child(
                     el().size(21.0, 21.0)
+                        .scale(if previewing && !selected { 1.16 } else { 1.0 })
                         .radius(11.0)
                         .fill(rune::color::hex(hex).unwrap()),
                 ),
@@ -236,9 +258,15 @@ pub fn picker(s: &State) -> El {
                         .gap(2.0)
                         .child(text("Interface tint").font(type_::TITLE).color(ink()))
                         .child(
-                            text("Navigation, controls and Brain")
-                                .font(type_::LABEL)
-                                .color(muted()),
+                            text(
+                                if let Some(hex) = tint.preview.filter(|&hex| hex != current) {
+                                    format!("Preview {hex} · Click to apply")
+                                } else {
+                                    "Hover to preview · Click to apply".into()
+                                },
+                            )
+                            .font(type_::LABEL)
+                            .color(muted()),
                         ),
                 ),
         )
@@ -320,6 +348,36 @@ pub fn picker(s: &State) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hovering_previews_color_without_modifying_picker_or_preference() {
+        fn scene(s: &State, _: &mut rune::Cx<State>) -> El {
+            col().size(800.0, 400.0).child(picker(s))
+        }
+        let mut state = State::default();
+        state.brain_ui.dev = true;
+        let mut rt = rune::Runtime::new(state, scene, (800.0, 400.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let [x, y, w, h] = rt.presented("tint-#F5A3CC").unwrap().0;
+        let (x, y) = (x + w * 0.5, y + h * 0.5);
+        let initial = rt.state.tint.shader_rgb();
+        rt.pointer_move(x, y);
+        rt.frame(0.1);
+        assert_ne!(rt.state.tint.shader_rgb(), initial);
+        assert!(!rt.state.tint.monochrome());
+        assert_eq!(rt.state.tint.hex(), WHITE);
+        assert_eq!(rt.state.tint.input.text, WHITE);
+        rt.pointer_leave();
+        rt.frame(0.2);
+        assert_eq!(rt.state.tint.shader_rgb(), initial);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.pointer_leave();
+        rt.frame(0.3);
+        assert_eq!(rt.state.tint.hex(), "#F5A3CC");
+        assert!(rt.state.tint.preview.is_none());
+    }
+
     #[test]
     fn picker_tracks_pointer_and_presets_without_writing_demo_settings() {
         fn scene(s: &State, _: &mut rune::Cx<State>) -> El {

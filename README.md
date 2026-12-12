@@ -14,9 +14,9 @@ choose models, measure voice latency and browse saved memories.
 
 [Support](SUPPORT.md) · [Issues](https://github.com/levox00/Kiku/issues) · [Contributing](#contributing) · [Report a vulnerability privately](https://github.com/levox00/Kiku/security/advisories/new)
 
-[![Kiku Brain with six synthetic profiles, linked memories and one item in review](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
+[![Kiku Brain in monochrome with the link from Alex to Cycling selected and both destinations available](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
 
-*The native Windows app with synthetic data. Select a person to explore their memories.*
+*The native Windows app with synthetic data. Click a line to open the person or the linked memory.*
 
 ## Getting started
 
@@ -52,7 +52,7 @@ WinGet if it needs to install Node.js 22.13 or later or FFmpeg.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
-**Upgrading to v0.4.2** · Rebuild the desktop app as in step 3 and reopen it.
+**Upgrading to v0.5.0** · Rebuild the desktop app as in step 3 and reopen it.
 If upgrading from before v0.4.0, restart the bot too to enable Discord portraits.
 
 **Upgrading from versions before v0.3.1** · Point existing bot shortcuts to `START.cmd` and
@@ -134,23 +134,26 @@ an uncompressed WAV. [Test Center guide](control/docs/TEST_STUDIO.md)
 ## Desktop tour
 
 Kiku starts in black and white. **Overview** shows system and voice status.
-Move the mouse over the banner to bend the waves or between cards to light
-up their edges. Use **Open Brain** to explore the graph.
+Drag the wave in the banner and release it to watch it spring back. A click
+sends a faint ripple across the surrounding surfaces. Use **Open Brain** to
+explore the graph.
 
-[![Monochrome Overview with a silver wave and a highlight between the system and voice cards](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
+[![Monochrome Overview with a silver wave bending under a drag and a fading click ripple](docs/media/kiku-overview.png)](docs/media/kiku-overview.png)
 
-In **Settings → Appearance**, pick a swatch, drag the hue strip and color
-field, or enter a six-digit hex value and press Enter. **Reset** restores
-black and white. The sidebars and cards pick up the selected tint. Switch
-off **Idle animations** to freeze the reflections, mouse effects and AI ring
-while keeping the surface texture. Kiku saves both preferences locally.
+In **Settings → Appearance**, hover over a swatch to preview a tint across
+the app. Click to keep it or move away to restore the previous color. You can
+also drag the hue strip and color field or enter a six-digit hex value.
+**Reset** restores black and white. Turning off **Idle animations** stops
+the decorative motion. Kiku saves both preferences locally.
 
-[![Appearance settings with idle animations enabled and white selected in the custom tint picker](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
+[![Appearance previewing a pink tint while the white swatch and hex field retain the saved color](docs/media/kiku-appearance.png)](docs/media/kiku-appearance.png)
 
-In **Brain**, open **Inspector** and select a portrait to explore that person's
-memories. Hover a node to highlight its connections. Hollow markers indicate
-items in review. **Graph controls → Animation → Connection glints** switches
-off the moving highlights independently.
+In **Brain**, hover over a portrait or a name in **Inspector** to reveal
+nearby memories. Click a line to pin a preview, then select either end.
+Drag the zoom percentage left or right to adjust the view. Double-click
+it to return to 100%. Hollow markers indicate items in review.
+**Graph controls → Animation → Connection glints** switches off moving
+highlights independently.
 
 The bot loads Discord pictures for people in the current graph. Right-click a
 person and select **Change picture…** to pick an image or the first frame of a
@@ -158,7 +161,7 @@ video. Right-clicking a name in the inspector opens the picker directly.
 **Use Discord** restores the automatic picture.
 [More about the interface](control/docs/UI.md)
 
-[![Lavender Brain graph with six illustrated portraits and a clickable people list in the inspector](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
+[![Hovering over Alex in the inspector highlights linked memories on the lavender Brain graph](docs/media/kiku-inspector.png)](docs/media/kiku-inspector.png)
 
 <details>
 <summary>Earlier desktop previews and recorded offline test</summary>

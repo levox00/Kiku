@@ -7,6 +7,8 @@
 //! through the reducer (`brain.rs`), never from a mock table. The `brain-rich`
 //! family of preview scenes is marked Demo on the graph.
 
+mod links;
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -107,6 +109,7 @@ pub struct BrainUi {
     pub canvas: [f32; 2],
     /// Last pointer position in canvas points (double press has no point).
     pub pointer: [f32; 2],
+    link: Option<links::Preview>,
     pub inspector_open: bool,
     pub inspector_w: f32,
     pub inspector_tab: usize,
@@ -174,6 +177,7 @@ impl Default for BrainUi {
             view: GraphView::new(),
             canvas: [0.0, 0.0],
             pointer: [0.0, 0.0],
+            link: None,
             inspector_open: false,
             inspector_w: INSPECTOR_DEFAULT,
             inspector_tab: 0,
@@ -329,6 +333,8 @@ pub fn observe(s: &mut State, ev: &BrainEvent) {
 pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
     s.brain_ui.stream_live = s.brain_live;
     if !active {
+        s.brain_ui.link = None;
+        s.brain_ui.view.hover = None;
         return false;
     }
     let query = s.brain_ui.search.text.trim().to_lowercase();
@@ -369,6 +375,12 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
                 }
             }
         }
+    }
+    if (sync || search_changed) && s.brain_ui.link.as_ref().is_some_and(|link| {
+        !s.brain_ui.view.edges.iter().any(|e| link.matches(e) && s.brain_ui.view.edge_alpha(e) > 0.15)
+    }) {
+        s.brain_ui.link = None;
+        changed = true;
     }
     if !s.brain_ui.dev && !s.offline {
         changed |= crate::portraits::finish_import(s, tx);
@@ -478,6 +490,7 @@ pub fn refresh(s: &mut State) {
 /// Do not keep previously authorized graph or detail data on screen after
 /// the service disconnects or announces a scope reset.
 pub fn invalidate_scope(s: &mut State) {
+    s.brain_ui.link = None;
     s.brain.invalidate_scope();
     let camera=s.brain_ui.view.camera;
     s.brain_ui.view=GraphView::new();
@@ -566,6 +579,7 @@ fn refresh_detail(s: &mut State) {
 // ---------------------------------------------------------------------------
 
 fn select_node(s: &mut State, id: &str) {
+    s.brain_ui.link = None;
     if s.brain_ui.follow_selected && s.brain_ui.canvas[0] > 1.0 {
         s.brain_ui.view.center_on_node(id, s.brain_ui.canvas);
     }
@@ -598,6 +612,7 @@ fn jump_to(s: &mut State, id: &str) {
 /// What a click on a node does: people drill in, memories open their text in
 /// place, everything else inspects.
 fn activate_node(s: &mut State, id: &str) {
+    s.brain_ui.link = None;
     let Some(kind) = s.brain_ui.view.node(id).map(|node| node.kind) else { return };
     match kind {
         NodeKind::Person | NodeKind::SelfNode => open_person(s, id),
@@ -744,6 +759,8 @@ fn category_label(kind: &str) -> String {
 
 /// Apply a level: focus the subgraph, settle just it, glide the camera there.
 fn apply_focus(s: &mut State, view: [f32; 2]) {
+    s.brain_ui.link = None;
+    s.brain_ui.view.hover = None;
     let level = s.brain_ui.level.clone();
     if view[0] <= 1.0 {
         // Before the first layout the subgraph can switch but the camera
@@ -866,6 +883,7 @@ fn toolbar(s: &State, compact: bool) -> El {
         .child(tool_button(&ICON_FILTER, "Filter", ui.panel == Some(Panel::Filter), |st| toggle_panel(st, Panel::Filter)))
         .child(tool_button(&ICON_SLIDERS, "Graph controls", ui.panel == Some(Panel::Controls), |st| toggle_panel(st, Panel::Controls)))
         .child(tool_button(&ICON_PANEL, "Inspector", ui.inspector_open, |st| {
+            st.brain_ui.link = None;
             st.brain_ui.inspector_open = !st.brain_ui.inspector_open;
             st.brain_ui.panel = None;
             st.brain_ui.context = None;
@@ -875,6 +893,7 @@ fn toolbar(s: &State, compact: bool) -> El {
 }
 
 fn toggle_panel(s: &mut State, panel: Panel) {
+    s.brain_ui.link = None;
     let ui = &mut s.brain_ui;
     ui.panel = (ui.panel != Some(panel)).then_some(panel);
     ui.context = None;
@@ -1013,6 +1032,7 @@ fn graph_node_colors(view: &GraphView) -> HashMap<String, [f32; 3]> {
 }
 
 struct EdgeDraw {
+    highlight: bool,
     trunk: bool,
     a: [f32; 2],
     b: [f32; 2],
@@ -1038,6 +1058,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
         .collect();
     if s.brain_ui.level == FocusLevel::Overview {
         labels.sort_by_key(|&i| engine.nodes[i].kind != NodeKind::SelfNode);
+        links::add_memory_labels(engine, &mut labels);
     }
     let motion = idle_enabled(s, system_reduced_motion);
     let spot = if motion { crate::mouse::local(s, "brain-canvas") } else { crate::mouse::Spot::default() };
@@ -1065,7 +1086,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
                 owner_tint(tint, s.brain_ui.node_colors.get(&node.id).copied().unwrap_or(NEUTRAL_NODE_COLOR))
             },
             alpha,
-            hot: node.hot,
+            hot: if s.brain_ui.link.as_ref().is_some_and(|p| p.includes(&node.id)) { 1.0 } else { node.hot },
             pulse: node.pulse,
             selected: engine.selected.as_deref() == Some(node.id.as_str()),
             pinned: engine.pinned.contains(&node.id),
@@ -1073,6 +1094,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             proximity,
         });
     }
+    let mut active_link = None;
     let mut draw_edges = Vec::with_capacity(engine.edges.len());
     if engine.display.relationships {
         for edge in &engine.edges {
@@ -1088,13 +1110,16 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             {
                 continue;
             }
+            let highlight = alpha > 0.15 && s.brain_ui.link.as_ref().is_some_and(|p| p.matches(edge));
+            if highlight { active_link = Some(edge); }
             draw_edges.push(EdgeDraw {
+                highlight,
                 trunk: matches!(engine.nodes[a].kind, NodeKind::SelfNode | NodeKind::Person)
                     && matches!(engine.nodes[b].kind, NodeKind::SelfNode | NodeKind::Person),
                 a: pa,
                 b: pb,
                 alpha,
-                heat: engine.edge_heat(edge),
+                heat: if highlight { 1.0 } else { engine.edge_heat(edge) },
                 reveal: edge.reveal,
                 weight: edge.weight,
             });
@@ -1118,24 +1143,25 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             }
             st.brain_ui.canvas = [w, h];
         })
+        .cursor(if engine.panning || engine.dragging.is_some() {
+            rune::Cursor::Grabbing
+        } else if engine.hover.is_some() || s.brain_ui.link.as_ref().is_some_and(|p| !p.locked) {
+            rune::Cursor::Pointer
+        } else { rune::Cursor::Default })
         .on_hover_change(|st: &mut State, inside: bool, _tx: &mut Tx| {
-            if !inside { st.brain_ui.view.hover = None; }
-        })
-        .on_pointer_move_local(|st: &mut State, ev: PointerEvent, _tx: &mut Tx| {
-            st.brain_ui.pointer = [ev.x, ev.y];
-            let view = [ev.w, ev.h];
-            let hit = st.brain_ui.view.hit([ev.x, ev.y], view);
-            let id = hit.map(|i| st.brain_ui.view.nodes[i].id.clone());
-            if st.brain_ui.view.hover != id {
-                st.brain_ui.view.hover = id;
+            if !inside {
+                st.brain_ui.view.hover = None;
+                if st.brain_ui.link.as_ref().is_some_and(|p| !p.locked) { st.brain_ui.link = None; }
             }
         })
-        .on_drag(graph_drag)
+        .on_pointer_move_local(move |st: &mut State, ev: PointerEvent, _tx: &mut Tx| links::hover(st, ev, overlay))
+        .on_drag(move |st: &mut State, d: &mut Drag, _: &mut Tx| graph_drag(st, d, overlay))
         .on_wheel(graph_wheel)
         .on_secondary_press_local(|st: &mut State, ev: PointerEvent, _tx: &mut Tx| {
             let view = [ev.w, ev.h];
             let hit = st.brain_ui.view.hit([ev.x, ev.y], view);
             let node = hit.map(|i| st.brain_ui.view.nodes[i].id.clone());
+            st.brain_ui.link = None;
             // Keep the portrait visible beside the menu. Freeze the anchor at click time.
             let mut at = [ev.x, ev.y];
             if let Some(i) = hit.filter(|&i| st.brain_ui.view.nodes[i].kind == NodeKind::Person) {
@@ -1168,9 +1194,9 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
         .child(label_layer(s, view, &labels))
         .child(hover_tip(s, view))
         .child(memory_strip(s, view))
-        .child(level_layer(s, view))
+        .child(level_layer(s, view).key("level-layer"))
         .child(zoom_controls(s, view))
-        .child(hint_line(s, view));
+        .child(if let Some(edge) = active_link { links::card(s, view, edge) } else { hint_line(s, view).key("graph-hint") });
     if s.brain_ui.view.nodes.len() <= 1 {
         area = area.child(empty_state(s, view));
     } else if visible.is_empty() && (!engine.filter.text.is_empty() || engine.filter.since.is_some()
@@ -1192,11 +1218,12 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     area.child(drawer_layer(s, view)).child(panel_layer(s, view)).child(context_menu(s, view))
 }
 
-fn graph_drag(s: &mut State, d: &mut Drag, _tx: &mut Tx) {
+fn graph_drag(s: &mut State, d: &mut Drag, overlay: bool) {
     let view = [d.w, d.h];
     match d.phase {
         Phase::Down => {
             s.brain_ui.pointer = [d.x, d.y];
+            s.brain_ui.link = None;
             s.brain_ui.context = None;
             s.brain_ui.memory_focus = None;
             let hit = s.brain_ui.view.hit([d.x, d.y], view);
@@ -1213,6 +1240,10 @@ fn graph_drag(s: &mut State, d: &mut Drag, _tx: &mut Tx) {
                 s.brain_ui.context = None;
                 s.brain_ui.detail_at = None;
             } else {
+                // Hold the preview steady until this becomes a pan or a click.
+                if !overlay && links::can_pick(&s.brain_ui) {
+                    s.brain_ui.link = links::at(&s.brain_ui.view, [d.x, d.y], view);
+                }
                 s.brain_ui.view.panning = true;
                 d.set_data_xy([d.x, d.y]);
                 s.brain_ui.view.selected = None;
@@ -1231,6 +1262,10 @@ fn graph_drag(s: &mut State, d: &mut Drag, _tx: &mut Tx) {
                 }
                 s.brain_ui.view.reheat(0.25);
             } else if s.brain_ui.view.panning {
+                if s.brain_ui.link.is_some() {
+                    if d.dx.hypot(d.dy) < 5.0 { return; }
+                    s.brain_ui.link = None;
+                }
                 let last = d.data_xy();
                 let delta = [d.x - last[0], d.y - last[1]];
                 d.set_data_xy([d.x, d.y]);
@@ -1245,16 +1280,23 @@ fn graph_drag(s: &mut State, d: &mut Drag, _tx: &mut Tx) {
                 }
                 s.brain_ui.view.reheat(0.3);
                 // A click, not a drag: people drill in, memories open in place.
-                if travel < 5.0 {
+                if travel < 5.0 && !d.cancelled() {
                     activate_node(s, &id);
                 }
             }
-            s.brain_ui.view.panning = false;
+            if std::mem::take(&mut s.brain_ui.view.panning) {
+                if travel < 5.0 && !d.cancelled() && links::can_pick(&s.brain_ui) {
+                    if let Some(link) = &mut s.brain_ui.link { link.locked = true; }
+                } else {
+                    s.brain_ui.link = None;
+                }
+            }
         }
     }
 }
 
 fn graph_wheel(s: &mut State, ev: WheelEvent, _tx: &mut Tx) -> bool {
+    s.brain_ui.link = None;
     let view = s.brain_ui.canvas;
     if view[0] <= 1.0 {
         return false;
@@ -1297,6 +1339,8 @@ fn escape(s: &mut State) {
         s.brain_ui.panel = None;
     } else if s.brain_ui.drawer {
         s.brain_ui.drawer = false;
+    } else if s.brain_ui.link.is_some() {
+        s.brain_ui.link = None;
     } else if s.brain_ui.inspector_open {
         s.brain_ui.inspector_open = false;
     } else if !s.brain_ui.notice.is_empty() {
@@ -1325,7 +1369,7 @@ fn connection_layer(edges: &[EdgeDraw], tint: [f32; 3], speed: f32, intensity: f
         let (dx, dy) = (u - x, v - y);
         let len = dx.hypot(dy);
         if len < 46.0 { continue; }
-        let bend = (len * 0.115).min(34.0);
+        let bend = links::bend(len);
         let pad = 14.0 + 0.5 * bend;
         let left = (x.min(u) - pad).max(0.0);
         let top = (y.min(v) - pad).max(0.0);
@@ -1350,15 +1394,18 @@ fn build_shape(edges: &[EdgeDraw], edge_width: f32, intensity: f32, accent: rune
         let color = muted().mix(accent, if edge.trunk { 0.82 } else { 0.24 })
             .alpha(((strength + 0.36 * heat) * edge.alpha).min(0.94));
         let width = ((if edge.trunk { 1.55 } else { 1.0 }) + heat * 0.8) * edge_width;
-        let [dx, dy] = [edge.b[0] - edge.a[0], edge.b[1] - edge.a[1]];
-        // Bound curvature on long links. De Casteljau keeps a revealing edge on the same path.
-        let bend = (34.0 / dx.hypot(dy).max(1.0)).min(0.115);
-        let control = [edge.a[0] + dx * 0.5 - dy * bend, edge.a[1] + dy * 0.5 + dx * bend];
+        // De Casteljau keeps a revealing edge on the same path.
+        let control = links::control(edge.a, edge.b);
         let mix = |a: [f32; 2], b: [f32; 2]| [a[0] + (b[0] - a[0]) * edge.reveal, a[1] + (b[1] - a[1]) * edge.reveal];
         let c = mix(edge.a, control);
         let end = mix(c, mix(control, edge.b));
         let path = rune::Path::new().move_to(edge.a).quad_to(c, end);
-        shape = shape.stroke_path(&path, width, LineCap::Round, color);
+        if edge.highlight {
+            shape = shape.stroke_path(&path, width + 7.0, LineCap::Round, accent.alpha(0.13));
+            shape = shape.stroke_path(&path, width + 0.8, LineCap::Round, accent);
+        } else {
+            shape = shape.stroke_path(&path, width, LineCap::Round, color);
+        }
     }
     shape
 }
@@ -1482,6 +1529,7 @@ fn grid_shader(camera: graph::Camera, spot: crate::mouse::Spot, tint: [f32; 3]) 
 fn chrome_rects(s: &State, view: [f32; 2]) -> Vec<[f32; 4]> {
     let mut rects = Vec::new();
     let lift = if s.brain_ui.drawer { drawer_height(view) + 8.0 } else { 0.0 };
+    if s.brain_ui.link.as_ref().is_some_and(|p| p.locked) { rects.push(links::bounds(view)); }
     rects.push([view[0] - 220.0, view[1] - 62.0 - lift, 220.0, 62.0]);
     if s.brain_ui.level != FocusLevel::Overview {
         rects.push([0.0, 0.0, view[0], 68.0]);
@@ -1710,7 +1758,7 @@ fn hover_tip(s: &State, view: [f32; 2]) -> El {
 fn hint_line(s: &State, view: [f32; 2]) -> El {
     if s.brain_ui.view.nodes.len() <= 1 || view[0] < 620.0 || s.brain_ui.drawer { return zero(); }
     let hint = if s.brain_ui.level == FocusLevel::Overview {
-        "Drag to pan   ·   Scroll to zoom   ·   Select a person to explore"
+        "Select a person or link   ·   Drag to pan   ·   Scroll to zoom"
     } else { "Select a memory to read it   ·   Esc to go back" };
     el().absolute(20.0, view[1] - 44.0).h(22.0).center()
         .child(text(hint).font(micro()).color(dim()))
@@ -1731,7 +1779,30 @@ fn zoom_controls(s: &State, view: [f32; 2]) -> El {
         .center().gap(2.0).padding(4.0).radius(11.0).fill(panel()).border(1.0, rim())
         .shadow(4.0, 14.0, base().alpha(0.5))
         .child(button("−", 0.8))
-        .child(el().w(48.0).center().child(text(format!("{:.0}%", zoom * 100.0)).font(type_::LABEL).color(ink())))
+        .child(el().key("zoom-scrub").size(48.0, 30.0).radius(7.0).center()
+            .hover_fill(raised()).cursor(rune::Cursor::ResizeEw).help("Drag to zoom · Double-click for 100%")
+            .on_double_press(|st: &mut State| {
+                let view = st.brain_ui.canvas;
+                let camera = st.brain_ui.view.camera_edit(view);
+                camera.zoom_at(1.0 / camera.zoom, [view[0] * 0.5, view[1] * 0.5]);
+            })
+            .on_drag(|st: &mut State, d: &mut Drag, _: &mut Tx| {
+                let view = st.brain_ui.canvas;
+                let graph = &mut st.brain_ui.view;
+                match d.phase {
+                    Phase::Down => {
+                        st.brain_ui.link = None;
+                        d.data = graph.camera_at(view).zoom;
+                    }
+                    Phase::Move => {
+                        let camera = graph.camera_edit(view);
+                        let target = d.data * 2.0_f32.powf(d.dx / 110.0);
+                        camera.zoom_at(target / camera.zoom, [view[0] * 0.5, view[1] * 0.5]);
+                    }
+                    Phase::Up => {}
+                }
+            })
+            .child(text(format!("{:.0}%", zoom * 100.0)).font(type_::LABEL).color(ink())))
         .child(button("+", 1.25))
         .child(el().size(1.0, 18.0).fill(line()))
         .child(tool_button(&ICON_FIT, "Fit graph", false, |st| st.brain_ui.view.fit(st.brain_ui.canvas)))
@@ -1825,7 +1896,7 @@ fn crumb(label: &str, clickable: bool, press: impl Fn(&mut State) + 'static) -> 
 }
 
 fn memory_strip(s: &State, view: [f32; 2]) -> El {
-    let Some(id) = &s.brain_ui.memory_focus else { return zero() };
+    let Some(id) = &s.brain_ui.memory_focus else { return zero().key("memory-empty") };
     let Some(node) = s.brain_ui.view.node(id) else { return zero() };
     let detail = if s.brain_ui.detail_for == *id { s.brain_ui.detail.as_ref().map(|d| &d["memory"]).filter(|v| v.is_object()) } else { None };
     let content = detail.map(|m| text_of(m, &["content", "value", "text", "summary"]))
@@ -2479,7 +2550,14 @@ fn overview_summary(s: &State) -> El {
             let face = portrait(s, &id, 32.0).unwrap_or_else(|| el().size(32.0, 32.0).radius(16.0).center()
                 .fill(color.alpha(0.12)).border(1.0, color.alpha(0.4))
                 .child(text(initial).font(type_::LABEL).color(color)));
+            let hover_id = id.clone();
             list = list.child(portrait_shortcut(s, &node.id, pressable(row().key(format!("browse-{id}")).w_full().h(44.0).px(6.0).gap(10.0).center_y().radius(8.0)
+                .fill(if engine.hover.as_deref() == Some(id.as_str()) { s.tint.accent().alpha(0.10) } else { base().alpha(0.0) })
+                .on_hover_change(move |st: &mut State, inside: bool, _: &mut Tx| {
+                    let hover = &mut st.brain_ui.view.hover;
+                    if inside { *hover = Some(hover_id.clone()); }
+                    else if hover.as_deref() == Some(&hover_id) { *hover = None; }
+                })
                 .on_press(move |st: &mut State| open_person(st, &id))
                 .child(face)
                 .child(text(label.to_string()).font(type_::BODY).color(ink()).min_w(0.0).grow(1.0).max_lines(1).truncate())
@@ -2741,6 +2819,7 @@ fn activity_bar(s: &State, compact: bool) -> El {
         .child(pressable(row().key("activity-toggle").h(26.0).px(8.0).radius(6.0).center().gap(7.0)
             .fill(if ui.drawer { raised() } else { panel() })
             .on_press(|st: &mut State| {
+                st.brain_ui.link = None;
                 st.brain_ui.drawer = !st.brain_ui.drawer;
                 st.brain_ui.context = None;
                 st.brain_ui.panel = None;

@@ -4,7 +4,7 @@ The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL 
 
 ## Appearance
 
-Open **Settings → Appearance**. Drag across the hue strip, then use the large field to change saturation horizontally and brightness vertically. The interface previews changes while dragging and saves them on release. The seven swatches apply immediately. For an exact color, enter six hexadecimal digits with or without a leading `#` and press **Enter** or **Apply**.
+Open **Settings → Appearance**. Drag across the hue strip, then use the large field to change saturation horizontally and brightness vertically. The interface previews changes while dragging and saves them on release. Hover over one of the seven swatches to preview its tint across the interface. The ring and hex field keep showing your current selection. Click to apply the preview or move away to cancel it. For an exact color, enter six hexadecimal digits with or without a leading `#` and press **Enter** or **Apply**.
 
 Kiku stores the chosen color in `%LOCALAPPDATA%\Kiku\tint.txt` for the current Windows user. **Reset** restores the white accent (`#FFFFFF`) on black. A missing or invalid preference uses that default. An existing custom color stays selected across updates. The swatch and hex field retain the exact selection. Kiku lightens very dark accents for contrast.
 
@@ -14,13 +14,13 @@ Sidebars, cards and toolbars share a fine-grained WGSL texture. The navigation a
 
 ### Mouse interaction
 
-Move the mouse across **Overview** or **Settings → Appearance** to bend the waves in the banner. A soft highlight follows the pointer across the edges of nearby cards, toolbars and sidebars. Navigation labels brighten and shift slightly. Their clickable areas stay in place.
+In **Overview** or **Settings → Appearance**, drag an empty part of the wave banner. The waves follow the mouse and spring back on release. Clicking sends a short ripple across the background and nearby surfaces. A soft highlight follows the pointer across the edges of nearby cards, toolbars and sidebars. Navigation labels brighten and shift slightly. Their clickable areas stay in place.
 
 In **Brain**, the background grid bends near the mouse and nearby memory points brighten. A short trail follows faster movements and settles when the mouse stops. The light fades when the pointer leaves the window. Only the background distorts, so picking, dragging and zooming still use the original graph coordinates.
 
 [![A lavender trail crosses the upper left of the Brain grid near the background waves in demo mode](../../docs/media/kiku-mouse.png)](../../docs/media/kiku-mouse.png)
 
-**Idle animations** controls the flowing lines, pointer response, sidebar reflections, navigation highlight and rotating AI ring. Turning it off leaves the surface texture in place. The setting is saved in `%LOCALAPPDATA%\Kiku\motion.txt`. Windows reduced motion also stops these effects. In Brain, **Reduced motion** and pause stop the decorative movement independently. The ring is decorative and does not indicate new activity.
+**Idle animations** controls the flowing lines, banner pull, ripples, sidebar reflections, navigation highlight and rotating AI ring. Turning it off keeps the surface texture, color previews, graph navigation and selection available. The setting is saved in `%LOCALAPPDATA%\Kiku\motion.txt`. Windows reduced motion also stops these effects. In Brain, **Reduced motion** and pause stop the decorative movement independently. The ring is decorative and does not indicate new activity.
 
 ## Settings
 
@@ -42,7 +42,11 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 
 The graph uses the authorized snapshot and event stream. The overview includes linked memory points and labels the AI and people. Select a person or the AI to browse linked memories. Choose a category to narrow the view. Select a memory to read it, then use the breadcrumb or **Full brain** to return.
 
-Drag the background to pan, drag a node to move it, and scroll to zoom around the pointer. The lower-right controls zoom, frame the graph and center the AI. Right-click a node to inspect, focus or pin it. The toolbar opens filters, graph controls and the inspector. On smaller windows the inspector overlays the canvas. The **Activity** drawer shows recent events. Pausing the visualization leaves data ingestion running.
+Hover over a person in the graph or the inspector to highlight the matching portrait and connections. With labels and links enabled, the overview shows up to eight nearby memory labels where space permits. Move away to hide them.
+
+Hover over a visible line to see its two ends. Click the line to pin the preview in the lower left. Choose a person to explore their memories or select a memory to read it in place. Press **Esc**, click **×** or click empty space to dismiss the preview. If the inspector covers the graph on a small screen, close it to explore lines.
+
+Drag the background or a line to pan, drag a node to move it, and scroll to zoom around the pointer. Drag the percentage in the lower right horizontally to zoom around the center. Double-click it to set the zoom to 100%. The adjacent controls frame the graph and center the AI. Right-click a node to inspect, focus or pin it. The toolbar opens filters, graph controls and the inspector. On smaller windows the inspector overlays the canvas. The **Activity** drawer shows recent events. Pausing the visualization leaves data ingestion running.
 
 ### People and pictures
 
@@ -69,7 +73,7 @@ Reflections follow curved links and rotate around portraits. Hovered connections
 
 The screenshots come from the Windows debug build with synthetic data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. The picture menu was captured separately using the isolated bridge to exercise the Discord person actions.
 
-The mouse previews used scripted pointer moves in the native window renderer. At the same timestamp, two pointer positions over the Appearance banner produced identical frames with idle animations disabled and different frames with them enabled. Rust tests check settling at 30, 60 and 120 updates per second, pointer exit and navigation under reduced motion.
+Scripted input in the native window renderer exercised banner pulls, color previews, inspector highlighting, line selection, opening a person or memory, panning, zoom dragging and double-click reset. Rust tests also cover filtered links, canceling a preview, keeping the zoom center fixed and dragging out and back across the same link. At the same timestamp, two pointer positions over the Appearance banner produced identical frames with idle animations disabled and different frames with them enabled. Rust tests check settling at 30, 60 and 120 updates per second, pointer exit and navigation under reduced motion.
 
 The portrait tests used the installed Discord library with synthetic members and simulated downloads. An isolated bridge and desktop run showed a picture and an initial for two members with the same name. Rust tests exercised the image decoders, thumbnail creation, invalid input and local reset. Scripted desktop runs used synthetic video files and simulated picker responses to check the four video containers, cancellation and reset. No live Discord account or private memories were used.
 

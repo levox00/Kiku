@@ -45,6 +45,7 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let rim = exp(-0.49 * abs(d + 2.0));
     let shine = exp(-dot(delta, delta) / 4600.0);
     light += reach * (0.046 + 0.06 * shine + 0.34 * rim);
+    light += click_wave(p).x * (0.52 + 0.95 * rim);
     let base = 0.036 + grain(in.pos.xy) * 0.019;
     let color = vec3<f32>(base) + tint * light;
     let alpha = 1.0 - smoothstep(-1.6, -0.6, d);

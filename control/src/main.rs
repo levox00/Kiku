@@ -432,10 +432,11 @@ fn surface(s: &State, style: Surface, idle: bool, key: &str) -> El {
     };
     let [r, g, b] = s.tint.shader_rgb();
     let spot = mouse::local(s, key);
-    let shader = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("surface.wgsl")))
+    let shader = rune::ElementShader::new(rune::ShaderSpec::new(concat!(include_str!("ripple.wgsl"), "\n", include_str!("surface.wgsl"))))
         .uniform_vec4([r, g, b, radius])
         .uniform_vec4([side, spot.xy[0], spot.xy[1], spot.strength])
         .uniform_vec4([spot.trail[0], spot.trail[1], 0.0, 0.0])
+        .uniform_vec4(spot.ripple)
         .clock(idle);
     el().key(key.to_owned()).absolute(0.0, 0.0).w_full().h_full().shader(shader)
 }
@@ -447,10 +448,11 @@ fn panel_surface(s: &State, radius: f32, key: &str) -> El {
 fn ribbon_layer(s: &State, motion: bool, banner: bool, key: &'static str) -> El {
     let spot = if motion { mouse::local(s, key) } else { mouse::Spot::default() };
     let [r, g, b] = s.tint.shader_rgb();
-    let shader = rune::ElementShader::new(rune::ShaderSpec::new(include_str!("ribbons.wgsl")))
+    let shader = rune::ElementShader::new(rune::ShaderSpec::new(concat!(include_str!("ripple.wgsl"), "\n", include_str!("ribbons.wgsl"))))
         .uniform_vec4([spot.xy[0], spot.xy[1], spot.strength, if motion { 1.0 } else { 0.0 }])
         .uniform_vec4([r, g, b, if banner { 1.0 } else { 0.0 }])
-        .uniform_vec4([spot.trail[0], spot.trail[1], 0.0, 0.0])
+        .uniform_vec4([spot.trail[0], spot.trail[1], spot.pull[0], spot.pull[1]])
+        .uniform_vec4(spot.ripple)
         .clock(motion);
     el().key(key).absolute(0.0, 0.0).w_full().h_full().shader(shader)
 }
@@ -1686,6 +1688,7 @@ fn nav_item(tab: Tab, s: &State, rail: bool, row_height: f32, idle: bool) -> El 
         .radius(9.0);
     let button = if active { accent_button(s, button, idle, &nav_key) } else { pressable(button).press_scale(if idle { 0.98 } else { 1.0 }) };
     button.on_press(move |st: &mut State| {
+            st.tint.clear_preview();
             st.tab = tab;
             if tab == Tab::Voices { refresh_tts(st); }
             if tab == Tab::TestCenter { refresh_test_studio(st); refresh_resident(st); }
@@ -2766,7 +2769,12 @@ fn cascade_card(s: &State) -> El {
 
 fn ribbon_banner(s: &State, reduced: bool, content: El) -> El {
     let idle = s.animations && !reduced;
-    el().w_full().radius(15.0).clip_rounded(15.0).border(1.0, rim())
+    let banner = el().w_full().radius(15.0).clip_rounded(15.0).border(1.0, rim());
+    let banner = if idle {
+        banner.on_drag(mouse::drag_banner)
+            .cursor(if s.light.grabbing() { rune::Cursor::Grabbing } else { rune::Cursor::Grab })
+    } else { banner };
+    banner
         .child(ribbon_layer(s, idle, true, "wave-banner"))
         .child(content)
 }
@@ -3422,6 +3430,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let idle = if s.tab == Tab::Brain { brain_ui::idle_enabled(s, cx.system_reduced_motion()) }
         else { s.animations && !cx.system_reduced_motion() };
     col().w_full().h_full().fill(base())
+        .on_any_press(move |st: &mut State, button, ev, tx| {
+            if idle && button == rune::PointerButton::Primary {
+                st.light.press([ev.window_x, ev.window_y]);
+                tx.wake_after(std::time::Duration::from_millis(16));
+            }
+        })
         // Pointer tracking lives on the root: the foreground covers the backdrop.
         .on_pointer_move_local(move |st: &mut State, ev: PointerEvent, tx: &mut Tx| {
             if !idle || ev.touch() {
@@ -3433,6 +3447,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .on_hover_change(|st: &mut State, inside: bool, tx: &mut Tx| {
             if !inside {
+                st.tint.clear_preview();
                 st.light.leave();
                 tx.wake_after(std::time::Duration::from_millis(16));
             }
