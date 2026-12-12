@@ -1,17 +1,17 @@
 import { ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
 
-const voicePermissions = {
+export const voicePermissions = Object.freeze({
   move: P.MoveMembers,
   disconnect: P.MoveMembers,
   mute: P.MuteMembers,
   deafen: P.DeafenMembers,
-};
+});
 const seriousOnly = new Set(['count', 'warn', 'timeout', 'kick', 'ban']);
-const protectedPermissions = [
+export const protectedPermissions = Object.freeze([
   P.Administrator, P.ManageGuild, P.ManageRoles, P.ManageChannels, P.ManageMessages,
   P.ModerateMembers, P.BanMembers, P.KickMembers, P.MoveMembers, P.MuteMembers, P.DeafenMembers,
-];
-const access = [P.ViewChannel, P.Connect];
+]);
+export const access = Object.freeze([P.ViewChannel, P.Connect]);
 
 function warningText(warning, points) {
   if (typeof warning !== 'string' || [...warning].length > 300) return '';

@@ -4,6 +4,7 @@ import { ChannelType } from 'discord.js';
 import { applyVoiceAction } from './voice-actions.js';
 import { FRIENDSHIP_LEVELS } from './brain.js';
 import { activeActions, defaults, escalation, match, validate } from './moderation-rules.js';
+import { moderationPermissions, refreshBot } from './moderation-permissions.js';
 
 const snowflake = /^\d{17,20}$/;
 const outcomes = new Map([
@@ -34,6 +35,7 @@ export class VoiceModeration {
     this.pending = new Map();
     this.previewScores = new Map();
     this.seen = new WeakMap();
+    this.unverified = new WeakSet();
     try {
       const saved = JSON.parse(readFileSync(this.file, 'utf8'));
       for (const [guildId, settings] of Object.entries(saved)) {
@@ -46,8 +48,20 @@ export class VoiceModeration {
     }
   }
 
-  control({ method, body }) {
+  control({ method, body, url }) {
     const guilds = this.client.guilds.cache;
+    if (method === 'GET' && url?.searchParams.has('refreshPermissions')) {
+      const guildId = url.searchParams.get('refreshPermissions');
+      const guild = guilds.get(guildId);
+      if (!snowflake.test(guildId) || !guild?.available) throw new Error('Choose an available server.');
+      return refreshBot(guild).then(ok => {
+        // A later settings response must not quietly restore stale green
+        // checks after the operator just learned that verification failed.
+        if (ok) this.unverified.delete(guild);
+        else this.unverified.add(guild);
+        return this.snapshot();
+      });
+    }
     if (method === 'POST') {
       const guildId = body?.guildId;
       const guild = guilds.get(guildId);
@@ -84,12 +98,17 @@ export class VoiceModeration {
       }
     } else if (method !== 'GET') throw new Error('Use GET or POST.');
 
-    return { ok: true, servers: [...guilds.values()].filter(g => g.available).map(g => {
+    return this.snapshot();
+  }
+
+  snapshot() {
+    return { ok: true, servers: [...this.client.guilds.cache.values()].filter(g => g.available).map(g => {
       const settings = this.rules.get(g.id) ?? defaults();
+      const rooms = [...g.channels.cache.values()].filter(c => c.type === ChannelType.GuildVoice);
       return {
         id: g.id, name: g.name,
-        voiceChannels: [...g.channels.cache.values()].filter(c => c.type === ChannelType.GuildVoice)
-          .map(c => ({ id: c.id, name: c.name })),
+        voiceChannels: rooms.map(c => ({ id: c.id, name: c.name })),
+        permissions: moderationPermissions(g, rooms, this.unverified.has(g)),
         settings, bonds: this.store?.friendships?.(g.id) ?? [],
         points: this.store?.moderationScores?.(g.id, settings.serious.resetMinutes, this.now()) ?? [],
         lastResult: this.lastResult.get(g.id) ?? '',
