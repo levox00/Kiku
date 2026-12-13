@@ -14,6 +14,30 @@
 export const DEFAULT_BRAIN_URL = 'http://127.0.0.1:8766';
 export const DEFAULT_BRAIN_TIMEOUT_MS = 2000;
 
+// Only the voice capture path uses this prefilter. Never drop a manually
+// submitted segment or change what the listener, dialogue or moderation hears.
+// Match the entire utterance. A greeting followed by a fact still goes through.
+const FILLER = new Set((
+  'ah aha ahh also danke dankeschön dankeschon doch echt genau gut hallo hey hi hm hmm hmmm ja jo jup klar kiku ' +
+  'mh mhm mhh moin nee nein na nö nun ok okay schön so super tschüss und wow äh ähm alright bye cool great hello huh ' +
+  'indeed mm mmm nah nice no nope oh right sure thanks uh uhm um well yeah yep yes yo yup'
+).split(' '));
+const CHATTER = [
+  /^(?:thank you(?: very much)?|you re welcome|see you(?: later)?|good (?:morning|evening|night)|how are you(?: doing)?)$/u,
+  /^(?:guten (?:morgen|tag|abend)|gute nacht|alles (?:klar|gut)|vielen dank|bis (?:bald|später|dann)|wie geht(?: es dir| s)?)$/u,
+  /^(?:(?:can|do) you hear me(?: now)?|kannst du mich (?:jetzt )?hören|hörst du mich(?: jetzt)?)$/u,
+  /^(?:(?:mic|microphone|sound|mikrofon) (?:check|test)|test(?:ing)?(?: one two(?: three)?| eins zwei(?: drei)?)?)$/u,
+];
+function skipCallSegment(text) {
+  const words = String(text ?? '').toLowerCase().match(/[\p{Letter}\p{Number}]+/gu) ?? [];
+  if (!words.length || words.every(word => FILLER.has(word))) return true;
+  const line = words.join(' ');
+  if (/(?:^| )(?:(?:do not|don t) (?:remember|save)|nicht merken|nicht speichern|vergiss das)(?: |$)/u.test(line)) return true;
+  if (/(?:^| )(?:my (?:password|api key) is|mein (?:passwort|api schlüssel) ist)(?: |$)/u.test(line)) return true;
+  const plain = line.replace(/^(?:hey |hi )?kiku /, '').replace(/ kiku$/, '');
+  return CHATTER.some(pattern => pattern.test(plain));
+}
+
 export class BrainError extends Error {
   constructor(code, message, { endpoint = '', status = null, cause = null } = {}) {
     super(message);
@@ -130,6 +154,10 @@ export class BrainClient {
       body.free_vram_mib = freeVramMib;
     }
     return this.request('POST', '/voice', { ...opts, body });
+  }
+  async ingestCallSegment(segment) {
+    if (skipCallSegment(segment?.text)) return { skipped:true };
+    return this.ingest(segment);
   }
   ingest({ scope, session, speaker, externalId, atMs = Date.now(), text, ...opts } = {}) {
     const body = { scope: clean(scope), session: clean(session), speaker: clean(speaker), external_id: clean(externalId), at_ms: Math.max(0, Math.round(Number(atMs) || Date.now())), text: String(text ?? '').slice(0, 4096) };

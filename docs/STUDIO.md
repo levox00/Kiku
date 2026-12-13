@@ -53,7 +53,7 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
 
 **Upgrading to v0.16.0** · End calls and close Studio and the bot. Update the source, rebuild as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your data. [Autonomy](../control/docs/AUTONOMY.md) starts off. It only tracks new actions after you enable timers.
 
-**Upgrading to v0.15.0** · End any active calls and close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings and voice presets. [Compare setups](#compare-setups) works with the updated host and desktop together.
+**Upgrading to v0.23.0** · After your calls finish, close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings and voice presets. Update the host and desktop together for in-call model controls and reference imports.
 
 **Upgrading to v0.14.0** · Finish any call, close Studio and stop any
 separate bot process. Update the source, rebuild as in step 3 and reopen
@@ -204,10 +204,20 @@ but I meant the other one” interrupts it. This requires a final transcript
 from native Nemotron. [When playback resumes](../control/docs/PIPELINES.md#short-listener-responses)
 
 In **Voices**, use the built-in Voice Design, save a new description or
-select an authorized 1–30 second **Reference WAV**. Both modes use the
-same VoxCPM2 download. This preview uses synthetic workspace data.
+select **Reference audio** and import an authorized 1–30 second clip up to 20 MiB.
+Both modes use the same VoxCPM2 download. FFmpeg and FFprobe create and verify
+a local mono WAV copy. The original stays unchanged. Use a single audio track
+without video. [Formats and per-model requirements](../control/docs/TTS.md).
+This preview uses synthetic workspace data.
 
-[![VoxCPM2 in Voices with Voice Design active and Reference WAV alongside it](media/voxcpm2-voice-design.png)](media/voxcpm2-voice-design.png)
+[![VoxCPM2 reference audio importer showing supported formats while Voice Design remains active](media/kiku-reference-audio.png)](media/kiku-reference-audio.png)
+
+<details>
+<summary>Design a voice from a description instead</summary>
+
+[![VoxCPM2 Voice Design editor with a selected example preset](media/voxcpm2-voice-design.png)](media/voxcpm2-voice-design.png)
+
+</details>
 
 ### Local Drama 3
 
@@ -323,6 +333,14 @@ running workers. The microphone, speech bubble and speaker identify
 **Speech recognition**, **Conversation** and **Voice** across Overview,
 Models and Test Center. These desktop previews use synthetic workspace data.
 
+### Change models during a call
+
+1. In **Loaded models**, select **Unload** beside the worker you want to stop. The top bar's **Unload** stops all managed models. The current reply stops and the Discord call stays connected.
+2. In Cascade, choose **Resume models** to use the same stages or choose replacements in **Models**. If a voice needs a recording, add one in **Voices** before resuming. Recognition and voice workers start on demand. A paused voice or conversation model can leave transcription running.
+3. In Semi-full-duplex, load a speech-to-speech model in **Models** to resume speech. To switch between architectures, leave the call first. Finish calls before benchmarking.
+
+[![Connected Cascade call with VoxCPM2 paused, two workers loaded and Resume models available](media/kiku-call-models.png)](media/kiku-call-models.png)
+
 ### Compare setups
 
 Open **Models → Compare setups** and select **Balanced**, **Fast replies**, **Voice quality** or **Gaming**. Use **Filters** to keep a stage, choose one or several microphones and check voice capabilities. In this example, **Fast replies** keeps VoxCPM2 and shows how much memory a change in speech recognition could use.
@@ -340,6 +358,27 @@ also drag the hue strip and color field or enter a six-digit hex value.
 the decorative motion. Kiku saves both preferences locally.
 
 [![Appearance with Auto call view enabled and a pink tint preview over the saved white accent](media/kiku-appearance.png)](media/kiku-appearance.png)
+
+### Memory folders
+
+Select a person in **Brain** to see their largest topics first. Open a folder
+such as **Projects**, then **Kiku**, to read the individual memories. Use
+**Back**, Esc or the path at the top to move up. Counts include items in
+review. A hollow point and the **In review** label identify a proposal
+that still needs approval before retrieval.
+
+[![A sample project folder with three linked facts, one in review, and a path back to the person](media/kiku-brain-folder-detail.png)](media/kiku-brain-folder-detail.png)
+
+With automatic memory on, common filler-only replies and microphone checks
+skip the memory service. Other eligible speech can still be stored locally as
+source evidence. Brain checks new proposals for relevance, quotes and
+duplicates. These checks are tuned for English and German and can miss
+useful information or keep an irrelevant proposal. Existing entries keep
+their review status. Folder names come from memory types, supported topics
+and local rules. No extra model download is needed.
+
+Update the Brain service together with Studio and the bot. Build it from
+the repository root with `cargo build --release --locked --manifest-path Brain_Cascade_Starter/Cargo.toml` while the service is stopped. Older services can still display direct memory links.
 
 In **Brain**, hover over a portrait or a name in **Inspector** to reveal
 nearby memories. Click a line to pin a preview, then select either end.

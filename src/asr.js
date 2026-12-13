@@ -493,8 +493,13 @@ export class AsrHub {
       });
       if (result?.integration) return;
     } catch {}
-    if (!said || !this.store) return;
-    try { const scope=this.scopeFor(sp.userId); const enabled=this.store.prefs?.(scope)?.autoMemory===true; this.store.notePerson(scope, { userId: sp.userId, name: sp.name, transcript: enabled ? said : null }); } catch {}
+    // The consent-aware Brain ingest above owns voice evidence. Keep only
+    // speaker presence in the legacy roster, once per recognition stream.
+    if (!said || !this.store || sp.personNoted) return;
+    try {
+      this.store.notePerson(this.scopeFor(sp.userId), {userId:sp.userId,name:sp.name,transcript:null});
+      sp.personNoted=true;
+    } catch {}
   }
   reportCandidate(sp, key, text) {
     try { this.onCandidate?.({userId:sp.userId, name:sp.name, streamId:sp.streamId, key, text}); } catch {}

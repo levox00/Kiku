@@ -71,7 +71,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## إعداد Kiku Nerve
 
-يتعرّف Nemotron الأصلي على كلام شخص واحد بالألمانية أو الإنجليزية. عند استخدام عدة ميكروفونات اختر **Parakeet v3**. في **Voices** صِف الصوت المطلوب أو استخدم تسجيلًا مدته من ثانية إلى 30 ثانية في **Reference WAV** بعد الحصول على إذن باستخدامه. [إعدادات النماذج وتحديثها](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
+يتعرّف Nemotron الأصلي على كلام شخص واحد بالألمانية أو الإنجليزية. عند استخدام عدة ميكروفونات اختر **Parakeet v3**. في **Voices** صِف الصوت المطلوب أو استخدم تسجيلًا مدته من ثانية إلى 30 ثانية في **Reference audio** بعد الحصول على إذن باستخدامه. [إعدادات النماذج وتحديثها](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
 ## كيف يتكوّن الرد
 

@@ -36,7 +36,7 @@ function fakeSpawn({consume=true}={}){
 }
 const hub=(s,spawnImpl,opts={})=>new AsrHub({exe:'speech.exe',store:s,scopeFor:(id)=>'10:'+id,enabled:()=>true,spawnImpl,log:()=>{},idleTimeoutMs:10000,...opts});
 
-test('a consumed integration final skips the optional transcript copy',async()=>{
+test('only non-integration speech registers presence, without copying a transcript',async()=>{
   const noted=[],routed=[],spawn=fakeSpawn();
   const h=hub({prefs:()=>({autoMemory:true}),notePerson:(_,value)=>noted.push(value.transcript)},spawn,
     {onFinal:seg=>{routed.push(seg.text);return {integration:seg.text.startsWith('Kiku')};}});
@@ -47,7 +47,7 @@ test('a consumed integration final skips the optional transcript copy',async()=>
       await tick();
     }
     assert.deepEqual(routed,['Kiku insider privat example','Regular speech']);
-    assert.deepEqual(noted,['Regular speech']);
+    assert.deepEqual(noted,[null]);
   }finally{h.close();}
 });
 
@@ -329,7 +329,7 @@ test('the per-speaker ring is bounded and drops the oldest audio under backpress
   h.close();
 });
 
-test('a transcript creates one person and repeats update instead of duplicating', async t => {
+test('voice registers a speaker once and keeps transcript text out of profiles and events', async t => {
   const s=await store(t),spawnImpl=fakeSpawn();
   s.setPrefs('10:20',{autoMemory:true});
   const h=hub(s,spawnImpl);
@@ -340,7 +340,7 @@ test('a transcript creates one person and repeats update instead of duplicating'
   let people=s.list('10:20','person');
   assert.equal(people.length,1);
   assert.equal(people[0].name,'Alex');
-  assert.equal(people[0].transcript,'Hello Alex');
+  assert.equal(people[0].transcript,'');
   child.stdout.write(line({type:'transcription',text:'Hello Alex',final:true}));
   await tick();
   assert.equal(s.list('10:20','person').length,1);
@@ -349,15 +349,17 @@ test('a transcript creates one person and repeats update instead of duplicating'
   await tick();
   people=s.list('10:20','person');
   assert.equal(people.length,1);
-  assert.equal(people[0].transcript,'Now talking about Rust');
-  assert.equal(s.eventsSince(0).filter((e)=>e.type==='PersonSeen').length,2);
+  assert.equal(people[0].transcript,'');
+  assert.equal(s.eventsSince(0).filter((e)=>e.type==='PersonSeen').length,1);
+  assert.doesNotMatch(JSON.stringify([people,s.eventsSince(0)]),/Hello Alex|Now talking about Rust/);
   h.close();
 });
 
 test('partial deltas accumulate until the final transcript', async t => {
   const s=await store(t),spawnImpl=fakeSpawn();
   s.setPrefs('10:20',{autoMemory:true});
-  const h=hub(s,spawnImpl);
+  const finalized=[];
+  const h=hub(s,spawnImpl,{onFinal:seg=>finalized.push(seg.text)});
   h.tap('20',pcm(20),'Alex');
   const child=spawnImpl.children[0];
   child.stdout.write(line({type:'input_audio_buffer.speech_started'}));
@@ -367,7 +369,8 @@ test('partial deltas accumulate until the final transcript', async t => {
   assert.equal(s.list('10:20','person').length,0,'nothing is committed before the final');
   child.stdout.write(line({type:'transcription',completed:'Hello Alex'}));
   await tick();
-  assert.equal(s.list('10:20','person')[0].transcript,'Hello Alex');
+  assert.equal(s.list('10:20','person')[0].transcript,'');
+  assert.deepEqual(finalized,['Hello Alex']);
   h.close();
 });
 

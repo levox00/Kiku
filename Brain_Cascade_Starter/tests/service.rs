@@ -25,7 +25,7 @@ fn proposal_from(batch: &Batch) -> Proposal {
                 subject: t.speaker.clone(),
                 kind: "preference".into(),
                 predicate: "likes".into(),
-                value: format!("Rust fact {}", t.id),
+                value: t.text.clone(),
                 object_user: "".into(),
                 quote: t.text.clone(),
             })
@@ -237,7 +237,7 @@ fn snapshot_paginates_with_stable_ids() {
             "a",
             &format!("seg-{i}"),
             i as i64 + 1,
-            &format!("Rust fact {i}"),
+            &format!("I like Rust project {i}."),
         ))
         .unwrap();
     }

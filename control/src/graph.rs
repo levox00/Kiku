@@ -678,7 +678,7 @@ impl GraphView {
                     node.status = meta.status.clone();
                     node.at = meta.at;
                     node.weight = meta.weight;
-                    node.radius = base_radius(meta.kind, meta.weight);
+                    node.radius = projected_radius(meta);
                     meta_changed = true;
                 }
                 continue;
@@ -703,7 +703,7 @@ impl GraphView {
                 pinned: false,
                 degree: 0,
                 depth: 6,
-                radius: base_radius(meta.kind, meta.weight),
+                radius: projected_radius(meta),
                 fade: if self.primed && self.animate_nodes && !self.reduced_motion { 0.0 } else { 1.0 },
                 hot: 0.0,
                 pulse: 0.0,
@@ -724,7 +724,10 @@ impl GraphView {
             if edge.from == edge.to {
                 continue;
             }
-            let (from, to) = if edge.from <= edge.to { (edge.from.clone(), edge.to.clone()) } else { (edge.to.clone(), edge.from.clone()) };
+            // Folder navigation needs parent -> child even when the child's
+            // hashed ID sorts first. Other graph links remain undirected.
+            let directed = matches!(edge.kind.as_str(),"has_folder"|"folder_memory");
+            let (from, to) = if directed || edge.from <= edge.to { (edge.from.clone(), edge.to.clone()) } else { (edge.to.clone(), edge.from.clone()) };
             let key = (from.clone(), to.clone(), edge.kind.clone());
             if !seen.insert(key.clone()) {
                 continue;
@@ -814,7 +817,7 @@ impl GraphView {
             for neighbour in neighbours {
                 if let Some(&i) = self.index.get(*neighbour) {
                     let base = self.nodes[i].pos;
-                    let reach = self.nodes[i].radius + base_radius(meta.kind, meta.weight) + 26.0 * jitter;
+                    let reach = self.nodes[i].radius + projected_radius(meta) + 26.0 * jitter;
                     return [base[0] + angle.cos() * reach, base[1] + angle.sin() * reach];
                 }
             }
@@ -1497,6 +1500,11 @@ impl GraphView {
 /// the only inputs are the entity type and the number of stored relations,
 /// grown by sqrt(degree) so hubs stand out without one node swallowing the
 /// view, then clamped per kind to keep the hierarchy
+fn projected_radius(meta: &NodeMeta) -> f32 {
+    let radius = base_radius(meta.kind,meta.weight);
+    if meta.kind==NodeKind::Topic && meta.subtitle=="folder" { radius+2.0 } else { radius }
+}
+
 /// self > person > topic > memory.
 pub fn base_radius(kind: NodeKind, weight: u32) -> f32 {
     let growth = (weight as f32).sqrt();

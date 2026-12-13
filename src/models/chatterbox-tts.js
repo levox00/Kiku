@@ -1,4 +1,4 @@
-// Pinned official Chatterbox Turbo artifacts; reference WAV selects voice.
+// Pinned official Chatterbox Turbo artifacts; reference recording selects voice.
 export const CHATTERBOX_TURBO = {
   id:'tts-chatterbox-turbo',voiceId:'chatterbox-turbo',label:'Chatterbox Turbo 350M',
   role:'tts',component:true,backend:'chatterbox',repo:'ResembleAI/chatterbox-turbo',
@@ -15,5 +15,5 @@ export const CHATTERBOX_TURBO = {
     {name:'tokenizer_config.json',size:3878,sha256:'bca16a2ac1ddbd78b8d6228f0031884cc74b6ea54b967d6f6d2ebae9ccde23e6'},
     {name:'vocab.json',size:999186,sha256:'f6bd25a65e4e63ca31360e9fb11c7e4f9a391a78385d640acd814092dd6eee4f'},
   ],
-  support:{status:'experimental',reason:'Official Python Turbo runtime; female English reference WAV over 5 seconds required. Install its separate runtime first. Actual quality, latency and VRAM are unverified.'},
+  support:{status:'experimental',reason:'Official Python Turbo runtime; female English reference recording over 5 seconds required. Install its separate runtime first. Actual quality, latency and VRAM are unverified.'},
 };

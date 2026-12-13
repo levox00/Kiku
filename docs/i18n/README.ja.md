@@ -53,7 +53,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## Kiku Nerve
 
-ネイティブ版の Nemotron は 1 人の英語またはドイツ語の発話を認識します。マイクを複数使う場合は **Parakeet v3** を選びます。**Voices** で声の特徴を入力するか、使用許可を得た 1～30 秒の音声を **Reference WAV** に指定します。[モデルの設定と更新](../../control/docs/MODELS.md#kiku-nerve-and-upgrades)。
+ネイティブ版の Nemotron は 1 人の英語またはドイツ語の発話を認識します。マイクを複数使う場合は **Parakeet v3** を選びます。**Voices** で声の特徴を入力するか、使用許可を得た 1～30 秒の音声を **Reference audio** に指定します。[モデルの設定と更新](../../control/docs/MODELS.md#kiku-nerve-and-upgrades)。
 
 ## 応答のしくみ
 

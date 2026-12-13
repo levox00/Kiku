@@ -100,11 +100,15 @@ export class AsrModels {
     if(!value)throw new Error('Install the Nemotron runtime with setup/install-nemotron.ps1. KIKU_NEMOTRON_DEVICE must be auto, cuda or cpu.');
     return value;
   }
-  async load(id){
+  validate(id){
     const m=ASR_MODELS.find(x=>x.id===id),path=m&&this.path(m);
     if(!path)throw new Error('Download this ASR model first.');
     const runtime=this.runtime(m);
     if(m.backend==='transcribe.cpp'&&(!this.hub.reduxExe||!existsSync(this.hub.reduxExe)))throw new Error('Install the Redux runtime: run setup/install-redux.ps1.');
+    return {m,path,runtime};
+  }
+  async load(id){
+    const {m,path,runtime}=this.validate(id);
     if(this.hub.speakers.size||this.hub.retiring.size)throw new Error('Speech recognition is still stopping.');
     mkdirSync(this.manager.dataDir,{recursive:true});
     writeFileSync(this.statePath,JSON.stringify({id}));

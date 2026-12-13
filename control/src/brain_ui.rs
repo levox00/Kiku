@@ -74,6 +74,7 @@ pub enum FocusLevel {
     Overview,
     Person(String),
     Category(String, String),
+    Folder(String, Vec<String>),
 }
 
 impl FocusLevel {
@@ -81,7 +82,7 @@ impl FocusLevel {
         match self {
             FocusLevel::Overview => None,
             FocusLevel::Person(person) => Some(person),
-            FocusLevel::Category(person, _) => Some(person),
+            FocusLevel::Category(person, _) | FocusLevel::Folder(person, _) => Some(person),
         }
     }
 
@@ -92,11 +93,19 @@ impl FocusLevel {
         }
     }
 
+    fn anchor(&self) -> Option<&str> {
+        if let Self::Folder(_, path) = self { return path.last().map(String::as_str); }
+        self.person()
+    }
+
     pub fn parent(&self) -> FocusLevel {
         match self {
             FocusLevel::Overview => FocusLevel::Overview,
             FocusLevel::Person(_) => FocusLevel::Overview,
             FocusLevel::Category(person, _) => FocusLevel::Person(person.clone()),
+            FocusLevel::Folder(person, path) if path.len() > 1 =>
+                FocusLevel::Folder(person.clone(), path[..path.len()-1].to_vec()),
+            FocusLevel::Folder(person, _) => FocusLevel::Person(person.clone()),
         }
     }
 }
@@ -363,14 +372,23 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
         let data = s.brain.graph().data();
         changed = s.brain_ui.view.sync(&data);
         s.brain_ui.node_colors = graph_node_colors(&s.brain_ui.view);
+        // A callback can remove the last member and thus its whole branch.
+        // Walk up to a surviving parent without keeping old detail text.
+        let entering = s.brain_ui.level_pending;
+        while let Some(anchor) = s.brain_ui.level.anchor() {
+            if s.brain_ui.view.has_node(anchor) || entering { break; }
+            s.brain_ui.level = s.brain_ui.level.parent();
+            s.brain_ui.level_pending = true;
+        }
         // Refresh membership as new memories arrive, without reframing the
         // user's camera or restarting the focus transition on each event.
         if !s.brain_ui.level_pending {
             if let Some(ids) = focus_ids(s, &s.brain_ui.level) {
                 if let Some(focused) = s.brain_ui.view.subgraph.as_mut() {
                     focused.ids = ids;
+                    focused.anchor = s.brain_ui.level.anchor().map(str::to_string);
                 } else {
-                    s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids, anchor: s.brain_ui.level.person().map(str::to_string) }));
+                    s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids, anchor: s.brain_ui.level.anchor().map(str::to_string) }));
                     s.brain_ui.view.subgraph_fade = 1.0;
                 }
             }
@@ -552,6 +570,9 @@ fn refresh_detail(s: &mut State) {
         s.brain_ui.level.person().map(str::to_string)
     };
     let Some(id) = target else { return };
+    // Folders are navigation derived from the current authorized snapshot.
+    // The persistent Brain service only has details for people and facts.
+    if id.starts_with("folder:") { return; }
     let rev = s.brain.graph().revision();
     let stale = s.brain_ui.detail_for != id || s.brain_ui.detail_rev != rev;
     if !stale || s.brain_ui.detail_at.is_some_and(|t| t.elapsed().as_millis() < 400) || !retry_ready(s) {
@@ -616,6 +637,7 @@ fn activate_node(s: &mut State, id: &str) {
     let Some(kind) = s.brain_ui.view.node(id).map(|node| node.kind) else { return };
     match kind {
         NodeKind::Person | NodeKind::SelfNode => open_person(s, id),
+        NodeKind::Topic if id.starts_with("folder:") => open_folder(s, id),
         NodeKind::Memory => {
             s.brain_ui.memory_focus = Some(id.to_string());
             s.brain_ui.inspector_open = false;
@@ -628,6 +650,32 @@ fn activate_node(s: &mut State, id: &str) {
 fn open_person(s: &mut State, person: &str) {
     s.brain_ui.level = FocusLevel::Person(person.to_string());
     apply_focus(s, s.brain_ui.canvas);
+}
+
+fn open_folder(s: &mut State, id: &str) {
+    let view = &s.brain_ui.view;
+    let mut path = Vec::new();
+    let mut cursor = id;
+    while cursor.starts_with("folder:") {
+        if path.len() >= 2 { return; }
+        let Some(edge) = view.edges.iter().find(|e| e.kind=="has_folder" && e.to==cursor) else { return; };
+        path.push(cursor.to_owned());
+        cursor = &edge.from;
+    }
+    if path.is_empty() || !view.node(cursor).is_some_and(|n| n.kind==NodeKind::Person) { return; }
+    path.reverse();
+    s.brain_ui.level = FocusLevel::Folder(cursor.to_owned(), path);
+    apply_focus(s, s.brain_ui.canvas);
+}
+
+fn child_folders(s: &State, parent: &str) -> Vec<(String, String, usize)> {
+    let view = &s.brain_ui.view;
+    let mut folders: Vec<_> = view.edges.iter()
+        .filter(|edge| edge.kind=="has_folder" && edge.from==parent)
+        .filter_map(|edge| view.node(&edge.to))
+        .map(|node| (node.id.clone(), node.label.clone(), node.weight as usize)).collect();
+    folders.sort_by(|a,b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    folders
 }
 
 fn open_category(s: &mut State, category: &str) {
@@ -656,8 +704,16 @@ fn focus_ids(s: &State, level: &FocusLevel) -> Option<HashSet<String>> {
         // All authorized nodes form the network. Only roots carry permanent labels.
         return None;
     };
-    let mut ids: HashSet<String> = HashSet::from([person.to_string()]);
+    let anchor = level.anchor().unwrap_or(person);
+    let mut ids: HashSet<String> = HashSet::from([anchor.to_string()]);
     match level {
+        FocusLevel::Folder(..) => {
+            for edge in &s.brain_ui.view.edges {
+                if edge.from==anchor && matches!(edge.kind.as_str(),"has_folder"|"folder_memory") {
+                    ids.insert(edge.to.clone());
+                }
+            }
+        }
         FocusLevel::Category(_, category) => {
             for id in category_memory_ids(s, person, category) {
                 if s.brain_ui.view.has_node(&id) {
@@ -666,8 +722,12 @@ fn focus_ids(s: &State, level: &FocusLevel) -> Option<HashSet<String>> {
             }
         }
         _ => {
-            // One person's brain: their node plus every memory it connects to.
+            // Grouped snapshots expose folders. Older services provide direct memories.
             for edge in &s.brain_ui.view.edges {
+                if edge.from==person && edge.kind=="has_folder" {
+                    ids.insert(edge.to.clone());
+                    continue;
+                }
                 let other = if edge.from == person { &edge.to } else if edge.to == person { &edge.from } else { continue };
                 if s.brain_ui.view.node(other).is_some_and(|node| node.kind == NodeKind::Memory) {
                     ids.insert(other.clone());
@@ -766,7 +826,7 @@ fn apply_focus(s: &mut State, view: [f32; 2]) {
         // Before the first layout the subgraph can switch but the camera
         // stays auto-fitted until a real viewport exists.
         if let Some(ids) = focus_ids(s, &level) {
-            s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids, anchor: level.person().map(str::to_string) }));
+            s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids, anchor: level.anchor().map(str::to_string) }));
         } else {
             s.brain_ui.view.set_subgraph(None);
         }
@@ -780,7 +840,7 @@ fn apply_focus(s: &mut State, view: [f32; 2]) {
     s.brain_ui.view.camera = s.brain_ui.view.camera_at(view);
     match focus_ids(s, &level) {
         Some(ids) => {
-            s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids: ids.clone(), anchor: level.person().map(str::to_string) }));
+            s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids: ids.clone(), anchor: level.anchor().map(str::to_string) }));
             let margin = (view[1] * 0.24).clamp(48.0, 96.0);
             let target = s.brain_ui.view.camera_for(Some(&ids), view, margin, 2.1);
             s.brain_ui.level_zoom = target.zoom;
@@ -792,7 +852,7 @@ fn apply_focus(s: &mut State, view: [f32; 2]) {
         }
     }
     s.brain_ui.detail_at = None;
-    s.brain_ui.view.selected = level.person().map(str::to_string);
+    s.brain_ui.view.selected = level.anchor().map(str::to_string);
     s.brain_ui.inspector_open = false;
     s.brain_ui.memory_focus = None;
     s.brain_ui.panel = None;
@@ -1053,10 +1113,14 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
         engine.label_nodes(view, LABEL_BUDGET)
     };
     let mut labels: Vec<usize> = candidates.into_iter()
-        .filter(|&i| show_graph_label(&s.brain_ui.level, engine.nodes[i].kind))
+        .filter(|&i| show_graph_label(&s.brain_ui.level, engine.nodes[i].kind)
+            || (engine.nodes[i].kind==NodeKind::Topic && engine.nodes[i].id.starts_with("folder:")
+                && (engine.nodes[i].subtitle=="folder" || engine.nodes.len()<=60)))
         .collect();
     if s.brain_ui.level == FocusLevel::Overview {
-        labels.sort_by_key(|&i| engine.nodes[i].kind != NodeKind::SelfNode);
+        labels.sort_by_key(|&i| match engine.nodes[i].kind {
+            NodeKind::SelfNode => 0, NodeKind::Person => 1, _ if engine.nodes[i].subtitle=="folder" => 2, _ => 3,
+        });
         links::add_memory_labels(engine, &mut labels);
     }
     let motion = idle_enabled(s, system_reduced_motion);
@@ -1564,7 +1628,7 @@ fn graph_label(label: &str, kind: NodeKind) -> String {
 fn show_graph_label(level: &FocusLevel, kind: NodeKind) -> bool {
     match level {
         FocusLevel::Overview => matches!(kind, NodeKind::Person | NodeKind::SelfNode),
-        FocusLevel::Person(_) | FocusLevel::Category(_, _) => !matches!(kind, NodeKind::Person | NodeKind::SelfNode),
+        FocusLevel::Person(_) | FocusLevel::Category(_, _) | FocusLevel::Folder(..) => !matches!(kind, NodeKind::Person | NodeKind::SelfNode),
     }
 }
 
@@ -1596,17 +1660,19 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
         let radius = engine.radius_at(i, camera.zoom);
         let is_overview_root = s.brain_ui.level == FocusLevel::Overview && matches!(node.kind, NodeKind::Person | NodeKind::SelfNode);
         let opacity = if is_overview_root { engine.node_alpha(i).max(0.8) } else { engine.node_alpha(i) * (0.9 + 0.1 * node.hot) };
-        let category_level = matches!(s.brain_ui.level, FocusLevel::Category(..));
+        let category_level = matches!(s.brain_ui.level, FocusLevel::Category(..) | FocusLevel::Folder(..));
         let (mut width, style, lines) = match (category_level, node.kind) {
             (_, NodeKind::SelfNode | NodeKind::Person) if compact => (135.0, micro(), 1),
             // Inside a category the stored text itself is the label.
-            (true, NodeKind::Memory) => (210.0f32.min(view[0] - 16.0), type_::LABEL, 3),
+            (true, NodeKind::Memory) => (290.0f32.min(view[0] - 16.0), type_::LABEL, 1),
             (_, NodeKind::Memory) => (140.0f32.min(view[0] - 8.0), micro(), 1),
+            (_, NodeKind::Topic) if node.subtitle=="folder" => (160.0f32.min(view[0]-8.0), type_::LABEL, 1),
             (_, NodeKind::Topic) => (140.0f32.min(view[0] - 8.0), micro(), 1),
             _ => (170.0f32.min(view[0] - 8.0), type_::LABEL, 1),
         };
-        if is_overview_root {
-            let estimated = graph_label(&node.label, node.kind).chars().count().min(40) as f32 * 8.0 + 10.0;
+        if is_overview_root || node.kind==NodeKind::Topic || category_level {
+            let extra = if node.kind==NodeKind::Topic { 5 } else if node.status=="review" { 12 } else { 0 };
+            let estimated = (graph_label(&node.label, node.kind).chars().count().min(40)+extra) as f32 * 8.0 + 10.0;
             width = width.min(estimated.max(38.0));
         }
         let x = (screen[0] - width * 0.5).clamp(4.0, (view[0] - width - 4.0).max(4.0));
@@ -1624,8 +1690,8 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
             .filter(|y| *y >= 0.0 && *y + lines as f32 * line_height <= view[1])
             .map(|y| [x, y, width, line_height * lines as f32])
             .find(|rect| !placed.iter().any(|other| overlap(other, rect, if compact { 0.5 } else { 2.0 })))
-            .or_else(|| if is_overview_root {
-                (1..=12).flat_map(|step| [below + step as f32 * 18.0, above - step as f32 * 18.0])
+            .or_else(|| if is_overview_root || category_level || node.kind==NodeKind::Topic {
+                (1..=if is_overview_root { 12 } else { 3 }).flat_map(|step| [below + step as f32 * 18.0, above - step as f32 * 18.0])
                     .filter(|y| *y >= 0.0 && *y <= view[1] - 15.0)
                     .map(|y| [x, y, width, 15.0])
                     .find(|rect| !placed.iter().any(|other| overlap(other, rect, if compact { 0.5 } else { 2.0 })))
@@ -1636,12 +1702,16 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
         let Some(rect) = rect else { continue };
         let y = rect[1];
         let cap = if category_level && node.kind == NodeKind::Memory { 160 } else { 40 };
-        let name = graph_label(&node.label, node.kind);
+        let name = if node.kind==NodeKind::Topic && node.id.starts_with("folder:") {
+            format!("{} · {}", node.label, node.weight)
+        } else if category_level && node.kind==NodeKind::Memory && node.status=="review" {
+            format!("In review · {}", node.label)
+        } else { graph_label(&node.label, node.kind) };
         let label = if name.chars().count() > cap { name.chars().take(cap - 1).collect::<String>() + "…" } else { name.to_string() };
         placed.push(rect);
         layer = layer.child(
             el().key(format!("label-{}", node.id)).absolute(x, y).w(width).center()
-                .child(text(label).font(style).color(ink_for(node.kind, opacity)).max_lines(lines).truncate()
+                .child(text(label).font(style).color(if node.kind==NodeKind::Topic && node.id.starts_with("folder:") { ink().alpha(opacity) } else { ink_for(node.kind, opacity) }).max_lines(lines).truncate()
                     .px(3.0).radius(4.0).fill(base().alpha(0.82))),
         );
     }
@@ -1757,8 +1827,8 @@ fn hover_tip(s: &State, view: [f32; 2]) -> El {
 fn hint_line(s: &State, view: [f32; 2]) -> El {
     if s.brain_ui.view.nodes.len() <= 1 || view[0] < 620.0 || s.brain_ui.drawer { return zero(); }
     let hint = if s.brain_ui.level == FocusLevel::Overview {
-        "Select a person or link   ·   Drag to pan   ·   Scroll to zoom"
-    } else { "Select a memory to read it   ·   Esc to go back" };
+        "Select a person, folder or link   ·   Drag to pan   ·   Scroll to zoom"
+    } else { "Open a folder or memory   ·   Esc to go back" };
     el().absolute(20.0, view[1] - 44.0).h(22.0).center()
         .child(text(hint).font(micro()).color(dim()))
 }
@@ -1839,7 +1909,16 @@ fn level_layer(s: &State, view: [f32; 2]) -> El {
     let mut crumbs = row().center().gap(4.0);
     crumbs = crumbs.child(crumb("Brain", true, |st: &mut State| go_overview(st)));
     crumbs = crumbs.child(text("/").font(micro()).color(dim()));
-    if let Some(category) = s.brain_ui.level.category() {
+    if let FocusLevel::Folder(_, path) = &s.brain_ui.level {
+        let target = person_id.clone();
+        crumbs = crumbs.child(crumb(&person_label,true,move |st| open_person(st,&target)));
+        for (i,key) in path.iter().enumerate() {
+            let Some(folder) = s.brain_ui.view.node(key) else { continue; };
+            let target = key.clone();
+            crumbs = crumbs.child(text("/").font(micro()).color(dim()))
+                .child(crumb(&folder.label,i+1<path.len(),move |st| open_folder(st,&target)));
+        }
+    } else if let Some(category) = s.brain_ui.level.category() {
         let target = person_id.clone();
         crumbs = crumbs
             .child(pressable(el().key("crumb-person").h(18.0).px(4.0).radius(4.0).center()
@@ -1853,28 +1932,31 @@ fn level_layer(s: &State, view: [f32; 2]) -> El {
     }
     let back = pressable(el().key("brain-back").h(22.0).px(7.0).radius(6.0).center().gap(4.0)
         .fill(oklcha(0.0, 0.0, 0.0, 0.5)).border(1.0, line())
-        .on_press(|st: &mut State| go_overview(st))
+        .on_press(|st: &mut State| pop_level(st))
         .child(icon(&ICON_CHEVRON_LEFT, 10.0).color(muted()))
-        .child(text("Full brain").font(micro()).color(muted())));
+        .child(text("Back").font(micro()).color(muted())));
     let mut layer = el().absolute(0.0, 0.0).w_full().h_full();
     layer = layer.child(el().absolute(8.0, 8.0).w((view[0] - 16.0).max(60.0))
-        .child(row().w_full().center_y().gap(6.0).flex_wrap()
-            .child(el().h(22.0).px(6.0).radius(6.0).center()
+        .child(row().w_full().center_y().gap(6.0)
+            .child(back)
+            .child(el().h(22.0).grow(1.0).min_w(0.0).px(6.0).radius(6.0).center_y().scroll_x()
                 .fill(oklcha(0.0, 0.0, 0.0, 0.5)).border(1.0, line())
-                .child(crumbs))
-            .child(back)));
-    // Category headings exist only at the person level.
-    if matches!(s.brain_ui.level, FocusLevel::Person(_)) {
-        let categories = person_categories(s, &person_id);
+                .child(crumbs))));
+    if matches!(s.brain_ui.level, FocusLevel::Person(_) | FocusLevel::Folder(..)) {
+        let mut categories = child_folders(s,s.brain_ui.level.anchor().unwrap_or_default());
+        if categories.is_empty() && matches!(s.brain_ui.level,FocusLevel::Person(_)) {
+            categories = person_categories(s,&person_id).into_iter()
+                .map(|(key,count)| { let label=category_label(&key); (key,label,count) }).collect();
+        }
         if !categories.is_empty() {
             let mut strip = row().gap(4.0).h(22.0);
-            for (kind, count) in categories {
+            for (kind, label, count) in categories {
                 let key = kind.clone();
                 strip = strip.child(pressable(el().key(format!("cat-{kind}")).h(22.0).px(7.0).radius(5.0).center().gap(5.0)
                     .fill(oklcha(0.0, 0.0, 0.0, 0.5)).border(1.0, line())
                     .hover_fill(oklcha(0.98, 0.0, 0.0, 0.06))
-                    .on_press(move |st: &mut State| open_category(st, &key))
-                    .child(text(category_label(&kind)).font(micro()).color(muted()))
+                    .on_press(move |st: &mut State| if key.starts_with("folder:") { open_folder(st,&key) } else { open_category(st,&key) })
+                    .child(text(label).font(micro()).color(muted()))
                     .child(text(count.to_string()).font(micro()).color(dim()))));
             }
             layer = layer.child(el().absolute(8.0, 38.0).w((view[0] - 16.0).max(60.0)).h(22.0)
@@ -3038,6 +3120,35 @@ mod presentation_tests {
         assert_eq!(graph_label("Nova", NodeKind::SelfNode), "AI · Nova");
         assert_eq!(graph_label("self", NodeKind::SelfNode), "AI");
         assert_eq!(graph_label("", NodeKind::SelfNode), "AI");
+    }
+
+    #[test]
+    fn folders_drill_down_one_level_at_a_time_and_preserve_review_status() {
+        let mut s=State::default();
+        crate::seed_folders(&mut s);
+        s.brain_ui.view.sync(&s.brain.graph().data());
+        let members=|s:&State| focus_ids(s,&s.brain_ui.level).unwrap();
+        activate_node(&mut s,"person:Alex");
+        assert_eq!(child_folders(&s,"person:Alex").len(),4);
+        assert_eq!(members(&s).len(),5);
+        activate_node(&mut s,"folder:Projects");
+        assert_eq!(members(&s),HashSet::from(["folder:Projects".into(),"folder:Kiku".into()]));
+        assert_eq!(child_folders(&s,"folder:Projects")[0].2,3);
+        activate_node(&mut s,"folder:Kiku");
+        assert_eq!(members(&s).len(),4);
+        assert!(members(&s).contains("memory:Projects-2"));
+        assert_eq!(s.brain_ui.view.node("memory:Projects-2").unwrap().status,"review");
+        assert!(!members(&s).contains("memory:Profile-0"));
+        pop_level(&mut s);
+        assert_eq!(s.brain_ui.level.anchor(),Some("folder:Projects"));
+        pop_level(&mut s);
+        assert_eq!(s.brain_ui.level,FocusLevel::Person("person:Alex".into()));
+        go_overview(&mut s);
+        activate_node(&mut s,"folder:Music");
+        assert_eq!(s.brain_ui.level.parent().anchor(),Some("folder:Interests"));
+        invalidate_scope(&mut s);
+        assert_eq!(s.brain_ui.level,FocusLevel::Overview);
+        assert!(s.brain_ui.view.nodes.is_empty());
     }
 
     #[test]

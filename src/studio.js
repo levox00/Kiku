@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, UserError, ensure, fail, fields, scope, text, languages } from './store.js';
-import { AudioFiles, downloadAttachment } from './audio.js';
+import { AudioFiles, downloadAttachment, REFERENCE_FORMATS } from './audio.js';
 import { HaruClient } from './haru.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
 import { MEMORY_KINDS, PRESETS, similarity, retrievability, heat, bondAfterIdle, familiarityLabel, evictionCandidates, coreMemories, personalityBrief } from './brain.js';
@@ -25,7 +25,7 @@ export const commands=[cmd('dashboard',[opt('restore','Restore a personal backup
   sub('mood','Set or clear the current mood',[opt('label','Short label; leave empty to clear',3,false),opt('note','Optional detail',3,false),num('energy','Energy 0-100',0,100),num('warmth','Warmth 0-100',0,100)]),
   sub('bond','View or reset your bond and manage banter across all servers on this Kiku installation.',[choice('action','Bond action',[{name:'Show',value:'show'},{name:'Reset across all servers',value:'reset'}],false)])
 ]),cmd('settings'),cmd('voice',[
-  sub('studio','Open Voice Studio'),sub('upload','Create a voice from a reference recording',[opt('audio','WAV, MP3, FLAC or M4A',11,true),opt('permission','I have permission and the recording contains one speaker',5,true),opt('name','Name for this voice',3,false)]),
+  sub('studio','Open Voice Studio'),sub('upload','Create a voice from a reference recording',[opt('audio',REFERENCE_FORMATS+' · Audio only',11,true),opt('permission','I have permission and the recording contains one speaker',5,true),opt('name','Name for this voice',3,false)]),
   sub('preview','Preview the active voice',[opt('channel','Play in your current voice channel (audible to others)',5,false)]),sub('compare','Compare two saved voice profiles'),sub('describe','Save a voice design description (metadata, not voice synthesis)'),sub('import','Import voice metadata with a newly authorized audio file',[opt('configuration','Exported voice JSON file',11,true),opt('audio','Authorized reference recording',11,true),opt('permission','I have permission and this is one speaker',5,true)])]),cmd('memory',[
   sub('studio','Open Memory Studio'),
   sub('add','Save one private memory',[opt('content','What to remember',3,true),opt('category','Group such as work, food or hobby',3,false),choice('kind','Memory type',MEMORY_KINDS,false),num('importance','Importance 1-5',1,5),opt('about','Name of the person this is about',3,false),choice('visibility','Who may receive it in group calls',[{name:'Private (default)',value:'private'},{name:'Shared with group calls',value:'group'}],false)]),
@@ -431,7 +431,7 @@ export class Studio {
     rows.push(this.nav(c));
     const liveHint=this.runtime.liveVoice?'\nFor a real conversation, click **Join call** or use **/join**. Previews only play a short sample.':'';
     const architectureHint=this.runtime.voiceMode?.()==='cascade'?'\nThese profiles are for speech-to-speech. Cascade uses the TTS voice and presets selected in the desktop app under **Voices**.':'';
-    const description=all.length?(active?`**Active voice: ${active.name}**\nSelect a different voice, listen to a private preview, or play a preview in your current voice channel.`:'**No active voice.**\nChoose a saved voice from the dropdown above the buttons.'):'**No voice profiles yet.**\nClick **Upload voice**, choose a clean recording of one speaker (WAV, MP3, FLAC or M4A; 3–180 seconds), then confirm permission. Your first voice is activated automatically.\nIf the upload dialog is unavailable, use /voice upload.';
+    const description=all.length?(active?`**Active voice: ${active.name}**\nSelect a different voice, listen to a private preview, or play a preview in your current voice channel.`:'**No active voice.**\nChoose a saved voice from the dropdown above the buttons.'):'**No voice profiles yet.**\nClick **Upload voice**, choose a clean recording of one speaker ('+REFERENCE_FORMATS+' · Audio only · 3–180 seconds), then confirm permission. Your first voice is activated automatically.\nIf the upload dialog is unavailable, use /voice upload.';
     return this.send(c,{...page(embed(titles.voice,description+architectureHint+liveHint,[['Saved voices',String(all.length)],['Character','Unchanged when switching voices']]),rows),...(status?{content:cut(status,1500)}:{})});
   }
   async voiceManage(c,offset=0){
@@ -452,7 +452,7 @@ export class Studio {
     },c.sourceGroup??c.group);
     try{return await c.i.showModal({title:'Upload a voice',custom_id:id,components:[
       {type:18,label:'Voice name (optional)',component:{type:4,custom_id:'name',style:1,required:false,max_length:80,placeholder:'e.g. Amy'}},
-      {type:18,label:'Reference recording',description:'WAV, MP3, FLAC or M4A; 3–180 seconds, up to 20 MB.',component:{type:19,custom_id:'audio',required:true,min_values:1,max_values:1}},
+      {type:18,label:'Reference recording',description:REFERENCE_FORMATS+' · Audio only · 3–180 seconds · 20 MB max',component:{type:19,custom_id:'audio',required:true,min_values:1,max_values:1}},
       {type:18,label:'Voice permission',description:'I have permission from the voice owner and this recording contains only one speaker.',component:{type:23,custom_id:'permission',default:false}}
     ]});}catch(e){this.actions.delete(id);if(c.i.replied||c.i.deferred)throw e;return this.voiceStudio(c,0,'Upload dialog unavailable. Use /voice upload with an audio file and permission confirmation.');}
   }

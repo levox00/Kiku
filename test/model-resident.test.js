@@ -51,8 +51,8 @@ test('single unload is exclusive and affects only the selected owned model',asyn
  const done=await finish(f.instance);assert.equal(done.phase,'done');assert.equal(f.reserved(),false);assert.equal(f.dialog.kills,1);assert.equal(f.brain.kills,0);assert.equal(f.tts.worker.kills,0);
  const v=await f.instance.snapshot();assert.equal(v.requirements[1].state,'not_loaded');assert.equal(v.state,'standby');
 });
-test('active call, preview or competing job blocks unload without touching workers',()=>{
- const f=fixture();f.live.lease.current={pipeline:'cascade'};assert.throws(()=>f.instance.start('dialog-test'),/Leave the call/);assert.equal(f.dialog.kills,0);
+test('a busy host or competing job blocks unload without touching workers',()=>{
+ const f=fixture();f.live.lease.current={pipeline:'cascade'};assert.throws(()=>f.instance.start('dialog-test'),/current operation/);assert.equal(f.dialog.kills,0);
  f.live.lease.current=null;f.setBusy(true);assert.throws(()=>f.instance.start('tts-test'),/current operation/);assert.equal(f.tts.worker.kills,0);
 });
 test('stale identifiers cannot kill a different or external process',async()=>{

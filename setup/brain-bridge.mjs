@@ -8,6 +8,7 @@
 // Scope and audience are host-side arguments: the UI may ask for a scope it is
 // inspecting, but the values are validated here and never come from model JSON.
 import { BrainError } from '../src/brain-client.js';
+import { createHash } from 'node:crypto';
 
 const SCOPE_RE = /^\d{1,20}:\d{1,20}$/;
 const SNOWFLAKE = /^\d{17,20}$/;
@@ -41,6 +42,36 @@ const wrap = (result) => (result && typeof result === 'object' && !Array.isArray
 const tail = (url, prefix) => decodeURIComponent(url.pathname.slice(prefix.length));
 export const serviceEvent = (event, scope) => ({...event, scope, source:'brain-service'});
 
+// Project folders only after every authorized page is at the same revision.
+// A folder is navigation, never a new fact or a source for retrieval.
+export function projectBrainFolders(scope, revision, nodes, edges) {
+  const graphNodes=new Map(nodes), graphEdges=[];
+  for(const edge of edges.values()){
+    const memory=nodes.get(edge.to);
+    if(edge.kind!=='has_memory'||memory?.kind!=='memory'||!Array.isArray(memory.folder_path)||
+      nodes.get(edge.from)?.kind!=='person'||edge.from!=='person:'+memory.subject){
+      graphEdges.push(edge);
+      continue;
+    }
+    let parent=edge.from;
+    for(const part of memory.folder_path.slice(0,2)){
+      if(typeof part!=='string')break;
+      const label=part.normalize('NFKC').replace(/\s+/gu,' ').trim();
+      if(!label||label.length>64||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(label))break;
+      const key=JSON.stringify([scope,parent,label.toLowerCase()]);
+      const id='folder:'+createHash('sha256').update(key).digest('hex').slice(0,32);
+      if(!graphNodes.has(id)){
+        graphNodes.set(id,{id,kind:'topic',label,subtype:parent===edge.from?'folder':'subfolder',weight:0});
+        graphEdges.push({id:'branch:'+id,from:parent,to:id,kind:'has_folder'});
+      }
+      graphNodes.get(id).weight++;
+      parent=id;
+    }
+    graphEdges.push(parent===edge.from?edge:{...edge,from:parent,kind:'folder_memory'});
+  }
+  return {revision,nodes:[...graphNodes.values()],edges:graphEdges};
+}
+
 export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor, log = () => {} } = {}) {
   if (!client) throw new Error('brainBridgeHandlers needs a brain client.');
   const guarded = (fn) => async (ctx) => {
@@ -66,7 +97,7 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
         revision=result.revision;
         for(const node of result.nodes)if(node?.id!=null)nodes.set(String(node.id),node);
         for(const edge of result.edges)edges.set(String(edge.id??`${edge.from}:${edge.to}:${edge.kind}`),edge);
-        if (!result.has_more) return {revision,nodes:[...nodes.values()],edges:[...edges.values()]};
+        if (!result.has_more) return projectBrainFolders(scope,revision,nodes,edges);
         if (!Number.isSafeInteger(result.next_cursor) || result.next_cursor <= (cursor??0)) throw new Error('Brain snapshot cursor did not advance.');
         cursor=result.next_cursor;
       }

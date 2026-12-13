@@ -53,7 +53,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## Kiku Nerve
 
-기본 Nemotron은 한 사람의 영어 또는 독일어 음성을 인식합니다. 마이크가 여러 개면 **Parakeet v3**를 선택하세요. **Voices**에 원하는 목소리를 설명하거나 **Reference WAV**에 사용 허가를 받은 1~30초 길이의 녹음을 지정하세요. [모델 설정과 업데이트](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
+기본 Nemotron은 한 사람의 영어 또는 독일어 음성을 인식합니다. 마이크가 여러 개면 **Parakeet v3**를 선택하세요. **Voices**에 원하는 목소리를 설명하거나 **Reference audio**에 사용 허가를 받은 1~30초 길이의 녹음을 지정하세요. [모델 설정과 업데이트](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
 ## 답변이 만들어지는 과정
 

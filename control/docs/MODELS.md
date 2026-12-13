@@ -96,9 +96,14 @@ of these optional components.
 
 ### Switching models
 
-- End the call before switching components. Select another supported
-  conversation model or an installed voice in the language you need.
-  Qwen3-TTS Base needs a WAV and transcript. [Voice setup](TTS.md)
+- In a connected Cascade call, replace the recognizer, a Studio-managed
+  conversation model or the voice. The current reply stops. **Loaded models**
+  lets you unload a worker and **Resume models** restores the paused stages.
+  Recognition and voice workers can start on the next turn. Set up any missing
+  presets first. Qwen3-TTS Base needs reference audio and a transcript.
+  [Voice setup](TTS.md) · [Call controls](../../docs/STUDIO.md#change-models-during-a-call)
+- In Semi-full-duplex, load a compatible speech model to switch or resume.
+  Change the architecture, run tests and apply entire setups between calls.
 - Native Nemotron accepts a single live microphone. Select Parakeet v3
   for multiple speakers. The older Nemotron Q8 version uses speech.cpp.
 - With native Nemotron, Kiku can privately generate text and prepare the

@@ -53,7 +53,7 @@ Comprueba **Speak** en el canal y espera a que se carguen los modelos. Prueba un
 
 ## Kiku Nerve
 
-La versión nativa de Nemotron reconoce a una persona en inglés o alemán. Si usas varios micrófonos, elige **Parakeet v3**. En **Voices**, describe una voz o usa como **Reference WAV** una grabación autorizada de 1 a 30 segundos. [Ajustes y actualización de modelos](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
+La versión nativa de Nemotron reconoce a una persona en inglés o alemán. Si usas varios micrófonos, elige **Parakeet v3**. En **Voices**, describe una voz o usa como **Reference audio** una grabación autorizada de 1 a 30 segundos. [Ajustes y actualización de modelos](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
 ## Cómo se genera una respuesta
 

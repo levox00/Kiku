@@ -3,13 +3,38 @@ import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {setTimeout as delay} from 'node:timers/promises';
-import {downsample,upsample,PcmQueue,FRAME_BYTES,SILENCE,mixFrames,trackParticipation} from '../src/live-audio.js';
+import {downsample,upsample,PcmQueue,FRAME_BYTES,SILENCE,mixFrames,trackParticipation,createVoicePlayout} from '../src/live-audio.js';
 import {LiveCalls,LiveLease,soloChannel,mayStop,liveProfile,liveCommands,isLiveCommand} from '../src/live.js';
 const v2text=(p)=>p?.content??(Array.isArray(p?.components)?p.components.map((x)=>x?.content??(Array.isArray(x?.components)?x.components.map((y)=>y?.content??'').join('\n'):'')).join('\n'):'');
 const mono=(v,n=FRAME_BYTES/2)=>{const b=Buffer.alloc(n*2);for(let i=0;i<n;i++)b.writeInt16LE(v,i*2);return b;};
 test('mono 24k / stereo 48k conversions maintain 20ms and signed amplitudes',()=>{for(const v of [-32768,-22000,0,12000,32767]){const pcm=mono(v);const stereo=upsample(pcm);assert.equal(stereo.length,3840);assert.deepEqual(downsample(stereo),pcm);}assert.throws(()=>downsample(Buffer.alloc(6)));assert.throws(()=>upsample(Buffer.alloc(3)));});
 test('downsampling averages both channels and samples; interpolation avoids a step',()=>{const a=Buffer.alloc(8);[100,-100,300,100].forEach((v,i)=>a.writeInt16LE(v,i*2));assert.equal(downsample(a).readInt16LE(),100);const b=Buffer.alloc(4);b.writeInt16LE(-100,0);b.writeInt16LE(100,2);assert.equal(upsample(b).readInt16LE(4),0);});
 test('jitter queue emits silence until prebuffered, preserves partial chunks, and caps lag',()=>{const q=new PcmQueue({maxFrames:3,prebuffer:2});q.push(mono(100,240));assert.deepEqual(q.take(),SILENCE);q.push(mono(100,240));q.push(mono(200));assert.deepEqual(q.take(),mono(100));assert.deepEqual(q.take(),mono(200));assert.deepEqual(q.take(),SILENCE);for(let i=1;i<=5;i++)q.push(mono(i));assert.equal(q.dropped,2);assert.equal(q.take().readInt16LE(),3);assert.equal(q.take().readInt16LE(),4);assert.equal(q.take().readInt16LE(),5);q.clear();assert.deepEqual(q.take(),SILENCE);});
+
+test('playback distinguishes quiet output, digital silence, gaps and full scale without changing samples', () => {
+  const output=new PcmQueue(), audio={firstAt:0,underrunFrames:0};
+  const session={output,audio,encoder:{encode:frame=>frame}};
+  const playout=createVoicePlayout(session,error=>assert.fail(error));
+  for(const sample of [0,42,38]){
+    output.push(mono(sample));
+    assert.deepEqual(playout.read(),upsample(mono(sample)));
+    assert.equal(audio.firstAt,0);
+  }
+  assert.deepEqual(playout.read(),upsample(SILENCE));
+  for(const sample of [40,-32768,32767,800]){
+    output.push(mono(sample));
+    assert.deepEqual(playout.read(),upsample(mono(sample)));
+  }
+  const stats=output.outputStats();
+  assert.equal(stats.quietNonzeroFrames,3);
+  assert.equal(stats.longestQuietMs,40);
+  assert.equal(stats.zeroFrames,1);
+  assert.equal(stats.fullScaleFrames,2);
+  assert.equal(stats.underruns,1);
+  assert.equal(audio.pulls,8);
+  assert.ok(audio.firstAt>0);
+  playout.destroy();
+});
 
 test('a finished reply emits its partial final Opus frame and empties the queue', () => {
   const queue = new PcmQueue({maxFrames:3,prebuffer:2});
@@ -354,6 +379,29 @@ test('a failed live switch reopens the call on the rolled back model',async t=>{
   fail=false;
   const ok=await f.calls.swapModel('haru-q6');
   assert.equal(ok.changed,true);
+  await f.calls.stop(s,'test');
+});
+test('failed speech handshakes leave the same call connected and allow a fresh load',async t=>{
+  const f=fixture(t,{activateModel:async id=>({model:{id}})});
+  const s=await f.calls.start(f.i);
+  const original=f.calls.spawnImpl;
+  f.calls.spawnImpl=(...args)=>{
+    const child=original(...args);
+    queueMicrotask(()=>child.stderr.write('HARU_LIVE_ERROR RuntimeError\n'));
+    return child;
+  };
+  await assert.rejects(f.calls.swapModel('haru-q6'),/call is connected/i);
+  assert.equal(f.conn.destroyed,undefined);
+  assert.equal(s.closed,false);
+  assert.equal(s.modelPaused,true);
+  assert.equal(s.bridge,null);
+  const failed=f.child;
+  f.calls.spawnImpl=original;
+  await f.calls.swapModel('haru-q6');
+  failed.stdout.write(mono(4000));
+  assert.equal(s.output.stats().bufferMs,0);
+  assert.equal(s.modelPaused,false);
+  assert.equal(f.calls.lease.current,s);
   await f.calls.stop(s,'test');
 });
 test('a model switch requires an active call',async t=>{

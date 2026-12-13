@@ -24,7 +24,7 @@ export class ModelJobs {
     if (this.job?.running || this.manager.switching) throw new Error('Another model operation is running.');
     if (action === 'load' && (!this.extraModels.includes(model) || !this.loadExtra)) throw new Error('This model has no load adapter.');
     if (action === 'disable' && (!this.extraModels.includes(model) || !this.disableExtra)) throw new Error('This model has no disable adapter.');
-    if ((action === 'load' || action === 'benchmark' || action === 'disable') && this.isBusy()) throw new Error('End the call or preview before benchmarking.');
+    if (action !== 'download' && this.isBusy(action,model)) throw new Error(action==='benchmark'?'End the call or preview before benchmarking.':'Wait for the current model operation or preview to finish.');
     if (action === 'benchmark' && !this.extraModels.includes(model) && (!this.manager.client || this.manager.activeId !== id)) throw new Error('Load this model before benchmarking.');
     this.job = { action, id, label: model.label, running: true, phase: action, started: Date.now() };
     const job = this.job;

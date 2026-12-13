@@ -53,7 +53,7 @@ Confira a permissão **Speak** no canal e aguarde o carregamento dos modelos. Te
 
 ## Kiku Nerve
 
-O Nemotron nativo reconhece uma pessoa falando inglês ou alemão. Para vários microfones, escolha **Parakeet v3**. Em **Voices**, descreva uma voz ou use como **Reference WAV** uma gravação autorizada de 1 a 30 segundos. [Configuração e atualização dos modelos](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
+O Nemotron nativo reconhece uma pessoa falando inglês ou alemão. Para vários microfones, escolha **Parakeet v3**. Em **Voices**, descreva uma voz ou use como **Reference audio** uma gravação autorizada de 1 a 30 segundos. [Configuração e atualização dos modelos](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
 ## Como o bot responde
 

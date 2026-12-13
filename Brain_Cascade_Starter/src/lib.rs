@@ -1,5 +1,6 @@
 pub mod actor;
 pub mod http;
+mod memory_policy;
 pub mod retention;
 pub mod scheduler;
 pub mod service;
@@ -110,6 +111,7 @@ pub struct Commit {
     pub created: usize,
     pub evidence_added: usize,
     pub review: usize,
+    pub filtered: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -461,6 +463,7 @@ impl Store {
             created: 0,
             evidence_added: 0,
             review: 0,
+            filtered: 0,
         };
         for c in &p.candidates {
             ensure!(ids.contains(&c.transcript_id), "source not in new batch");
@@ -509,16 +512,38 @@ impl Store {
                     || (c.kind != "relationship" && c.object_user.is_empty()),
                 "invalid relationship target"
             );
+            if !memory_policy::useful(c, &text) {
+                out.filtered += 1;
+                continue;
+            }
             let value = c.value.trim();
-            let existing: Option<i64> = tx
-                .query_row(
-                    "SELECT id FROM memories WHERE scope=?1 AND subject=?2 AND kind=?3 AND predicate=?4 AND value=?5 AND object_user=?6",
-                    params![b.scope, c.subject, c.kind, c.predicate, value, c.object_user],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let mid = if let Some(id) = existing {
-                id
+            let key = memory_policy::duplicate_key(value);
+            let existing = {
+                let mut stmt = tx.prepare_cached(
+                    "SELECT id,value,status FROM memories WHERE scope=?1 AND subject=?2 AND kind=?3 AND predicate=?4 AND object_user=?5 ORDER BY status='historical',id"
+                )?;
+                let mut rows = stmt.query(params![
+                    b.scope,
+                    c.subject,
+                    c.kind,
+                    c.predicate,
+                    c.object_user
+                ])?;
+                let mut found = None;
+                while let Some(row) = rows.next()? {
+                    if memory_policy::duplicate_key(&row.get::<_, String>(1)?) == key {
+                        found = Some((row.get::<_, i64>(0)?, row.get::<_, String>(2)?));
+                        break;
+                    }
+                }
+                found
+            };
+            let mid = if let Some((id, status)) = &existing {
+                if status == "historical" {
+                    out.filtered += 1;
+                    continue;
+                }
+                *id
             } else {
                 // MVP conservative: all unverified candidates go to review. App must explicitly approve.
                 let origin = if c.kind == "relationship" {
@@ -649,6 +674,7 @@ impl Store {
                 "memory_id": m.id,
                 "subject": m.subject,
                 "memory_kind": m.kind,
+                "folder_path": memory_policy::folder_path(&m),
                 "label": m.value,
                 "status": m.status,
                 "origin": m.origin
@@ -888,9 +914,122 @@ pub struct LocalLlama {
     pub timeout: Duration,
 }
 
+// Couple every short evidence quote to its own ID and speaker in the
+// decoding grammar. A small model can select a source without retyping
+// names, punctuation, or long Discord IDs. The transaction still verifies
+// all of these fields against the current database, even for local output.
+fn extraction_schema(batch: &Batch) -> Result<Value> {
+    let mut schema: Value = serde_json::from_str(OUTPUT_SCHEMA)?;
+    let item = &mut schema["properties"]["candidates"]["items"];
+    let mut options = Vec::new();
+    for row in &batch.new_transcripts {
+        let mut choice = item.clone();
+        let fields = &mut choice["properties"];
+        fields["transcript_id"] = json!({"const":row.id});
+        fields["subject"] = json!({"const":row.speaker});
+        // Avoid expanding long transcripts into the grammar. They still
+        // require an exact, bounded excerpt under the original schema.
+        if row.text.len() <= 1024 {
+            fields["quote"] = json!({"const":row.text});
+        }
+        // A relationship is the only kind with a second person. Constrain
+        // this branch separately so an ordinary fact cannot name a target.
+        let line = row.text.to_lowercase();
+        let others: Vec<_> = batch
+            .people
+            .iter()
+            .filter(|p| p.id != row.speaker)
+            // Shared display names alone cannot identify a relationship.
+            .filter(|p| {
+                let name = p.name.trim().to_lowercase();
+                (p.id.len() >= 17
+                    && p.id.bytes().all(|c| c.is_ascii_digit())
+                    && line
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|word| word == p.id))
+                    || (!name.is_empty()
+                        && line.match_indices(&name).any(|(i, _)| {
+                            !line[..i].ends_with(char::is_alphanumeric)
+                                && !line[i + name.len()..].starts_with(char::is_alphanumeric)
+                        })
+                        && batch
+                            .people
+                            .iter()
+                            .filter(|x| x.name.trim().to_lowercase() == name)
+                            .count()
+                            == 1)
+            })
+            .map(|p| &p.id)
+            .collect();
+        if !others.is_empty() {
+            let mut relationship = choice.clone();
+            relationship["properties"]["kind"] = json!({"const":"relationship"});
+            relationship["properties"]["object_user"] = json!({"enum":others});
+            options.push(relationship);
+        }
+        let fields = &mut choice["properties"];
+        fields["kind"]["enum"]
+            .as_array_mut()
+            .context("missing memory kinds")?
+            .retain(|kind| kind != "relationship");
+        fields["object_user"] = json!({"const":""});
+        options.push(choice);
+    }
+    ensure!(!options.is_empty(), "no eligible evidence");
+    *item = json!({"anyOf":options});
+    Ok(schema)
+}
+
+#[test]
+fn grammar_binds_evidence_to_its_speaker_and_excludes_old_context() {
+    let transcript = |id, speaker: &str, text: &str| Transcript {
+        id,
+        speaker: speaker.to_string(),
+        at_ms: 0,
+        text: text.to_string(),
+    };
+    let batch = Batch {
+        scope: "room".into(),
+        session: "call".into(),
+        epoch: 0,
+        cursor: 9,
+        high: 11,
+        people: vec![
+            Person {
+                id: "a".into(),
+                name: "Alex".into(),
+            },
+            Person {
+                id: "b".into(),
+                name: "Sam".into(),
+            },
+        ],
+        context_only: vec![transcript(9, "a", "Old context")],
+        new_transcripts: vec![
+            transcript(10, "a", "Ich spiele Jazz mit Sam!"),
+            transcript(11, "b", &"ä".repeat(513)),
+        ],
+        existing_memories: vec![],
+    };
+    let schema = extraction_schema(&batch).unwrap();
+    let choices = &schema["properties"]["candidates"]["items"]["anyOf"];
+    assert_eq!(choices.as_array().unwrap().len(), 3);
+    assert_eq!(
+        choices[0]["properties"]["object_user"]["enum"],
+        json!(["b"])
+    );
+    let short = &choices[1]["properties"];
+    assert_eq!(short["object_user"]["const"], "");
+    assert_eq!(short["transcript_id"]["const"], 10);
+    assert_eq!(short["subject"]["const"], "a");
+    assert_eq!(short["quote"]["const"], "Ich spiele Jazz mit Sam!");
+    assert_eq!(choices[2]["properties"]["quote"], json!({"type":"string"}));
+    assert!(!schema.to_string().contains("Old context"));
+}
+
 impl Extractor for LocalLlama {
     fn extract(&self, b: &Batch) -> Result<Proposal> {
-        let schema: Value = serde_json::from_str(OUTPUT_SCHEMA)?;
+        let schema = extraction_schema(b)?;
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())

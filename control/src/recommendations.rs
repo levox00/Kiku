@@ -301,7 +301,7 @@ fn filters(s: &State) -> El {
                 refresh(st);
             }));
         let mut voices = control_row("Voice supports");
-        for (i, label) in ["Any", "Voice Design", "Reference WAV", "Both"]
+        for (i, label) in ["Any", "Voice Design", "Reference audio", "Both"]
             .iter()
             .enumerate()
         {
@@ -823,7 +823,7 @@ pub(super) fn seed(s: &mut State) {
             "CUDA",
             6656,
             true,
-            "Selected · Voice Design · Reference WAV",
+            "Selected · Voice Design · Reference audio",
         ),
         (
             "asr-parakeet-v3",

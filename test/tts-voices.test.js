@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { pcmWav } from '../src/speech-worker.js';
 import { TtsVoices } from '../src/tts-voices.js';
 
 test('Piper prewarming discards output and skips non-Piper voices', async () => {
@@ -243,26 +246,26 @@ test('Piper falls back to its CLI if the persistent worker fails', async () => {
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
-test('Chatterbox reference presets require over five seconds and remain model-scoped', () => {
+test('Chatterbox reference presets require over five seconds and remain model-scoped', async () => {
   const root=mkdtempSync(join(tmpdir(),'kiku-chatter-ref-'));
   try {
-    let seconds=5, probeOptions;
-    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'',piperExe:'',probeImpl:(exe,args,options)=>{probeOptions=options;return {status:0,stdout:String(seconds)};}});
+    let probeOptions;
+    const voices=new TtsVoices({root,dataDir:join(root,'data'),python:'',piperExe:'',probeImpl:(exe,args,options)=>{probeOptions=options;return promisify(execFile)(exe,args,options);}});
     process.env.KIKU_TEST_TOKEN='local-test-only';
-    const wav=join(root,'voice.wav');writeFileSync(wav,'fixture');
-    assert.throws(()=>voices.importReference(wav,'','Short','chatterbox-turbo'),/longer than 5 seconds/);
+    const wav=join(root,'voice.wav');writeFileSync(wav,pcmWav(Buffer.alloc(5*24000*2)));
+    await assert.rejects(voices.importReference(wav,'','Short','chatterbox-turbo'),/longer than 5 seconds/);
     assert.equal(probeOptions.env.KIKU_TEST_TOKEN,undefined);
     assert.ok(Object.keys(probeOptions.env).some(k=>k.toLowerCase()==='path'));
     delete process.env.KIKU_TEST_TOKEN;
-    seconds=6;
-    voices.importReference(wav,'','Named voice','chatterbox-turbo');
+    writeFileSync(wav,pcmWav(Buffer.alloc(6*24000*2)));
+    await voices.importReference(wav,'','Named voice','chatterbox-turbo');
     const ref=voices.reference('chatterbox-turbo');
     assert.equal(ref.name,'Named voice');assert.equal(ref.text,'');
     assert.equal(voices.configurationIssue('chatterbox-turbo'),'');
     assert.match(voices.configurationIssue('zipvoice'),/reference/);
     const restored=new TtsVoices({root,dataDir:join(root,'data'),python:'',piperExe:''});
     assert.equal(restored.reference('chatterbox-turbo').name,'Named voice');
-  } finally { rmSync(root,{recursive:true,force:true}); }
+  } finally { delete process.env.KIKU_TEST_TOKEN; rmSync(root,{recursive:true,force:true}); }
 });
 
 test('missing TTS runtime errors expose the worker startup cause', async () => {

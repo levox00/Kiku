@@ -185,6 +185,12 @@ pub fn post(path: &str, body: &serde_json::Value) -> Result<serde_json::Value, S
     request("POST", path, Some(&body.to_string()), Some(&token))
 }
 
+/// Local import may need two 15 s probes and a 30 s conversion. Run on a worker.
+pub(super) fn save_voice(body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let seconds = if body["action"] == "import" { 70 } else { 12 };
+    request_at(&endpoint(), "POST", "/api/tts", Some(&body.to_string()), Some(&token()?), Duration::from_secs(seconds))
+}
+
 /// Runs off the UI thread. Discord may need longer than local preference writes.
 pub(super) fn save_server_profile(body: &serde_json::Value) -> Result<serde_json::Value, String> {
     request_at(&endpoint(), "POST", "/api/integrations", Some(&body.to_string()), Some(&token()?), Duration::from_secs(20))

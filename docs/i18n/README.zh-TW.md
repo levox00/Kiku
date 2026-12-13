@@ -53,7 +53,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## Kiku Nerve
 
-原生 Nemotron 能辨識一位說話者的英語或德語。使用多支麥克風時，請選擇 **Parakeet v3**。在 **Voices** 描述想要的聲音，或在 **Reference WAV** 使用一段長度為 1 至 30 秒且已取得使用授權的錄音。[模型設定與升級](../../control/docs/MODELS.md#kiku-nerve-and-upgrades)。
+原生 Nemotron 能辨識一位說話者的英語或德語。使用多支麥克風時，請選擇 **Parakeet v3**。在 **Voices** 描述想要的聲音，或在 **Reference audio** 使用一段長度為 1 至 30 秒且已取得使用授權的錄音。[模型設定與升級](../../control/docs/MODELS.md#kiku-nerve-and-upgrades)。
 
 ## 回覆的產生過程
 

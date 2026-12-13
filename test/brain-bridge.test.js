@@ -40,6 +40,33 @@ test('scope and audience validation never trusts raw UI values', () => {
   assert.throws(() => brainAudience(Array.from({ length: 51 }, (_, i) => '1000000000000000' + String(i).padStart(2, '0')), SCOPE), /At most 50/);
 });
 
+test('authorized folders merge across pages but never across people or scopes',async()=>{
+  const people=[OWNER,GUEST].map(user_id=>({kind:'person',id:'person:'+user_id,user_id}));
+  const facts=(subject,id,folder_path)=>({id:'memory:'+id,kind:'memory',subject,folder_path,status:'review'});
+  const first=[facts(OWNER,1,['Projects','Kiku']),facts(GUEST,2,['Projects','Kiku'])];
+  const last=[facts(OWNER,3,['projects','KIKU']),facts(OWNER,4,null)];
+  const client={snapshot:async({cursor})=>{
+    const rows=cursor?last:first;
+    return {revision:15,nodes:[...people,...rows],edges:rows.map(m=>({from:'person:'+m.subject,to:m.id,kind:'has_memory'})),
+      has_more:!cursor,next_cursor:cursor?null:2};
+  }};
+  const render=scope=>brainBridgeHandlers({client,defaultScope:()=>scope})['/api/brain/snapshot']({
+    method:'GET',url:new URL('http://localhost/api/brain/snapshot')});
+  const result=await render(SCOPE);
+  const folders=result.nodes.filter(n=>n.kind==='topic');
+  assert.equal(folders.length,4);
+  assert.deepEqual(folders.map(n=>n.weight),[2,2,1,1]);
+  const parent=id=>result.edges.find(e=>e.to===id).from;
+  assert.equal(parent('memory:1'),parent('memory:3'));
+  assert.notEqual(parent('memory:1'),parent('memory:2'));
+  assert.equal(parent(parent(parent('memory:1'))),'person:'+OWNER);
+  assert.equal(parent('memory:4'),'person:'+OWNER);
+  assert.equal(result.nodes.filter(n=>n.status==='review').length,4);
+  assert.deepEqual(await render(SCOPE),result);
+  const other=await render(GUILD+':'+GUEST);
+  assert.ok(!other.nodes.some(n=>folders.some(f=>f.id===n.id)));
+});
+
 test('multi-page graph retries when its service revision changes', async () => {
   const calls=[];
   const client={snapshot:async args=>{calls.push(args);const n=calls.length;if(n===1)return {revision:1,nodes:[{id:'p'}],edges:[],has_more:true,next_cursor:1};if(n===2)return {revision:2,nodes:[],edges:[],has_more:false};if(n===3)return {revision:2,nodes:[{id:'p'}],edges:[],has_more:true,next_cursor:1};return {revision:2,nodes:[{id:'p'},{id:'m'}],edges:[{id:'e',from:'p',to:'m'}],has_more:false};}};

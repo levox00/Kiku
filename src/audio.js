@@ -2,15 +2,18 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat, rename, readFile, open } from 'node:fs/promises';
-import { basename, extname, join, resolve } from 'node:path';
+import { basename, extname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { ensure, fail } from './store.js';
+import { safeChildEnv } from './safe-child-env.js';
 const exec=promisify(execFile);
 const MAX=20*1024*1024;
-const extensions=new Set(['.wav','.mp3','.flac','.m4a']);
+export const REFERENCE_FORMATS='WAV, MP3, FLAC, M4A, AAC, Ogg, Opus, AIFF, MP4 or WebM';
+const extensions=new Set(['.wav','.mp3','.flac','.m4a','.aac','.ogg','.oga','.opus','.aif','.aiff','.mp4','.webm']);
+const mediaOptions = timeout => ({ timeout, maxBuffer:1024*1024, windowsHide:true, env:safeChildEnv() });
 const script=fileURLToPath(new URL('../bridge/prepare.py',import.meta.url));
 export async function downloadAttachment(a,dest,max=MAX,fetchImpl=fetch){
   ensure(a && Number.isSafeInteger(a.size) && a.size>0 && a.size<=max,'Attachment too large or empty.');
@@ -21,17 +24,76 @@ export async function downloadAttachment(a,dest,max=MAX,fetchImpl=fetch){
   let n=0;await pipeline(Readable.fromWeb(r.body),new Transform({transform(chunk,_,cb){n+=chunk.length;cb(n>max?new Error('Attachment limit exceeded'):null,chunk);}}),createWriteStream(dest,{flags:'wx',mode:0o600}),{signal});
   ensure(n===a.size,'Attachment size mismatch.');return dest;
 }
-export async function identifyContainer(path){const file=await open(path,'r');try{const b=Buffer.alloc(32);const {bytesRead}=await file.read(b,0,32,0);ensure(bytesRead>=12,'Audio file is too small.');const four=b.toString('ascii',0,4);if(['RIFF','RF64'].includes(four)&&b.toString('ascii',8,12)==='WAVE')return 'wav';if(four==='fLaC')return 'flac';if(b.toString('ascii',0,3)==='ID3'||(b[0]===0xff&&(b[1]&0xe0)===0xe0))return 'mp3';if(b.toString('ascii',4,8)==='ftyp')return 'mov';fail('Unsupported audio file signature. Export the recording as WAV, MP3, FLAC or M4A.');}finally{await file.close();}}
-export async function inspectAudio(path,ffprobe='ffprobe'){
-  const format=await identifyContainer(path);let data;try{const {stdout}=await exec(ffprobe,['-v','error','-protocol_whitelist','file,pipe','-f',format,'-show_format','-show_streams','-of','json',path],{timeout:15000,maxBuffer:1024*1024});data=JSON.parse(stdout);}catch{fail('Unreadable audio. Export as WAV, MP3, FLAC or M4A.');}
-  const streams=data.streams??[];const stream=streams.find(x=>x.codec_type==='audio');
-  ensure(stream && streams.filter(x=>x.codec_type==='audio').length===1 && streams.every(x=>x.codec_type==='audio'||x.disposition?.attached_pic===1),'Use a single audio track, without video.');
-  ensure(String(data.format?.format_name??'').split(',').some(x=>['wav','mp3','flac','m4a','mov','mp4'].includes(x)),'Unsupported audio container.');
-  const duration=Number(data.format.duration??stream.duration);ensure(Number.isFinite(duration)&&duration>=3&&duration<=180,'Use a recording between 3 and 180 seconds.');
-  ensure(Number(stream.channels)<=8 && Number(stream.sample_rate)>=8000 && Number(stream.sample_rate)<=192000,'Unsupported channel count or sample rate.');return {duration,codec:stream.codec_name,channels:stream.channels,sampleRate:Number(stream.sample_rate)};
+// Pin both decoders to a recognized media container. Never auto-detect
+// playlists or follow network URLs embedded in a recording.
+export async function identifyContainer(path) {
+  const file=await open(path,'r');
+  try {
+    const b=Buffer.alloc(32);
+    const {bytesRead}=await file.read(b,0,32,0);
+    ensure(bytesRead>=12,'Audio file is too small.');
+    const four=b.toString('latin1',0,4), kind=b.toString('latin1',8,12);
+    if (['RIFF','RF64'].includes(four) && kind==='WAVE') return 'wav';
+    if (four==='fLaC') return 'flac';
+    if (four==='OggS') return 'ogg';
+    if (four==='FORM' && ['AIFF','AIFC'].includes(kind)) return 'aiff';
+    if (b.readUInt32BE(0)===0x1a45dfa3) return 'matroska';
+    if (b.toString('latin1',4,8)==='ftyp') return 'mov';
+    if (b[0]===0xff && (b[1]&0xf6)===0xf0) return 'aac';
+    if (four.startsWith('ID3')) return extname(path).toLowerCase()==='.aac'?'aac':'mp3';
+    if (b[0]===0xff && (b[1]&0xe0)===0xe0) return 'mp3';
+    fail('Unsupported audio file signature. Choose '+REFERENCE_FORMATS+'.');
+  } finally { await file.close(); }
 }
-export async function normalizeAudio(input,output,ffmpeg='ffmpeg'){
-  const format=await identifyContainer(input);try{await exec(ffmpeg,['-nostdin','-v','error','-xerror','-protocol_whitelist','file,pipe','-f',format,'-i',input,'-map','0:a:0','-vn','-sn','-dn','-t','181','-ac','1','-ar','24000','-c:a','pcm_s16le','-threads','1','-n',output],{timeout:60000,maxBuffer:1024*1024});}catch{fail('Audio conversion failed. Try a standard WAV recording.');}
+
+export async function inspectAudio(path,ffprobe='ffprobe',{probeImpl=exec, durationRange=[3,180]}={}) {
+  const format=await identifyContainer(path);
+  let data;
+  try {
+    const {stdout}=await probeImpl(ffprobe,['-v','error','-protocol_whitelist','file','-f',format,
+      '-show_format','-show_streams','-of','json',resolve(path)],mediaOptions(15000));
+    data=JSON.parse(stdout);
+  } catch (error) {
+    if (error.code==='ENOENT') fail('FFprobe is unavailable. Check your FFprobe installation.');
+    fail('Unreadable audio. Choose '+REFERENCE_FORMATS+'.');
+  }
+  const streams=data.streams??[], stream=streams.find(x=>x.codec_type==='audio');
+  ensure(stream && streams.filter(x=>x.codec_type==='audio').length===1 && streams.every(x=>x.codec_type==='audio'||x.disposition?.attached_pic===1),'Use a single audio track, without video.');
+  ensure(String(data.format?.format_name??'').split(',').includes(format),'Unsupported audio container.');
+  const duration=Number(data.format.duration??stream.duration);
+  if (durationRange) {
+    const [min,max]=durationRange;
+    ensure(Number.isFinite(duration)&&duration>=min&&duration<=max,'Use a recording between '+min+' and '+max+' seconds.');
+  }
+  ensure(Number(stream.channels)>=1 && Number(stream.channels)<=8 && Number(stream.sample_rate)>=8000 && Number(stream.sample_rate)<=192000,'Unsupported channel count or sample rate.');
+  return {duration,codec:stream.codec_name,channels:stream.channels,sampleRate:Number(stream.sample_rate)};
+}
+
+export async function normalizeAudio(input,output,ffmpeg='ffmpeg',{maxSeconds=180,sampleRate=24000}={}) {
+  const format=await identifyContainer(input);
+  try {
+    await exec(ffmpeg,['-nostdin','-v','error','-xerror','-protocol_whitelist','file','-f',format,
+      '-threads','1','-i',resolve(input),'-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
+      '-t',String(maxSeconds+1),'-ac','1','-ar',String(sampleRate),'-c:a','pcm_s16le','-threads','1','-n',resolve(output)],mediaOptions(30000));
+  } catch (error) {
+    if (error.code==='ENOENT') fail('FFmpeg is unavailable. Check your FFmpeg installation.');
+    fail('Audio conversion failed. Try a standard WAV recording.');
+  }
+}
+
+export async function prepareLocalReference(source,output,{ffmpeg,ffprobe,probeImpl}={}) {
+  ensure(isAbsolute(source) && !/^[\\/]{2}/.test(source) && !source.includes('\0') &&
+    !(process.platform==='win32' && source.slice(2).includes(':')), 'Choose a local audio file.');
+  ensure(extensions.has(extname(source).toLowerCase()),'Choose '+REFERENCE_FORMATS+'.');
+  const info=await stat(source).catch(()=>null);
+  ensure(info?.isFile() && info.size>0 && info.size<=MAX,'Choose a non-empty local recording up to 20 MB.');
+  // Compressed audio may include encoder padding or omit duration entirely.
+  // Decode at most one second past the limit, then measure the actual WAV.
+  const input=await inspectAudio(source,ffprobe,{probeImpl,durationRange:null});
+  await normalizeAudio(source,output,ffmpeg,{maxSeconds:30,sampleRate:input.sampleRate});
+  const result=await inspectAudio(output,ffprobe,{probeImpl,durationRange:[1,30]});
+  ensure(result.channels===1 && result.codec==='pcm_s16le' && result.sampleRate===input.sampleRate,'Unexpected converted audio format.');
+  return result;
 }
 // PCM quality checks: noise estimate requires quiet windows; it is not speaker diarization.
 export function pcmQuality(pcm){
@@ -48,10 +110,13 @@ export function pcmQuality(pcm){
 export class AudioFiles {
   constructor(root,{python='python3',ffmpeg='ffmpeg',ffprobe='ffprobe',speakerCheck,fetchImpl=fetch,prepareReference}={}){this.root=resolve(root);this.python=python;this.ffmpeg=ffmpeg;this.ffprobe=ffprobe;this.speakerCheck=speakerCheck;this.fetchImpl=fetchImpl;this.prepareReference=prepareReference;}
   path(id){ensure(typeof id==='string'&&/^[a-f0-9-]{36}\.wav$/.test(id)&&basename(id)===id,'Invalid audio reference.');return join(this.root,'references',id);}
-  async import(a,consent){ensure(consent===true,'Confirm permission from the voice owner and that only one speaker is recorded.');ensure(extensions.has(extname(a?.name??'').toLowerCase()),'Upload WAV, MP3, FLAC or M4A.');await mkdir(join(this.root,'references'),{recursive:true,mode:0o700});const tmp=await mkdtemp(join(this.root,'upload-'));try{
+  async import(a,consent){ensure(consent===true,'Confirm permission from the voice owner and that only one speaker is recorded.');ensure(extensions.has(extname(a?.name??'').toLowerCase()),'Upload '+REFERENCE_FORMATS+'.');await mkdir(join(this.root,'references'),{recursive:true,mode:0o700});const tmp=await mkdtemp(join(this.root,'upload-'));try{
     const source=join(tmp,'input'+extname(a.name).toLowerCase()), normalized=join(tmp,'normalized.wav'), prepared=join(tmp,'prepared.wav');
-    await downloadAttachment(a,source,MAX,this.fetchImpl);const original=await inspectAudio(source,this.ffprobe);await normalizeAudio(source,normalized,this.ffmpeg);
-    const {stdout:pcm}=await exec(this.ffmpeg,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',normalized,'-f','s16le','-acodec','pcm_s16le','pipe:1'],{encoding:'buffer',timeout:30000,maxBuffer:10*1024*1024});const quality=pcmQuality(pcm);
+    await downloadAttachment(a,source,MAX,this.fetchImpl);const original=await inspectAudio(source,this.ffprobe,{durationRange:null});await normalizeAudio(source,normalized,this.ffmpeg);
+    const {stdout:pcm}=await exec(this.ffmpeg,['-nostdin','-v','error','-protocol_whitelist','file,pipe','-i',normalized,'-f','s16le','-acodec','pcm_s16le','pipe:1'],{...mediaOptions(30000),encoding:'buffer',maxBuffer:10*1024*1024});
+    original.duration=pcm.length/(24000*2);
+    ensure(original.duration>=3 && original.duration<=180,'Use a recording between 3 and 180 seconds.');
+    const quality=pcmQuality(pcm);
     if(this.speakerCheck){const result=await this.speakerCheck(normalized);ensure(result?.multiple!==true,'Multiple speakers detected. Upload a recording with only one speaker.');quality.speakerCheck=result?.multiple===false?'no multiple speakers detected (estimate)':'inconclusive';}
     else quality.warnings.push('Automatic speaker count unavailable; single-speaker permission was self-confirmed.');
     let result;try{result=this.prepareReference?await this.prepareReference(normalized,prepared):JSON.parse((await exec(this.python,[script,normalized,prepared],{timeout:60000,maxBuffer:64*1024})).stdout);}catch{fail('Haru reference preprocessing unavailable or failed. Check the installed Haru Python environment.');}

@@ -19,7 +19,7 @@ export const VOXCPM2 = {
     {name:'audiovae.pth',size:376951122,sha256:'94b5d51e107e0507d4acc976cfdadb64edd6fd06d1f751dadbf2fd1594274bf1'},
     {name:'model.safetensors',size:4580080592,sha256:'f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d'},
   ],
-  support: {status:'experimental', reason:'CUDA with BF16 support. Stream a designed voice or select an authorized reference WAV.'},
+  support: {status:'experimental', reason:'CUDA with BF16 support. Stream a designed voice or select an authorized reference recording.'},
 };
 
 export const VOXCPM2_DEFAULT_PROMPT = 'A warm, expressive adult female voice with clear diction and a relaxed conversational pace';

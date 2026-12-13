@@ -1,10 +1,12 @@
-// Cascade voice selection. Local reference recordings are copied
+// Cascade voice selection. Local reference recordings are converted
 // into the app's data directory, never mixed with Haru S2S voice profiles.
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { basename, extname, join, resolve } from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { basename, extname, join } from 'node:path';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { prepareLocalReference } from './audio.js';
 import { PiperTts, resamplePcm16 } from './cascade.js';
 import { AUDIBLE_RMS } from './live-audio.js';
 import { VOXCPM2, VOXCPM2_DEFAULT_PROMPT, streamVoxCPM2 } from './models/voxcpm2-tts.js';
@@ -35,10 +37,10 @@ function piperPadding(pcm, sampleRate, framesToKeep, fromEnd = false) {
 
 export class TtsVoices {
   #apis;
-  constructor({ root, dataDir, python, qwenPython = '', voxPython = '', chatterPython = '', piperPython = '', ffprobe = 'ffprobe', piperExe, spawnImpl = spawn, probeImpl = spawnSync, apiKeys = {}, fetchImpl }) {
+  constructor({ root, dataDir, python, qwenPython = '', voxPython = '', chatterPython = '', piperPython = '', ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', piperExe, spawnImpl = spawn, probeImpl, apiKeys = {}, fetchImpl }) {
     this.drama = dramaRuntime(root, dataDir);
     this.#apis = new SpeechApis(apiKeys, fetchImpl);
-    Object.assign(this, { root, dataDir, python, qwenPython, voxPython, chatterPython, piperPython, ffprobe, piperExe, spawnImpl, probeImpl });
+    Object.assign(this, { root, dataDir, python, qwenPython, voxPython, chatterPython, piperPython, ffmpeg, ffprobe, piperExe, spawnImpl, probeImpl });
     this.voxPython ||= join(root, '.venv-voxcpm2', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
     this.dir = join(dataDir, 'tts-references');
     this.file = join(dataDir, 'tts-voices.json');
@@ -146,7 +148,7 @@ export class TtsVoices {
     return { model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
       voxMode:this.state.voxMode ?? 'design',
       models: [...this.#apis.views(this.state.apiVoices),
-        { id:VOXCPM2.voiceId, label:VOXCPM2.label, detail:'English and German · CUDA · Voice Design or reference WAV', languages:VOXCPM2.languages, reference:true, prompt:true, transcriptRequired:false, downloadId:VOXCPM2.id }, this.drama.view(), { id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'thorsten', label:'Thorsten', detail:'German · Piper · male', languages:['de'], reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true, transcriptRequired:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true, transcriptRequired:false }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'Multilingual · voice description · sentence-level':'Multilingual · reference audio and transcript · sentence-level',languages:m.languages,reference:!m.design,transcriptRequired:!m.design,prompt:!!m.design,downloadId:m.id})), ...PIPER_VOICES.map(m=>({id:m.voiceId,label:m.label,detail:m.detail,reference:false,downloadId:m.id})), ...KOKORO_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:'English (US) · Kokoro · female preset',reference:false,downloadId:m.id})), {id:CHATTERBOX_TURBO.voiceId,label:CHATTERBOX_TURBO.label,detail:'English · female reference WAV over 5 seconds',reference:true,transcriptRequired:false,referenceMinSeconds:5,referenceMinExclusive:true,downloadId:CHATTERBOX_TURBO.id}].map(m => ({...m, languages:m.languages??['en'], transcriptRequired:!!m.transcriptRequired, referenceMinSeconds:m.reference ? (m.referenceMinSeconds ?? 1) : null, referenceMaxSeconds:m.reference ? 30 : null, available:this.available(m.id),configurationIssue:this.configurationIssue(m.id)})),
+        { id:VOXCPM2.voiceId, label:VOXCPM2.label, detail:'English and German · CUDA · Voice Design or reference audio', languages:VOXCPM2.languages, reference:true, prompt:true, transcriptRequired:false, downloadId:VOXCPM2.id }, this.drama.view(), { id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'thorsten', label:'Thorsten', detail:'German · Piper · male', languages:['de'], reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true, transcriptRequired:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true, transcriptRequired:false }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'Multilingual · voice description · sentence-level':'Multilingual · reference audio and transcript · sentence-level',languages:m.languages,reference:!m.design,transcriptRequired:!m.design,prompt:!!m.design,downloadId:m.id})), ...PIPER_VOICES.map(m=>({id:m.voiceId,label:m.label,detail:m.detail,reference:false,downloadId:m.id})), ...KOKORO_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:'English (US) · Kokoro · female preset',reference:false,downloadId:m.id})), {id:CHATTERBOX_TURBO.voiceId,label:CHATTERBOX_TURBO.label,detail:'English · female reference recording over 5 seconds',reference:true,transcriptRequired:false,referenceMinSeconds:5,referenceMinExclusive:true,downloadId:CHATTERBOX_TURBO.id}].map(m => ({...m, languages:m.languages??['en'], transcriptRequired:!!m.transcriptRequired, referenceMinSeconds:m.reference ? (m.referenceMinSeconds ?? 1) : null, referenceMaxSeconds:m.reference ? 30 : null, available:this.available(m.id),configurationIssue:this.configurationIssue(m.id)})),
       references: this.state.references.map(({id,name,text,model}) => ({id,name,text,model:model || ''})), promptPresets:this.state.promptPresets, activePrompts:this.state.activePrompts };
   }
   save() { mkdirSync(this.dataDir, {recursive:true}); writeFileSync(this.file, JSON.stringify(this.state,null,2)); }
@@ -188,27 +190,37 @@ export class TtsVoices {
     const id = this.state.activeReferences[model] || this.state.activeReference;
     return this.state.references.find(r => r.id === id && (!r.model || r.model === model) && existsSync(join(this.dir, r.file)));
   }
-  importReference(path, transcript, name, model = this.state.model) {
+  async importReference(path, transcript, name, model = this.state.model) {
     if (![VOXCPM2.voiceId,'zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.filter(m=>!m.design).map(m=>m.voiceId)].includes(model)) throw new Error('This model does not support reference audio.');
-    const source = resolve(clean(path)), text = clean(transcript), title = clean(name) || basename(source, extname(source));
-    if (extname(source).toLowerCase() !== '.wav') throw new Error('Choose a WAV recording.');
+    const source = clean(path), text = clean(transcript), title = clean(name) || basename(source, extname(source));
     if (title.length > 80) throw new Error('Preset name must be at most 80 characters.');
     if (text.length > 1000) throw new Error('Reference transcript must be at most 1000 characters.');
     if ((model === 'zipvoice' || this.qwenSpec(model)) && !text) throw new Error('This model needs the exact reference transcript.');
-    const stat = statSync(source);
-    if (!stat.isFile() || stat.size > 20 * 1024 * 1024) throw new Error('Recording must be a WAV file under 20 MB.');
-    const probe = this.probeImpl(this.ffprobe, ['-v','error','-show_entries','format=duration','-of','default=noprint_wrappers=1:nokey=1',source], {encoding:'utf8', windowsHide:true, timeout:5000, env:safeChildEnv()});
-    const seconds = Number(probe.stdout?.trim());
-    if (probe.status !== 0 || !Number.isFinite(seconds) || seconds < 1 || seconds > 30) throw new Error('Use a readable WAV recording between 1 and 30 seconds.');
-    if (model === 'chatterbox-turbo' && seconds <= 5) throw new Error('Chatterbox Turbo needs a reference recording longer than 5 seconds.');
     if (this.state.references.length >= 50) throw new Error('Maximum 50 reference recordings.');
-    const id = randomUUID(), file = id + '.wav';
-    mkdirSync(this.dir, {recursive:true}); copyFileSync(source, join(this.dir, file));
-    this.state.references.push({id, file, name:title, text, model});
-    this.state.activeReferences[model] = id;
-    if (model === VOXCPM2.voiceId) this.state.voxMode = 'reference';
-    if (model === this.state.model) this.state.activeReference = id;
-    this.save();
+    mkdirSync(this.dir, {recursive:true, mode:0o700});
+    const tmp = await mkdtemp(join(this.dir, 'import-'));
+    try {
+      const converted = join(tmp, 'reference.wav');
+      const {duration} = await prepareLocalReference(source, converted, this);
+      if (model === 'chatterbox-turbo' && duration <= 5) throw new Error('Chatterbox Turbo needs a reference recording longer than 5 seconds.');
+      // Another selection or import can finish while the decoder is running.
+      const previous = this.state;
+      if (previous.references.length >= 50) throw new Error('Maximum 50 reference recordings.');
+      const id = randomUUID(), file = id + '.wav', destination = join(this.dir, file);
+      renameSync(converted, destination);
+      this.state = {...previous,
+        references:[...previous.references, {id, file, name:title, text, model}],
+        activeReferences:{...previous.activeReferences, [model]:id},
+      };
+      if (model === VOXCPM2.voiceId) this.state.voxMode = 'reference';
+      if (model === this.state.model) this.state.activeReference = id;
+      try { this.save(); }
+      catch (error) {
+        this.state = previous;
+        unlinkSync(destination);
+        throw error;
+      }
+    } finally { await rm(tmp, {recursive:true, force:true}); }
   }
   prompt(model = this.state.model) { return this.state.promptPresets.find(p=>p.model===model && p.id===this.state.activePrompts[model]); }
   savePrompt(model, name, description) {

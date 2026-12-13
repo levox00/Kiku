@@ -15,7 +15,7 @@ const entry = (id, model, revision, size, sha256) => ({
   quantization:'bf16', languages, pipelines:['cascade'], vramEstimateMb:model==='0.6B'?3072:5120,
   capabilities:{tts:true,voiceCloning:true,streaming:false},
   files:[...common,{name:'model.safetensors',size,sha256}],
-  support:{status:'experimental',reason:'Official Qwen3-TTS Base runtime. Reference WAV and transcript required; sentence-level generation. Runtime and measured VRAM/latency depend on the machine.'},
+  support:{status:'experimental',reason:'Official Qwen3-TTS Base runtime. Reference audio and transcript required. Generates one sentence at a time. Runtime and measured VRAM/latency depend on the machine.'},
 });
 export const QWEN_TTS_MODELS = [
   entry('tts-qwen-0.6b','0.6B','5d83992436eae1d760afd27aff78a71d676296fc',1829344272,'180b3b10eb1c9f1b4db7806d5475bae3071c0243c299d49926bab1da3b6946f6'),

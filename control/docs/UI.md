@@ -196,7 +196,7 @@ The icon in a page title matches the one in the sidebar. A vertical mark identif
 | Tools | Models, Test Center |
 | App | Settings, Logs |
 
-Below 670 px the sidebar becomes an icon rail. Hover over an icon to see its label. The pinned **Loaded models** shortcut opens the worker list in Test Center. The status strip keeps the stack estimate and Unload action visible and adds the model, call status and Refresh when space allows. Downloads remain visible across pages.
+Below 670 px the sidebar becomes an icon rail. Hover over an icon to see its label. The pinned **Loaded models** shortcut opens the worker list in Test Center. The status strip keeps the stack estimate and Unload action visible and adds the model, call status and Refresh when space allows. Downloads remain visible across pages. During a call, unloading a required Cascade worker pauses replies. **Resume models** restores the selected stages and **Models** lets you choose replacements. [Connected call preview](../../docs/STUDIO.md#change-models-during-a-call)
 
 Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrows beside the logo or press **Alt + Left** and **Alt + Right** to revisit a page or section. History stores up to 32 destinations for this session. Returning to a view does not repeat actions such as joining a call or starting a test. Returning to **Moderation** refreshes server data, preserves drafts for available servers and closes pending confirmations. **Settings** remembers its own last section.
 
@@ -206,7 +206,7 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 
 ### Voice and models
 
-In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. For VoxCPM2, switch between **Voice Design** and **Reference WAV**. The active label shows the choice used for synthesis. Select or save a preset to activate it. The speed test takes a separate WAV.
+In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. For VoxCPM2, switch between **Voice Design** and **Reference audio**. The active label shows the choice used for synthesis. Select or save a preset to activate it. The speed test takes a separate WAV.
 
 For [local Drama 3](../../docs/STUDIO.md#local-drama-3), open **Voices → Choose local voice**. Studio shows the model download separately from the Fish Speech runtime. **Use** becomes available when both are present. The selector states the free VRAM requirement. **Models** offers a speed test after selection. The hosted option stays under **Fish Audio API**.
 

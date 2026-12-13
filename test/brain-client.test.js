@@ -37,6 +37,24 @@ test('scoped reads forward the audience and parse JSON', async (t) => {
   assert.equal(seen[1].searchParams.get('limit'), '50');
 });
 
+test('voice-only prefilter skips acknowledgements, routine checks and explicit privacy requests before any HTTP call', async () => {
+  const client = new BrainClient();
+  const sent = [];
+  client.ingest = async segment => sent.push(segment);
+  for (const text of ['...', 'Ähm, ja, okay!', 'mhm', 'Hello Kiku', 'Thanks!', 'How are you?', 'Kiku, can you hear me now?',
+    'Gute Nacht!', 'Hey Kiku, kannst du mich hören?', 'Mic check', 'Test eins zwei drei', 'Don’t save this, I like jazz.',
+    'Bitte nicht merken, mein Projekt heißt Kiku.', 'My password is fake-test-value']) {
+    assert.deepEqual(await client.ingestCallSegment({text}), {skipped:true});
+  }
+  assert.equal(sent.length,0);
+  for (const text of ['Hi! I use a 5070.', 'Kannst du dir merken, dass ich Jazz mag?', 'My name is Jo.',
+    'No, my GPU is a 5070.', 'Nein, eigentlich mag ich Tee.', 'Me gusta la música.']) {
+    const segment = {scope:'10:20', speaker:'20', externalId:'asr:20:1', text};
+    await client.ingestCallSegment(segment);
+    assert.equal(sent.at(-1), segment);
+  }
+});
+
 test('ingest sends the starter field names and an external id', async (t) => {
   const bodies = [];
   const { url } = await serve(t, async (req, res) => {

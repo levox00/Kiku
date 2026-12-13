@@ -60,7 +60,9 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 ## Kiku Nerve
 
-Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or use a 1–30 second **Reference WAV** you have permission to use. [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades).
+Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or choose **Reference audio** to import an authorized 1–30 second recording. Kiku converts a local copy of WAV, MP3, FLAC, M4A, AAC, Ogg, Opus, AIFF and audio-only MP4 or WebM files. [Voice requirements](control/docs/TTS.md) · [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades)
+
+**During a Discord call**, open **Loaded models** to unload a worker and free memory. Choose **Resume models** for paused Cascade stages or load a compatible replacement in **Models**. Switching interrupts the current reply and keeps the call connected. [See the controls](docs/STUDIO.md#change-models-during-a-call).
 
 **[Fish Audio Drama 3 · Local](VOICE-MODELS.md#fish-audio-drama-3)** is an optional CUDA voice for short English and German clips. It runs all 40 layers and generates a complete clip before playback. Allow 41.5 GB on disk and about 9 GiB of free VRAM. It runs slower than real time on the tested RTX 5070. **Built with Fish Audio**.
 
@@ -83,12 +85,12 @@ In a private Nerve call, Kiku can [continue after a short “mhm”](control/doc
 
 **Cascade** transcribes speech, generates a reply and reads it aloud. **Duplex** handles audio directly, for example with Haru-4B Q6_K (5.61 GB). [Compare voice options](VOICE-MODELS.md).
 
-In [Brain](control/docs/LIVE_BRAIN.md), hover over a person to see related memories. A click on a line reveals both ends. Kiku only retrieves memories allowed for the current audience.
+In [Brain](docs/STUDIO.md#memory-folders), select a person and open a topic such as **Projects → Kiku**. Folder counts include items in review. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 
 <details>
 <summary>Memory graph</summary>
 
-[![Brain with sample data. Selecting a line opens the linked person or memory.](docs/media/kiku-brain.png)](docs/media/kiku-brain.png)
+[![Brain with synthetic profile, interests, preferences and project folders branching from one person](docs/media/kiku-brain-folders.png)](docs/media/kiku-brain-folders.png)
 
 </details>
 

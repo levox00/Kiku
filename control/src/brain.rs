@@ -663,7 +663,10 @@ impl Graph {
                     subtitle: if n.subtype.is_empty() { n.status.clone() } else { n.subtype.clone() },
                     status: n.status.clone(),
                     at: n.at,
-                    weight: n.weight.max(degree.get(n.id.as_str()).copied().unwrap_or(0)),
+                    // A folder's weight counts descendant memories. The
+                    // incoming edge to its parent isn't another memory.
+                    weight: if n.kind == NodeKind::Topic && n.id.starts_with("folder:") { n.weight }
+                        else { n.weight.max(degree.get(n.id.as_str()).copied().unwrap_or(0)) },
                 })
                 .collect(),
             edges: self

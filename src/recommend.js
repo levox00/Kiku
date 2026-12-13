@@ -119,7 +119,7 @@ function describePart({m, role, installed, extraMb, benchmark, design, reference
   const details = [!installed ? 'Download needed' : m.configurationIssue ? 'Set up voice' :
     m.loaded ? 'Loaded' : m.active ? 'Selected' : 'Installed'];
   if (design) details.push('Voice Design');
-  if (reference) details.push('Reference WAV');
+  if (reference) details.push('Reference audio');
   if (nativeAsr(m)) details.push('Streaming · solo');
   else if (role === 'asr' && m.capabilities?.streaming === false) details.push('Segmented');
   if (benchmark) details.push(benchmark.text);
@@ -138,7 +138,7 @@ function rationale(option, profile, budget) {
         ? `Uses local speed tests for ${benchmarkCount} of ${parts.length} components. Also considers streaming and loaded models.`
         : 'No speed tests for this option. Prefers streaming, loaded models and the Nerve defaults.';
     case 'voice':
-      return voice.design && voice.reference ? 'Supports both Voice Design and Reference WAV on the same model.'
+      return voice.design && voice.reference ? 'Supports both Voice Design and Reference audio on the same model.'
         : 'Prioritizes voice controls and GPU synthesis where available. Listen to a sample to judge speech quality.';
     case 'gaming':
       return `Prioritizes lower GPU use. Target reserve ${budget.reserveMb} MiB. ${headroom}`;

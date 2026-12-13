@@ -57,6 +57,8 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | POST | `/api/models/activate` | Switch model (live swap during a call) | [x] |
 | GET | `/api/models/resident` | Owned running model workers, optional process-level VRAM and required-model status (bearer token) | [x] |
 | POST | `/api/models/resident/unload` | Start unloading one owned model, by ID (bearer token) | [x] |
+| POST | `/api/models/resident/resume` | Resume the paused stages in this session (bearer token) | [x] |
+| GET | `/api/live-timing` | Turn timing and aggregate output counters for the active call (bearer token) | [x] |
 | POST | `/api/models/unload` | Begin unloading the app's managed models (bearer token) | [x] |
 | GET | `/api/models/unload/status` | Read progress and any unload warnings | [x] |
 | GET | `/api/servers` | Servers, voice channels and their members (Call page) | [x] |
@@ -81,8 +83,27 @@ Unload keeps an active Discord call connected while pausing its AI audio. Model
 servers started by the project launcher are stopped only when their registered
 process identity still matches; unregistered servers are reported, not killed.
 Other applications can continue using GPU memory. Reload a speech model from
-Models to resume an S2S call; the cascade needs its model servers restarted and
-a new call after unload.
+Models to resume an S2S call. For Cascade, resume the paused stages in
+Loaded models or load compatible replacements.
+
+`GET /api/live-timing` returns `playback` for the current call or `null`.
+The counters cover 20 ms frames before resampling and Opus encoding.
+`zeroFrames` counts digital silence from the model. `quietNonzeroFrames`
+counts nonzero audio below 0.0015 RMS, which may include quiet speech.
+`longestQuietMs` measures its longest continuous run. `fullScaleFrames`
+counts frames touching either PCM limit. A full-scale sample alone does
+not prove clipping. Check `underruns` and `dropped` separately. The counters
+reset with each call and contain no samples or transcripts.
+
+## Brain folders
+
+The authenticated `GET /api/brain/snapshot` route merges pages with the same
+revision before grouping each person's memories by `folder_path`. Folder IDs
+are derived from the scope, parent and normalized label. A `has_folder` edge
+points from the person or parent folder to its child. A `folder_memory` edge
+points to the original memory. Folder weights count descendant memories,
+including review proposals. Records without a path keep their direct links.
+The raw service snapshot and retrieval still work with the original memory IDs.
 
 ## Discord integrations
 
@@ -224,9 +245,11 @@ unregistered servers are not attributed to Kiku.
 
 `POST /api/models/resident/unload` accepts `{"id":"..."}` and returns an
 asynchronous job; poll the inventory's `unloadJob` for `done` or `error`.
-The route refuses an active call, preview or competing model action and never
-kills an external process or a worker shared by multiple models. Selection is
-preserved. ASR, TTS and embedding workers may start again on demand. A worker
+The route refuses call setup, previews and competing model actions. It leaves
+external processes and shared workers alone. Unloading a required Cascade stage
+pauses replies until the stage is restored. The inventory includes `pausedRoles`
+and `canResume`. Send an empty JSON object to `POST /api/models/resident/resume`
+and poll the same job. ASR and TTS workers can start on demand. A worker
 whose termination could not be confirmed remains listed as stopping, and the
 UI must not present VRAM release as verified.
 

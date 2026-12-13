@@ -53,7 +53,7 @@ Vérifiez le droit **Speak** dans le salon et attendez la fin du chargement des 
 
 ## Kiku Nerve
 
-La version native de Nemotron reconnaît une seule personne en anglais ou en allemand. Pour plusieurs micros, choisissez **Parakeet v3**. Dans **Voices**, décrivez la voix souhaitée ou fournissez un enregistrement autorisé de 1 à 30 secondes sous **Reference WAV**. [Réglages et mise à jour des modèles](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
+La version native de Nemotron reconnaît une seule personne en anglais ou en allemand. Pour plusieurs micros, choisissez **Parakeet v3**. Dans **Voices**, décrivez la voix souhaitée ou fournissez un enregistrement autorisé de 1 à 30 secondes sous **Reference audio**. [Réglages et mise à jour des modèles](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
 ## Comment Kiku répond
 

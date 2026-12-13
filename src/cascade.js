@@ -386,11 +386,12 @@ export class Cascade {
       this.pauseReason = '';
       this.failureCounts.clear();
     }
-    if (this.closed || this.dead) return false;
+    if (this.closed || this.dead || this.pausedByModels) return false;
     try { return !!this.setting(); } catch { return false; }
   }
 
   beginSession({ sessionId = '', guildId = '', ownerId = '', group = false, participants = [] } = {}) {
+    this.pausedByModels = false;
     this.cancel('new session');
     this.cancelDialogDraft();
     this.cancelDialogPrefill();
@@ -417,6 +418,7 @@ export class Cascade {
   }
 
   endSession() {
+    this.pausedByModels = false;
     this.sessionId = '';
     this.cancel('call ended');
     this.cancelDialogDraft();

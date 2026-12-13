@@ -39,7 +39,8 @@ async function waitForExit(child, ms = 3000) {
 // Only child handles owned by this host are managed. External ports and other
 // programs are never stopped or assigned to a model by inference or filename.
 export class ResidentModels {
-  constructor({ roster, manager, textModels, tts, asr, embedding, live, cascade, pipeline, busy, reserve, release, gpuProcesses=gpuProcessMemory }) {
+  constructor({ roster, manager, textModels, tts, asr, embedding, live, cascade, pipeline, busy, reserve, release, changes, gpuProcesses=gpuProcessMemory }) {
+    this.changes=changes;
     Object.assign(this,{roster,manager,textModels,tts,asr,embedding,live,cascade,pipeline,busy,reserve,release,gpuProcesses});
     this.job={running:false};
     this.retiring=new Map();
@@ -71,7 +72,7 @@ export class ResidentModels {
     const entries=this.handles(models), usage=await this.gpuProcesses();
     const owners=new Map();
     for(const e of entries)for(const p of e._children)if(Number.isInteger(p.pid)) owners.set(p.pid,(owners.get(p.pid) ?? 0)+1);
-    const busy=this.busy();
+    const busy=this.busy() || this.job.running || this.changes?.busy;
     const residents=entries.map(e=>{
       const pids=e._children.map(p=>p.pid);
       const measured=pids.length>0 && pids.every(pid=>Number.isInteger(pid)&&owners.get(pid)===1&&usage.has(pid)&&usage.get(pid)!=null);
@@ -79,7 +80,7 @@ export class ResidentModels {
       const memoryMb=isCpu?0:measured?pids.reduce((sum,pid)=>sum+usage.get(pid),0):null;
       const shared=pids.some(pid=>Number.isInteger(pid)&&owners.get(pid)>1);
       return {id:e.id,label:e.label,role:e.role,device:e.device,memoryMb,memorySource,estimateMb:e.estimateMb,
-        unloadable:!busy && !e.reason && !shared,reason:e.reason || (shared?'This worker is shared by multiple models.':busy?'Leave the call or wait for the current operation to finish.':'')};
+        unloadable:!busy && !e.reason && !shared,reason:e.reason || (shared?'This worker is shared by multiple models.':busy?'Wait for the current operation to finish.':'')};
     });
     const current=this.live?.lease?.current, callActive=!!current&&!current.closed;
     const pipeline=current?.pipeline ?? this.pipeline();
@@ -94,7 +95,7 @@ export class ResidentModels {
       else if(m.runtimeReady===false || (role==='asr' && m.runtimeReady!==true && typeof this.asr?.exe==='string' && !this.asr.exe))state='missing_runtime';
       else if(m.support?.status && !['supported','experimental'].includes(m.support.status))state='unsupported';
       else if(m.configurationIssue)state='needs_voice';
-      else if(callActive && ((role==='asr'&&this.asr?.paused)||(pipeline==='cascade'&&this.cascade?.dead)||(role==='speech-to-speech'&&current?.modelPaused)))state='paused';
+      else if(callActive && (current.pausedRoles?.has(role)||(role==='asr'&&this.asr?.paused)||(pipeline==='cascade'&&this.cascade?.dead)||(role==='speech-to-speech'&&current?.modelPaused)))state='paused';
       else if(residents.some(e=>e.id===m.id))state='loaded';
       else if(role==='asr'||role==='tts')state='on_demand';
       else state='not_loaded';
@@ -105,14 +106,22 @@ export class ResidentModels {
     else if(requirements.some(r=>r.state==='paused'))state='paused';
     else if(current?.setupPending)state='warming';
     else if(requirements.some(r=>r.state==='not_loaded'))state=callActive?'blocked':'standby';
-    return {pipeline,callActive,state,requirements,models:residents,unloadJob:this.status()};
+    const pausedRoles=callActive?[...(current.pausedRoles??[])]:[];
+    return {pipeline,callActive,state,requirements,models:residents,unloadJob:this.status(),
+      pausedRoles,canResume:!!this.changes && pausedRoles.length>0 && !busy};
   }
   start(id) {
     if(typeof id!=='string'||!id||id.length>120)throw new Error('Choose a loaded model.');
-    if(this.job.running||this.busy())throw new Error('Leave the call or wait for the current operation before unloading.');
+    return this.begin(id,false);
+  }
+  resume() { return this.begin(null,true); }
+  begin(id,resuming) {
+    if(this.job.running||this.busy()||this.changes?.busy)throw new Error('Wait for the current operation to finish.');
+    const session=this.live?.lease?.current;
+    if(resuming && (!this.changes || !session?.pausedRoles?.size))throw new Error('No call models are paused.');
     this.reserve();
-    const job=this.job={running:true,phase:'unloading',id,started:Date.now()};
-    Promise.resolve().then(()=>this.unload(id)).then(result=>Object.assign(job,{running:false,phase:'done',result,finished:Date.now()}))
+    const job=this.job={running:true,phase:resuming?'resuming':'unloading',id,started:Date.now()};
+    Promise.resolve().then(()=>resuming?this.changes.resume(session):this.unload(id,session)).then(result=>Object.assign(job,{running:false,phase:'done',result,finished:Date.now()}))
       .catch(error=>Object.assign(job,{running:false,phase:'error',error:String(error?.message ?? error).slice(0,300),finished:Date.now()}))
       .finally(()=>this.release());
     return this.status();
@@ -124,13 +133,19 @@ export class ResidentModels {
     if(!await waitForExit(child))throw new Error('Worker shutdown could not be confirmed; VRAM release is unknown.');
     this.retiring.delete(id);
   }
-  async unload(id) {
+  async unload(id,session=this.live?.lease?.current) {
     const models=(await this.roster()).models ?? [];
     const entries=this.handles(models), target=entries.find(e=>e.id===id);
     if(!target)throw new Error('This model is no longer loaded by Kiku. Refresh the list.');
     if(target.reason)throw new Error(target.reason);
     const ids=new Set(target._children.map(p=>p.pid).filter(Number.isInteger));
     if(entries.some(e=>e!==target && e._children.some(p=>target._children.includes(p)||ids.has(p.pid))))throw new Error('This worker is shared by multiple models and cannot be unloaded separately.');
+    if(session!==this.live?.lease?.current || session?.closed)throw new Error('Call changed. Refresh Loaded models.');
+    const stop=()=>this.stopTarget(id,models,target);
+    if(session && this.changes)return this.changes.offload(session,target.role,stop);
+    return stop();
+  }
+  async stopTarget(id,models,target) {
     if(this.manager?.client && id===this.manager.activeId) {
       const child=this.manager.client.p;
       if(alive(child)){this.retiring.set(id,{child,device:'unknown'});child.once?.('exit',()=>{if(this.retiring.get(id)?.child===child)this.retiring.delete(id);});}
@@ -146,12 +161,12 @@ export class ResidentModels {
     if(this.tts?.worker && id==='tts-'+this.tts.workerModel) {
       const child=this.tts.worker, device=this.tts.workerDevice ?? 'unknown';
       await this.stopAndConfirm(id,child,device,()=>this.tts.stopWorker());
-      return {message:'Voice worker unloaded; it may start again when speech is requested.'};
+      return {message:'Voice worker unloaded.'};
     }
     if(this.tts?.transientWorker && id==='tts-'+this.tts.transientWorkerModel) {
       const child=this.tts.transientWorker;
       await this.stopAndConfirm(id,child,'cpu',()=>child.kill());
-      return {message:'Voice worker unloaded; it may start again when speech is requested.'};
+      return {message:'Voice worker unloaded.'};
     }
     if(id==='embedding-e5-small' && this.embedding?.worker) {
       const child=this.embedding.worker;
@@ -161,7 +176,12 @@ export class ResidentModels {
     if((id==='asr-worker'||models.some(m=>m.id===id&&m.role==='asr'&&m.active)) && (this.asr?.speakers?.size || this.asr?.retiring?.size)) {
       const result=await this.asr.pause();
       if(result?.unconfirmed)throw new Error('Some ASR workers did not confirm shutdown; memory release is unknown.');
-      return {message:'Speech recognition workers unloaded; they resume when a call starts.'};
+      return {message:'Speech recognition workers unloaded.'};
+    }
+    // Aborting a speaking turn may already have stopped its worker.
+    if(target.role==='tts'){
+      for(const child of target._children)await this.stopAndConfirm(id,child,target.device,()=>{});
+      return {message:'Voice worker unloaded.'};
     }
     throw new Error('This model is no longer loaded by Kiku. Refresh the list.');
   }

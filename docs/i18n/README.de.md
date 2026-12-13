@@ -53,7 +53,7 @@ Prüfe **Speak** im Kanal und warte, bis die Modelle geladen sind. Teste dann un
 
 ## Kiku Nerve
 
-Die native Version von Nemotron erkennt Englisch und Deutsch bei einem einzelnen Sprecher. Wähle für mehrere Mikrofone **Parakeet v3**. Unter **Voices** kannst du eine Stimme beschreiben oder eine 1 bis 30 Sekunden lange Aufnahme als **Reference WAV** verwenden, sofern du die nötigen Rechte hast. [Modelle einstellen und aktualisieren](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
+Die native Version von Nemotron erkennt Englisch und Deutsch bei einem einzelnen Sprecher. Wähle für mehrere Mikrofone **Parakeet v3**. Unter **Voices** kannst du eine Stimme beschreiben oder eine 1 bis 30 Sekunden lange Aufnahme als **Reference audio** verwenden, sofern du die nötigen Rechte hast. [Modelle einstellen und aktualisieren](../../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
 Unter **Models → [Compare setups](../STUDIO.md#compare-setups)** kannst du deine Stimme beibehalten, bis zu drei Kombinationen vergleichen und ihren geschätzten VRAM-Bedarf sehen. **Use next call** übernimmt alle drei Cascade-Modelle gemeinsam.
 

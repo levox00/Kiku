@@ -98,7 +98,10 @@ Paginated graph projection (LOD). `limit` is clamped to 1..=2000.
 ```json
 {
   "ok": true, "revision": 42,
-  "nodes": [{"id": "person:discord:1", "kind": "person", "user_id": "discord:1", "label": "A"}],
+  "nodes": [
+    {"id": "person:discord:1", "kind": "person", "user_id": "discord:1", "label": "A"},
+    {"id": "memory:7", "kind": "memory", "memory_id": 7, "subject": "discord:1", "memory_kind": "preference", "label": "Rust", "folder_path": ["Preferences", "Programming"], "status": "review", "origin": "self_report"}
+  ],
   "edges": [{"id": "subject:7", "from": "person:discord:1", "to": "memory:7", "kind": "has_memory"}],
   "next_cursor": 7, "has_more": true
 }
@@ -106,6 +109,13 @@ Paginated graph projection (LOD). `limit` is clamped to 1..=2000.
 
 - Node ids are stable: `person:<user_id>`, `memory:<rowid>`.
 - Edge ids are stable: `subject:<memory id>`, `object:<memory id>`.
+- A memory's `folder_path` contains one or two display labels computed from
+  its kind, predicate and value. The desktop bridge groups authorized pages
+  by subject and path. Folders do not add independent facts to retrieval.
+  Existing memories keep their IDs and acquire labels on the next snapshot.
+  For a named project the model can propose a predicate like
+  `kiku__uses_language`. The topic must be a short alphanumeric word
+  present in both the value and the exact source quote.
 - Memory nodes/edges are paged in ascending memory id order. Person nodes are
   repeated on every page (there are few); the UI dedupes by id.
 - `revision` is the scope's last event `seq`; pass the same `cursor` sequence
@@ -156,8 +166,11 @@ The path id is the stable Discord user id. Unknown or non-consented ids are
 {"ok": true, "memory": {"id": 7, "subject": "discord:1", "kind": "preference", "predicate": "likes", "value": "Rust", "object_user": "", "status": "review", "origin": "self_report"}, "evidence": [{"transcript_id": 3, "speaker": "discord:1", "at_ms": 1760000000000, "quote": "Ich mag Rust."}]}
 ```
 
-Evidence returns the exact quote, speaker and timestamp, not the full
-transcript.
+The local decoder selects a matching speaker, transcript ID and original
+utterance together for sources up to 1024 bytes. A short utterance can
+therefore appear in full in the evidence. Longer sources still require an
+exact excerpt. The transaction rechecks the quote and authorization.
+Evidence includes the exact quote, speaker and timestamp.
 
 ### `POST /process`
 
@@ -173,13 +186,27 @@ All fields optional; `{}` processes every pending session up to
 `cpu` (default) or `gpu` (requires a configured GPU brain port).
 
 ```json
-{"ok": true, "results": [{"scope": "r", "session": "call", "commit": {"cursor": 3, "created": 1, "evidence_added": 1, "review": 1}}]}
+{"ok": true, "results": [{"scope": "r", "session": "call", "commit": {"cursor": 3, "created": 1, "evidence_added": 1, "review": 1, "filtered": 2}}]}
 ```
 
 A result is `commit`, `commit: null` (nothing to do), `skipped`
 (`backoff`/`quarantined`) or `error`.
 
+`filtered` counts proposals skipped by the relevance and evidence checks.
+The cursor advances past them. Invalid attribution, consent or quoted source
+still invalidates the batch. Formatting variants of the same value add
+evidence within the same scope, speaker, kind, predicate and relationship
+target. A changed value remains a separate proposal for review. These
+heuristics focus on English and German and can miss facts or admit noise.
+Only active memories qualify for search.
+
 ### `POST /ingest`
+
+The host skips common standalone acknowledgements, greetings and microphone
+checks before calling this route from a voice session. Other eligible final
+segments still enter the transcript queue under the retention policy. The
+service keeps this endpoint idempotent and preserves the supplied evidence.
+These changes neither delete earlier transcripts nor alter existing memories.
 
 Finalized STT segment -> consented transcript store. Body is the exact
 `Utterance` shape (the Node client's `ingest()` sends it):

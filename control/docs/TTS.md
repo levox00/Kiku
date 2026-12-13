@@ -3,7 +3,7 @@
 ## VoxCPM2
 
 In **Voices**, select VoxCPM2. Choose **Voice Design** and save a description
-or use the built-in design. To clone a voice, select **Reference WAV** and
+or use the built-in design. To clone a voice, select **Reference audio** and
 add a 1–30 second recording you have permission to use. VoxCPM2 needs no
 transcript. Selecting a saved preset or reference activates it. Opening the
 other editor alone keeps the active voice unchanged.
@@ -14,9 +14,39 @@ Allow headroom for other models and applications. If necessary, move
 Nemotron and the conversation model to CPU before starting the call.
 [Install the worker and weights](MODELS.md#kiku-nerve-and-upgrades)
 
+## Reference recordings
+
+Select a compatible model in **Voices**, enter an optional preset name and
+choose **Add reference audio**. Use a single speaker with permission. The file
+may contain one audio track and no video. Supported formats are WAV, MP3,
+FLAC, M4A, AAC, Ogg (.ogg and .oga), Opus, AIFF (.aif and .aiff), MP4 and WebM.
+
+| Model | Length | Transcript |
+|---|---|---|
+| VoxCPM2, MOSS TTS Nano | 1–30 seconds | Optional |
+| Qwen3-TTS Base, ZipVoice | 1–30 seconds | Enter the exact words before importing |
+| Chatterbox Turbo | Over 5 seconds, up to 30 seconds | Optional |
+
+Kiku accepts local recordings up to 20 MB. FFprobe checks the audio track and
+FFmpeg converts a local copy to mono 16-bit PCM WAV at the original sample
+rate. The model's worker handles any resampling. Kiku checks the decoded
+length, keeps the source file unchanged and never sends it to a speech API.
+Conversions and transcripts are saved under
+`data/companion-studio/tts-references` and `tts-voices.json`.
+Choose a saved recording to switch voices for the next sentence.
+
+Discord's separate **Upload voice** dialog accepts the same file types for
+speech-to-speech profiles. It requires permission and a 3–180 second clip.
+Kiku converts this recording to 24 kHz mono before checking its quality.
+
+[Isolated import tests](../../test/reference-audio.test.js) use real FFmpeg
+and FFprobe with synthetic recordings. The Discord test simulates the upload
+and profile preparation. These checks cover file handling only. They do not
+measure voice quality or run a live call.
+
 ## Other voices
 
-In Voices → Cascade Voice, select Amy or Lessac for English female Piper speech. ZipVoice and MOSS TTS Nano use a selected reference recording instead. Choose a 1–30 second WAV, then select either model. For ZipVoice enter the recording's exact English transcript before adding the WAV; MOSS does not require it. Add further recordings in the same way; select a saved recording to switch for the next sentence. Only use recordings with the speaker's permission. References and transcripts are stored locally under `data/companion-studio/tts-references` and `tts-voices.json`. Piper voices cannot use reference audio.
+In **Voices → Cascade Voice**, select Amy or Lessac for English female Piper speech. Piper voices cannot use reference audio.
 
 The selection applies to the cascade, not Haru's separate speech-to-speech architecture. Set the response language in Settings and select a voice that supports it. The first generation after starting ZipVoice loads its CPU model; subsequent requests reuse the worker. Inference is sentence-at-a-time and interruption stops its worker.
 

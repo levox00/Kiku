@@ -6,7 +6,7 @@ import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames, track
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
 import { NEMOTRON_BACKEND } from './nemotron.js';
 const script=fileURLToPath(new URL('../bridge/live_audio.py',import.meta.url));
-const NEMOTRON_CALL_NOTICE = 'Native Nemotron supports only the caller’s microphone. For multiple speakers, end the call, select Parakeet under Models → Speech recognition, then use /join again.';
+const NEMOTRON_CALL_NOTICE = 'Native Nemotron supports only the caller’s microphone. For multiple speakers, select Parakeet under Models → Speech recognition, then use /join again.';
 export const liveCommands=[
   {name:'join',description:'Talk to Kiku. Your microphone is processed live; no audio recording is saved.'},
   {name:'leave',description:'Stop your participation or disconnect Kiku if you started the call'},
@@ -171,7 +171,7 @@ export class LiveCalls {
       state:s.state,
       startedAt:s.startedAt??null,
       conversation:same?(s.setupPending?'Connecting':(s.group&&!joined?(this.callerOnlyAsr?NEMOTRON_CALL_NOTICE:'Use /join to participate'):s.state)):'Another session is active',
-      canJoin:same&&s.group&&!s.closed&&!s.setupPending&&!joined&&!this.callerOnlyAsr,
+      canJoin:same&&s.group&&!s.closed&&!s.setupPending&&!s.swapping&&!joined&&!this.callerOnlyAsr,
     };
   }
   async handle(i){
@@ -229,10 +229,12 @@ export class LiveCalls {
     if(current){
       if(current.owner===i.user.id||current.mics.has(i.user.id))return current.setupPending?'Kiku is connecting.':'You are already talking to Kiku. Use /leave to stop.';
       ensure(current.group&&!current.setupPending,'Kiku is connecting or in a private call. Try /join again shortly.');
+      ensure(!current.swapping,'Wait for the model change to finish, then use /join again.');
       ensure(!this.callerOnlyAsr,NEMOTRON_CALL_NOTICE);
       await notify('Joining the conversation. '+this.privacyNotice()+moderation+' Everyone in the call can hear Kiku.');
       const again=this.channelFor(i);
       ensure(this.lease.current===current&&!current.closed&&again?.id===current.channelId&&again.members.has(i.user.id),'The call changed. Use /join again.');
+      ensure(!current.swapping,'Wait for the model change to finish, then use /join again.');
       if(!current.mics.has(i.user.id))this.attachMic(current,i.user.id);
       return 'Kiku can hear you now. Use /leave to stop sharing your microphone.'+moderation;
     }
@@ -401,13 +403,19 @@ export class LiveCalls {
   }
   async openBridge(s,args){
     const session=await this.studio.haru.session(args);
+    if(s.closed)try{session.bridge?.kill();}catch{}
     ensure(!s.closed,'Call cancelled.');
     if(session.bridge)s.bridge=session.bridge;
     s.bridge??=this.spawnImpl(this.python,['-u',script,session.webSocket],{stdio:['pipe','pipe','pipe'],windowsHide:true,shell:false});
     const bridge=s.bridge;
-    bridge.stdin.on('error',()=>{if(s.bridge===bridge)this.stop(s,'Kiku audio input closed.');});
-    bridge.stdout.on('error',()=>{if(s.bridge===bridge)this.stop(s,'Kiku audio output closed.');});
-    bridge.stdout.on('data',chunk=>{if(!s.closed&&s.output){s.lastActivity=Date.now();s.output.push(chunk);}});
+    const streamFailure=reason=>{
+      if(s.bridge!==bridge||s.closed)return;
+      if(s.openingBridge===bridge)s.cancelHandshake?.();
+      else this.stop(s,reason);
+    };
+    bridge.stdin.on('error',()=>streamFailure('Kiku audio input closed.'));
+    bridge.stdout.on('error',()=>streamFailure('Kiku audio output closed.'));
+    bridge.stdout.on('data',chunk=>{if(!s.closed&&s.bridge===bridge&&s.output){s.lastActivity=Date.now();s.output.push(chunk);}});
     await this.handshake(s);
     return session;
   }
@@ -485,18 +493,21 @@ export class LiveCalls {
     s.swapping=true;
     const previous=s.state;
     s.state='Switching model';
-    try{
-      clearTimeout(s.clock);s.clock=null;
-      s.output?.clear();
+    const retire=()=>{
       const old=s.bridge;s.bridge=null;
-      try{old?.removeAllListeners?.();old?.stdin?.removeAllListeners?.();old?.stdout?.removeAllListeners?.();old?.stderr?.removeAllListeners?.();}catch{}
       try{old?.stdin?.end();}catch{}
       try{old?.kill?.();}catch{}
+      s.output?.clear();
+      for(const mic of s.mics.values())mic.input?.clear();
+    };
+    try{
+      clearTimeout(s.clock);s.clock=null;
+      retire();
       const result=await this.activateModel(id,{onProgress,auto,reason:'live call'});
       ensure(!s.closed,'Call ended during the model switch.');
       await this.openBridge(s,s.args);
       ensure(!s.closed,'Call ended during the model switch.');
-      try{if(this.asr?.resume?.()===false)this.log('[ASR] Could not resume transcription.');}catch{this.log('[ASR] Could not resume transcription.');}
+      try{if(!s.pausedRoles?.has('asr')&&this.asr?.resume?.()===false)this.log('[ASR] Could not resume transcription.');}catch{this.log('[ASR] Could not resume transcription.');}
       for(const mic of s.mics.values())mic.input?.clear();
       this.startClock(s);
       s.state=s.modelPaused?'Listening and speaking':previous;
@@ -507,25 +518,51 @@ export class LiveCalls {
     }catch(e){
       this.log('[Live] Model switch failed: '+(e?.message??e));
       // The manager rolls back on failure; reopen the call on the loaded backend.
+      if(!s.closed)retire();
       if(!s.closed&&!s.modelPaused){
         try{
-          s.output?.clear();
           await this.openBridge(s,s.args);
+          ensure(!s.closed,'Call ended during recovery.');
+          for(const mic of s.mics.values())mic.input?.clear();
           this.startClock(s);
           s.state=previous;
-        }catch{this.stop(s,'Model switch failed and the call could not reconnect.');}
+        }catch{
+          if(!s.closed){
+            retire();
+            s.modelPaused=true;
+            s.state='AI paused · call connected';
+            throw new UserError('Could not reopen the speech model. The call is connected. Load a speech model to resume.');
+          }
+        }
       } else if (!s.closed) { s.state='Model unloaded · call connected'; }
       throw e;
     }finally{s.swapping=false;}
-  }  handshake(s){return new Promise((resolve,reject)=>{
+  }
+  handshake(s){return new Promise((resolve,reject)=>{
+    const bridge=s.openingBridge=s.bridge;
     let buffer='',settled=false;
-    const finish=e=>{if(settled)return;settled=true;clearTimeout(timer);e?reject(e):resolve();};
+    const finish=e=>{if(settled)return;settled=true;clearTimeout(timer);s.openingBridge=null;s.cancelHandshake=null;e?reject(e):resolve();};
     const timer=setTimeout(()=>{finish(new UserError('Kiku did not open the live audio session. Check the model console.'));},45000);
     s.cancelHandshake=()=>finish(new UserError('Live audio session ended.'));
-    const bridge=s.bridge;
-    bridge.once('error',()=>{if(settled)return;finish(new UserError('Could not launch the Kiku audio bridge.'));this.stop(s,'Audio bridge failed.');});
-    bridge.once('exit',()=>{if(settled)return;finish(new UserError('Kiku closed the live audio session.'));this.stop(s,'Kiku live audio session closed.');});
-    bridge.stderr.on('data',chunk=>{buffer+=chunk.toString('utf8');if(buffer.length>16384)buffer=buffer.slice(-4096);let end;while((end=buffer.indexOf('\n'))!==-1){const line=buffer.slice(0,end).trim();buffer=buffer.slice(end+1);if(line==='HARU_LIVE_READY')finish();else if(line.startsWith('HARU_LIVE_ERROR')){this.log('[Live bridge]',line.replace(/[^\w ]/g,'').slice(0,100));finish(new UserError('Kiku live audio bridge reported an error.'));this.stop(s,'Kiku audio bridge error.');}}});
+    const fail=reason=>{
+      if(s.closed||s.bridge!==bridge)return;
+      if(!settled)finish(new UserError(reason));
+      else this.stop(s,reason);
+    };
+    bridge.on('error',()=>fail('Could not launch the Kiku audio bridge.'));
+    bridge.once('exit',()=>fail('Kiku closed the live audio session.'));
+    bridge.stderr.on('data',chunk=>{
+      if(s.closed||s.bridge!==bridge)return;
+      buffer+=chunk.toString('utf8');
+      if(buffer.length>16384)buffer=buffer.slice(-4096);
+      let end;
+      while((end=buffer.indexOf('\n'))!==-1){
+        const line=buffer.slice(0,end).trim();
+        buffer=buffer.slice(end+1);
+        if(line==='HARU_LIVE_READY')finish();
+        else if(line.startsWith('HARU_LIVE_ERROR')){fail('Kiku live audio bridge reported an error.');return;}
+      }
+    });
   });}
   stop(s,reason){
     if(s.stopPromise)return s.stopPromise;

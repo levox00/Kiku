@@ -27,7 +27,7 @@ export function cascadeServerPorts(root) {
   return [[valid(cfg.dialog?.port,8081),'Dialog'],[valid(cfg.brain?.port,8082),'Brain']];
 }
 
-export function createModelUnloader({root,manager,live,cascade,tts,asr,textModels,embedding,previewActive=()=>false,blocked=()=>false,unloadServers=unloadRegistered,probePort=portOpen}) {
+export function createModelUnloader({root,manager,live,cascade,changes,tts,asr,textModels,embedding,previewActive=()=>false,blocked=()=>false,unloadServers=unloadRegistered,probePort=portOpen}) {
   let state = {running:false,done:false,message:'',warnings:[],unloaded:[]};
   const status = () => ({...state,warnings:[...state.warnings],unloaded:[...state.unloaded]});
   async function run() {
@@ -38,8 +38,8 @@ export function createModelUnloader({root,manager,live,cascade,tts,asr,textModel
       if (manager.switching) throw new Error('A model switch is in progress. Try again when it finishes.');
       if (session?.pipeline === 'cascade') {
         cascade?.cancelAll?.();
-        if (cascade) cascade.dead = true;
-        warnings.push('The call stays connected; the cascade is paused until a new call.');
+        if (cascade && !changes) cascade.dead = true;
+        warnings.push(changes?'Call connected. Resume models in Loaded models.':'The call stays connected; the cascade is paused until a new call.');
       }
       if (asr?.pause) {
         try {
@@ -82,7 +82,12 @@ export function createModelUnloader({root,manager,live,cascade,tts,asr,textModel
     if (blocked()) throw new Error('Wait until the voice test finishes.');
     if (state.running) throw new Error('Model unload is already in progress.');
     state={running:true,done:false,message:'Unloading models…',warnings:[],unloaded:[]};
-    void run();
+    const s=live?.lease?.current;
+    if(changes && s?.pipeline==='cascade'){
+      void changes.change(s,['asr','dialog','tts'],run,true).catch(e=>{
+        state={running:false,done:true,message:'Call model operation stopped.',warnings:[e.message],unloaded:[]};
+      });
+    }else void run();
     return {ok:true,started:true};
   }};
 }
