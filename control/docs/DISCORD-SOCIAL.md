@@ -1,5 +1,7 @@
 # Relationships, gaming and events
 
+**Reply language** defaults to **English** for each page on a new server. Choose **German** and save on any page that should use German for built-in replies. Custom lines are spoken as written.
+
 Select your server in **Companion → Relationships** or **Discord → Gaming** and **Discord → Events**. Turn on the page and the features you want, then save. All start off. Everyone chooses their own participation separately.
 
 Say **Kiku** before a command in a transcribed voice call, or start a message with an actual **@Kiku** mention. For example, say “Kiku, sozial an” and then “Kiku, nenn mich Pixel”. Commands work with the Chat page off. Messages and replies in Discord chat are visible to the channel. Spoken replies require a ready Cascade call.

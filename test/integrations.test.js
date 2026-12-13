@@ -251,6 +251,36 @@ test('schema rejects unknown keys, forged scopes, invalid ranges, missing channe
   concurrent.close();
 });
 
+test('fresh Studio settings use English and preserve saved German choices on reload',t=>{
+  const {hub,save,page}=fixture(t);
+  const fresh=hub.config.control({method:'GET'}).servers[0].pages;
+  for (const p of fresh) {
+    const text=JSON.stringify(p.sections);
+    assert.doesNotMatch(text,/Bitte|Erstell|Ändere|Rolle\b|Verschieb|komm in|Erinnere|Nenn mich|Applaus\b|Spielbild|lies vor|Tagesstimmung|Spielvorschlag|was habe ich|Lasst uns/);
+  }
+  for(const name of ['relationships','gaming','events']) {
+    assert.equal(page(name).settings.language,'en');
+    save(name,{language:'de'});
+  }
+  const sounds=page('soundboard').settings;
+  assert.deepEqual([sounds.alias1,sounds.alias2,sounds.alias3],['Applause','Victory','Oops']);
+  assert.match(page('safety').settings.warning,/take a breath/);
+  save('safety',{warning:'Bitte ausreden lassen.'});
+  save('soundboard',{alias1:'Applaus',phrases1:'gut gemacht'});
+  hub.config.cache.clear();
+  for(const name of ['relationships','gaming','events']) {
+    assert.equal(page(name).settings.language,'de');
+    assert.equal(page(name,other).settings.language,'en');
+  }
+  assert.equal(page('safety').settings.warning,'Bitte ausreden lassen.');
+  assert.equal(page('soundboard').settings.alias1,'Applaus');
+  assert.equal(page('soundboard').settings.phrases1,'gut gemacht');
+  const rules=defaults();
+  assert.deepEqual(rules.funny.phrases,['Kiku eject me']);
+  assert.deepEqual(rules.serious.phrases,['you idiot']);
+  assert.match(rules.serious.warning,/\{points\} warning points/);
+});
+
 test('chat needs a leading bot mention, chat rights, an enabled scope and a fresh message',async t=>{
   const {hub,send,save,asks,messages,reactions,advance}=fixture(t);
   await send(mention+'hi');
@@ -361,11 +391,11 @@ test('join mentions follow the chat, action, operator and voice channel gates',a
   const channel=guild.channels.cache.get(room);
   channel.permissionsFor=()=>({has:()=>false});
   await send(mention+'join');
-  assert.match(messages.at(-1).content,/Rechte/);
+  assert.match(messages.at(-1).content,/permissions/);
   advance(31000);
   guild.voiceStates.cache.delete(one);
   await send(mention+'join');
-  assert.match(messages.at(-1).content,/zuerst/);
+  assert.match(messages.at(-1).content,/first/);
   assert.equal(asks.length,0);
   assert.equal(messages.some(m=>m.components),false);
 });
@@ -374,7 +404,7 @@ test('a chat join is limited to the configured slash command server',async t=>{
   const {hub,send,messages}=joinFixture(t);
   hub.actions.joinCall.guildId=other;
   await send(mention+'join');
-  assert.match(messages[0].content,/Server/);
+  assert.match(messages[0].content,/server/);
   assert.equal(messages[0].components,undefined);
 });
 
@@ -523,7 +553,7 @@ test('integration model uses a bounded text-only turn and never executes model o
 
 test('safety review holds matches without points, channel limits precede scoring and history excludes speech',async t=>{
   const {mod,hub,save,session,advance}=fixture(t);
-  const choice=defaults();choice.previewOnly=false;choice.serious.enabled=true;
+  const choice=defaults();choice.previewOnly=false;choice.serious.enabled=true;choice.serious.phrases=['du Idiot'];
   mod.rules.set(gid,choice);
   const actions=[];
   mod.apply=async req=>{actions.push(req.action);return 'applied';};

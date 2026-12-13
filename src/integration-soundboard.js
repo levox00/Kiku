@@ -3,7 +3,7 @@ import { FRIENDSHIP_LEVELS } from './brain.js';
 import { input, number, option, select, toggle, words } from './integration-settings.js';
 
 const slots = [1, 2, 3];
-const examples = [['Applaus', 'gut gemacht, well done'], ['Sieg', 'wir haben gewonnen, we won'], ['Oops', 'mein Fehler, my bad']];
+const examples = [['Applause', 'well done'], ['Victory', 'we won'], ['Oops', 'my bad']];
 const phrases = value => String(value ?? '').split(/[,\n]/).map(words).filter(Boolean);
 const request = text => /^(?:(?:spiel(?:e)?(?: den)?|play(?: the)?) )?sound(?:board)? (.+)$/u.exec(words(text))?.[1];
 const usable = sound => sound && sound.available !== false && /^\d{1,20}$/.test(sound.soundId);
@@ -30,8 +30,8 @@ export function soundboardPage({ guild, defaults }) {
     sections: [
       { title: 'Requests', description: 'Only people sharing their microphone with Kiku can request sounds.', fields: [
         toggle('enabled', 'Soundboard', 'Allow only the selected server sounds or Discord defaults.'),
-        toggle('chatEnabled', 'Chat requests', 'Mention Kiku in the voice channel chat. Try “@Kiku sound Applaus”.'),
-        toggle('voiceEnabled', 'Voice requests', 'Say “Kiku, spiel den Sound Applaus” or “Kiku, play sound Applaus”.'),
+        toggle('chatEnabled', 'Chat requests', 'Mention Kiku in the voice channel chat. Try “@Kiku sound Applause”.'),
+        toggle('voiceEnabled', 'Voice requests', 'Say “Kiku, play sound Applause”.'),
         number('cooldownSeconds', 'Pause between sounds (s)', 'Shared across requests and automatic reactions on this server.', 30, 5, 600),
       ] },
       { title: 'Automatic reactions', description: 'Reactions use complete phrases in final speech and respect the speaker’s banter setting.', fields: [

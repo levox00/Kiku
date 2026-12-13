@@ -16,13 +16,13 @@ export function visionSection({guild}) {
     title:'Images and game frames',
     description:'Requires a local vision model. Kiku only checks one image after a direct request.',
     fields:[
-      toggle('snapshotEnabled', 'Image requests', 'Attach a JPEG, PNG or WebP up to 4 MiB to “@Kiku schau mal” or “@Kiku look at this”. Replies appear in that channel.'),
+      toggle('snapshotEnabled', 'Image requests', 'Attach a JPEG, PNG or WebP up to 4 MiB to “@Kiku look at this”. Replies appear in that channel.'),
       select('snapshotChannel', 'Allowed channel', 'Choose one text or voice channel. Use the call channel for spoken requests.',
         [option('none', 'Choose a channel'), ...channels(guild)]),
       input('snapshotPrompt', 'Response style', 'Describe how Kiku should respond to screenshots or memes.',
         'Comment briefly and kindly on the main thing you see. Mention uncertainty.', 300, true),
       number('snapshotCooldown', 'Cooldown per person (s)', 'Between image requests on this server.', 30, 5, 600),
-      toggle('localFrameEnabled', 'Operator game frame', 'Say “Kiku Spielbild” or “Kiku game frame” in the selected call. Kiku describes your latest exported frame aloud to everyone there. Requires a separate game capture setup.'),
+      toggle('localFrameEnabled', 'Operator game frame', 'Say “Kiku game frame” in the selected call. Kiku describes your latest exported frame aloud to everyone there. Requires a separate game capture setup.'),
     ],
   };
 }
@@ -124,7 +124,7 @@ async function frame(dataDir, guildId, userId, now) {
 }
 
 async function describe({url,model}, config, bytes, fetchImpl, signal) {
-  const language = config.language === 'en' ? 'English' : 'German';
+  const language = config.language === 'de' ? 'German' : 'English';
   const response = await fetchImpl(url, {
     method:'POST', headers:{'content-type':'application/json'}, signal, redirect:'error', credentials:'omit',
     body:JSON.stringify({model, stream:false, max_tokens:140, messages:[
@@ -204,7 +204,7 @@ export class IntegrationVision {
     try {
       const file = !voice && upload(ctx);
       if (!voice && !file) {
-        await ctx.reply(config.language === 'en' ? 'Attach one JPEG, PNG or WebP up to 4 MiB to your request.'
+        await ctx.reply(config.language !== 'de' ? 'Attach one JPEG, PNG or WebP up to 4 MiB to your request.'
           : 'Hänge deiner Anfrage ein JPEG, PNG oder WebP mit höchstens 4 MiB an.');
         return true;
       }

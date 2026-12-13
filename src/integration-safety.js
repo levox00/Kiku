@@ -30,7 +30,7 @@ export function safetyPage({guild}) {
       number('cooldown','Pause between alerts (s)','Per person, across signals.',90,10,3600),
       select('response','Signal response','Live only. Spoken reminders require an idle Cascade call.',[
         option('record','Record only'),option('warn','Ping and warn in voice chat'),option('speak','Calm spoken reminder')]),
-      input('warning','Reminder','Used for both warnings and spoken reminders.','Lasst uns kurz durchatmen und einander ausreden lassen.',250),
+      input('warning','Reminder','Used for both warnings and spoken reminders.','Let’s take a breath and give everyone a chance to finish.',250),
     ]},
     {title:'Activity',description:'No transcripts. The staff channel must hide View Channel from @everyone. Check who can see it before enabling.',fields:[
       toggle('history','Local history','Store up to 200 recent outcomes with speaker ID per server. Saving with history off clears this server’s entries.'),

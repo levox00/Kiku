@@ -17,7 +17,7 @@ const channelId = '333333333333333333', otherRoom = '444444444444444444';
 const userId = '555555555555555555';
 const rules = () => ({
   funny: { enabled: true, action: 'move', channelId, phrases: ['Kiku Abflug', 'Kiku eject me'] },
-  serious: { ...defaults().serious, enabled: true, action: 'mute' },
+  serious: { ...defaults().serious, enabled: true, action: 'mute', phrases: ['du Idiot', 'you idiot'] },
   funnyMinBond: 'friend', cooldownSeconds: 30, previewOnly: false,
 });
 

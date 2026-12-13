@@ -2,7 +2,7 @@
 
 On the server’s **Soundboard** page, turn on Soundboard, choose **Chat requests**, **Voice requests** or **React to speech**, and select a sound in at least one of the three slots. All switches and slots start off. Each active slot needs a unique request name. Kiku uses Discord’s native soundboard with available sounds from this server or Discord’s defaults. If a sound was added or removed, refresh after a minute so Kiku can reload the list.
 
-For a slot named **Applaus**, mention Kiku in the current voice channel’s chat with `@Kiku sound Applaus`, or say “Kiku, spiel den Sound Applaus” or “Kiku, play sound Applaus.” Voice requests and reactions require final speech recognition.
+The initial request names are **Applause**, **Victory** and **Oops**. For a slot named **Applause**, mention Kiku in the current voice channel’s chat with `@Kiku sound Applause` or say “Kiku, play sound Applause.” Voice requests and reactions require final speech recognition.
 
 Both Kiku and the speaker must be in the same ready call. The speaker must share their microphone with Kiku. Both need View Channel, Connect, Speak and Use Soundboard. Muted, deafened or suppressed participants cannot trigger playback. A shared server cooldown of 30 seconds by default covers requests and automatic reactions.
 

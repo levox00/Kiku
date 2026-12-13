@@ -70,6 +70,8 @@ Wählst du unter **Discord → Moderation → Rules** einen Server aus, öffnet 
 
 ### Discord-Integrationen ab v0.11.0
 
+- Ab v0.18.1 sind die Beispiele und Vorgaben in Studio auf Englisch. In **Relationships**, **Gaming** und **Events** lässt sich **Reply language** jeweils auf **German** stellen. Gespeicherte Auslöser, Warntexte und Sprachwahlen bleiben erhalten. Für neue Server kannst du eigene deutsche Auslöser in **Moderation → Rules** und **Soundboard** eintragen.
+
 - Ab v0.18.0 erlaubt **Discord → AI Actions → Natural requests** die freie Formulierung für einzeln aktivierte Aktionen. Wähle **Chat mentions** oder **Voice requests** und speichere pro Server. Das konfigurierte Textmodell muss strukturierte JSON-Ausgaben unterstützen. Kiku sendet dem Modell die aktuelle Anfrage ohne Brain-Verlauf. Prüfe den Vorschlag vor **Confirm**. Die Listen für Umfragen und Spitznamen sind optional. Beispiel für eine Auslosung ist `@Kiku such mir per Nickname Roulette einen Namen aus Fuchs, Hase und Bär aus.`
 
 - Ab v0.17.0 kannst du auf dem Server für Slash-Befehle unter **Discord → AI Actions** die Schalter **Discord actions**, **Chat mentions** und **Join call** aktivieren. Prüfe **Request access** und speichere. Geh in einen Sprachkanal, wähle im Chat die echte Bot-Erwähnung aus und schreibe `@Kiku komm in den Call`. Bestätige mit **Confirm**. Die Erkennung braucht kein geladenes Chatmodell. Für den Anruf gilt derselbe Ablauf wie bei `/join`.

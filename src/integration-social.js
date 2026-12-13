@@ -58,7 +58,7 @@ const isOff = value => /^(?:off|aus)$/iu.test(value);
 const cleanup = (command, value) => ['clearNickname', 'clearJoke', 'clearStats', 'pause'].includes(command) ||
   (['groups', 'mood', 'birthday', 'presence', 'game'].includes(command) && isOff(value));
 const version = config => Object.isFrozen(config) ? config : JSON.stringify(config);
-const language = config => config.language === 'en' ? (de, en) => en : (de) => de;
+const language = config => config.language === 'de' ? (de) => de : (de, en) => en;
 const pick = list => list[Math.floor(Math.random() * list.length)];
 const validLine = (text, max) => text && text.length <= max && !/[\p{Cc}\p{Cf}<>@]|https?:\/\//iu.test(text);
 const lines = (text, max) => String(text ?? '').split(/\r?\n/u).map(s => s.trim()).filter(s => validLine(s, max));

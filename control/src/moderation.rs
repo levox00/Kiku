@@ -19,7 +19,7 @@ const SERIOUS: [(&str, &str); 4] = [
     ("kick", "Kick from server"),
     ("ban", "Ban from server"),
 ];
-const WARNING: &str = "Bitte bleib respektvoll. Verwarnpunkte: {points}.";
+const WARNING: &str = "Please keep it respectful. You have {points} warning points.";
 // Rune's shared switches and keyboard listboxes use static keys.
 macro_rules! step_keys {
     ($n:literal) => {
@@ -1415,8 +1415,8 @@ pub(super) fn seed(st: &mut State) {
         ],
         "settings":{
             "previewOnly":true,"cooldownSeconds":60,"funnyMinBond":"friend",
-            "funny":{"enabled":true,"action":"move","channelId":"quiet","phrases":["Kiku Abflug","Kiku eject me"]},
-            "serious":{"enabled":true,"action":"points","channelId":"","phrases":["du Idiot","you idiot"]}
+            "funny":{"enabled":true,"action":"move","channelId":"quiet","phrases":["Kiku eject me"]},
+            "serious":{"enabled":true,"action":"points","channelId":"","phrases":["you idiot"]}
         }
     }]}), None);
 }

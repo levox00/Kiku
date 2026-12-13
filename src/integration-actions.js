@@ -232,14 +232,14 @@ export class IntegrationActions {
   }
 
   joinProblem({ctx: {guild, userId}, room, voiceSession}) {
-    if (this.joinCall?.guildId !== guild.id) return 'Nutze den Server, auf dem /join eingerichtet ist.';
-    if (this.session()) return 'Ich bin bereits in einem Call. Nutze /callstatus oder /join im selben Kanal.';
+    if (this.joinCall?.guildId !== guild.id) return 'Use the server where /join is configured.';
+    if (this.session()) return 'Kiku is already in a call. Use /callstatus or /join in the same channel.';
     const state = guild.voiceStates.cache.get(userId);
-    if (!room) return 'Geh zuerst in einen Sprachkanal und frag mich dann noch einmal.';
-    if (state?.channelId !== room || state.sessionId !== voiceSession) return 'Dein Sprachkanal hat sich geändert. Frag mich bitte erneut.';
+    if (!room) return 'Join a voice channel first, then ask again.';
+    if (state?.channelId !== room || state.sessionId !== voiceSession) return 'Your voice channel changed. Please ask again.';
     const channel = guild.channels.cache.get(room);
-    if (channel?.type !== ChannelType.GuildVoice || !channel.members.has(userId)) return 'Bitte wähle einen normalen Sprachkanal.';
-    if (!channel.permissionsFor(guild.members.me)?.has([...access, P.Speak])) return 'Mir fehlen Rechte im Sprachkanal. Prüfe Kanal ansehen, Verbinden und Sprechen.';
+    if (channel?.type !== ChannelType.GuildVoice || !channel.members.has(userId)) return 'Choose a regular voice channel.';
+    if (!channel.permissionsFor(guild.members.me)?.has([...access, P.Speak])) return 'Check Kiku’s View Channel, Connect and Speak permissions in the voice channel.';
   }
 
   async poll(command, policy) {
@@ -420,7 +420,7 @@ export class IntegrationActions {
             if (!this.current(req) || this.joinProblem(req)) throw new UserError(stale);
           });
         } catch (error) {
-          return error instanceof UserError ? error.message : 'Call konnte nicht gestartet werden. Prüfe /callstatus und die Modelle in Studio.';
+          return error instanceof UserError ? error.message : 'Could not start the call. Check /callstatus and the models in Studio.';
         }
       }
       case 'role': return this.role(req, action === 'accept');
