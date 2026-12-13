@@ -3849,6 +3849,8 @@ fn window_size() -> (f32, f32) {
 
 fn main() {
     discord_bot::prepare_directory();
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     let spec = AppSpec::<State> {
         poll: Some(poll),
         scenes: &[
@@ -3910,7 +3912,7 @@ fn main() {
             ("settings", |s| s.tab = Tab::Settings),
             ("voices", |s| s.tab = Tab::Voices),
         ],
-        ..AppSpec::new("Kiku", window_size(), initial, view)
+        ..AppSpec::new("Kiku Studio", window_size(), initial, view)
     };
     // Managed hosts can defer shutdown while a call or job is in progress.
     let app = rune::App::new(spec);

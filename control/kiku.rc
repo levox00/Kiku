@@ -1,0 +1,27 @@
+#include "kiku-version.h"
+
+1 ICON "../assets/kiku-studio.ico"
+
+1 VERSIONINFO
+FILEVERSION KIKU_VERSION
+PRODUCTVERSION KIKU_VERSION
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Kiku Studio"
+            VALUE "FileVersion", KIKU_VERSION_STR
+            VALUE "InternalName", "kiku-studio"
+            VALUE "OriginalFilename", "kiku-studio.exe"
+            VALUE "ProductName", "Kiku Studio"
+            VALUE "ProductVersion", KIKU_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
