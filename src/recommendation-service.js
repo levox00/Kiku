@@ -64,7 +64,7 @@ export function runtimeRows(rows,{speechExe,moshiDir,asrDevice,nemotronDevice,la
       if (row.loaded && voiceDevice && /^cpu$/i.test(voiceDevice)) {
         row.deviceLabel = 'CPU';
         row.vramEstimateMb = 0;
-      } else if (row.id === 'tts-voxcpm2') row.deviceLabel = 'CUDA';
+      } else if (row.id === 'tts-voxcpm2' || row.id === 'tts-drama-3') row.deviceLabel = 'CUDA';
       else if (row.vramEstimateMb === 0) row.deviceLabel = 'CPU';
       else if (row.id.startsWith('tts-qwen-') || row.id === 'tts-chatterbox-turbo') {
         row.deviceLabel = row.loaded && /^cuda(:\d+)?$/i.test(voiceDevice) ? 'CUDA' : 'GPU preferred';

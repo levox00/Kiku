@@ -2,6 +2,17 @@
 
 Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den CPU-Brain-Builder. Der optionale E5-Embedding-Worker läuft ebenfalls auf der CPU. Im Duplex-Modus nutzt PersonaPlex ein eigenes Speech-to-Speech-Modell; der gemeinsame Brain-Dienst bleibt separat.
 
+## Fish Audio Drama 3
+
+**Built with Fish Audio** · [Modell und Lizenz](https://huggingface.co/fishaudio/drama-3/blob/78e5ab79e49aa9a25abe8799eff2c4d73a1c3216/LICENSE) · [Einrichtung auf Englisch](docs/STUDIO.md#local-drama-3)
+
+Ab v0.22.0 findest du die lokale Variante unter **Voices → Choose local voice → Fish Audio Drama 3 · Local**. Die Option **Fish Audio API** sendet Text an den Anbieter. Für die lokale Variante brauchst du keinen API-Schlüssel. Die aktuelle Stimme bleibt aktiv, bis du ausdrücklich eine andere auswählst oder mit ihr einen Test startest.
+
+- **Voraussetzungen** sind CUDA mit FP8-Unterstützung ab SM 8.9, Triton, etwa 9 GiB freier Grafikspeicher und mindestens 10 GiB freier Arbeitsspeicher beim Start. Plane eine schnelle SSD ein. ASR, Dialogmodell und andere Apps brauchen zusätzlich Speicher. Bei knappem VRAM kannst du unter **Loaded models** ungenutzte Modelle entladen.
+- **Modelldateien** lädt **Models → Fish Audio Drama 3 · Local** auf Wunsch von Hugging Face. Der Download umfasst 41,5 GB. Ein vorhandener Ordner lässt sich mit `--weights` einbinden. Dabei prüft Kiku die Dateien per SHA-256 und liest sie direkt vom bisherigen Laufwerk. Das dauert beim Einrichten einen Moment.
+- **Laufzeit** und Gewichte werden getrennt eingerichtet. Folge der [Anleitung für Fish Speech](docs/STUDIO.md#local-drama-3). Nach der Konfiguration Studio und Bot neu starten. **Use** wählt die lokale Stimme aus. **Speed test** prüft die Stimme allein und **Test Center** die gesamte Kaskade.
+- **Grenzen** der experimentellen Ausgabe sind kurze Texte auf Englisch oder Deutsch und höchstens 256 Audioframes pro Anfrage. Bei fehlendem Satzende wird der Clip verworfen. Referenzaufnahmen, Voice Design und Live-Streaming sind für diese lokale Integration deaktiviert. Ohne Referenz kann sich die Stimme zwischen Anfragen ändern. Auf der getesteten RTX 5070 ist die Synthese langsamer als die Wiedergabe. VoxCPM2 bleibt die Voreinstellung.
+
 ## Sprachsynthese über eine API
 
 Für **Cascade** kannst du Fish Audio oder ElevenLabs wählen. Die Stimme braucht dann weder einen lokalen TTS-Download noch eigene GPU-Kapazität. Die Spracherkennung und das Dialogmodell laufen weiterhin mit deinen bisherigen Einstellungen.

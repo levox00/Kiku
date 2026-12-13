@@ -29,6 +29,7 @@ import { createModelUnloader } from '../src/model-unload.js';
 import { ModelJobs } from '../src/model-jobs.js';
 import { ResidentModels } from '../src/model-resident.js';
 import { TestStudio } from '../src/test-studio.js';
+import { DRAMA3 } from '../src/models/drama3-tts.js';
 import { VOXCPM2 } from '../src/models/voxcpm2-tts.js';
 import { QWEN_TTS_MODELS } from '../src/models/qwen-tts.js';
 import { PIPER_VOICES } from '../src/models/piper-voices.js';
@@ -288,7 +289,7 @@ const cascade=new Cascade({
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
   draftDialog:()=>nerveDraft() || cohereDialogDraft(),
-  draftVoice:()=>!ttsVoices.usesApi && nerveDraft(),
+  draftVoice:()=>!ttsVoices.usesApi && ttsVoices.state.model!==DRAMA3.voiceId && nerveDraft(),
   draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
     runtime.serverName?.(live?.lease?.current?.guildId),
     textModels.running.get('dialog')?.id, ttsVoices.draftVoiceKey()]),
@@ -338,7 +339,7 @@ const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   } catch { return ''; }
 };
 const ensureCascadeModels=async({name,signal})=>{
-  if(ttsVoices.usesApi && ttsVoices.configurationIssue()) throw new UserError(ttsVoices.configurationIssue());
+  if((ttsVoices.usesApi || ttsVoices.state.model===DRAMA3.voiceId) && ttsVoices.configurationIssue()) throw new UserError(ttsVoices.configurationIssue());
   const session=live?.lease?.current;
   const scope=session?`${session.guildId}:${session.owner}`:'';
   if(sovOmni){
@@ -435,8 +436,16 @@ const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechE
 let testStudio, residentModels;
 const existingTts=localVoiceModels(ttsVoices.view());
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active,blocked:()=>!!testStudio?.status().running||!!residentModels?.status().running});
-const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
-  installExtra:async(model,onProgress)=>{await manager.downloadFiles(model,{onProgress});return {installed:true};},
+const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,DRAMA3,...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
+  installExtra:async(model,onProgress)=>{
+    if (model.id===DRAMA3.id && ttsVoices.drama.external) {
+      if (!ttsVoices.drama.installed()) throw new UserError(ttsVoices.drama.issue());
+      return {installed:true};
+    }
+    if (model.id===DRAMA3.id) await manager.checkDownloadSpace(model);
+    await manager.downloadFiles(model,{onProgress});
+    return {installed:true};
+  },
   disableExtra:async(model)=>{if(model.role!=='embedding')throw new Error('Only embeddings can be disabled here.');return embedding.disable();},
   loadExtra:async(model)=>{if(model.role==='embedding')return embedding.load(model.id);if(model.role==='asr')return asrModels.load(model.id);if(model.role==='dialog'&&manager.client)await manager.unload();return textModels.load(model.id);},
   benchmark:async(id)=>{
@@ -446,10 +455,10 @@ const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...QWEN_TTS_MODELS,.
       if(id===E5_MODEL.id)return await embedding.benchmark(manager);
       if(ASR_MODELS.some(m=>m.id===id))return await asrModels.benchmark(id);
       if(TEXT_MODELS.some(m=>m.id===id))return await textModels.benchmark(id);
-      const ttsModel=[VOXCPM2,...QWEN_TTS_MODELS].find(m=>m.id===id)??PIPER_VOICES.find(m=>m.id===id)??KOKORO_MODELS.find(m=>m.id===id)??(CHATTERBOX_TURBO.id===id?CHATTERBOX_TURBO:null)??existingTts.find(m=>m.id===id);
+      const ttsModel=[VOXCPM2,DRAMA3,...QWEN_TTS_MODELS].find(m=>m.id===id)??PIPER_VOICES.find(m=>m.id===id)??KOKORO_MODELS.find(m=>m.id===id)??(CHATTERBOX_TURBO.id===id?CHATTERBOX_TURBO:null)??existingTts.find(m=>m.id===id);
       if(ttsModel){
         const voiceId=ttsModel.voiceId??ttsModel.id.slice(4);
-        if(ttsVoices.state.model!==voiceId||!ttsVoices.available(voiceId))throw new UserError('Select the installed voice and an authorized reference first.');
+        if(ttsVoices.state.model!==voiceId||!ttsVoices.available(voiceId))throw new UserError('Select the installed voice in Voices and complete its setup first.');
         const start=Date.now();let first=null,bytes=0;
         for await(const pcm of ttsVoices.synthesize('Hello there. It is nice to hear your voice today.')){if(first===null)first=Date.now()-start;bytes+=pcm.length;}
         const audioSec=bytes/(2*ttsVoices.sampleRate),wallSec=(Date.now()-start)/1000;

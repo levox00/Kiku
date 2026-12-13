@@ -430,6 +430,13 @@ export class ModelManager {
     ensure(isDownloadable(m), `${m.label} cannot be downloaded: ${m.support.reason}`);
     if (this.installed(m)) { this.progress(onProgress, 'installed', { id, label: m.label }); return { installed: true, reused: true, model: m }; }
     if (m.backend === 'moshi') await this.ensureMoshiRuntime(onProgress);
+    await this.checkDownloadSpace(m);
+    await this.downloadFiles(m, { onProgress, signal });
+    ensure(this.installed(m), `${m.label} files are incomplete after download.`);
+    this.progress(onProgress, 'installed', { id, label: m.label });
+    return { installed: true, reused: false, model: m };
+  }
+  async checkDownloadSpace(m) {
     const remaining = m.files.reduce((bytes, file) => {
       if (!file.size || this.fileOk(m, file)) return bytes;
       const partial = statSync(join(this.dirFor(m), file.name) + '.part', { throwIfNoEntry: false })?.size ?? 0;
@@ -437,10 +444,6 @@ export class ModelManager {
     }, 0);
     const need = remaining * 1.1;
     try { const s = await statfs(this.root); if (s.bavail * s.bsize < need) throw new UserError(`Not enough free disk space. Need about ${fmtMb(need / 1024 / 1024)}.`); } catch (e) { if (e instanceof UserError) throw e; }
-    await this.downloadFiles(m, { onProgress, signal });
-    ensure(this.installed(m), `${m.label} files are incomplete after download.`);
-    this.progress(onProgress, 'installed', { id, label: m.label });
-    return { installed: true, reused: false, model: m };
   }
   async remove(id) {
     ensure(!this.switching, 'A model switch is in progress.');

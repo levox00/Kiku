@@ -62,6 +62,15 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or use a 1–30 second **Reference WAV** you have permission to use. [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
+**[Fish Audio Drama 3 · Local](VOICE-MODELS.md#fish-audio-drama-3)** is an optional CUDA voice for short English and German clips. It runs all 40 layers and generates a complete clip before playback. Allow 41.5 GB on disk and about 9 GiB of free VRAM. It runs slower than real time on the tested RTX 5070. **Built with Fish Audio**.
+
+<details>
+<summary>See the local voice selector</summary>
+
+[![Studio showing the local Drama 3 voice, its GPU requirements and the separate Fish Audio API option. VoxCPM2 is still selected.](docs/media/kiku-drama-3.png)](docs/STUDIO.md#local-drama-3)
+
+</details>
+
 To free up GPU memory for other tasks, choose [Fish Audio or ElevenLabs](docs/STUDIO.md#speech-apis) in **Voices**. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
 
 Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to compare up to three local setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.

@@ -208,6 +208,10 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 
 In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. For VoxCPM2, switch between **Voice Design** and **Reference WAV**. The active label shows the choice used for synthesis. Select or save a preset to activate it. The speed test takes a separate WAV.
 
+For [local Drama 3](../../docs/STUDIO.md#local-drama-3), open **Voices → Choose local voice**. Studio shows the model download separately from the Fish Speech runtime. **Use** becomes available when both are present. The selector states the free VRAM requirement. **Models** offers a speed test after selection. The hosted option stays under **Fish Audio API**.
+
+![Local Drama 3 entry with the CUDA requirement and its own Use button, shown with sample data](../../docs/media/kiku-drama-3.png)
+
 In **Voices**, use **Choose local voice**, **Fish Audio API** or **ElevenLabs API**. Editing provider settings leaves the current voice active until **Use API voice**. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
 
 In **Models → Compare setups**, select a profile and use **Filters** to keep one stage, require voice features or limit results to installed models. The same microphone, speech bubble and speaker identify each stage. **Use next call** saves all three choices. Duplex offers **Load model** instead. [Read the selection guide](MODELS.md#compare-setups).

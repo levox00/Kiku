@@ -209,6 +209,29 @@ same VoxCPM2 download. This preview uses synthetic workspace data.
 
 [![VoxCPM2 in Voices with Voice Design active and Reference WAV alongside it](media/voxcpm2-voice-design.png)](media/voxcpm2-voice-design.png)
 
+### Local Drama 3
+
+**Built with Fish Audio**. Kiku runs the [40-layer Drama 3 checkpoint](https://huggingface.co/fishaudio/drama-3) on demand. The [Fish Audio Community License](https://huggingface.co/fishaudio/drama-3/blob/78e5ab79e49aa9a25abe8799eff2c4d73a1c3216/LICENSE) applies to the separately obtained Fish materials. Review it before downloading or using the model. Kiku ships its own adapter and does not bundle Fish code or weights.
+
+[![Local voice picker showing the separate Drama 3 and API choices, using sample data](media/kiku-drama-3.png)](media/kiku-drama-3.png)
+
+The **Local** option works offline after setup. It supports short English and German text in Cascade. The worker keeps all 40 layers, reads the selected FP8 experts from a fast SSD and runs the BF16 decoder on CUDA. It returns a complete clip. It has no reference input, voice design, API fallback or streaming playback. The voice can change between sentences. For live calls, keep the default VoxCPM2 voice.
+
+1. Allow **41.5 GB** for weights, plus space for the separate runtime and cache. Use an NVIDIA GPU with FP8 support (SM 8.9 or newer), about **9 GiB free VRAM** and at least **10 GiB available system RAM** before starting the voice. Leave room for the rest of the pipeline. Choose **Loaded models** to release unused workers.
+2. Install a trusted [Fish Speech checkout](https://github.com/fishaudio/fish-speech/tree/0f8a12e8a651062fdee9c33a894bdccd3a8513f1) and a separate CUDA Python environment. Pin the checkout shown below. The tested Windows environment used Python 3.12, PyTorch and torchaudio 2.11.0+cu128, Triton Windows 3.6.0.post26, Hydra Core 1.3.8, descript-audio-codec 1.0.0, tokenizers 0.22.2 and psutil 7.2.2. Windows needs a compatible Triton build. Installing only the model files is insufficient.
+3. From the Kiku folder, register your environment with the local helper. Adjust the example paths to your Python executable and Fish Speech source folder. The helper checks imports and CUDA FP8 support. Supply any separate dependency directories with repeated `--packages` arguments. Only point it at trusted local code.
+
+~~~powershell
+git clone https://github.com/fishaudio/fish-speech.git vendor/fish-speech
+git -C vendor/fish-speech checkout --detach 0f8a12e8a651062fdee9c33a894bdccd3a8513f1
+node setup/configure-drama3.mjs --python .venv-drama3/Scripts/python.exe --fish vendor/fish-speech
+~~~
+
+4. Restart Studio and the bot. In **Models**, download **Fish Audio Drama 3 · Local**. Kiku fetches only the pinned weights, configuration, tokenizer and license and checks the SHA-256 digests. If you already have the original files, append `--weights "D:/Models/drama-3"` to the registration command before restarting and skip the download. The helper verifies the existing directory and leaves its files in place. Re-run registration without that option to return to managed downloads. A custom Studio data directory can be passed via `--data`.
+5. Select **Voices → Choose local voice → Fish Audio Drama 3 · Local → Use**. Test it alone with **Models → Speed test**. For a full Cascade test select the same voice in **Test Center**. The first request loads the worker. Requests are limited to 400 characters, 256 prompt rows and 256 generated frames (about 11.9 seconds). If the end marker is missing the clip is discarded. Cancelling an in-flight request releases this worker. **Loaded models → Unload** frees the idle worker.
+
+**Validation** on an RTX 5070 with 12 GB and 32 GiB of system RAM used the local voice worker and existing external weights. One cold run of the voice speed test sentence took 42.48 seconds to return 3.48 seconds of audio, including process startup and loading. This is a single isolated worker measurement. With the same seed, “Found it.” and “Gefunden.” produced identical codes and 44.1 kHz PCM samples to the warmed full-model references before Kiku resampled the output to 24 kHz. This checks two short clips. A fresh installation, a complete new download and an end-to-end Discord call were not tested.
+
 ### Speech APIs
 
 Cascade can stream speech from either provider without loading a local TTS model. The default stays local. Speech recognition, dialogue and Brain keep their existing settings. Duplex uses its own audio model.

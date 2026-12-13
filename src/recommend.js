@@ -186,6 +186,7 @@ export function recommend({
   for (const m of catalog) {
     const role = modelRole(m);
     if (!m?.id || !rows.has(role) || !m.pipelines?.includes(pipeline) || seen.has(m.id)) continue;
+    if (m.manualSelection && m.id !== preferred) continue;
     if (anchor && modelRole(anchor) === role && m.id !== preferred) continue;
     seen.add(m.id);
     const issues = rejected.get(role);
