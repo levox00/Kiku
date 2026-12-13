@@ -57,38 +57,38 @@ test('soundboard discovery exposes only available local and Discord sounds, with
   for (const field of f.fields) if (field.type === 'toggle') assert.equal(field.default, false);
   assert.deepEqual(f.fields.find(field => field.key === 'sound1').options.map(o => o.id), ['none', '1', '321']);
   assert.throws(() => f.board.validate({ ...f.config, sound1: '333' }, f.guild), /available/);
-  assert.throws(() => f.board.validate({ ...f.config, alias2: 'Applaus' }, f.guild), /different/);
+  assert.throws(() => f.board.validate({ ...f.config, alias2: 'Applause' }, f.guild), /different/);
   f.guildSounds.shift();
   f.advance(61000);
   await f.board.discover();
   assert.equal(f.guild.soundboardSounds.cache.has('321'), false);
-  await f.send('sound Sieg');
+  await f.send('sound Victory');
   assert.deepEqual(f.writes, []);
 });
 
 test('only explicit aliases trigger Discord soundboard requests, sharing a cooldown across chat and voice', async t => {
   const f = await fixture(t);
-  assert.equal(f.board.matches('spiel den Sound Applaus.'), true);
+  assert.equal(f.board.matches('spiel den Sound Applause.'), true);
   assert.equal(f.board.matches('that sounds good'), false);
-  await f.send('spiel den Sound Applaus', false);
-  await f.send('sound Applaus and a private phrase');
+  await f.send('spiel den Sound Applause', false);
+  await f.send('sound Applause and a private phrase');
   assert.deepEqual(f.writes, []);
-  await Promise.all([f.send('spiel den Sound Applaus!'), f.send('play sound Sieg')]);
-  await f.send('sound Sieg', true, false, { source: 'chat' });
+  await Promise.all([f.send('spiel den Sound Applause!'), f.send('play sound Victory')]);
+  await f.send('sound Victory', true, false, { source: 'chat' });
   f.advance(30000);
-  await f.send('sound Sieg', true, false, { source: 'chat' });
+  await f.send('sound Victory', true, false, { source: 'chat' });
   assert.deepEqual(f.writes, [
     ['/channels/30/send-soundboard-sound', { sound_id: '1' }],
     ['/channels/30/send-soundboard-sound', { sound_id: '321', source_guild_id: '10' }],
   ]);
-  assert.doesNotMatch(f.logs.join(' '), /private phrase|Applaus/);
+  assert.doesNotMatch(f.logs.join(' '), /private phrase|Applause/);
 });
 
 test('contextual sounds honor whole phrases, friendship, opt-out, chance and Serious matches', async t => {
-  const f = await fixture(t), say = () => f.send('Hey, gut gemacht!', false);
-  await f.send('gut gemachtes Beispiel', false);
-  await f.send('gut gemacht', false, false, { source: 'chat' });
-  await f.send('gut gemacht', false, true);
+  const f = await fixture(t), say = () => f.send('Hey, well done!', false);
+  await f.send('well doneish', false);
+  await f.send('well done', false, false, { source: 'chat' });
+  await f.send('well done', false, true);
   f.friendship.banter = false;
   await say();
   f.friendship.banter = true;
@@ -107,35 +107,35 @@ test('a banter opt-out or settings change while Discord checks membership preven
   const f = await fixture(t);
   const get = f.client.rest.get;
   f.client.rest.get = path => { f.friendship.banter = false; return get(path); };
-  await f.send('gut gemacht', false);
+  await f.send('well done', false);
   f.client.rest.get = path => { f.config.enabled = false; return get(path); };
-  await f.send('sound Applaus');
+  await f.send('sound Applause');
   assert.deepEqual(f.writes, []);
 });
 
 test('both parties need soundboard permission, voice presence, unmuted audio and a current attached mic', async t => {
   for (const id of ['20', '21']) {
     const denied = await fixture(t, id);
-    await denied.send('sound Applaus');
+    await denied.send('sound Applause');
     assert.deepEqual(denied.writes, []);
     const f = await fixture(t), state = f.guild.voiceStates.cache.get(id);
     for (const flag of ['serverMute', 'selfMute', 'serverDeaf', 'selfDeaf', 'suppress']) {
       state[flag] = true;
-      await f.send('sound Applaus');
+      await f.send('sound Applause');
       state[flag] = false;
     }
     state.channelId = '31';
-    await f.send('sound Applaus');
+    await f.send('sound Applause');
     assert.deepEqual(f.writes, []);
   }
   const f = await fixture(t);
   f.call.connection.state.status = 'disconnected';
-  await f.send('sound Applaus');
+  await f.send('sound Applause');
   f.call.connection.state.status = 'ready';
   const get = f.client.rest.get;
   f.client.rest.get = path => { f.call.mics.set('21', {}); return get(path); };
-  await f.send('sound Applaus');
+  await f.send('sound Applause');
   f.call.mics.clear();
-  await f.send('sound Applaus');
+  await f.send('sound Applause');
   assert.deepEqual(f.writes, []);
 });

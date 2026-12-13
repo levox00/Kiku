@@ -7,9 +7,9 @@ export function presenceAvailable(client) {
 
 const lines = (key, label, help, value = '') => input(key, label, help, value, 1500, true);
 const language = () => ({
-  key:'language', label:'Reply language', type:'select', default:'de',
+  key:'language', label:'Reply language', type:'select', default:'en',
   help:'For direct commands and built-in lines. Both English and German commands work.',
-  options:[{id:'de', label:'German'}, {id:'en', label:'English'}],
+  options:[{id:'en', label:'English'}, {id:'de', label:'German'}],
 });
 
 export function socialPages({client} = {}) {
@@ -23,7 +23,7 @@ export function socialPages({client} = {}) {
           fields:[
             toggle('enabled', 'Social memory', 'Kiku social on creates a local profile. Kiku social off deletes it and all associated groups. Friendship is separate.'),
             language(),
-            toggle('nicknames', 'Preferred names', 'Kiku call me Pixel or Nenn mich Pixel sets a solo conversation name. Kiku forget nickname clears it.'),
+            toggle('nicknames', 'Preferred names', 'Say “Kiku, call me Pixel” to set your name in solo calls. Say “Kiku, forget nickname” to clear it.'),
             toggle('birthdays', 'Birthdays', 'Kiku birthday 24.12 saves day and month for solo greetings. Use birthday share 24.12 to allow group greetings or birthday off to remove it. Enable greetings in Events.'),
             toggle('welcomes', 'Remember a return', 'Remember the last active voice date to welcome someone back. Also enable return greetings in Events.'),
             number('awayDays', 'Days away', 'Minimum time away before a return greeting.', 7, 1, 365),
@@ -57,7 +57,7 @@ export function socialPages({client} = {}) {
             language(),
             toggle('presence', 'Read Discord game activity', (presenceAvailable(client) ? 'Presence intent active. ' : 'Enable Presence Intent in Discord and restart with KIKU_DISCORD_PRESENCES=1. ') +
               'Each person must also use Kiku presence on. Manual game is the fallback.'),
-            toggle('suggestions', 'Suggest a game', 'Kiku suggest a game picks a title from the list below. The speaker can also ask for Spielvorschlag.'),
+            toggle('suggestions', 'Suggest a game', 'Say “Kiku, suggest a game” to pick a title from the list below.'),
             lines('games', 'Game suggestions', 'One title per line, up to 60 characters each.', 'Minecraft\nPortal 2\nStardew Valley\nRocket League'),
           ],
         },
@@ -82,7 +82,7 @@ export function socialPages({client} = {}) {
             number('quietSeconds', 'Quiet time (seconds)', 'Wait after the latest call activity before speaking.', 90, 15, 3600),
             number('cooldownMinutes', 'Cooldown (minutes)', 'Time between spontaneous lines on this server.', 20, 1, 1440),
             number('maxPerCall', 'Limit per call', 'Includes greetings, conversation starters and fun events.', 3, 1, 20),
-            toggle('dailyMood', 'Daily mood', 'Kiku daily mood or Kiku Tagesstimmung reveals today’s tone. Changes daily at midnight UTC. Serious replies take priority.'),
+            toggle('dailyMood', 'Daily mood', 'Say “Kiku, daily mood” to hear today’s tone. Changes daily at midnight UTC. Serious replies take priority.'),
           ],
         },
         {

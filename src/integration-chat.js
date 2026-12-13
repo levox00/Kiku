@@ -15,11 +15,11 @@ export function chatPage({guild, client}) {
         'Unavailable. Enable Message Content in Discord and set KIKU_DISCORD_CONTENT=1 before restarting.'),
     ]},
     {title:'In the call', description:'Requires an active Cascade call and a connected microphone.', fields:[
-      toggle('read','Read my message aloud','Type @Kiku lies vor … or @Kiku read aloud … in the same voice channel.'),
+      toggle('read','Read my message aloud','Type @Kiku read aloud … in the same voice channel.'),
       number('limit','Maximum characters','Longer requests are declined.',180,20,400),
     ]},
     {title:'Recaps and decisions',description:'Only after “recap on”. “recap off” clears the channel buffer. Recaps are visible to the channel.',fields:[
-      toggle('recaps','Temporary chat recaps','Ask for a summary, decisions or “was habe ich verpasst?”. Only consenting authors are included.'),
+      toggle('recaps','Temporary chat recaps','Ask for a summary, decisions or “what did I miss?”. Only consenting authors are included.'),
       toggle('voiceRecaps','Spoken recaps','Separate from chat. Everyone in the call must opt in by voice. Spoken answers only.'),
       number('minutes','Keep in memory (min)','Messages and consent expire after this interval. No transcript is saved by recaps.',15,1,60),
       number('lines','Maximum entries','Per channel. Entries are limited to 400 characters.',30,3,80),

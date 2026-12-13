@@ -7,10 +7,10 @@ const words = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}
 
 export function defaults() {
   return {
-    funny: { enabled: false, action: 'disconnect', channelId: '', phrases: ['Kiku Abflug', 'Kiku eject me'] },
+    funny: { enabled: false, action: 'disconnect', channelId: '', phrases: ['Kiku eject me'] },
     serious: {
-      enabled: false, action: 'points', channelId: '', phrases: ['du Idiot', 'you idiot'],
-      warning: 'Bitte bleib respektvoll. Verwarnpunkte: {points}.', timeoutMinutes: 5,
+      enabled: false, action: 'points', channelId: '', phrases: ['you idiot'],
+      warning: 'Please keep it respectful. You have {points} warning points.', timeoutMinutes: 5,
       resetMinutes: 1440, resetAfterLast: true,
       steps: [
         { enabled: true, points: 1, action: 'warn', channelId: '', timeoutMinutes: 5 },
