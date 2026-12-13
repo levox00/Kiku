@@ -34,7 +34,7 @@ Du sollst die vorhandene Brain-Seite ersetzen beziehungsweise umbauen, nicht ein
 
 # 2. Bestehende Anwendung als Grundlage
 
-Die Anwendung heißt Haru Control.
+Die Anwendung heißt Kiku Studio.
 
 Die aktuelle Oberfläche enthält bereits:
 
@@ -921,7 +921,7 @@ Teste die folgenden Szenarien tatsächlich in der gestarteten Anwendung.
 
 ## Test 1 — Initialer Graph
 
-Öffne Haru Control und wähle Brain.
+Öffne Kiku Studio und wähle Brain.
 
 Erwartung:
 

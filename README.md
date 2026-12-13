@@ -40,7 +40,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 ~~~
 
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), create a bot and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak** in the voice channel.
-2. Run `KIKU-CONTROL.cmd`. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
+2. Run `KIKU-CONTROL.cmd`. Windows shows [Kiku Studio](control/docs/UI.md#windows-taskbar) on the taskbar. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
 3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). In **Models**, check the three stages – Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B and VoxCPM2. Allow extra time for the first reply while the models load.
 4. Join the voice channel, run `/join` and say a short sentence. After Kiku replies, use `/leave`.
 

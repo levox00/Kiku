@@ -7,7 +7,7 @@
 ## M0 – Scaffold
 
 - [x] Plan documents ([PLAN.md](../PLAN.md), this file and the five linked documents).
-- [x] Cargo project `haru-control` with a pinned Rune revision.
+- [x] Cargo project `kiku-studio` with a pinned Rune revision.
 - [x] First window: monochrome shell, sidebar, status strip ([UI.md](UI.md)).
 - [x] Headless snapshot check (`--snap`): `control/snap-overview.png`, 127 layout nodes, 512 GPU instances.
 

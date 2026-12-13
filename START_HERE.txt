@@ -1,11 +1,13 @@
-KIKU DISCORD STUDIO 0.22.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.25.1 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
 KIKU-CONTROL.cmd   Open Studio and start the bundled Discord bot.
 START.cmd          Run the bot separately with a visible console.
 
-If you used an older version, update your shortcuts to these files.
+Windows shows Kiku Studio on the taskbar. After upgrading, rebuild with
+cargo build --locked --manifest-path control/Cargo.toml and launch
+KIKU-CONTROL.cmd. Replace old taskbar pins with the new running app.
 Keep your .env, data and models folders private and in place.
 
 OPTIONAL AVATAR

@@ -4,6 +4,14 @@ The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL 
 
 For design decisions and review criteria, see the [UI hierarchy and recognition guidelines](UI_HIERARCHY.md) (German).
 
+## Windows taskbar
+
+<img src="../../docs/media/kiku-windows-icon.png" alt="Kiku Studio window icon with the white Kiku mark on a graphite tile" width="64" height="64">
+
+The Windows app is **Kiku Studio**. The build embeds its icon and release version in `control\target\debug\kiku-studio.exe`. Both the window and the taskbar use the embedded icon. Building requires the Windows SDK resource compiler included with the Visual Studio C++ desktop workload.
+
+After upgrading, finish any active call, close the old window and run `KIKU-CONTROL.cmd`. If a pinned shortcut still points to `haru-control.exe`, unpin it and pin the new running window. The icon above was read from the large window icon of a Windows build running the demo scene.
+
 ## Connect Discord
 
 After [installation and build](../../README.md#getting-started), open `KIKU-CONTROL.cmd`. Studio starts the bundled Discord bot in the background. The first launch can take a few minutes while the launcher prepares speech.cpp and any required Duplex weights.
@@ -284,23 +292,23 @@ Run these commands from the project root to capture the default tint.
 ```powershell
 cargo build --locked --manifest-path control/Cargo.toml
 $env:HARU_WINDOW = "1320x840"
-.\control\target\debug\haru-control.exe --scene brain-rich --scale 1 --snap control/target/brain.png
+.\control\target\debug\kiku-studio.exe --scene brain-rich --scale 1 --snap control/target/brain.png
 $env:HARU_WINDOW = "1180x900"
-.\control\target\debug\haru-control.exe --scene brain-folders --scale 1 --snap control/target/folders.png
-.\control\target\debug\haru-control.exe --scene brain-folder-detail --scale 1 --snap control/target/folder-detail.png
+.\control\target\debug\kiku-studio.exe --scene brain-folders --scale 1 --snap control/target/folders.png
+.\control\target\debug\kiku-studio.exe --scene brain-folder-detail --scale 1 --snap control/target/folder-detail.png
 $env:HARU_WINDOW = "1380x1500"
-.\control\target\debug\haru-control.exe --scene moderation --scale 1 --snap control/target/moderation.png
+.\control\target\debug\kiku-studio.exe --scene moderation --scale 1 --snap control/target/moderation.png
 $env:HARU_WINDOW = "1280x800"
-.\control\target\debug\haru-control.exe --scene workspace-preview --scale 1 --snap control/target/overview.png
+.\control\target\debug\kiku-studio.exe --scene workspace-preview --scale 1 --snap control/target/overview.png
 $env:HARU_WINDOW = "1280x720"
-.\control\target\debug\haru-control.exe --scene appearance --scale 1 --snap control/target/appearance.png
+.\control\target\debug\kiku-studio.exe --scene appearance --scale 1 --snap control/target/appearance.png
 $env:HARU_WINDOW = "1180x830"
-.\control\target\debug\haru-control.exe --scene voice-api --scale 1 --snap control/target/voice-api.png
+.\control\target\debug\kiku-studio.exe --scene voice-api --scale 1 --snap control/target/voice-api.png
 $env:HARU_WINDOW = "1180x850"
 $env:KIKU_INTEGRATION_PAGE = "profile"
-.\control\target\debug\haru-control.exe --scene integrations --scale 1 --snap control/target/server-profile.png
+.\control\target\debug\kiku-studio.exe --scene integrations --scale 1 --snap control/target/server-profile.png
 $env:KIKU_INTEGRATION_PAGE = "character"
-.\control\target\debug\haru-control.exe --scene integrations --scale 1 --snap control/target/character.png
+.\control\target\debug\kiku-studio.exe --scene integrations --scale 1 --snap control/target/character.png
 Remove-Item Env:KIKU_INTEGRATION_PAGE
 ```
 
