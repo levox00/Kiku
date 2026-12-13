@@ -3158,7 +3158,7 @@ fn personality_page(s: &State, compact: bool) -> El {
                 .w_full().single_line()
                 .on_edit(|st: &mut State| &mut st.name_input)))
         .child(row().w_full().center().gap(10.0).flex_wrap()
-            .child(text("One name for the sidebar, the Brain self node and every introduction.").font(type_::LABEL).color(dim()).min_w(0.0).max_lines(2).truncate())
+            .child(text("Set a different name under Server profile.").font(type_::LABEL).color(dim()).min_w(0.0).wrap_anywhere())
             .child(el().grow(1.0).min_w(8.0))
             .child(controls::button(s, "save-name", el().h(30.0).px(12.0).radius(8.0).center()
                 .on_press(save_identity_name)
@@ -3255,8 +3255,7 @@ fn personality_page(s: &State, compact: bool) -> El {
         save = save.child(text("No unsaved changes").font(type_::LABEL).color(dim()));
     }
     col().w_full().gap(18.0)
-        .child(page_title(Tab::Personality, "Edit the companion’s name, character and presets."))
-        .child(card(s, "IDENTITY", identity))
+        .child(card(s, "DEFAULT IDENTITY", identity))
         .child(card(s, "CORE", core))
         .child(card(s, "TRAITS · STABLE LAYER", grid))
         .child(card(s, "MOOD & BOND", mood))
@@ -3289,7 +3288,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
             .child(page_title(Tab::Voices, "Choose a local voice or speech API and manage voice presets."))
             .child(tts_card(s)),
         Tab::Brain => return brain_ui::workspace(s, cx, compact),
-        Tab::Personality => personality_page(s, compact),
+        Tab::Personality => integrations::personality(s, compact, cx.window_size().0, cx.system_reduced_motion()),
         Tab::Waifu => waifu::page(s, cx.window_size().0, cx.system_reduced_motion()),
         Tab::Settings => settings_page(s, cx.system_reduced_motion()),
         Tab::Logs => logs_page(s),
@@ -3298,7 +3297,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     // one rule that keeps a page from pushing the sidebar around: the column
     // may always shrink to the space the row gives it, and its own content
     // wraps or ellipsizes inside.
-    let fixed = matches!(s.tab,Tab::Settings | Tab::TestCenter | Tab::Moderation) || integrations::page_id(s.tab).is_some();
+    let fixed = matches!(s.tab,Tab::Settings | Tab::TestCenter | Tab::Moderation | Tab::Personality) || integrations::page_id(s.tab).is_some();
     let frame = col().grow(1.0).min_w(0.0).h_full().padding(if cx.window_size().0<670.0{16.0}else{26.0}).gap(18.0);
     let frame = if fixed {frame} else {frame.scroll(rune::ScrollSpec::default())};
     frame.key(format!("page-{}",s.tab.label()))
@@ -3441,7 +3440,8 @@ fn load_studio(s: &mut State) {
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx)
-        | moderation::poll_permissions(s, tx) | recommendations::poll(s, tx);
+        | moderation::poll_permissions(s, tx) | recommendations::poll(s, tx)
+        | integrations::poll_profile(s, tx);
     // Check after both the viewer and the bot. Either one can end the preview.
     waifu::call_view::sync(s, tx) || changed
 }

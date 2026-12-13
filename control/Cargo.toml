@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+base64 = "0.22.1"
 getrandom = "0.4.4"
 zeroize = "1.9"
 rune = { git = "https://github.com/anomalyco/rune", rev = "f283329b6dccddb8ba5f14e410a44761e273191f", features = ["native-file-dialog"] }

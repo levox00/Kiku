@@ -185,6 +185,11 @@ pub fn post(path: &str, body: &serde_json::Value) -> Result<serde_json::Value, S
     request("POST", path, Some(&body.to_string()), Some(&token))
 }
 
+/// Runs off the UI thread. Discord may need longer than local preference writes.
+pub(super) fn save_server_profile(body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    request_at(&endpoint(), "POST", "/api/integrations", Some(&body.to_string()), Some(&token()?), Duration::from_secs(20))
+}
+
 /// Best-effort model unload when the control app closes. A short timeout
 /// keeps the exit snappy, and a refusal (the bot is in a call) is ignored:
 /// the bot reloads the model on the next call anyway.

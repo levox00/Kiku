@@ -4,6 +4,14 @@ use super::*;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+mod profile;
+
+pub(super) static SERVER_PROFILE: Icon = Icon {
+    name: "server-profile",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="9" cy="10" r="2.3"/><path d="M5 16q4-5.5 8 0M16 10h3M16 14h2"/></g>"#,
+};
+
 const API: &str = "/api/integrations";
 const SERVER: &str = "integration-server";
 const REFRESH: &str = "integration-refresh";
@@ -64,7 +72,9 @@ pub(super) fn page_id(tab: Tab) -> Option<&'static str> {
 }
 
 fn active(s: &State) -> Option<&'static str> {
-    if s.tab == Tab::Moderation && s.integrations.safety {
+    if s.tab == Tab::Personality && s.integrations.profile {
+        Some("profile")
+    } else if s.tab == Tab::Moderation && s.integrations.safety {
         Some("safety")
     } else {
         page_id(s.tab)
@@ -74,6 +84,8 @@ fn active(s: &State) -> Option<&'static str> {
 #[derive(Default)]
 pub(super) struct Integrations {
     pub(super) safety: bool,
+    pub(super) profile: bool,
+    profile_task: Option<profile::Task>,
     servers: Vec<Server>,
     selected: usize,
     notice: String,
@@ -112,6 +124,7 @@ struct Setting {
 }
 
 enum Input {
+    Avatar(profile::Avatar),
     Toggle(bool),
     Select {
         id: String,
@@ -135,6 +148,11 @@ impl Setting {
         let original = settings.get(&key)?.clone();
         let kind = spec["type"].as_str()?;
         let input = match kind {
+            "avatar"
+                if key == "avatar" && matches!(original.as_str(), Some("default" | "custom")) =>
+            {
+                Input::Avatar(profile::Avatar::Keep)
+            }
             "toggle" => Input::Toggle(original.as_bool()?),
             "select" => Input::Select {
                 id: original.as_str()?.into(),
@@ -167,6 +185,7 @@ impl Setting {
 
     fn value(&self) -> Result<Value, String> {
         match &self.input {
+            Input::Avatar(choice) => Ok(choice.value(&self.original)),
             Input::Toggle(on) => Ok((*on).into()),
             Input::Select { id, options } => {
                 if options.iter().any(|(key, _)| key == id) || self.original == *id {
@@ -207,6 +226,9 @@ impl Form {
             let mut fields = Vec::new();
             for spec in section["fields"].as_array()? {
                 let setting = Setting::parse(spec, &page["settings"])?;
+                if matches!(setting.input, Input::Avatar(_)) && page["id"] != "profile" {
+                    return None;
+                }
                 if setting.key.is_empty() || !keys.insert(setting.key.clone()) {
                     return None;
                 }
@@ -226,7 +248,10 @@ impl Form {
     }
 
     fn dirty(&self) -> bool {
-        self.fields().any(|f| f.value().as_ref() != Ok(&f.original))
+        self.fields().any(|f| match &f.input {
+            Input::Avatar(choice) => !matches!(choice, profile::Avatar::Keep),
+            _ => f.value().as_ref() != Ok(&f.original),
+        })
     }
 
     // Channel and role options can change without a settings revision.
@@ -247,6 +272,7 @@ impl Form {
                     *id = previous
                 }
                 (Input::Toggle(on), Some(Input::Toggle(previous))) => *on = previous,
+                (Input::Avatar(choice), Some(Input::Avatar(previous))) => *choice = previous,
                 (Input::Number { edit, .. }, Some(Input::Number { edit: previous, .. }))
                 | (Input::Text { edit, .. }, Some(Input::Text { edit: previous, .. })) => {
                     *edit = previous
@@ -302,7 +328,7 @@ impl Integrations {
             let mut pages = HashMap::new();
             for p in source["pages"].as_array().ok_or(invalid)? {
                 let id = p["id"].as_str().ok_or(invalid)?;
-                let recognized = id == "safety"
+                let recognized = matches!(id, "safety" | "profile")
                     || navigation::GROUPS
                         .iter()
                         .flat_map(|(_, tabs)| *tabs)
@@ -569,7 +595,10 @@ fn refresh_button(s: &State) -> El {
 
 fn save_button(s: &State, page: &Page) -> El {
     let conflict = page.conflict();
-    let enabled = !s.integrations.offline && (conflict || page.form.dirty());
+    let profile = active(s) == Some("profile");
+    let enabled = !s.integrations.offline
+        && (!profile || s.integrations.profile_task.is_none())
+        && (conflict || page.form.dirty());
     let label = if conflict { "Discard draft" } else { "Save" };
     let key = if conflict {
         "integration-discard"
@@ -601,6 +630,8 @@ fn save_button(s: &State, page: &Page) -> El {
                     }
                 }),
             );
+        } else if profile {
+            button = accent_button(s, button.on_press_tx(profile::save), false, key);
         } else {
             button = accent_button(s, button.on_press(save), false, key);
         }
@@ -626,14 +657,29 @@ fn toolbar(s: &State, page: Option<&Page>) -> El {
     if panel.current().is_some() {
         controls = controls.child(dropdown::select(s, Field::Integration(Choice::Server)));
     }
-    let mut actions = row().gap(9.0).center_y().child(refresh_button(s));
+    let mut actions = row()
+        .gap(9.0)
+        .center_y()
+        .flex_wrap()
+        .child(refresh_button(s));
     if let Some(page) = page {
+        if active(s) == Some("profile")
+            && page.form.dirty()
+            && !page.conflict()
+            && panel.profile_task.is_none()
+        {
+            actions = actions.child(profile::cancel_button(s));
+        }
         actions = actions.child(save_button(s, page));
     }
     let mut bar = card_frame(s, "integration-controls")
         .key("integration-controls")
         .child(controls.child(actions));
-    let message = if panel.offline {
+    let message = if active(s) == Some("profile")
+        && let Some(task) = &panel.profile_task
+    {
+        task.status().to_owned()
+    } else if panel.offline {
         panel.notice.clone()
     } else if let Some(page) = page {
         if page.conflict() {
@@ -642,6 +688,13 @@ fn toolbar(s: &State, page: Option<&Page>) -> El {
             panel.notice.clone()
         } else if page.form.dirty() {
             "Unsaved changes. The saved settings still apply.".into()
+        } else if active(s) == Some("profile") {
+            let result = summary(page.latest["lastResult"].as_str().unwrap_or_default());
+            if result.is_empty() {
+                "Saved profile · No pending changes".into()
+            } else {
+                result
+            }
         } else {
             let result = summary(page.latest["lastResult"].as_str().unwrap_or_default());
             if result.is_empty() {
@@ -682,6 +735,14 @@ fn field(s: &State, setting: &Setting, section: usize, index: usize) -> El {
     }
     let mut group = col().w_full().gap(7.0);
     match &setting.input {
+        Input::Avatar(choice) => {
+            return group.child(caption).child(profile::picture(
+                s,
+                &key,
+                choice,
+                setting.original == "custom",
+            ));
+        }
         Input::Toggle(on) => {
             let control = switch(s, &key, *on, label, move |st| {
                 if let Input::Toggle(on) = &mut edit(st).sections[section].fields[index].input {
@@ -759,6 +820,9 @@ fn field(s: &State, setting: &Setting, section: usize, index: usize) -> El {
                         .child(box_input.single_line())
                 };
                 group = group.child(caption).child(field);
+                if active(s) == Some("profile") && setting.key == "nickname" {
+                    group = group.child(profile::reset_name(s, input.text.is_empty()));
+                }
             }
         }
     }
@@ -864,7 +928,7 @@ fn editor(s: &State, width: f32, pinned: bool) -> El {
         .and_then(|p| p.latest["description"].as_str())
         .unwrap_or_default();
     let mut body = col().w_full().gap(14.0);
-    if s.tab != Tab::Moderation {
+    if !matches!(s.tab, Tab::Moderation | Tab::Personality) {
         let mut title = page_title(s.tab, "");
         if !description.is_empty() {
             title = title.child(
@@ -883,6 +947,16 @@ fn editor(s: &State, width: f32, pinned: bool) -> El {
     if let Some(page) = page {
         if s.tab == Tab::Autonomy {
             body = body.child(autonomy_links(s, page));
+        }
+        if active(s) == Some("profile") {
+            body = body.child(profile::saved_names(s, page));
+            if s.integrations
+                .profile_task
+                .as_ref()
+                .is_some_and(|job| job.saving_here(s))
+            {
+                return body;
+            }
         }
         let sections = fields(s, page, width >= 1080.0);
         if pinned {
@@ -912,6 +986,24 @@ pub(super) fn page(s: &State, (width, height): (f32, f32)) -> El {
             .scroll(rune::ScrollSpec::default())
             .child(editor(s, width, false))
     }
+}
+
+pub(super) fn poll_profile(s: &mut State, tx: &mut Tx) -> bool {
+    profile::poll(s, tx)
+}
+
+pub(super) fn personality(s: &State, compact: bool, width: f32, reduced: bool) -> El {
+    let body = if s.integrations.profile {
+        editor(s, width, false)
+    } else {
+        personality_page(s, compact)
+    };
+    navigation::section_page(
+        s,
+        &[Destination::Character, Destination::ServerProfile],
+        body,
+        reduced,
+    )
 }
 
 pub(super) fn moderation_page(s: &State, width: f32, reduced: bool) -> El {
@@ -955,6 +1047,7 @@ fn demo() -> Value {
             "rows":[{"label":"Lounge","detail":"No activity during this preview."}]
         }));
     }
+    pages.push(profile::sample());
     json!({"ok":true,"servers":[{"id":"demo","name":"Demo server","pages":pages},
         {"id":"second","name":"Second server","pages":pages}]})
 }
@@ -966,7 +1059,19 @@ fn preview(s: &mut State, data: &Value, id: &str) {
         .update(data, None)
         .expect("invalid preview data");
     s.integrations.safety = id == "safety";
-    if !s.integrations.safety {
+    s.integrations.profile = id == "profile";
+    if s.integrations.profile || id == "character" {
+        s.tab = Tab::Personality;
+        s.identity_name = "Kiku".into();
+        s.name_input = TextEdit::new("Kiku");
+        s.brain.set_self("Kiku");
+        s.personality.loaded = true;
+        s.personality.presets = ["Calm", "Curious", "Playful"]
+            .into_iter()
+            .map(|name| (name.to_lowercase(), name.to_owned(), None))
+            .collect();
+        s.personality.preset = "calm".into();
+    } else if !s.integrations.safety {
         s.tab = navigation::GROUPS
             .iter()
             .flat_map(|(_, tabs)| *tabs)
@@ -1259,6 +1364,108 @@ mod tests {
                 assert!(rt.state.tab == tab, "{key} at {size:?}");
                 assert_eq!(rt.presented("Settings").unwrap().0, pinned);
                 assert!(rt.presented(REFRESH).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn server_profile_resets_and_toggle_are_local_until_save_and_cancel_restores_all() {
+        let mut rt = start(&demo(), "profile", (1180., 880.));
+        assert_eq!(active(&rt.state), Some("profile"));
+        let before = current(&rt.state)
+            .unwrap()
+            .request("demo", "profile")
+            .unwrap();
+        click(&mut rt, "profile-reset-name", 0.1);
+        click(&mut rt, "profile-reset-avatar", 0.5);
+        rt.update(|_, tx| tx.focus("integration-profile-inheritName", true));
+        rt.frame(0.9);
+        key(&mut rt, Key::Enter, 1.0);
+        let page = current(&rt.state).unwrap();
+        let body = page.request("demo", "profile").unwrap();
+        assert_eq!(
+            body["settings"],
+            json!({"nickname":"","inheritName":false,"avatar":null})
+        );
+        assert_eq!(rt.state.identity_name, "Kiku");
+        click(&mut rt, "profile-undo-avatar", 1.4);
+        assert_eq!(
+            current(&rt.state)
+                .unwrap()
+                .request("demo", "profile")
+                .unwrap()["settings"]["avatar"],
+            "custom"
+        );
+        click(&mut rt, "personality-Character", 1.8);
+        assert!(rt.presented("identity-name").is_some());
+        key(&mut rt, Key::Left, 2.2);
+        assert_eq!(active(&rt.state), Some("profile"));
+        assert!(current(&rt.state).unwrap().form.dirty());
+        click(&mut rt, SAVE, 2.6);
+        assert!(rt.state.integrations.notice.starts_with("Demo only"));
+        click(&mut rt, "profile-cancel", 3.0);
+        assert_eq!(
+            current(&rt.state)
+                .unwrap()
+                .request("demo", "profile")
+                .unwrap(),
+            before
+        );
+        click(&mut rt, "integration-profile-avatar", 3.4);
+        let (_, options) = rt.file_dialog().expect("server picture dialog");
+        assert!(!options.add_to_recent);
+        rt.resolve_file_dialog(None).unwrap();
+        assert!(!current(&rt.state).unwrap().form.dirty());
+        assert!(rt.state.integrations.profile_task.is_none());
+    }
+
+    #[test]
+    fn nickname_limit_and_reachable_controls_at_both_widths() {
+        for size in [(420., 480.), (1180., 850.)] {
+            let mut rt = start(&demo(), "profile", size);
+            rt.update(|st, _| {
+                let Input::Text { edit, .. } = &mut edit(st).sections[0].fields[0].input else {
+                    panic!()
+                };
+                *edit = TextEdit::new("🎧".repeat(33));
+            });
+            rt.frame(0.1);
+            let page = current(&rt.state).unwrap();
+            assert!(page.request("demo", "profile").unwrap_err().contains("32"));
+            for (i, key) in [
+                "personality-Character",
+                "personality-Server profile",
+                SERVER,
+                REFRESH,
+                "profile-cancel",
+                SAVE,
+                "integration-profile-nickname",
+                "profile-reset-name",
+                "integration-profile-avatar",
+                "profile-reset-avatar",
+                "integration-profile-inheritName",
+            ]
+            .iter()
+            .copied()
+            .enumerate()
+            {
+                let t = i as f64 + 0.5;
+                rt.update(move |_, tx| tx.scroll_into_view(key));
+                rt.frame(t);
+                rt.frame(t + 0.35);
+                let [x, y, w, h] = rt
+                    .presented(key)
+                    .unwrap_or_else(|| panic!("missing {key} at {size:?}"))
+                    .0;
+                assert!(
+                    x > 60.
+                        && y > 0.
+                        && w > 0.
+                        && h > 0.
+                        && x + w <= size.0 + 1.
+                        && y + h <= size.1 + 1.,
+                    "{key} at {x},{y} {w}x{h} on {size:?}"
+                );
             }
         }
     }

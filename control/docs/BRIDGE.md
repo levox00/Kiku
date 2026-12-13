@@ -86,11 +86,17 @@ a new call after unload.
 
 ## Discord integrations
 
-Authenticated GET returns `{ok, servers: [{id, name, pages}]}`. Each page includes its ID, display text, sections of fields with defaults and choices, `settings`, `revision`, `rows` and `lastResult`. The available page IDs are `chat`, `actions`, `gaming`, `events`, `soundboard`, `relationships`, `autonomy` and `safety`. The bridge never returns stored jokes, individual game diaries or reminder bodies here. Treat settings and recent moderation activity as private.
+Authenticated GET returns `{ok, servers: [{id, name, pages}]}`. Each page includes its ID, display text, sections of fields with defaults and choices, `settings`, `revision`, `rows` and `lastResult`. The available page IDs are `chat`, `actions`, `gaming`, `events`, `soundboard`, `relationships`, `autonomy`, `safety` and `profile`. The bridge never returns stored jokes, individual game diaries or reminder bodies here. Treat settings and recent moderation activity as private.
 
 The [Autonomy](AUTONOMY.md) page accepts settings only. There is no client-supplied target, return job or moderation command. Its activity rows include pending counts and remaining seconds at read time. They omit the voice session, member IDs and speech.
 
-POST `{guildId, page, revision, settings}` with the full flat values for that page from GET. The bot validates the fields against its current server schema and writes to SQLite only if the stored revision matches. Reload on conflict. A missing channel or role keeps its unavailable selection until explicitly replaced. All controls share the existing loopback authentication and 64 KiB request body limit. [Setup and permissions](DISCORD.md)
+POST `{guildId, page, revision, settings}` with the full flat values for that page from GET. The bot validates the fields against its current server schema and checks the revision. Reload on conflict. A missing channel or role keeps its unavailable selection until explicitly replaced. Loopback authentication applies to all pages. The request body limit is 64 KiB, with up to 530 KiB for the `profile` request. [Setup and permissions](DISCORD.md)
+
+### Server profile
+
+The `profile` page adds the bot’s current `displayName` and `conversationName`. An empty conversation name leaves the character settings in effect. The settings contain a string `nickname`, a boolean `inheritName` and the current `avatar` status (`custom` or `default`). To leave the picture unchanged, send back that status. Send `null` to reset it, or a `data:image/png;base64,` URI with a 256 × 256 PNG of up to 384 KiB to replace it. A blank nickname clears the server override.
+
+Studio crops and re-encodes the source image locally. The bridge receives no file path. Discord edits and the local inheritance setting are separate operations. Refresh the server profile after an uncertain result before retrying.
 
 ## Voice moderation
 

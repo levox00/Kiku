@@ -49,6 +49,12 @@ Leave both flags off to start. Discord makes direct bot mentions available witho
 
 Enabling a privileged intent changes which events Discord sends to the bot across its servers. Kiku still checks the server feature switches. Game activity also requires the person's `gaming on` and `presence on`. If Discord rejects an intent, return the corresponding flag to `0` and restart. You can always set a game manually.
 
+## Server profile
+
+Open [Personality → Server profile](UI.md#server-profile) for a nickname, picture and conversation name specific to one server. Grant the bot **Change Nickname** there to edit its nickname. If Discord declines an edit, check the bot’s server permissions and refresh the profile. Wait before retrying a rate-limited edit.
+
+**Use Discord name in conversations** starts off. Turning it on follows the bot’s current server nickname and falls back to its Discord display name. Changes made in Discord are reflected after Kiku receives the update. A missing or unsuitable name falls back to the character settings. The switch is stored locally for this bot and server. Discord stores the nickname and picture.
+
 ## Chat and recaps
 
 Choose **Where to respond**, edit the reply style and set the per-person cooldown. For reactions, give Kiku Read Message History and Add Reactions. The emoji rules recognize a small list of words for wins, laughter or sadness. **Include ordinary messages** adds reactions and eligible recap entries without a mention. AI replies still require a direct mention.

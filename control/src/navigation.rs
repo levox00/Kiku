@@ -57,6 +57,8 @@ pub(super) enum Destination {
     Page(Tab),
     Rules,
     Safety,
+    Character,
+    ServerProfile,
     Settings(SettingsSection),
     Tests(TestCenterView),
 }
@@ -68,6 +70,8 @@ impl Destination {
         match tab {
             Tab::Moderation if s.integrations.safety => Safety,
             Tab::Moderation => Rules,
+            Tab::Personality if s.integrations.profile => ServerProfile,
+            Tab::Personality => Character,
             Tab::Settings => Settings(s.settings_section),
             Tab::TestCenter => Tests(s.test_center_view),
             _ => Page(tab),
@@ -78,6 +82,7 @@ impl Destination {
         match self {
             Page(tab) => tab,
             Rules | Safety => Tab::Moderation,
+            Character | ServerProfile => Tab::Personality,
             Settings(_) => Tab::Settings,
             Tests(_) => Tab::TestCenter,
         }
@@ -88,6 +93,8 @@ impl Destination {
             Page(t) => t.label(),
             Rules => "Rules",
             Safety => "Safety",
+            Character => "Character",
+            ServerProfile => "Server profile",
             Settings(SettingsSection::Appearance) => "Appearance",
             Settings(SettingsSection::Connection) => "Connection",
             Settings(SettingsSection::Voice) => "Voice",
@@ -102,6 +109,8 @@ impl Destination {
             Page(t) => tab_icon(t),
             Rules => &moderation::SHIELD,
             Safety => &integrations::SAFETY,
+            Character => &ICON_PERSONALITY,
+            ServerProfile => &integrations::SERVER_PROFILE,
             Settings(SettingsSection::Appearance) => &PALETTE,
             Settings(SettingsSection::Connection) => &ICON_DUPLEX,
             Settings(SettingsSection::Voice) => &ICON_VOICE,
@@ -121,6 +130,11 @@ impl Destination {
             Settings(section) => s.settings_section = section,
             Tests(view) => s.test_center_view = view,
             Rules | Safety => integrations::show_moderation(s, self == Safety),
+            Character => s.integrations.profile = false,
+            ServerProfile => {
+                s.integrations.profile = true;
+                integrations::refresh(s);
+            }
             Page(tab) if integrations::page_id(tab).is_some() => integrations::refresh(s),
             _ => {}
         }
@@ -317,6 +331,7 @@ fn sections(s: &State, choices: &[Destination]) -> El {
         let prefix = match dest {
             Settings(_) => "settings",
             Rules | Safety => "moderation",
+            Character | ServerProfile => "personality",
             _ => "test-center",
         };
         let key = format!("{prefix}-{}", dest.label());

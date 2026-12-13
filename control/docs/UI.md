@@ -75,6 +75,19 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 
 Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-in recaps, roles and confirmation buttons, gaming, soundboard and events. Configure optional social details in **Companion → Relationships**. Choose a server on each page. **Save** applies to the selected page, and **Refresh** keeps other drafts. A changed revision requires you to review the draft before reloading.
 
+### Server profile
+
+Open **Personality → Server profile** and choose a Discord server. The two names above the editor show the current Discord name and the name Kiku uses in conversations. Set the default name under **Character**.
+
+1. Enter a **Server nickname** of up to 32 characters. **Reset nickname** clears it and restores the bot’s Discord display name after saving.
+2. Select **Choose picture** to preview a local PNG or JPEG up to 8 MiB and 4096 pixels per side. Studio crops the center to a square. **Undo picture** clears a pending change. **Reset picture** restores the global Discord avatar on save.
+3. Turn on **Use Discord name in conversations** to follow the bot’s current name on this server. Chat and Cascade apply it on the next reply. Rejoin a Duplex call to pick up a new name. With the switch off, the existing character settings apply.
+4. Choose **Save** for this server or **Cancel** to drop the draft. Only saving sends the cropped image to Discord. If a change fails, check [the bot’s permissions](DISCORD.md#server-profile) and use **Refresh** before trying again.
+
+[![Server profile for a demo server with the bot nickname Luna and Discord name inheritance enabled](../../docs/media/kiku-server-profile.png)](../../docs/media/kiku-server-profile.png)
+
+The preview uses synthetic data. Automated tests cover edits, resets, cancellation and server changes with simulated responses. No live Discord account or server was changed.
+
 ## Voice moderation
 
 To time Kiku’s own mutes, deafens or moves, use [Companion → Autonomy → Moderation recovery](AUTONOMY.md#moderation-recovery). Review the pending count before disabling any timers. Automatic returns do not restart a call or reattach a microphone.
@@ -264,6 +277,12 @@ $env:HARU_WINDOW = "1280x720"
 .\control\target\debug\haru-control.exe --scene appearance --scale 1 --snap control/target/appearance.png
 $env:HARU_WINDOW = "1180x830"
 .\control\target\debug\haru-control.exe --scene voice-api --scale 1 --snap control/target/voice-api.png
+$env:HARU_WINDOW = "1180x850"
+$env:KIKU_INTEGRATION_PAGE = "profile"
+.\control\target\debug\haru-control.exe --scene integrations --scale 1 --snap control/target/server-profile.png
+$env:KIKU_INTEGRATION_PAGE = "character"
+.\control\target\debug\haru-control.exe --scene integrations --scale 1 --snap control/target/character.png
+Remove-Item Env:KIKU_INTEGRATION_PAGE
 ```
 
 These preview scenes skip live initialization and preference writes. Earlier isolated checks covered Appearance, Connection, Voice, Runtime, the inspector and graph layout at seven sizes from 420×400 to 1400×900. The Appearance captures at two and four seconds matched with idle motion off and differed with it on. An offline restart in a separate local profile restored the tint and motion setting. No live Discord call or production memory session was used. The debug renderer exceeded the 16.7 ms frame budget during some transitions.
