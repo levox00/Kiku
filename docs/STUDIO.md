@@ -23,7 +23,8 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    .\INSTALL.cmd
    ```
 
-2. Create and install a bot in your Discord server with the `bot` and
+2. Skip this step for [local microphone](#local-microphone) calls.
+   For Discord, create and install a bot in your server with the `bot` and
    `applications.commands` scopes. Give it **View Channel**, **Connect** and
    **Speak** in the voice channel you plan to use. Get the token from your
    application's **Bot** page in the [Discord Developer Portal](https://discord.com/developers/applications).
@@ -39,11 +40,12 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    preset. To use a different stack, see **Alternative Cascade setup with
    llama.cpp and Piper** or **Duplex models and voices**.
 
-5. Open **`KIKU-CONTROL.cmd`**. Studio starts the bundled bot with your saved
-   token. On first setup, paste the bot token into **Connect Discord** and
+5. Open **`KIKU-CONTROL.cmd`**. Choose **Use microphone** for a local call.
+   With a saved token, Studio starts the bundled bot automatically unless you
+   disabled startup. To connect it, paste the token into **Connect Discord** and
    choose **Save and connect**. Leave **Server ID** blank for one server.
    If the bot belongs to several, enter the ID of the server for slash commands.
-   **Later** skips setup. Return through **Settings → Connection → Discord bot**.
+   You can return through **Settings → Connection → Discord bot**.
    Kiku checks the token and server with Discord before saving. Keep the
    local `.env` private because it holds the token in plain text.
 
@@ -318,6 +320,19 @@ and sections. The two arrows beside the logo do the same thing.
 **Join user** connects to that person's channel. To pick a channel yourself,
 choose **Browse channels**. The **Refresh** button next to **Voice channels**
 updates the list. Drag the wave in the banner to move it and release to let it settle.
+
+### Local microphone
+
+After updating to v0.26.0, rebuild the desktop as in step 3 and restart Studio and its host after your call. No model or token migration is required.
+
+1. Open **Workspace → Call → Local microphone**. Without a saved token this is the default. **Use microphone** or **Esc** dismisses the initial bot setup. If **Prepare voice** appears, use it to start the local service.
+2. Choose **System default** or a specific Windows input. **Refresh** detects a newly plugged-in device. If a saved input disappears, pick another one. Windows must allow desktop apps to use the microphone.
+3. Choose **Start conversation**. Wait for **Listening**, then check the input level as you speak. Replies use the Windows default output. Headphones help prevent echo.
+4. The mode button in the title bar returns to **Call**. Use **Leave call** before changing devices or modes. Closing the window that started a local call ends it.
+
+The local call uses Cascade and a separate personal profile. It does not join a Discord channel or route speech to Discord actions. A connected bot can stay online. Configured external dialogue and speech providers can still receive data. For on-device inference, select local models for all three stages.
+
+[![Call in local mode with the microphone off, the Windows input selector and Start conversation](media/kiku-local-call.png)](media/kiku-local-call.png)
 
 ### Kiku Waifu
 

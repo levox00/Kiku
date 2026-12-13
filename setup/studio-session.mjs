@@ -133,7 +133,7 @@ function deny(res, status, error) {
   return {ok:false, error};
 }
 
-export function studioLifecycle({session, connected, busy, shutdown, write, exists}) {
+export function studioLifecycle({session, connected, busy, shutdown, write, exists, localOnly=false}) {
   let phase = 'login', mutations = 0;
   const owns = value => !!session && validKey(value) && timingSafeEqual(Buffer.from(value), Buffer.from(session.key));
   const update = value => {
@@ -158,7 +158,7 @@ export function studioLifecycle({session, connected, busy, shutdown, write, exis
   const status = ({method, req, res}) => {
     if (method !== 'GET') return deny(res, 405, 'method');
     const ready = phase === 'ready' && !!connected();
-    return {ok:true, ready, managed:!!session, owned:owns(req.headers['x-kiku-session']),
+    return {ok:true, ready, ...(localOnly && {localOnly:true}), managed:!!session, owned:owns(req.headers['x-kiku-session']),
       phase:!ready && phase === 'ready' ? 'reconnecting' : phase};
   };
   const requestStop = ({method, body, res}) => {

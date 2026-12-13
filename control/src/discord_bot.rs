@@ -39,6 +39,8 @@ pub(super) struct Bot {
     pub(super) ready: bool,
     pub(super) managed: bool,
     pub(super) starting: bool,
+    pub(super) local_only: bool,
+    restart_discord: bool,
     pub(super) status: String,
     pub(super) detail: String,
     pub(super) failed: bool,
@@ -66,6 +68,8 @@ impl Default for Bot {
             ready: false,
             managed: false,
             starting: false,
+            local_only: false,
+            restart_discord: false,
             status: "Offline".into(),
             detail: String::new(),
             failed: false,
@@ -129,6 +133,7 @@ pub(super) fn init(s: &mut State) {
         return;
     }
     b.status = "Checking setup".into();
+    s.local.load();
     b.run(Action::Inspect);
 }
 
@@ -183,7 +188,7 @@ fn configure(root: &Path, bytes: Zeroizing<Vec<u8>>) -> Response {
     Ok(v)
 }
 
-fn launch(root: PathBuf) -> Result<Launch, &'static str> {
+fn launch(root: PathBuf, local: bool) -> Result<Launch, &'static str> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| "startup")?;
     let key = format!("{:032x}", u128::from_be_bytes(bytes));
@@ -214,6 +219,7 @@ fn launch(root: PathBuf) -> Result<Launch, &'static str> {
                     "-File",
                 ])
                 .arg(root.join("setup/start.ps1"))
+                .env("KIKU_LOCAL_HOST", if local { "1" } else { "0" })
                 .env("KIKU_STUDIO_SESSION", session)
                 .env("KIKU_STUDIO_PARENT", std::process::id().to_string())
                 .spawn()
@@ -308,6 +314,7 @@ impl Bot {
             "port" => "Local port 8765 is already in use. Check the running host.",
             "busy" => "Finish the active call or background task before stopping the bot.",
             "not_owned" => "Only the Studio window that started this bot can stop it.",
+            _ if self.local_only => "The local voice service stopped. Check the installation and try Prepare voice again.",
             _ => "The bot stopped unexpectedly. Run START.cmd to check startup diagnostics.",
         }.into();
     }
@@ -350,10 +357,17 @@ impl Bot {
             self.run(Action::Resolve);
             return;
         }
+        self.launch_host(false);
+    }
+
+    fn launch_host(&mut self, local: bool) {
+        self.local_only = local;
+        self.skipped = false;
         self.starting = true;
+        self.failed = false;
         self.status = "Starting".into();
         self.detail = "Checking the local installation…".into();
-        match launch(self.root.clone().unwrap()) {
+        match launch(self.root.clone().unwrap(), local) {
             Ok(proc) => self.launch = Some(proc),
             Err(code) => self.fail(code),
         }
@@ -449,6 +463,7 @@ impl Bot {
             "starting" => "Preparing the local model and Brain service…",
             "login" => "Signing in to Discord…",
             "registering" => "Registering server commands…",
+            "ready" if self.local_only => "Checking the local voice service…",
             "ready" => "Confirming the Discord connection…",
             "stopping" => "Disconnecting from Discord…",
             _ => {
@@ -485,6 +500,10 @@ impl Bot {
                     self.starting = false;
                     if stopped {
                         self.stopped();
+                        if std::mem::take(&mut self.restart_discord) {
+                            self.local_only = false;
+                            self.connect(true);
+                        }
                     } else if !self.failed && !self.skipped {
                         self.fail("startup");
                     }
@@ -500,6 +519,7 @@ impl Bot {
             return;
         }
         self.managed = self.launch.is_some() && v["owned"] == true;
+        self.local_only = v["localOnly"] == true;
         self.manual_host = v["managed"] == false;
         let ready = v["ready"] == true;
         if ready && !self.ready {
@@ -509,7 +529,9 @@ impl Bot {
         }
         self.ready = ready;
         self.starting = !ready;
-        self.status = if ready {
+        self.status = if ready && self.local_only {
+            "Local mode"
+        } else if ready {
             "Online"
         } else {
             match v["phase"].as_str() {
@@ -546,6 +568,46 @@ pub(super) fn later(s: &mut State) {
     b.detail.clear();
     if !b.ready {
         b.status = "Offline".into();
+    }
+    if !b.has_token && !s.joined {
+        s.local.selected = true;
+        s.local.remembered = true;
+        if !s.brain_ui.dev && b.root.is_some() {
+            s.local.save();
+            start_local(s);
+            if s.tab == super::Tab::Overview {
+                super::Destination::Page(super::Tab::Call).visit(s);
+            }
+        }
+    }
+}
+
+pub(super) fn start_local(s: &mut State) {
+    let b = &mut s.discord;
+    if s.offline
+        && !s.joined
+        && b.available
+        && b.root.is_some()
+        && b.launch.is_none()
+        && !b.busy
+        && !b.starting
+        && !b.ready
+    {
+        b.launch_host(true);
+    }
+}
+
+pub(super) fn reconnect(s: &mut State) {
+    if s.discord.ready && s.discord.managed && !s.joined && !s.discord.busy {
+        s.discord.restart_discord = true;
+        stop(s);
+    } else if s.offline {
+        s.discord.local_only = false;
+        s.local.selected = false;
+        start(s);
+    } else {
+        s.notices =
+            vec!["Restart Studio to connect Discord after the current operation finishes.".into()];
     }
 }
 
@@ -584,6 +646,12 @@ pub(super) fn stop(s: &mut State) {
 }
 
 pub(super) fn close(s: &State) {
+    if s.local.active {
+        let _ = bridge::post(
+            "/api/call/local/end",
+            &serde_json::json!({"pid":std::process::id()}),
+        );
+    }
     if let Some(child) = &s.discord.launch {
         if !child.stopping {
             let _ = bridge::stop_discord(&child.key);
@@ -600,14 +668,40 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return false;
     }
     let was_ready = b.ready;
-    let mut changed = b.check_child();
+    // Let Stop mark its own launcher before handling the process exit.
+    let stopping = b
+        .job
+        .as_ref()
+        .is_some_and(|(action, _)| *action == Action::Stop);
+    let restarting = b.restart_discord;
+    let mut changed = !stopping && b.check_child();
+    if restarting && !b.restart_discord && !s.joined {
+        s.local.selected = false;
+    }
     if b.job.as_ref().is_some_and(|(_, job)| job.is_finished()) {
         let (action, job) = b.job.take().unwrap();
-        b.complete(
-            action,
-            job.join().unwrap_or_else(|_| Err("config-error".into())),
-            s.offline,
-        );
+        let result = job.join().unwrap_or_else(|_| Err("config-error".into()));
+        let ok = result.is_ok();
+        b.complete(action, result, s.offline);
+        if ok && action == Action::Inspect && !b.has_token && !s.joined && b.available && s.offline
+        {
+            s.local.selected = true;
+            if s.local.remembered || !b.auto_start {
+                b.dialog = false;
+                b.launch_host(true);
+            }
+        }
+        if ok && action == Action::Save && b.has_token && !s.joined {
+            if b.local_only && b.ready && b.managed {
+                b.restart_discord = true;
+                b.run(Action::Stop);
+            } else if !b.local_only {
+                s.local.selected = false;
+            }
+        }
+        if !ok && action == Action::Stop {
+            b.restart_discord = false;
+        }
         changed = true;
     }
     if b.focus && b.dialog {
@@ -659,6 +753,9 @@ pub(super) fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         tx.wake_after(Duration::from_millis(100));
     }
     if !was_ready && b.ready {
+        if !s.joined && b.local_only {
+            s.local.selected = true;
+        }
         super::refresh_servers(s);
         match s.tab {
             Tab::Moderation if !s.integrations.safety => super::moderation::refresh(s),

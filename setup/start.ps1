@@ -28,7 +28,7 @@ try {
     }
     $stage = 'config'
     Write-StudioStage $stage
-    & $tools.node --input-type=module -e "import {loadConfig} from './setup/config.mjs'; loadConfig(process.cwd());"
+    & $tools.node --input-type=module -e "import {loadConfig} from './setup/config.mjs'; loadConfig(process.cwd(),{local:process.env.KIKU_LOCAL_HOST==='1'});"
     if ($LASTEXITCODE -ne 0) { throw 'Check .env before starting.' }
     $stage = 'gpu'
     if (-not (Test-Path -LiteralPath "$env:SystemRoot\System32\vulkan-1.dll")) { throw 'Vulkan runtime unavailable. Install the NVIDIA graphics driver.' }

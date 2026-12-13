@@ -5,6 +5,7 @@ import { ensure, UserError } from './store.js';
 import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames, trackParticipation } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
 import { NEMOTRON_BACKEND } from './nemotron.js';
+import { LOCAL_SPEAKER } from './local-call.js';
 const script=fileURLToPath(new URL('../bridge/live_audio.py',import.meta.url));
 const NEMOTRON_CALL_NOTICE = 'Native Nemotron supports only the caller’s microphone. For multiple speakers, select Parakeet under Models → Speech recognition, then use /join again.';
 export const liveCommands=[
@@ -109,6 +110,13 @@ export class LiveCalls {
   // and never use generated text, memory, or a spoken name to pick a target.
   onTranscript(segment){
     const session=this.lease.current;
+    if(segment.userId===LOCAL_SPEAKER && !session?.local)return;
+    if(session?.local){
+      if(!session.closed && !session.setupPending && !session.modelPaused && segment.userId===session.owner &&
+          segment.streamId && this.asr.speakers.get(session.owner)?.streamId===segment.streamId)
+        return this.cascade.onTranscript(segment);
+      return;
+    }
     if((this.moderation||this.integrations) && session && segment.text && segment.streamId){
       const {userId,streamId,text}=segment;
       const mic=session.mics.get(userId);
@@ -201,6 +209,12 @@ export class LiveCalls {
     const s=this.lease.current;
     const base={inCall:false,ready:false,voiceChannel:'Not connected',channelId:null,guildId:null,participants:[],state:'idle',startedAt:null,conversation:'Ready for /join',canJoin:true,pipeline:this.cascadeActive?'cascade':'semi-full-duplex'};
     if(!s)return base;
+    if(s.local){
+      if(guildId)return base;
+      return {...base,local:true,level:s.level,inCall:!s.closed,ready:!s.closed&&!s.setupPending,
+        voiceChannel:'Local microphone',participants:[{id:s.owner,name:'You'}],state:s.state,
+        startedAt:s.startedAt,conversation:s.state,canJoin:false,pipeline:'cascade'};
+    }
     const same=!guildId||s.guildId===guildId,joined=!!userId&&(s.owner===userId||s.mics.has(userId));
     const participants=[...s.mics.entries()].map(([id,m])=>({id,name:m.name||id}));
     return {
@@ -245,7 +259,7 @@ export class LiveCalls {
   // A lease can outlive its audio (failed setup, dropped connection, the bot was
   // moved by Discord). Detect that before telling the caller "another call".
   staleSession(i){
-    const s=this.lease.current;if(!s)return false;
+    const s=this.lease.current;if(!s||s.local)return false;
     if(s.closed||s.stopPromise)return true;
     const status=s.connection?.state?.status;
     if(status==='destroyed'||status==='disconnected')return true;
@@ -291,7 +305,7 @@ export class LiveCalls {
     const warn=[me?.serverMute?'Kiku is server-muted, so it cannot speak until you unmute it (right-click the bot in the member list).':'' ,me?.serverDeaf?'Kiku is server-deafened, so it cannot hear you until you undeafen it.':''].filter(Boolean).join(' ');
     return 'Kiku is connected. Just talk naturally! Use /leave to disconnect.'+moderation+(group?groupNotice():'')+(warn?' '+warn:'')+(started?.degradedNote?' '+started.degradedNote:'');
   }  async leave(i){
-    const s=this.lease.current;if(!s)return 'Kiku is not in a call.';
+    const s=this.lease.current;if(!s||s.local)return 'Kiku is not in a call.';
     if(s.guildId===i.guildId&&s.owner!==i.user.id&&(s.mics.has(i.user.id)||
       (!mayStop(s,i,this.isOperator)&&s.group&&i.member?.voice?.channelId===s.channelId))){
       s.profileOptOut.add(i.user.id);
@@ -355,7 +369,7 @@ export class LiveCalls {
   }
   detachMic(s,user){
     const m=s.mics.get(user);if(!m)return;s.mics.delete(user);
-    this.integrations?.chat?.voiceChanged(s.guildId,s.channelId);
+    if(!s.local)this.integrations?.chat?.voiceChanged(s.guildId,s.channelId);
     try{this.asr?.detach?.(user);}catch{}
     try{m.subscription.destroy();}catch{}try{m.decoder.delete();}catch{}m.input.clear();
     // Guests can leave before the caller. Commit each mic once on detach.
@@ -616,6 +630,7 @@ export class LiveCalls {
   stop(s,reason){
     if(s.stopPromise)return s.stopPromise;
     s.closed=true;s.state='Disconnecting';
+    s.audioPipe?.close();
     this.cascade?.avatar?.reset();
     s.setupAbort?.abort();
     if(s.brainVoiceStarted){s.brainVoiceStarted=false;try{this.notifyBrain?.({voiceBusy:false,callEnded:true});}catch{}}

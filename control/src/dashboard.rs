@@ -7,6 +7,18 @@ use rune::TextStyle;
 pub(super) fn call_control(s: &State, key: &'static str) -> El {
     let action = call_action(s);
     let (label, glyph) = match action {
+        CallAction::Local => (
+            if s.offline {
+                if s.discord.starting {
+                    "Preparing voice…"
+                } else {
+                    "Prepare voice"
+                }
+            } else {
+                "Start conversation"
+            },
+            &ICON_MIC,
+        ),
         CallAction::OpenSettings => ("Set target user", &ICON_SETTINGS),
         CallAction::Leave => ("Leave call", &HANG_UP),
         CallAction::JoinUser => ("Join user", &PHONE),
@@ -51,7 +63,9 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
     } else {
         "call-action"
     };
-    let title = if s.joined && !s.call_channel.is_empty() {
+    let title = if s.local.selected {
+        "Local microphone".into()
+    } else if s.joined && !s.call_channel.is_empty() {
         s.call_channel.clone()
     } else if s.joined {
         "In a call".into()
@@ -59,6 +73,11 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
         "No active call".into()
     };
     let detail = match call_action(s) {
+        CallAction::Local => "Microphone off  ·  Cascade".into(),
+        CallAction::Leave if s.local.ready => {
+            format!("Listening  ·  {}  ·  Cascade", call_duration(s))
+        }
+        CallAction::Leave if s.local.active => "Preparing voice models…".into(),
         CallAction::OpenSettings => {
             "Set a target user or choose a Discord voice channel.".to_string()
         }
@@ -81,7 +100,9 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
         actions = actions.child(open);
     }
     if overview {
-        let label = if s.joined {
+        let label = if s.local.selected {
+            "Microphone settings"
+        } else if s.joined {
             "Call details"
         } else {
             "Browse channels"
@@ -99,7 +120,7 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
                 .radius(9.0)
                 .center()
                 .on_press(|st: &mut State| Destination::Page(Tab::Call).visit(st))
-                .child(icon(&PHONE, 16.0).color(ink()))
+                .child(icon(if s.local.selected { &ICON_MIC } else { &PHONE }, 16.0).color(ink()))
                 .child(text(label).font(type_::LABEL).color(ink()))
                 .child(icon(&ARROW, 14.0).color(muted())),
         ));
@@ -125,7 +146,10 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
                         .w_full()
                         .center_y()
                         .gap(9.0)
-                        .child(icon(&PHONE, 21.0).color(s.tint.accent()))
+                        .child(
+                            icon(if s.local.selected { &ICON_MIC } else { &PHONE }, 21.0)
+                                .color(s.tint.accent()),
+                        )
                         .child(
                             text(title)
                                 .font(TextStyle::new(20.0, 640.0))
@@ -148,9 +172,15 @@ pub(super) fn session(s: &State, reduced: bool) -> El {
     // Keep the call buttons in the same row while the first avatar frame loads.
     let mut banner = row().w_full().center_y().flex_wrap().child(body);
     if let Some(avatar) = s.waifu.miniature() {
-        banner = banner.child(pressable(avatar.key("waifu-mini").role("button").label("Open Kiku Waifu")
-            .focusable(true).radius(10.0)
-            .on_press(|st:&mut State| Destination::Page(Tab::Waifu).visit(st))));
+        banner = banner.child(pressable(
+            avatar
+                .key("waifu-mini")
+                .role("button")
+                .label("Open Kiku Waifu")
+                .focusable(true)
+                .radius(10.0)
+                .on_press(|st: &mut State| Destination::Page(Tab::Waifu).visit(st)),
+        ));
     }
     ribbon_banner(s, reduced, banner)
 }
@@ -242,14 +272,14 @@ fn pipeline(s: &State) -> El {
                 .child(heading(&ICON_DUPLEX, "Voice pipeline"))
                 .child(el().grow(1.0))
                 .child(
-                    text(pipeline_label(s.duplex))
+                    text(pipeline_label(s.uses_duplex()))
                         .font(type_::LABEL)
                         .color(muted()),
                 ),
         )
         .child(rule());
     let mut stages = col().w_full().min_h(169.0);
-    if s.duplex {
+    if s.uses_duplex() {
         let model = s.models.iter().find(|m| !m.component && m.active);
         stages = stages
             .child(stage(
@@ -313,32 +343,34 @@ fn pipeline(s: &State) -> El {
             stages = stages.child(stage(s, name, glyph, m, format!("overview-stage-{rank}")));
         }
     }
-    body = body.child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(10.0)
-            .child(
-                text("Semi-full-duplex")
-                    .font(type_::BODY)
-                    .color(ink())
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-            .child(switch(
-                s,
-                "duplex",
-                s.duplex,
-                "Semi-full-duplex",
-                |st: &mut State| {
-                    if st.brain_ui.dev {
-                        st.duplex = !st.duplex;
-                    } else {
-                        set_duplex(st, !st.duplex);
-                    }
-                },
-            )),
-    );
+    if !s.local.selected {
+        body = body.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    text("Semi-full-duplex")
+                        .font(type_::BODY)
+                        .color(ink())
+                        .grow(1.0)
+                        .min_w(0.0),
+                )
+                .child(switch(
+                    s,
+                    "duplex",
+                    s.duplex,
+                    "Semi-full-duplex",
+                    |st: &mut State| {
+                        if st.brain_ui.dev {
+                            st.duplex = !st.duplex;
+                        } else {
+                            set_duplex(st, !st.duplex);
+                        }
+                    },
+                )),
+        );
+    }
     body.child(stages).child(rule()).child(
         row()
             .w_full()
@@ -592,7 +624,11 @@ pub(super) fn overview(s: &State, reduced: bool, width: f32) -> El {
         )
         .child(badge(subtitle, !s.offline && s.snap.error.is_empty()));
     if s.waifu.linked() {
-        head = head.child(navigation::link(s,"overview-waifu",Destination::Page(Tab::Waifu)));
+        head = head.child(navigation::link(
+            s,
+            "overview-waifu",
+            Destination::Page(Tab::Waifu),
+        ));
     }
     let info = col()
         .w_full()

@@ -14,13 +14,13 @@
   <a href="docs/i18n/README.ko.md">한국어</a>
 </p>
 
-**Talk to an AI in a Discord voice channel.** Kiku Discord Studio runs speech recognition, conversation and voice generation on your Windows PC by default. You can try your first call without an avatar or camera.
+**Talk to Kiku through your microphone or in a Discord voice channel.** Kiku runs speech recognition, conversation and voice generation on your Windows PC by default. A one-on-one call needs no Discord account, bot token or camera.
 
 **[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Release](https://github.com/levox00/Kiku/releases/latest)
 
 > **First call**
 >
-> After setup, join a voice channel and type `/join`. Ask “What is two plus two?” You should hear Kiku answer in the channel. Type `/leave` to disconnect.
+> In **Call → Local microphone**, select an input and choose **Start conversation**. Speak when the banner says **Listening**. Use **Leave call** to close the microphone.
 
 [![Overview with sample data showing the call controls, three voice stages and GPU memory.](docs/media/kiku-overview.png)](docs/STUDIO.md#desktop-tour)
 
@@ -39,10 +39,10 @@ cd Kiku
 cargo build --locked --manifest-path control/Cargo.toml
 ~~~
 
-1. In the [Discord Developer Portal](https://discord.com/developers/applications), create a bot and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak** in the voice channel.
-2. Run `KIKU-CONTROL.cmd`. Windows shows [Kiku Studio](control/docs/UI.md#windows-taskbar) on the taskbar. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
+1. Run `KIKU-CONTROL.cmd`. Windows shows [Kiku Studio](control/docs/UI.md#windows-taskbar) on the taskbar. Without a token, select **Use microphone** on first launch. Studio remembers this choice and keeps the mic off until you start a conversation.
+2. For Discord only, create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak**. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
 3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). In **Models**, check the three stages – Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B and VoxCPM2. Allow extra time for the first reply while the models load.
-4. Join the voice channel, run `/join` and say a short sentence. After Kiku replies, use `/leave`.
+4. Choose a [local microphone](docs/STUDIO.md#local-microphone) in **Call**, or join a Discord voice channel and run `/join`. On Discord, use `/leave` to disconnect.
 
 <details>
 <summary>The bot stops before connecting on v0.15.0 or v0.16.0</summary>

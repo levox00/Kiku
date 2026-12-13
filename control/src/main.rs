@@ -13,6 +13,8 @@ mod controls;
 mod recommendations;
 mod navigation;
 mod dashboard;
+mod local_audio;
+mod local_call;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
 mod speech_api;
@@ -231,6 +233,7 @@ impl Default for PersonalityForm {
 
 struct State {
     discord: discord_bot::Bot,
+    local: local_call::Local,
     tab: Tab,
     history: navigation::History,
     waifu: waifu::Companion,
@@ -358,6 +361,7 @@ impl Default for State {
         // Demo values until the bridge (docs/BRIDGE.md) provides live data.
         Self {
             discord: discord_bot::Bot::default(),
+            local: local_call::Local::default(),
             tab: Tab::Overview,
             history: navigation::History::default(),
             waifu: waifu::Companion::default(),
@@ -548,10 +552,11 @@ fn refresh_status(st: &mut State) {
             st.model_switching = model["switching"].as_bool().unwrap_or(false);
             st.model_loading = model["loading"].as_bool().unwrap_or(false);
             st.model_last_error = model["lastError"].as_str().unwrap_or("").to_string();
+            if v["localOnly"] == true { st.local.selected = true; }
             apply_call(st, &v["call"]);
             st.waifu.observe_call(&v["call"], v["join"]["pending"] == true);
             if v["join"]["pending"].as_bool() == Some(true) {
-                st.notices = vec!["Loading models and joining the call…".into()];
+                st.notices = if st.local.active { vec![] } else { vec!["Loading models and joining the call…".into()] };
             } else if let Some(error) = v["join"]["error"].as_str().filter(|x| !x.is_empty()) {
                 st.notices = vec![error.to_string()];
             } else if v["call"]["inCall"].as_bool() == Some(true) && st.notices.first().is_some_and(|x| x.contains("joining the call") || x.contains("10060")) {
@@ -710,6 +715,7 @@ fn apply_call(st: &mut State, call: &serde_json::Value) {
     if !call.is_object() {
         return;
     }
+    st.local.observe(call);
     if let Some(channel) = call["voiceChannel"].as_str() {
         st.call_channel = channel.to_string();
     }
@@ -794,7 +800,8 @@ fn join_channel(st: &mut State, guild: &str, channel: &str) {
 }
 
 fn leave_call(st: &mut State) {
-    match bridge::post("/api/call/leave", &serde_json::json!({})) {
+    let path=if st.local.active {"/api/call/local/end"} else {"/api/call/leave"};
+    match bridge::post(path, &serde_json::json!({})) {
         Ok(v) => {
             st.joined = v["call"]["inCall"].as_bool().unwrap_or(false);
             st.join_grace = 0;
@@ -1647,7 +1654,7 @@ fn stack_vram(s: &State) -> StackVram {
         || (s.model_job["running"].as_bool() == Some(true) && matches!(s.model_job["action"].as_str(), Some("load" | "disable"))) {
         return StackVram::Unknown;
     }
-    let selected: Vec<&ModelRow> = if s.duplex {
+    let selected: Vec<&ModelRow> = if s.uses_duplex() {
         let rows: Vec<_> = s.models.iter().filter(|m| !m.component && m.active).collect();
         if rows.len() != 1 { return StackVram::Incomplete; }
         rows
@@ -1672,10 +1679,10 @@ fn stack_vram(s: &State) -> StackVram {
 }
 
 fn stack_vram_presentation(s: &State) -> (String, String, rune::Color) {
-    let architecture = if s.duplex { "Speech-to-speech" } else { "Cascade" };
+    let architecture = if s.uses_duplex() { "Speech-to-speech" } else { "Cascade" };
     match stack_vram(s) {
         StackVram::Unknown => ("Stack VRAM: unknown".into(), "GPU telemetry or a model estimate is unavailable; fit cannot be determined.".into(), dim()),
-        StackVram::Incomplete => ("Stack VRAM: select models".into(), format!("Select {} to estimate VRAM.", if s.duplex { "a speech-to-speech model" } else { "speech recognition, conversation and voice models" }), dim()),
+        StackVram::Incomplete => ("Stack VRAM: select models".into(), format!("Select {} to estimate VRAM.", if s.uses_duplex() { "a speech-to-speech model" } else { "speech recognition, conversation and voice models" }), dim()),
         StackVram::Estimate { used_gb, additional_gb, total_gb, reserve_gb } => {
             let projected = used_gb + additional_gb;
             let (label, color) = if projected > total_gb { ("over", oklch(0.73, 0.15, 25.0)) }
@@ -1714,7 +1721,9 @@ fn status_strip(s: &State, width: f32) -> El {
     let compact = width < 860.0;
     let narrow = width < 700.0;
     let model = model_text(s);
-    let call = if s.joined { "Connected".to_string() } else { "Idle".to_string() };
+    let call = if s.local.selected {
+        if s.local.ready { "Local · Live" } else if s.local.active { "Local · Starting" } else { "Local · Off" }
+    } else if s.joined { "Discord · Live" } else { "Discord" };
     let mut strip = row().w_full().h(58.0).px(if narrow { 10.0 } else { 22.0 }).center().gap(if narrow { 4.0 } else { 14.0 })
         .fill(panel())
         .border_gradient(1.0, rim(), rim_low())
@@ -1731,7 +1740,14 @@ fn status_strip(s: &State, width: f32) -> El {
     if width >= 1200.0 {
         strip = strip.child(chip("MODEL", model, false).max_w(240.0));
     }
-    if width >= 850.0 { strip = strip.child(chip("CALL", call, s.joined)); }
+    let color=if s.joined {s.tint.accent()} else {ink()};
+    let mut mode=row().h(30.).px(if narrow {6.} else {10.}).gap(6.).radius(8.).center()
+        .role("button").label(format!("Call mode · {call}")).focusable(true)
+        .on_press(|st:&mut State| Destination::Page(Tab::Call).visit(st))
+        .child(icon(if s.local.selected {&ICON_MIC} else {&navigation::SERVERS},15.).color(color));
+    let short=if s.local.selected {if s.local.ready {"Live"} else {"Local"}} else {"Discord"};
+    mode=mode.child(text(if width>=580. || (width>=480. && !s.joined) {call} else {short}).font(type_::LABEL).color(color));
+    strip=strip.child(controls::button(s,"status-call-mode",mode));
     if s.joined {
         let mut leave = row().h(30.0).px(if narrow { 7.0 } else { 10.0 }).gap(7.0).radius(8.0).center()
             .role("button").label("Leave call").focusable(true)
@@ -1928,6 +1944,7 @@ fn meter(s: &State, ratio: f32) -> El {
 /// Settings to configure one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CallAction {
+    Local,
     Leave,
     JoinUser,
     OpenSettings,
@@ -1936,6 +1953,8 @@ enum CallAction {
 fn call_action(s: &State) -> CallAction {
     if s.joined {
         CallAction::Leave
+    } else if s.local.selected {
+        CallAction::Local
     } else if valid_discord_id(s.target_user.text.trim()) {
         CallAction::JoinUser
     } else {
@@ -1946,6 +1965,7 @@ fn call_action(s: &State) -> CallAction {
 fn run_call_action(st: &mut State) {
     match call_action(st) {
         CallAction::Leave => leave_call(st),
+        CallAction::Local => local_call::start(st),
         CallAction::JoinUser => join_user(st),
         CallAction::OpenSettings => open_connection(st),
     }
@@ -2179,7 +2199,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     let paused = s.joined && s.resident_models["requirements"].as_array().is_some_and(|rows| rows.iter().any(|r|
         r["id"].as_str()==Some(m.id.as_str()) && r["state"]=="paused"));
     let use_label = if paused { "Load" } else if m.loaded || (m.active && (is_tts || is_asr || is_embedding)) { "Selected" } else if m.active { "Load" } else { "Use" };
-    let call_matches = !s.joined || if s.resident_models["pipeline"].as_str().unwrap_or(pipeline_name(s.duplex))=="cascade" {
+    let call_matches = !s.joined || if s.resident_models["pipeline"].as_str().unwrap_or(pipeline_name(s.uses_duplex()))=="cascade" {
         cascade
     } else { !cascade || is_asr || is_embedding || m.id.starts_with("brain-") };
     let use_enabled = ready && actionable && use_label != "Selected" && !busy_job && call_matches
@@ -2465,7 +2485,7 @@ fn component_library(s: &State, columns: usize) -> El {
         let rows: Vec<_> = components.iter().copied().filter(|m| role_rank(&m.role) == rank).collect();
         if !rows.is_empty() {
             count += rows.len();
-            list = list.child(model_group(s, title, kind, symbol, &rows, true, pipeline_name(s.duplex), columns));
+            list = list.child(model_group(s, title, kind, symbol, &rows, true, pipeline_name(s.uses_duplex()), columns));
         }
     }
     if count == 0 {
@@ -2475,12 +2495,12 @@ fn component_library(s: &State, columns: usize) -> El {
 }
 
 fn models_list(s: &State, columns: usize) -> El {
-    let pipeline = pipeline_name(s.duplex);
+    let pipeline = pipeline_name(s.uses_duplex());
     let rows: Vec<_> = s.models.iter().filter(|m| !m.component && m.support != "download-only").collect();
     let external: Vec<_> = s.models.iter().filter(|m| m.support == "download-only").collect();
     let mut list = col().w_full().gap(8.0);
     if rows.is_empty() {
-        if s.duplex {
+        if s.uses_duplex() {
             list = list.child(text("No speech-to-speech models reported. Check your installation and refresh.").font(type_::BODY).color(muted()).w_full().max_lines(3));
         }
     } else {
@@ -2516,8 +2536,8 @@ fn models_card(s: &State, columns: usize) -> El {
             else { format!("{label} · {phase}…") };
         body=body.child(text(detail).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate());
     }
-    body=body.child(text(format!("{} · {}",pipeline_label(s.duplex),pipeline_hint(s.duplex))).font(type_::LABEL).color(dim()).w_full().max_lines(3))
-        .child(if s.duplex {
+    body=body.child(text(format!("{} · {}",pipeline_label(s.uses_duplex()),pipeline_hint(s.uses_duplex()))).font(type_::LABEL).color(dim()).w_full().max_lines(3))
+        .child(if s.uses_duplex() {
             card_inner("").child(models_list(s, columns)).child(component_library(s, columns))
         } else {
             card_inner("").child(component_library(s, columns)).child(models_list(s, columns))
@@ -2816,6 +2836,11 @@ fn notices_card(s: &State) -> El {
 }
 
 fn call_page(s: &State, reduced: bool) -> El {
+    let mut page=col().w_full().gap(16.0)
+        .child(page_title(Tab::Call,""))
+        .child(dashboard::session(s,reduced))
+        .child(local_call::switcher(s));
+    if s.local.selected { return local_call::page(s,page); }
     let mut servers = col().w_full().gap(12.0)
         .child(row().w_full().center_y().gap(8.0)
             .child(text("Voice channels").font(rune::TextStyle::new(16.0,620.0)).color(ink()))
@@ -2849,15 +2874,12 @@ fn call_page(s: &State, reduced: bool) -> El {
             servers = servers.child(card(s, format!("{} · {} members", g.name, g.members), channels));
         }
     }
-    let mut page=col().w_full().gap(16.0)
-        .child(page_title(Tab::Call,""))
-        .child(dashboard::session(s,reduced));
     if s.joined {
         page = page.child(card(s,"CALL DETAILS",in_call_details(s)));
     } else {
         let mut details = row().w_full().center_y().gap(18.0).flex_wrap();
         for (glyph,title,value) in [(&ICON_PERSONALITY,"Target user",if s.target_user.text.trim().is_empty(){"Not set".to_string()}else{s.target_user.text.clone()}),
-            (&ICON_DUPLEX,"Voice pipeline",pipeline_label(s.duplex).to_string())] {
+            (&ICON_DUPLEX,"Voice pipeline",pipeline_label(s.uses_duplex()).to_string())] {
             details=details.child(row().gap(7.0).center_y().child(icon(glyph,15.0).color(muted()))
                 .child(text(title).font(type_::LABEL).color(dim())).child(text(value).font(type_::LABEL).color(ink()).max_lines(1).truncate()));
         }
@@ -3475,7 +3497,7 @@ fn initial() -> State {
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
-        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
+        arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
         return s;
@@ -3526,7 +3548,7 @@ fn load_studio(s: &mut State) {
 // request per second in rotation (status, events, power, models) keeps the
 // main thread blocked for a few milliseconds instead of a burst.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
-    let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx)
+    let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx) | local_call::poll(s,tx)
         | moderation::poll_permissions(s, tx) | recommendations::poll(s, tx)
         | integrations::poll_profile(s, tx);
     // Check after both the viewer and the bot. Either one can end the preview.
@@ -3848,6 +3870,15 @@ fn window_size() -> (f32, f32) {
 }
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--local-audio") => return local_audio::worker(&args.next().unwrap_or_default()),
+        Some("--list-local-inputs") => {
+            println!("{}", serde_json::json!(local_audio::inputs()));
+            return;
+        }
+        _ => {}
+    }
     discord_bot::prepare_directory();
     #[cfg(windows)]
     rune::set_app_icon_resource(1);
@@ -3884,6 +3915,8 @@ fn main() {
             ("test-preview", seed_test_center),
             ("call-models", seed_call_models),
             ("workspace-preview", seed_workspace),
+            ("local-call", local_call::preview),
+            ("discord-call", |s| {seed_workspace(s); s.tab=Tab::Call;}),
             ("model-advisor", recommendations::seed),
             ("advisor-filters", |s| { recommendations::seed(s); s.advisor.filters = true; }),
             ("voice-design", seed_vox),
@@ -3891,7 +3924,7 @@ fn main() {
             ("voice-drama", seed_voice_drama),
             ("voice-s2-pro", seed_voice_s2),
             ("voice-reference", |s| { seed_vox(s); s.tts_reference_editor = Some(true); }),
-            ("discord-setup", |s| { seed_workspace(s); discord_bot::open(s); }),
+            ("discord-setup", |s| { local_call::preview(s); s.tab=Tab::Overview; discord_bot::open(s); }),
             ("discord-later", |s| { seed_workspace(s); discord_bot::later(s); }),
             ("discord-connection", |s| {
                 seed_workspace(s);

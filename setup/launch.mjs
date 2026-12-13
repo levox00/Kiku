@@ -82,26 +82,28 @@ async function main(){
   parent=watchStudioParent(session,()=>{if(!stopping)studioMarker(session,'stopping');stop();});
   parent.check();
   if(stopping)return;
-  const c=loadConfig(root),studioEnv=studioHostEnv(root,c.entry,session),t=loadTools(root),env=safeEnv();
+  const local=process.env.KIKU_LOCAL_HOST==='1';
+  const c=loadConfig(root,{local}),studioEnv=studioHostEnv(root,c.entry,session),t=loadTools(root),env=safeEnv();
   unlock=acquireLauncherLock(root);
   if(process.env.HARU_SPEECH_EXE&&!existsSync(process.env.HARU_SPEECH_EXE))throw new Error('The speech.cpp runtime is missing. Run START.cmd again to restore it.');
   process.env.HARU_SPEECH_EXE=findSpeechExe();
   if(!process.env.HARU_SPEECH_EXE)console.log('[Model] speech.cpp not found yet. START.cmd downloads it; the bot will start without a loaded model.');
   let duplex=false;
   try { const p=JSON.parse(readFileSync(resolve(dataDir,'control-settings.json'),'utf8')); duplex=typeof p.duplex==='boolean'?p.duplex:p.cascadeEnabled===false; } catch {}
-  if(duplex) await ensureModel(t,env,c.hf);
+  if(duplex&&!local) await ensureModel(t,env,c.hf);
   if(stopping)return;
   await ensureBrainService(env);
   parent.check();
   if(stopping)return;
   // From here the host owns cancellation and can check calls and jobs.
   parent.close();
-  console.log('[Discord] Starting the JavaScript bot. The selected voice architecture controls which models are loaded.');
+  console.log(local?'[Studio] Starting microphone mode.':'[Discord] Starting the JavaScript bot. The selected voice architecture controls which models are loaded.');
   const bot=child(t.node,[c.entry],{...env,DISCORD_TOKEN:c.token,DISCORD_GUILD_ID:c.guild,DISCORD_OPERATOR_IDS:c.operators.join(','),HARU_PYTHON:t.python,HARU_SPEECH_EXE:process.env.HARU_SPEECH_EXE||'',HARU_MODEL_DEVICE:process.env.HARU_MODEL_DEVICE||'gpu',FFMPEG_PATH:t.ffmpeg,FFPROBE_PATH:t.ffprobe,HARU_DATA_DIR:dataDir,HARU_HF_TOKEN:c.hf,HARU_BRAIN_URL:process.env.HARU_BRAIN_URL||'',HARU_BRAIN_TOKEN:process.env.HARU_BRAIN_TOKEN||'',KIKU_VOICE_ENDPOINT:process.env.KIKU_VOICE_ENDPOINT??c.voiceEndpoint,KIKU_VOICE_SENTENCE:process.env.KIKU_VOICE_SENTENCE??c.voiceSentence,KIKU_VOICE_DIALOG_DRAFT:process.env.KIKU_VOICE_DIALOG_DRAFT??c.voiceDialogDraft,KIKU_DIALOG_MTP:process.env.KIKU_DIALOG_MTP??c.dialogMtp,
     KIKU_SOV_OMNI_URL:c.sovOmniUrl,KIKU_SOV_OMNI_KEY:c.sovOmniKey,
     ...c.discordOptions,
     ...c.cascadeOverrides,
     ...studioEnv,
+    KIKU_LOCAL_HOST:local?'1':'0',
     KIKU_NERVE_DRAFT:process.env.KIKU_NERVE_DRAFT??c.nerveDraft,
     KIKU_NEMOTRON_DEVICE:process.env.KIKU_NEMOTRON_DEVICE??c.nemotronDevice,
     KIKU_VOICE_SAVED_CLOCK:process.env.KIKU_VOICE_SAVED_CLOCK??c.voiceSavedClock,

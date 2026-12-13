@@ -14,17 +14,21 @@ After upgrading, finish any active call, close the old window and run `KIKU-CONT
 
 ## Connect Discord
 
-After [installation and build](../../README.md#getting-started), open `KIKU-CONTROL.cmd`. Studio starts the bundled Discord bot in the background. The first launch can take a few minutes while the launcher prepares speech.cpp and any required Duplex weights.
+After [installation and build](../../README.md#getting-started), open `KIKU-CONTROL.cmd`. Without a token, Studio defaults to **Local microphone**. With a saved token and automatic startup enabled, Studio starts the bundled bot in the background.
 
-![Connect Discord dialog with a masked token field, optional server ID, Developer Portal link and Later and Save and connect buttons](../../docs/media/kiku-discord-setup.png)
+![Connect Discord with a masked token field, optional server ID, Use microphone and Save and connect](../../docs/media/kiku-discord-setup.png)
 
 1. Invite the bot to your server and paste the token from your application's **Bot** page. Studio keeps the field masked. Use the clear button to erase an unsaved entry.
 2. Leave **Server ID** blank when the bot belongs to one server. For multiple servers, enable Developer Mode in Discord, right-click the server for slash commands and choose **Copy Server ID**.
 3. Choose **Save and connect**. Kiku verifies the token and server with Discord before it writes the local `.env`. A failed check leaves the previous file intact. This file contains the token in plain text. Keep it private.
 
-Use **Later** or **Esc** to clear your draft and work without a bot. A banner offers **Set up Discord** and points to **Settings → Connection**. With automatic startup enabled, Studio asks again the next time it opens without credentials.
+### Local microphone
 
-![Studio after Later, showing a shortcut back to Discord setup and the Settings → Connection reminder](../../docs/media/kiku-discord-later.png)
+Choose **Use microphone** or press **Esc** to clear your draft and skip bot setup on future launches. Open **Workspace → Call** or click the mode button in the title bar. Pick a Windows microphone and choose **Start conversation**. Studio remembers your input. Use **Leave call** to stop capture before switching modes. See the [local call guide](../../docs/STUDIO.md#local-microphone) for provider and output settings.
+
+![Local microphone mode with System default selected and capture off](../../docs/media/kiku-local-call.png)
+
+The Windows build enumerated real input devices. The host and audio tests used synthetic input and simulated inference. No live microphone conversation was recorded or tested.
 
 ### Settings → Connection → Discord bot
 

@@ -2,7 +2,7 @@ KIKU DISCORD STUDIO 0.25.1 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
-KIKU-CONTROL.cmd   Open Studio and start the bundled Discord bot.
+KIKU-CONTROL.cmd   Open Studio for microphone or Discord calls.
 START.cmd          Run the bot separately with a visible console.
 
 Windows shows Kiku Studio on the taskbar. After upgrading, rebuild with
@@ -27,17 +27,20 @@ FIRST SETUP
    plus Python and CUDA libraries). VoxCPM2 requires BF16-capable CUDA.
    To skip these downloads, set $env:KIKU_INSTALL_NERVE='0' in PowerShell
    before running .\INSTALL.cmd. Existing setups keep saved selections.
-3. Create and invite a bot at https://discord.com/developers/applications
+3. For Discord only, create a bot at https://discord.com/developers/applications
    with the bot and applications.commands scopes. Give it View Channel,
    Connect and Speak in the target channel. Get the token on the Bot page.
 4. Build the Windows app from the repository root in PowerShell with
    cargo build --locked --manifest-path control/Cargo.toml
-5. Open KIKU-CONTROL.cmd. Paste the token in Connect Discord. You can
+5. Open KIKU-CONTROL.cmd. Choose Use microphone to continue without a bot.
+   Under Call > Local microphone, select your input and click Start conversation.
+   Replies play through your Windows default device. Leave call closes the mic.
+   For Discord, paste the token in Connect Discord. You can
    leave Server ID blank if the bot belongs to just one server. Otherwise
    copy the server ID in Discord with Developer Mode enabled.
    Choose Save and connect. Kiku verifies the token and server with Discord
    and stores the credentials in plain text in .env. Never share that file.
-   Later or Esc skips setup. Return via Settings > Connection > Discord bot.
+   Return via Settings > Connection > Discord bot to add a token later.
 
 START AND CHOOSE MODELS
 -----------------------

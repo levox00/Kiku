@@ -45,8 +45,8 @@ static BACK: Icon = Icon {
 };
 
 pub(super) const GROUPS: &[(&str, &[Tab])] = &[
-    ("WORKSPACE", &[Tab::Overview]),
-    ("DISCORD", &[Tab::Call, Tab::Moderation, Tab::Chat, Tab::Actions, Tab::Gaming, Tab::Events, Tab::Soundboard]),
+    ("WORKSPACE", &[Tab::Overview, Tab::Call]),
+    ("DISCORD", &[Tab::Moderation, Tab::Chat, Tab::Actions, Tab::Gaming, Tab::Events, Tab::Soundboard]),
     ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Autonomy, Tab::Relationships, Tab::Waifu]),
     ("TOOLS", &[Tab::Models, Tab::TestCenter]),
     ("APP", &[Tab::Settings, Tab::Logs]),
@@ -620,6 +620,33 @@ mod tests {
             assert!(rt.state.tab == Tab::Logs);
             click(&mut rt, "Moderation", 0.6);
             assert!(rt.state.tab == Tab::Moderation);
+        }
+    }
+
+    #[test]
+    fn microphone_picker_and_call_mode_stay_in_sync() {
+        for size in [(520.,780.), (1280.,850.)] {
+            let mut rt=workspace(size);
+            rt.update(|s,_|local_call::preview(s));
+            rt.frame(0.1);
+            assert!(call_action(&rt.state)==CallAction::Local);
+            assert!(rt.presented("refresh-channels").is_none());
+            click(&mut rt,"local-microphone",0.6);
+            click(&mut rt,"local-microphone-wasapi:demo",1.);
+            assert_eq!(rt.state.local.device,"wasapi:demo");
+            click(&mut rt,"mode-discord",1.5);
+            assert!(rt.presented("local-microphone").is_none());
+            assert!(rt.presented("refresh-channels").is_some());
+            click(&mut rt,"mode-local",2.);
+            rt.update(|s,_|{
+                s.joined=true;
+                apply_call(s,&serde_json::json!({"local":true,"inCall":true,"ready":true,"level":0.65}));
+            });
+            rt.frame(2.5);
+            click(&mut rt,"mode-discord",3.);
+            click(&mut rt,"local-microphone",3.5);
+            assert!(rt.state.local.selected && rt.state.local.ready && rt.state.dropdown.is_none());
+            assert!(call_action(&rt.state)==CallAction::Leave);
         }
     }
 

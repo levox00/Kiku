@@ -1,0 +1,176 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {loadConfig} from '../setup/config.mjs';
+import {LiveCalls} from '../src/live.js';
+import {FRAME_BYTES} from '../src/live-audio.js';
+import {startLocal, audioPipe, LOCAL_SPEAKER} from '../src/local-call.js';
+
+const temp=t=>{
+  const dir=mkdtempSync(join(tmpdir(),'kiku-mic-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:4}));
+  return dir;
+};
+
+test('local launch needs no .env and passes no Discord credentials',t=>{
+  const root=temp(t);
+  mkdirSync(join(root,'setup'));
+  writeFileSync(join(root,'setup','studio-host.mjs'),'');
+  assert.throws(()=>loadConfig(root),/Missing/);
+  assert.equal(loadConfig(root,{local:true}).token,'');
+  writeFileSync(join(root,'.env'),'DISCORD_TOKEN=fixture\nDISCORD_GUILD_ID=12345678901234567\nBOT_ENTRY=custom.js');
+  const app=loadConfig(root,{local:true});
+  assert.equal(app.token,'');
+  assert.equal(app.guild,'');
+  assert.deepEqual(app.operators,[]);
+  assert.equal(app.entry,join(root,'setup','studio-host.mjs'));
+});
+
+test('host starts without login, serves the desktop and protects microphone access',t=>{
+  const dir=temp(t);
+  const host=new URL('../setup/studio-host.mjs',import.meta.url);
+  const source=`
+    import assert from 'node:assert/strict';
+    import {readFileSync} from 'node:fs';
+    import {Client} from 'discord.js';
+    import {Server} from 'node:http';
+    import {once,EventEmitter} from 'node:events';
+    import {PassThrough} from 'node:stream';
+    import cp from 'node:child_process';
+    import {syncBuiltinESMExports} from 'node:module';
+    import {LiveCalls} from './src/live.js';
+    process.chdir(process.env.HARU_DATA_DIR);
+    // Keep the real host, lease, bridge and packet handlers. Replace hardware
+    // and inference in this disposable process before the first request.
+    const spawn=cp.spawn;
+    let worker,live,captured=false;
+    cp.spawn=(exe,args,options)=>{
+      if(args?.[0]!=='--local-audio')return spawn(exe,args,options);
+      worker=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),kill(){this.killed=true;}});
+      worker.stdin.once('data',()=>setImmediate(()=>worker.stdout.write(Buffer.from([0]))));
+      return worker;
+    };
+    syncBuiltinESMExports();
+    const original=LiveCalls.prototype.status;
+    LiveCalls.prototype.status=function(...args){live=this;return original.apply(this,args);};
+    const listen=Server.prototype.listen;
+    let server;
+    Server.prototype.listen=function(port,address,cb){
+      server=this;
+      return listen.call(this,0,'127.0.0.1',cb);
+    };
+    Client.prototype.login=()=>process.exit(2);
+    await import(${JSON.stringify(host.href)});
+    if(!server.listening)await once(server,'listening');
+    const base='http://127.0.0.1:'+server.address().port+'/api/';
+    const headers={authorization:'Bearer '+readFileSync('control-token','utf8').trim(),'content-type':'application/json'};
+    const get=async path=>(await fetch(base+path,{headers})).json();
+    const status=await get('discord');
+    assert.equal(status.localOnly,true);
+    assert.equal(status.ready,true);
+    assert.equal((await get('settings')).ok,true);
+    assert.equal((await get('status')).call.inCall,false);
+    assert.equal((await fetch(base+'call/local',{method:'POST'})).status,401);
+    const bad=await fetch(base+'call/local',{method:'POST',headers,body:'{}'});
+    assert.equal(bad.ok,true);
+    const after=await get('status');
+    assert.equal(after.call.inCall,false);
+    assert.match(after.join.error,/microphone/);
+    live.ensureCascadeModels=async()=>{};
+    live.notifyBrain=()=>{};
+    live.onConsent=live.onProfilesChanged=null;
+    live.asr.prewarmCohere=()=>{};
+    live.asr.tap=()=>{captured=true;};
+    const post=async(path,payload)=>(await fetch(base+path,{method:'POST',headers,body:JSON.stringify(payload)})).json();
+    const started=await post('call/local',{device:'default',pid:process.pid});
+    assert.ok(started.call.local && started.pending);
+    for(let n=0;n<20&&!live.lease.current?.audioPipe;n++)await new Promise(r=>setTimeout(r,10));
+    assert.equal((await get('status')).call.ready,true);
+    worker.stdout.write(Buffer.concat([Buffer.from([1]),Buffer.alloc(960,40)]));
+    assert.ok(captured);
+    assert.ok((await get('status')).call.level>0);
+    assert.equal((await (await fetch(base+'status')).json()).call.level,undefined);
+    assert.equal((await post('call/local/end',{})).call.inCall,false);
+    assert.ok(worker.killed);
+    console.log('Local host verified');
+    process.exit(0);
+  `;
+  const r=spawnSync(process.execPath,['--input-type=module','-e',source],{encoding:'utf8',timeout:30000,windowsHide:true,
+    env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:dir,TMP:dir,HOME:dir,
+         KIKU_LOCAL_HOST:'1',KIKU_STUDIO_SESSION:'a'.repeat(32),HARU_DATA_DIR:dir,CUDA_VISIBLE_DEVICES:'-1'}});
+  assert.ifError(r.error);
+  assert.equal(r.status,0,r.stderr.slice(-1400));
+  assert.match(r.stdout,/Local host verified/);
+});
+
+test('audio pipe reassembles partial PCM, clocks output and closes on abort',async()=>{
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),kill(){this.killed=true;}});
+  const controller=new AbortController(), frames=[];
+  const pcm=Buffer.alloc(FRAME_BYTES,7);
+  const pipe=audioPipe({device:'wasapi:demo',signal:controller.signal,onMic:x=>frames.push(x),
+    onPull:()=>pcm,onFailure:assert.fail,spawnImpl:(_,args)=>{
+      assert.deepEqual(args,['--local-audio','wasapi:demo']);
+      return child;
+    }});
+  assert.equal(child.stdin.read().toString(),'KIKU');
+  child.stdout.write(Buffer.from([0,1,7]));
+  await pipe;
+  assert.equal(frames.length,0);
+  child.stdout.write(Buffer.concat([pcm.subarray(1),Buffer.from([2])]));
+  assert.deepEqual(frames,[pcm]);
+  assert.deepEqual(child.stdin.read(),pcm);
+  controller.abort();
+  assert.ok(child.killed);
+});
+
+function fixture(t) {
+  const events=[];
+  const asr={enabled:true,speakers:new Map(),resume:()=>true,tap(user,pcm){events.push('mic');this.speakers.set(user,{streamId:'current'});},detach(){events.push('detached');}};
+  const cascade={beginSession(){events.push('begin');},onTranscript(){events.push('final');},endSession(){events.push('end');}};
+  const live=new LiveCalls({client:new EventEmitter(),asr,cascade,log:()=>{},studio:{store:{bootstrap(){},notePerson(){}}},
+    ensureCascadeModels:async()=>{},moderation:{onFinal(){events.push('discord');}}});
+  live.integrations={chat:{voiceChanged(){events.push('discord');}}};
+  t.after(()=>live.shutdown());
+  return {live,events};
+}
+const opts={device:'default',pid:process.pid};
+test('one-person call isolates Discord and clocks synthetic mic and Cascade playback',async t=>{
+  const {live,events}=fixture(t);
+  let audio;
+  const s=await startLocal(live,{...opts,open:async args=>{audio=args;return {close(){events.push('closed');}};}});
+  assert.equal(live.status('','').ready,true);
+  assert.equal(live.status('123','').inCall,false);
+  assert.equal(live.staleSession({}),false);
+  await live.leave({});
+  await assert.rejects(startLocal(live,opts),/Finish/);
+  const pcm=Buffer.alloc(FRAME_BYTES,40);
+  audio.onMic(pcm);
+  assert.ok(s.level>0);
+  const segment={userId:LOCAL_SPEAKER,text:'hello',streamId:'current'};
+  live.onTranscript({...segment,streamId:'old'});
+  live.onTranscript(segment);
+  await live.playCascade(Buffer.concat([pcm,pcm,pcm]));
+  assert.deepEqual(audio.onPull(),pcm);
+  await live.stop(s,'done');
+  audio.onMic(pcm);
+  live.onTranscript(segment);
+  assert.deepEqual(events,['begin','mic','final','closed','end','detached']);
+  assert.equal(live.busy,false);
+});
+
+test('cancelling during model setup never opens input',async t=>{
+  const {live}=fixture(t);
+  let release,opened=false;
+  live.ensureCascadeModels=()=>new Promise(resolve=>{release=resolve;});
+  const starting=startLocal(live,{...opts,open:async()=>{opened=true;}});
+  await live.stop(live.lease.current,'cancel');
+  release();
+  await starting;
+  assert.equal(opened,false);
+  assert.equal(live.busy,false);
+});

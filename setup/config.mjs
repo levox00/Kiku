@@ -22,12 +22,16 @@ export function cascadeOverrides(config, env = process.env) {
   return overrides;
 }
 
-export function loadConfig(root) {
+export function loadConfig(root,{local=false}={}) {
   const file=resolve(root,'.env');
-  if(!existsSync(file)) throw new Error('Missing .env. Run INSTALL.cmd first.');
-  const c=parseEnv(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
-  if(!c.DISCORD_TOKEN?.trim() || /\s/.test(c.DISCORD_TOKEN) || c.DISCORD_TOKEN.includes('YOUR_')) throw new Error('Fill DISCORD_TOKEN in .env with your bot token.');
-  if(!/^\d{17,20}$/.test(c.DISCORD_GUILD_ID??'')) throw new Error('Fill DISCORD_GUILD_ID in .env with the numeric server ID.');
+  if(!local && !existsSync(file)) throw new Error('Missing .env. Run INSTALL.cmd first.');
+  const c=existsSync(file)?parseEnv(readFileSync(file,'utf8').replace(/^\uFEFF/,'')):{};
+  if(local){
+    c.DISCORD_TOKEN=c.DISCORD_GUILD_ID=c.DISCORD_OPERATOR_IDS=c.BOT_ENTRY='';
+  }else{
+    if(!c.DISCORD_TOKEN?.trim() || /\s/.test(c.DISCORD_TOKEN) || c.DISCORD_TOKEN.includes('YOUR_')) throw new Error('Fill DISCORD_TOKEN in .env with your bot token.');
+    if(!/^\d{17,20}$/.test(c.DISCORD_GUILD_ID??'')) throw new Error('Fill DISCORD_GUILD_ID in .env with the numeric server ID.');
+  }
   const ids=(c.DISCORD_OPERATOR_IDS??'').split(',').map(s=>s.trim()).filter(Boolean);
   if(ids.some(id=>!/^\d{17,20}$/.test(id))) throw new Error('Invalid DISCORD_OPERATOR_IDS (comma-separated numeric user IDs).');
   const entry=resolve(root,c.BOT_ENTRY?.trim()||'setup/studio-host.mjs');

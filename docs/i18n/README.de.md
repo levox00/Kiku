@@ -39,6 +39,10 @@ cd Kiku
 cargo build --locked --manifest-path control/Cargo.toml
 ~~~
 
+**Ohne Discord** startest du `KIKU-CONTROL.cmd` und wählst beim ersten Start **Use microphone**. Unter **Call → Local microphone** wählst du dein Mikrofon aus. **Start conversation** öffnet es, **Leave call** schließt es. Kiku antwortet über das Windows-Standardgerät.
+
+**Mit Discord**
+
 1. Erstelle im [Discord Developer Portal](https://discord.com/developers/applications) einen Bot. Lade ihn mit `bot` und `applications.commands` ein und erlaube im Sprachkanal **View Channel**, **Connect** und **Speak**.
 2. Starte `KIKU-CONTROL.cmd`. Füge das Token unter **Connect Discord** ein und wähle **Save and connect**. Nutzt du den Bot auf mehreren Servern, trage die **Server ID** ein. Gib die Datei `.env` niemals weiter. Sie enthält das Token im Klartext.
 3. Bei einer Neuinstallation ist [Kiku Nerve](../../docs/STUDIO.md#kiku-nerve) voreingestellt. Prüfe in **Models**, ob Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B und VoxCPM2 ausgewählt sind. Die erste Antwort kann länger dauern, weil die Modelle noch laden.

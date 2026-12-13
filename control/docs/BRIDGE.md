@@ -32,6 +32,12 @@ The desktop calls `setup/studio-discord.mjs` through the installed Node executab
 
 For managed launches Studio generates a random 128-bit session key and supplies it to the bundled host via the launcher. Each process removes the session variables before starting unrelated workers. The session key is separate from the local bearer token. Studio sends both on status checks and only the owner can request shutdown. Manual launches have no owner. The host monitors the owner process and waits for active calls or jobs to finish before shutting down if the window closes.
 
+## Local conversations
+
+Studio starts the bundled host with `KIKU_LOCAL_HOST=1` when launching without Discord. The host reports `localOnly` and skips Discord login. A normal bundled Discord host also accepts local calls. Both use a single call lease.
+
+Authenticated `POST /api/call/local` accepts `device` (the string `default` or a WASAPI endpoint ID) and the Studio process `pid`. Follow `join.pending`, `join.error`, `call.local` and `call.ready` through `GET /api/status`. Only authenticated reads include the microphone peak in `call.level`. The native worker exchanges 20 ms frames of 24 kHz mono PCM over child process pipes. Authenticated `POST /api/call/local/end` cancels setup or closes a local session. An optional PID limits this request to a specific window.
+
 ## Avatar control
 
 In `GET /api/status`, `call.ready` indicates an established live voice session. It stays false during setup, voice previews and disconnects. Studio also checks `join.pending`, `call.inCall` and the first visible frame. It uses `call.startedAt` to keep a dismissed preview closed for the rest of that session. This works with AI control disabled.

@@ -117,7 +117,11 @@ fn portal(s: &State) -> El {
             .child(icon(&EXTERNAL, 14.0).color(s.tint.accent())),
     );
     col().w_full().gap(4.0)
-        .child(help("Invite your bot to a server. In the Discord Developer Portal, open your application’s Bot page to get its token."))
+        .child(help(if s.discord.has_token || s.discord.ready {
+            "Invite the bot to your server and get its token from the Bot page in the Discord Developer Portal."
+        } else {
+            "Use microphone opens local mode with your mic off. Add a bot later in Settings → Connection."
+        }))
         .child(row().w_full().child(link))
 }
 
@@ -238,10 +242,10 @@ fn dismiss(s: &mut State) {
 fn footer(s: &State) -> El {
     let bot = &s.discord;
     let ready = bot.available && !bot.busy && (bot.has_token || !bot.token.text.trim().is_empty());
-    let exit = if bot.ready { "Cancel" } else { "Later" };
+    let exit = if bot.ready { "Cancel" } else if !bot.has_token { "Use microphone" } else { "Later" };
     let next = if bot.busy {
         "Saving…"
-    } else if bot.ready {
+    } else if bot.ready && (!bot.local_only || s.joined || !bot.managed) {
         "Save for next start"
     } else {
         "Save and connect"
@@ -324,7 +328,11 @@ pub(super) fn notice(s: &State) -> El {
     if bot.dialog || bot.ready || !(bot.skipped || bot.failed || bot.starting) {
         return el().key("discord-notice-slot").size(0.0, 0.0);
     }
-    let message = if bot.starting {
+    let message = if bot.local_only && bot.starting {
+        "Preparing local voice…"
+    } else if bot.local_only && bot.failed {
+        "Local voice could not start"
+    } else if bot.starting {
         match bot.status.as_str() {
             "Stopping" => "Stopping Discord bot…",
             "Reconnecting" => "Reconnecting to Discord…",
@@ -429,6 +437,8 @@ pub(super) fn card(s: &State) -> El {
     }
     let hint = if !bot.available && bot.detail.is_empty() {
         Some("This connection is managed outside Studio.")
+    } else if bot.local_only && bot.ready {
+        Some("Local voice is ready. Set up Discord to connect a bot after your conversation.")
     } else if !bot.has_token && !bot.ready && bot.detail.is_empty() {
         Some("Add a bot token in Discord setup to start the bot here.")
     } else if bot.available && bot.ready && !bot.managed {
@@ -470,7 +480,7 @@ pub(super) fn card(s: &State) -> El {
             bot.has_token,
             |st, _| discord_bot::start(st),
         ));
-    } else if bot.managed {
+    } else if bot.managed && !bot.local_only {
         actions = actions.child(action(
             s,
             "discord-stop",
