@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.20.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.21.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -103,6 +103,11 @@ data directory. Existing rules, points and friendships carry over.
    every listener say "Kiku events on". In Moderation recovery choose
    which new live actions should expire. Save. Review pending returns
    before disabling timers. See control/docs/AUTONOMY.md.
+6. To try Conversation tools, enable Events and opt in as above. Choose
+   Preview only and Cascade voice in Autonomy. In AI Actions enable
+   Discord actions, Voice requests, Natural requests and Discord polls.
+   Check Request access. Discuss two options, pause, then refresh Autonomy.
+   Recent remarks go to the configured text model. The feature starts off.
 
 Read control/docs/DISCORD.md for commands, permissions, consent, model
 requirements and what is stored. Try moderation in preview first.

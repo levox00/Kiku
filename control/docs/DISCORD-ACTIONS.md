@@ -22,7 +22,9 @@ Start a message with an actual mention of Kiku in a text or voice channel, or sa
 
 Enable **Natural requests** in **Who can ask**, choose the sources and turn on each permitted action. Save the settings for this server. The new switch starts off. Kiku can still recognize explicit commands while it is off. Disabling an individual action also blocks its confirmation cards.
 
-The configured text dialogue model must support structured JSON output. Eligible direct mentions and addressed spoken action requests may be sent to that model, including an external provider if configured. Each proposal uses the current request without private Brain history. Ordinary chat messages without a leading mention are excluded. In voice, Kiku checks the final transcript for action cues first. A model can misunderstand a request. Inspect the preview and cancel any incorrect proposal.
+The configured text dialogue model must support structured JSON output. Eligible direct mentions and addressed spoken action requests may be sent to that model, including an external provider if configured. Each direct proposal uses the current request without private Brain history. In voice, Kiku checks the final transcript for action cues first. A model can misunderstand a request. Inspect the preview and cancel any incorrect proposal.
+
+For decisions without a direct request, enable [Conversation tools](AUTONOMY.md#conversation-tools) separately. This allows opted-in conversation to inform suggestions. Confirmation cards from this mode expire one minute after the last remark that prompted them. Automatic polls, rooms, teams and move invitations each follow the **Direct actions** settings. Direct requests keep their usual confirmation flow.
 
 | Enabled action | Example request |
 | --- | --- |

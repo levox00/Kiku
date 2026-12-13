@@ -14,7 +14,7 @@ Open a page in the Studio sidebar, choose the server, enable the options you wan
 | --- | --- |
 | [Chat](#chat-and-recaps) | Ask for a short reply, a recap or a readout in the current call |
 | [AI Actions](DISCORD-ACTIONS.md) | [Invite Kiku into your call](DISCORD-ACTIONS.md#join-call), create a private room, split teams, move volunteers, set a reminder, request a cosmetic role or change your own nickname temporarily |
-| [Companion → Autonomy](AUTONOMY.md) | Set when Kiku joins in, adjust spoken style and configure automatic recovery for voice rules |
+| [Companion → Autonomy](AUTONOMY.md) | Set when Kiku joins in, enable [conversation tools](AUTONOMY.md#conversation-tools), adjust spoken style and configure automatic recovery for voice rules |
 | [Companion → Relationships](DISCORD-SOCIAL.md#relationships) | `Kiku sozial an`, then `Kiku nenn mich Pixel` in voice |
 | [Gaming](DISCORD-SOCIAL.md#gaming) | `Kiku gaming an`, `Kiku ich spiele Portal 2`, `Kiku gewonnen` and `Kiku Statistik` |
 | [Gaming → Images and game frames](DISCORD-VISION.md) | Send an attachment with `@Kiku schau mal` or request your own exported game frame as an operator |
@@ -31,6 +31,8 @@ On v0.15.0 and v0.16.0 the bot may stop before login with `ReferenceError: exist
 The regression test runs the host with a temporary profile and simulates login. A separate live check started the fixed host manually, connected to Discord and verified voice playback through the call metrics.
 
 ## Requests and settings
+
+[Conversation tools](AUTONOMY.md#conversation-tools) is optional. With Events consent, this separate mode can consider ordinary speech or unmentioned messages and choose an enabled action. Channel chat needs access through both Chat and AI Actions. The following instructions cover direct requests.
 
 - **Chat** uses a leading mention in a normal server text channel or a voice channel's text chat. Threads, incoming DMs, bots and webhooks are ignored. Anyone who can read the channel can see the request and its replies. Kiku suppresses notification mentions in integration replies. The existing **Warn in voice chat** moderation action deliberately pings the speaker.
 - **Voice** uses a final transcript from a participating microphone. Say “Kiku” at the beginning, for example “Kiku, mach zwei Teams”. Speech recognition can make mistakes. Check the confirmation card in the same voice channel's chat. Generated text cannot trigger an action. Speaker identity comes from the Discord stream. Voice requests in Duplex require transcription. The Duplex model can still hear and react to the audio directly.

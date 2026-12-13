@@ -106,6 +106,8 @@ To invite Kiku from chat, open [Discord → AI Actions](control/docs/DISCORD-ACT
 
 Open [Companion → Autonomy](control/docs/AUTONOMY.md) to choose when Kiku speaks in group calls, tune her humor and set timers for her own server mutes, deafens and moves. Select a server and save. Autonomy starts off.
 
+With [Conversation tools](control/docs/AUTONOMY.md#conversation-tools), Kiku can notice an unresolved choice across several turns and offer a poll without a command. Start in **Preview only**. Enable **Events**, ask everyone in the call to say “Kiku events on” and select **Cascade voice**. Enable **Natural requests**, **Voice requests** and the individual actions in **AI Actions**. Automatic posting and contextual moderation each have separate switches. Recent remarks go to the configured text model, which may be external.
+
 Start with [chat and mentions](control/docs/DISCORD.md#chat-and-recaps). For [voice moderation](control/docs/UI.md#voice-moderation), leave **Preview only** enabled while checking recognition errors and permissions. [Explore Studio](docs/STUDIO.md#desktop-tour).
 
 To review the bot’s access, choose a server in **Discord → Moderation → Rules**. Use **Check permissions** to reopen the [permission report](control/docs/UI.md#actions-and-permissions).

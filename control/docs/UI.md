@@ -90,6 +90,8 @@ The preview uses synthetic data. Automated tests cover edits, resets, cancellati
 
 ## Voice moderation
 
+For optional recognition beyond phrase matches, see [Autonomy → Context moderation](AUTONOMY.md#context-moderation). Try **Preview only** before allowing a context match to affect a member. The steps below describe the underlying rules.
+
 To time Kiku’s own mutes, deafens or moves, use [Companion → Autonomy → Moderation recovery](AUTONOMY.md#moderation-recovery). Review the pending count before disabling any timers. Automatic returns do not restart a call or reattach a microphone.
 
 1. Start the bot. In the **Discord** group of the Studio sidebar, open **Moderation** directly below **Call** and select a server. Both rules start off. Enable **Funny** on its own for jokes, **Serious** on its own for moderation, or both. Switching a rule off keeps its settings. Upgrades preserve existing actions, points and disabled rules.
