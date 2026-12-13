@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.18.1 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.19.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -51,6 +51,10 @@ START AND CHOOSE MODELS
    In Models > Compare setups, try a profile and check the VRAM estimate.
    Use next call saves all three Cascade choices without loading models.
    Voices offers Voice Design and Reference WAV with the same VoxCPM2 model.
+   For online speech, add KIKU_FISH_API_KEY or KIKU_ELEVENLABS_API_KEY
+   to .env and restart the bot. In Voices, select the provider, choose
+   a model, enter your voice ID and select Use API voice. The provider
+   receives the spoken text and may bill you. See docs/STUDIO.md.
    See README.md for upgrade instructions.
    Haru-4B for Duplex uses Q6_K (5.61 GB). Old Haru
    Q4, Q5, Q8 and PyTorch selections map to Q6_K. A Duplex launch can
