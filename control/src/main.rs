@@ -650,6 +650,7 @@ fn switch_model(st: &mut State, id: &str) {
     }
 }
 fn run_model_job(st: &mut State, action: &str, id: &str) {
+    if st.brain_ui.dev { return; }
     st.model_action_notice.clear();
     match bridge::post("/api/models/jobs", &serde_json::json!({"action": action, "id": id})) {
         Ok(job) => { st.model_job = job; st.model_job_poll = -1.0e9; st.model_job_unreachable = false; st.model_job_dismissed = 0; st.snap.error.clear(); }
@@ -953,6 +954,7 @@ fn refresh_tts(st: &mut State) {
     }
 }
 fn update_tts(st: &mut State, body: serde_json::Value) {
+    if st.brain_ui.dev { return; }
     st.model_action_notice.clear();
     let chosen = if body["action"].as_str() == Some("model") { body["id"].as_str().map(|id| format!("tts-{id}")) } else { None };
     match bridge::post("/api/tts", &body) {
@@ -969,6 +971,20 @@ fn update_tts(st: &mut State, body: serde_json::Value) {
             if let Some(id) = chosen { set_recommend_anchor(st, &id); }
         }
         Err(e) => { st.tts_notice = e.clone(); st.model_action_notice = e; },
+    }
+}
+
+// The Fish API also offers Drama 3. Only this local voice uses the GPU.
+const DRAMA_VOICE: &str = "drama-3";
+const DRAMA_MODEL: &str = "tts-drama-3";
+const DRAMA_NOTICE: &str = "Built with Fish Audio · Experimental · Needs about 9 GiB of free VRAM. Generation is slower than playback.";
+
+fn drama_setup(installed: bool, runtime_ready: Option<bool>) -> Option<&'static str> {
+    match (installed, runtime_ready) {
+        (false, Some(false)) => Some("38.65 GiB download · Set up Fish Speech with CUDA using VOICE-MODELS.md."),
+        (false, _) => Some("38.65 GiB download · See VOICE-MODELS.md to use existing files."),
+        (true, Some(false)) => Some("Set up Fish Speech with CUDA using VOICE-MODELS.md."),
+        (true, _) => None,
     }
 }
 
@@ -1021,7 +1037,7 @@ fn tts_card(s: &State) -> El {
                     .on_press(move |st: &mut State| { st.tts_reference_editor = None; st.tts_edit_model = edit_id.clone(); st.tts_choose = false; st.tts_notice.clear(); st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new(""); })
                     .child(text(if edit_model == id { "Editing presets" } else { "Voice presets" }).font(type_::LABEL).color(ink()))));
             }
-            if selected { item = item.child(text("Active").font(type_::LABEL).color(ink())); }
+            if selected && (id != DRAMA_VOICE || available) { item = item.child(text("Active").font(type_::LABEL).color(ink())); }
             else if model["api"].is_object() {
                 item = item.child(text("Editing").font(type_::LABEL).color(dim()));
             }
@@ -1031,16 +1047,26 @@ fn tts_card(s: &State) -> El {
                     .role("button").label("Use local voice").focusable(true).press_on_return()
                     .on_press(move |st: &mut State| { update_tts(st, serde_json::json!({"action":"model","id":use_id})); if st.tts_notice == "Voice selection saved." { st.tts_edit_model = use_id.clone(); st.tts_choose = false; } })
                     .child(text("Use").font(type_::LABEL).color(ink()))));
+            } else if id == DRAMA_VOICE && model["installed"] == true {
+                item = item.child(text("Unavailable").font(type_::LABEL).color(muted()));
             } else if let Some(download_id) = model["downloadId"].as_str().map(str::to_string) {
                 let installed = s.models.iter().find(|row| row.id == download_id).is_some_and(|row| row.installed);
                 if installed {
                     item = item.child(text("Runtime unavailable · see setup").font(type_::LABEL).color(dim()));
                 } else {
-                    item = item.child(controls::button(s,&format!("tts-download-{id}"),el().h(28.0).px(12.0).radius(7.0).center()
-                        .on_press(move |st: &mut State| run_model_job(st, "download", &download_id))
-                        .child(text("Download").font(type_::LABEL).color(ink()))));
+                    item = item.child(model_action_button(s, &format!("tts-download-{id}"), "Download", s.model_job["running"] != true,
+                        move |st| {
+                            run_model_job(st, "download", &download_id);
+                            st.tts_notice = st.model_action_notice.clone();
+                        }));
                 }
             } else { item = item.child(text("Not installed").font(type_::LABEL).color(dim())); }
+            if id == DRAMA_VOICE {
+                item = item.child(text(DRAMA_NOTICE).key("tts-drama-notice").font(type_::LABEL).color(muted()).w_full().max_lines(7));
+                if let Some(hint) = drama_setup(model["installed"].as_bool().unwrap_or(available), model["runtimeReady"].as_bool()) {
+                    item = item.child(text(hint).key("tts-drama-setup").font(type_::LABEL).color(muted()).w_full().max_lines(6));
+                }
+            }
             body = body.child(item.key(format!("voice-item-{id}")).transition(page_transition(!s.animations)));
         }
         if let Some(model) = models.iter().find(|m| !s.tts_choose && m["id"].as_str() == Some(edit_model)) {
@@ -1147,6 +1173,8 @@ fn tts_card(s: &State) -> El {
                         body = body.child(item);
                     }
                 }
+            } else if edit_model == DRAMA_VOICE {
+                body = body.child(text("Local Drama 3 accepts plain text only.").key("tts-drama-plain").font(type_::LABEL).color(dim()).w_full().max_lines(3));
             } else {
                 body = body.child(text("This voice uses a fixed speaker. Reference audio and voice description prompts are not supported.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
             }
@@ -1977,7 +2005,8 @@ static ICON_DUPLEX: Icon = Icon { name: "model-duplex", view: 16.0, body: r#"<pa
 
 fn can_download(m: &ModelRow) -> bool {
     !m.installed && matches!(m.support.as_str(), "supported" | "experimental" | "download-only")
-        && !(m.id.starts_with("tts-") && !m.id.starts_with("tts-qwen-") && !m.id.starts_with("tts-piper-") && !m.id.starts_with("tts-kokoro-") && m.id != "tts-chatterbox-turbo" && m.id != "tts-voxcpm2")
+        && (!m.id.starts_with("tts-") || m.id.starts_with("tts-qwen-") || m.id.starts_with("tts-piper-")
+            || m.id.starts_with("tts-kokoro-") || matches!(m.id.as_str(), "tts-chatterbox-turbo" | "tts-voxcpm2" | DRAMA_MODEL))
         && !m.id.starts_with("embedding-")
 }
 
@@ -2205,6 +2234,11 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     if same_download_family(&s.model_job,m) { card=card.child(download_card_status(s,m)); }
     if m.id.starts_with("tts-api-") {
         card = card.child(text("Online speech · Charges may apply").font(micro_tok()).color(muted()).w_full());
+    } else if m.id == DRAMA_MODEL {
+        card = card.child(text(DRAMA_NOTICE).key("model-drama-notice").font(type_::LABEL).color(muted()).w_full().max_lines(7));
+        if let Some(hint) = drama_setup(m.installed, m.runtime_ready) {
+            card = card.child(text(hint).key("model-drama-setup").font(type_::LABEL).color(muted()).w_full().max_lines(6));
+        }
     } else if m.runtime_ready == Some(false) {
         let hint = if m.id == "asr-parakeet-redux" { "Runtime missing · run setup/install-redux.ps1" }
             else if m.id == "asr-nemotron35-stream" { "Run setup/install-nemotron.ps1" }
@@ -2599,12 +2633,21 @@ fn test_eligible(m: &ModelRow, role: usize) -> bool {
         && matches!(m.support.as_str(), "supported" | "experimental")
 }
 
+fn testing_local_drama(s: &State) -> bool {
+    s.test_choices.get("tts").map(|id| id == DRAMA_MODEL)
+        .unwrap_or_else(|| s.models.iter().any(|m| m.id == DRAMA_MODEL && m.active))
+}
+
 fn test_selected(s: &State, role: usize) -> Option<&ModelRow> {
     let key = test_role_key(role);
     let candidates: Vec<_> = s.models.iter().filter(|m| test_eligible(m, role)).collect();
+    // A missing local runtime must not silently reroute a Drama test to an API.
+    if role == 3 && testing_local_drama(s) {
+        return candidates.into_iter().find(|m| m.id == DRAMA_MODEL);
+    }
     s.test_choices.get(key).and_then(|id| candidates.iter().find(|m| &m.id == id).copied())
         .or_else(|| candidates.iter().find(|m| m.active || m.loaded).copied())
-        .or_else(|| candidates.first().copied())
+        .or_else(|| candidates.iter().find(|m| m.id != DRAMA_MODEL).copied())
 }
 
 fn test_stat(label: &'static str, value: String) -> El {
@@ -2633,11 +2676,17 @@ fn test_studio_card(s: &State) -> El {
     body = body.child(row().w_full().center_y().gap(12.0).flex_wrap().child(wav)
         .child(text(if s.test_wav_path.is_empty() && s.test_status["defaultWavExists"].as_bool() == Some(true) { "Configured local test WAV is available" } else if s.test_wav_path.is_empty() { "Choose a WAV to test spoken input" } else { "Local file only" }).font(type_::LABEL).color(dim())));
     let ids = (test_selected(s, 0), test_selected(s, 1), test_selected(s, 3));
+    if ids.2.is_none() && testing_local_drama(s) {
+        body = body.child(text("Local Drama 3 is unavailable. Check setup in Voices or choose another voice.")
+            .key("test-drama-unavailable").font(type_::LABEL).color(muted()).w_full().max_lines(6));
+    }
     let enabled = !s.brain_ui.dev && !s.test_status.is_null() && !running && !s.joined && s.model_job["running"].as_bool() != Some(true) && ids.0.is_some() && ids.1.is_some() && ids.2.is_some();
     if let (Some(asr), Some(dialog), Some(tts)) = ids {
         if tts.id.starts_with("tts-api-") {
             body = body.child(text(format!("{} receives the generated reply text. Provider charges may apply.",tts.label))
                 .key("test-api-notice").font(type_::LABEL).color(muted()).w_full().max_lines(6));
+        } else if tts.id == DRAMA_MODEL {
+            body = body.child(text(DRAMA_NOTICE).key("test-drama-notice").font(type_::LABEL).color(muted()).w_full().max_lines(7));
         }
         let (asr, dialog, tts) = (asr.id.clone(), dialog.id.clone(), tts.id.clone());
         body = body.child(model_action_button(s, "test-run", if running { "Testing…" } else { "Test full voice flow" }, enabled, move |st: &mut State| {
@@ -3387,7 +3436,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -3649,6 +3698,20 @@ fn seed_vox(s: &mut State) {
     });
 }
 
+fn seed_voice_drama(s: &mut State) {
+    seed_vox(s);
+    s.tts_choose = true;
+    s.tts_view["models"].as_array_mut().unwrap().push(serde_json::json!({
+        "id":DRAMA_VOICE, "label":"Fish Audio Drama 3 · Local", "detail":"CUDA · 40 layers · FP8 + BF16",
+        "available":true, "installed":true, "runtimeReady":true, "reference":false, "prompt":false
+    }));
+    s.models.push(ModelRow {
+        id: DRAMA_MODEL.into(), label: "Fish Audio Drama 3 · Local".into(), role: "tts".into(),
+        component: true, installed: true, runtime_ready: Some(true), support: "experimental".into(),
+        ..Default::default()
+    });
+}
+
 fn seed_voice_api(s: &mut State) {
     seed_workspace(s);
     s.identity_name = "Kiku".into();
@@ -3710,6 +3773,7 @@ fn main() {
             ("advisor-filters", |s| { recommendations::seed(s); s.advisor.filters = true; }),
             ("voice-design", seed_vox),
             ("voice-api", seed_voice_api),
+            ("voice-drama", seed_voice_drama),
             ("voice-reference", |s| { seed_vox(s); s.tts_reference_editor = Some(true); }),
             ("discord-setup", |s| { seed_workspace(s); discord_bot::open(s); }),
             ("discord-later", |s| { seed_workspace(s); discord_bot::later(s); }),
@@ -3970,6 +4034,118 @@ mod status_tests {
             assert!(rt.presented("tts-use-api-fish").is_none());
             assert!(rt.presented("tts-api-use").is_none());
         }
+    }
+
+    #[test]
+    fn local_drama_is_opt_in_and_separate_from_fish_api() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El { col().w_full().child(tts_card(s)) }
+        for width in [340.0, 900.0] {
+            let mut s = State::default();
+            seed_voice_drama(&mut s);
+            s.animations = false;
+            let mut rt = rune::Runtime::new(s, scene, (width, 1200.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            assert_eq!(rt.state.tts_view["model"], "voxcpm2");
+            for key in ["tts-use-drama-3", "tts-drama-notice", "tts-edit-api-fish"] {
+                let [x, _, w, h] = rt.presented(key).expect(key).0;
+                assert!(x >= 0.0 && x + w <= width + 1.0 && h > 0.0, "{key} at {width}");
+            }
+            if width < 400.0 {
+                assert!(rt.presented("tts-drama-notice").unwrap().0[3] > 24.0, "VRAM warning must wrap");
+            }
+            assert!(rt.presented("tts-drama-setup").is_none());
+            assert!(rt.presented("tts-edit-drama-3").is_none());
+            assert!(rt.presented("tts-api-model-drama-3").is_none());
+            rt.update(|st, _| {
+                st.tts_view["model"] = DRAMA_VOICE.into();
+                st.tts_choose = false;
+            });
+            rt.frame(0.1);
+            rt.frame(0.5);
+            assert!(rt.presented("tts-drama-plain").is_some());
+            for key in ["tts-use-drama-3", "tts-api-voice", "tts-add-reference", "tts-prompt-text"] {
+                assert!(rt.presented(key).is_none(), "{key}");
+            }
+            let [x,y,w,h] = rt.presented("tts-edit-api-fish").unwrap().0;
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            rt.frame(0.6);
+            rt.frame(1.0);
+            assert_eq!(rt.state.tts_view["model"], DRAMA_VOICE);
+            assert!(rt.presented("tts-api-model-drama-3").is_some());
+            assert!(rt.presented("tts-drama-notice").is_none());
+        }
+    }
+
+    #[test]
+    fn local_drama_distinguishes_download_runtime_and_ready() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            let m = s.models.last().unwrap();
+            col().w_full().child(tts_card(s)).child(model_tile(s, m, &m.label, el(), true, "cascade"))
+        }
+        for (installed, runtime) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut s = State::default();
+            seed_voice_drama(&mut s);
+            let m = s.models.last_mut().unwrap();
+            m.installed = installed;
+            m.runtime_ready = Some(runtime);
+            let ready = installed && runtime;
+            assert_eq!(can_download(m), !installed);
+            assert_eq!(test_eligible(m, 3), ready);
+            let voice = s.tts_view["models"].as_array_mut().unwrap().last_mut().unwrap();
+            voice["installed"] = installed.into();
+            voice["runtimeReady"] = runtime.into();
+            voice["available"] = ready.into();
+            voice["downloadId"] = DRAMA_MODEL.into();
+            let mut rt = rune::Runtime::new(s, scene, (340.0, 1400.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            assert_eq!(rt.presented("tts-download-drama-3").is_some(), !installed);
+            assert_eq!(rt.presented("model-download-tts-drama-3").is_some(), !installed);
+            assert_eq!(rt.presented("tts-drama-setup").is_some(), !ready);
+            assert_eq!(rt.presented("model-drama-setup").is_some(), !ready);
+            assert_eq!(rt.presented("tts-use-drama-3").is_some(), ready);
+            assert!(rt.presented("model-drama-notice").is_some());
+            assert!(rt.presented("model-api-tts-drama-3").is_none());
+        }
+    }
+
+    #[test]
+    fn test_center_warns_before_running_local_drama() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El { col().w_full().child(test_studio_card(s)) }
+        let mut s = State::default();
+        seed_test_center(&mut s);
+        let current = s.models.iter_mut().find(|m| m.role == "tts" && m.active).unwrap();
+        current.id = "tts-api-fish".into();
+        let mut drama = variant(DRAMA_MODEL, false, true);
+        drama.role = "tts".into();
+        drama.runtime_ready = Some(true);
+        s.models.insert(0, drama);
+        assert_eq!(test_selected(&s, 3).unwrap().id, "tts-api-fish");
+        s.test_choices.insert("tts".into(), DRAMA_MODEL.into());
+        let mut rt = rune::Runtime::new(s, scene, (430.0, 1200.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("test-drama-notice").is_some());
+        assert!(rt.presented("test-api-notice").is_none());
+        rt.update(|st, _| st.models[0].runtime_ready = Some(false));
+        rt.frame(0.1);
+        rt.frame(0.5);
+        assert!(test_selected(&rt.state, 3).is_none());
+        assert!(rt.presented("test-drama-unavailable").is_some());
+        assert!(rt.presented("test-run").is_none());
+        assert!(rt.presented("test-api-notice").is_none());
+        assert!(rt.presented("test-drama-notice").is_none());
+        let [x,y,w,h] = rt.presented("test-tts").unwrap().0;
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.6);
+        assert!(rt.state.dropdown.is_some(), "Users must still be able to pick another voice");
+        rt.update(|st, _| {
+            st.test_choices.clear();
+            for model in st.models.iter_mut().filter(|m| m.role == "tts") {
+                model.active = model.id == DRAMA_MODEL;
+            }
+        });
+        assert!(test_selected(&rt.state, 3).is_none());
     }
 
     #[test]

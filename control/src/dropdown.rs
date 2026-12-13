@@ -317,17 +317,21 @@ pub(super) fn validate(s: &mut State) {
 pub(super) fn select(s: &State, field: Field) -> El {
     let key = field.key(s);
     let id = field.selection(s);
-    let current = field.items(s).into_iter().find(|item| item.id == id);
+    let items = field.items(s);
+    let choose_voice = field == Field::Voice && id.is_empty() && !items.is_empty();
+    let current = items.into_iter().find(|item| item.id == id);
     let title = current.map(|i| i.title).unwrap_or_else(|| {
         if matches!(field, Field::Integration(_)) {
             if field.available(s) { "Choose an option".into() } else { "No options available".into() }
+        } else if choose_voice {
+            "Choose a voice".into()
         } else if id.is_empty() {
             "No compatible installed model".into()
         } else {
             id.clone()
         }
     });
-    let enabled = (!id.is_empty() || matches!(field, Field::Integration(_))) && field.available(s);
+    let enabled = (!id.is_empty() || choose_voice || matches!(field, Field::Integration(_))) && field.available(s);
     let menu = s.dropdown.as_ref().filter(|m| m.field == field);
     let color = if enabled { ink() } else { dim() };
     let accent = s.tint.accent();
