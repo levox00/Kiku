@@ -2,7 +2,7 @@
 
 In **Discord → AI Actions**, choose a server, enable **Discord actions**, select **Chat mentions** or **Voice requests**, and switch on the individual actions. All switches start off. **Request access** starts with Kiku operators. You can choose Manage Server, one server role, or everyone. Limit chat requests to one channel if needed. The default cooldown is 30 seconds per requester and action on this server.
 
-[![AI Actions on a synthetic server with Manage Server selected and Join call enabled under Voice rooms and teams](../../docs/media/kiku-actions.png)](../../docs/media/kiku-actions.png)
+[![AI Actions with Natural requests enabled and both optional fallback lists blank on a synthetic server](../../docs/media/kiku-actions.png)](../../docs/media/kiku-actions.png)
 
 Start a message with an actual mention of Kiku in a text or voice channel, or say “Kiku,” before a request in a call. Voice requests require final speech recognition. Review the confirmation in the same channel’s chat. The request expires after 90 seconds, including any additional steps. Only the requester can start the action. Settings, permissions, membership and the current call are checked again. Pending buttons expire on restart.
 
@@ -16,7 +16,24 @@ Start a message with an actual mention of Kiku in a text or voice channel, or sa
 | Personal reminder | Erinnere mich morgen um 18 Uhr ans Training. | Remind me in 20 minutes to train. |
 | Cosmetic role | Gib Max die Minecraft-Rolle. | Give me the Minecraft role. |
 | Temporary nickname | Ändere meinen Discord-Namen in Pixel. | Set my Discord nickname to Pixel. |
-| Random nickname | Spitznamen-Roulette | Nickname roulette |
+| Random nickname | Spitznamen-Roulette mit Fuchs, Hase oder Bär | Nickname roulette with Fox, Hare or Bear |
+
+## Natural requests
+
+Enable **Natural requests** in **Who can ask**, choose the sources and turn on each permitted action. Save the settings for this server. The new switch starts off. Kiku can still recognize explicit commands while it is off. Disabling an individual action also blocks its confirmation cards.
+
+The configured text dialogue model must support structured JSON output. Eligible direct mentions and addressed spoken action requests may be sent to that model, including an external provider if configured. Each proposal uses the current request without private Brain history. Ordinary chat messages without a leading mention are excluded. In voice, Kiku checks the final transcript for action cues first. A model can misunderstand a request. Inspect the preview and cancel any incorrect proposal.
+
+| Enabled action | Example request |
+| --- | --- |
+| Discord polls | `@Kiku lass alle abstimmen, was wir heute zocken: Minecraft, Valorant oder Rocket League?` |
+| Create private rooms | `@Kiku kannst du mir einen Sprachkanal namens Mondbasis erstellen?` |
+| Temporary nickname | `@Kiku verpass mir mal vorübergehend den Nicknamen Kartoffelkönig!` |
+| Nickname roulette | `@Kiku such mir per Nickname Roulette einen Namen aus Fuchs, Hase und Bär aus.` |
+
+Names and answers in the request take priority. **Fallback poll answers** and **Fallback roulette names** are optional. Both fields start empty on fresh profiles. Existing saved lists remain available. If choices are missing, send a new request with the question and options together. Kiku draws one eligible nickname before showing the card. Confirming uses that exact draw. Poll duration and temporary nickname duration still come from the server settings.
+
+An isolated CPU test with Qwen3 0.6B and simulated Discord messages produced previews for a poll, a private room, a temporary nickname and roulette. The confirmed poll payload matched the displayed choices. No live Discord action was performed in this test.
 
 ## Permissions and limits
 
@@ -24,7 +41,7 @@ Kiku needs View Channel and Send Messages for previews. Previews and rosters are
 
 - **Private rooms** require Manage Channels, Manage Roles, View Channel, Connect and Speak. Kiku grants access to the selected call participants and itself. Server administrators retain access. Say “mir” or “me” for a personal room. Rooms remain until someone removes them. Creating a room leaves everyone in place.
 - **Group requests** use 2–24 participants sharing a microphone with Kiku in its current call. For moves, select the first or second configured channel by position, exact name or channel mention. Team moves require two different rooms. Each person must click **Opt in** in voice chat, including the requester if they want to move. The requester then chooses **Move volunteers**. Kiku needs Move Members and channel access at both ends. Members need access to their destination and a lower role than Kiku. Moving the original caller ends Kiku’s call.
-- **Polls** require Send Polls for Kiku and the requester. Use 2–10 distinct answers separated by `|`, or configure defaults. **Extract spoken options** optionally sends an explicit poll question containing “or” or “oder” to the configured dialogue model. Only options copied from the question can replace the defaults. The requester reviews the result. Command selection always uses the original request.
+- **Polls** require Send Polls for Kiku and the requester. Provide 2–10 distinct answers of up to 55 characters each. Use `|` for unambiguous boundaries. When **Natural requests** is off, **Extract poll options only** can still use the text model for explicit polls containing “or” or “oder”.
 - **Roles** require Manage Roles for Kiku and a single configured cosmetic role below Kiku. It must have no server permissions or channel grants. Keep it separate from roles that grant access to Kiku or other tools. Granting it to someone else requires Manage Roles for the requester and **Accept role** from the recipient. Use an actual user mention in chat if a single name cannot be resolved uniquely from the member cache.
 - **Nicknames** apply only to the requester. The member needs Change Nickname, and Kiku needs Manage Nicknames and a higher role. Roulette shows the proposed name first. “Call me” and “Nenn mich” are separate social preferences.
 

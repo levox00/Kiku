@@ -20,6 +20,8 @@ Open a page in the Studio sidebar, choose the server, enable the options you wan
 | [Soundboard](DISCORD-SOUNDBOARD.md) | Assign a sound and say `Kiku Sound Applaus` with the matching request name |
 | [Moderation → Safety](#voice-safety) | Preview repeated speech, loud audio and possible interruptions, or hold Serious matches for review |
 
+For flexible wording, enable [Natural requests](DISCORD-ACTIONS.md#natural-requests) and the specific actions you want to allow. You can leave both fallback lists blank and include choices in the message.
+
 ## Startup troubleshooting
 
 On v0.15.0 and v0.16.0 the bot may stop before login with `ReferenceError: existingTts is not defined`. The host tried to register local speech voices before it had built the list. Finish any calls, close Studio, update to v0.16.1 or later and run `KIKU-CONTROL.cmd` again. Keep your saved Discord token and model files.
