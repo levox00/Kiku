@@ -20,6 +20,12 @@ Open a page in the Studio sidebar, choose the server, enable the options you wan
 | [Soundboard](DISCORD-SOUNDBOARD.md) | Assign a sound and say `Kiku Sound Applaus` with the matching request name |
 | [Moderation → Safety](#voice-safety) | Preview repeated speech, loud audio and possible interruptions, or hold Serious matches for review |
 
+## Startup troubleshooting
+
+On v0.15.0 and v0.16.0 the bot may stop before login with `ReferenceError: existingTts is not defined`. The host tried to register local speech voices before it had built the list. Finish any calls, close Studio, update to v0.16.1 or later and run `KIKU-CONTROL.cmd` again. Keep your saved Discord token and model files.
+
+The regression test runs the host with a temporary profile and simulates login. A separate live check started the fixed host manually, connected to Discord and verified voice playback through the call metrics.
+
 ## Requests and settings
 
 - **Chat** uses a leading mention in a normal server text channel or a voice channel's text chat. Threads, incoming DMs, bots and webhooks are ignored. Anyone who can read the channel can see the request and its replies. Kiku suppresses notification mentions in integration replies. The existing **Warn in voice chat** moderation action deliberately pings the speaker.

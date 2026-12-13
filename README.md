@@ -45,6 +45,13 @@ cargo build --locked --manifest-path control/Cargo.toml
 4. Join the voice channel, run `/join` and say a short sentence. After Kiku replies, use `/leave`.
 
 <details>
+<summary>The bot stops before connecting on v0.15.0 or v0.16.0</summary>
+
+Update to v0.16.1 or later and restart `KIKU-CONTROL.cmd` after your call. You can keep your saved token and installed voices. See [Discord startup troubleshooting](control/docs/DISCORD.md#startup-troubleshooting).
+
+</details>
+
+<details>
 <summary>Kiku joins but stays silent</summary>
 
 Check **Speak** in the channel and wait for the first model load. To isolate the voice pipeline, run **Test Center → Voice speed test** with a short uncompressed WAV. The [offline test](control/docs/TEST_STUDIO.md) reports timings without playing audio.

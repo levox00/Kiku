@@ -8,6 +8,8 @@ Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den C
 
 ## Start und Auswahl
 
+Falls der Bot in v0.15.0 oder v0.16.0 beim Laden der lokalen Stimmen mit `existingTts is not defined` abbricht, beende laufende Calls und schließe Studio. Aktualisiere auf mindestens v0.16.1 und starte `KIKU-CONTROL.cmd` erneut. Token und Stimmen bleiben erhalten.
+
 Ab v0.12.0 startet `KIKU-CONTROL.cmd` die Desktop-App zusammen mit dem integrierten Bot. Fehlt das Bot-Token, öffnet sich **Connect Discord**. Wähle **Save and connect** oder verschiebe die Einrichtung mit **Later**. Unter **Settings → Connection → Discord bot** kannst du das Token ändern und **Start with Studio** ausschalten. Bei genau einem Server erkennt Kiku die Server-ID automatisch. Die lokale `.env` enthält das Token im Klartext und muss privat bleiben.
 
 Für den separaten Betrieb mit Konsolenausgabe gibt es weiterhin `START.cmd`. Beide Startwege unterstützen dieselben Modelle. Wähle unter **Models** die gewünschte Variante. Haru-4B ist als Q6_K verfügbar. Die bisherigen Haru-Auswahlen Q4, Q5, Q8 und PyTorch werden beim Laden auf Q6_K abgebildet.

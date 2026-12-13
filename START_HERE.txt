@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.16.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.16.1 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
