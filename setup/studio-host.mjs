@@ -44,6 +44,7 @@ import { EmbeddingSearch, E5_MODEL } from '../src/models/embedding.js';
 import { searchMembers } from '../src/members.js';
 import { discordAvatars } from './discord-avatars.mjs';
 import { projectGraph } from '../src/brain-graph.js';
+import { callMemory } from '../src/call-memory.js';
 import { localVoiceModels, studioRoster } from '../src/models/studio-roster.js';
 import { BrainClient } from '../src/brain-client.js';
 import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrieval.js';
@@ -193,7 +194,7 @@ const runtime={
   async joinCall(i,notify){return live.join(i,notify);},
   async leaveCall(i){return live.leave(i);},
   resetParticipation:(guildId,userId)=>live?.resetParticipation(guildId,userId),
-  async changed(){return {applied:false};}, // Profiles are snapshotted at /join or preview, not mutated mid-session.
+  changed: info => voiceMemory.changed(info),
   async status({guildId,userId}={}){
     const h=await manager.health();
     const label=h.active.label??'None';
@@ -272,13 +273,10 @@ const embeddingPython=resolve(process.cwd(),'.venv-embedding',process.platform==
 const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSync(embeddingPython)
   ? embeddingPython
   : resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
-// Consent grants are fired at microphone attach; ingest waits for that same
-// grant (never on the audio path) so the first finalized segment is not lost.
-const grants=new Map();
-const grantFor=(g,userId,name)=>{const key=`${g}:${userId}`;if(!studio.store.prefs(key).autoMemory){grants.delete(key);return null;}const pending=Promise.resolve(brainClient.grant({scope:key,userId,name}));pending.catch(()=>{});grants.set(key,pending);return pending;};
+const voiceMemory=callMemory({current:()=>live,store:studio.store,client:brainClient});
 const cascadeBrain={
   retrieve:createBrainRetrieval(brainClient,embedding),
-  ingest:async(args)=>{if(!studio.store.prefs(args.scope).autoMemory)return;const grant=grants.get(args.scope);if(!grant)return;await grant;if(!studio.store.prefs(args.scope).autoMemory)return;return brainClient.ingestCallSegment(args);},
+  ingest:voiceMemory.ingest,
 };
 const avatar=new AvatarDrive();
 const cascade=new Cascade({
@@ -289,6 +287,7 @@ const cascade=new Cascade({
   reuseDialogContext:()=>!sovOmni && !process.env.HARU_DIALOG_URL &&
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
+  localDialogId:()=>!sovOmni && !process.env.HARU_DIALOG_URL ? textModels.running.get('dialog')?.id : null,
   draftDialog:()=>nerveDraft() || cohereDialogDraft(),
   draftVoice:()=>!ttsVoices.usesApi && ttsVoices.state.model!==DRAMA3.voiceId && nerveDraft(),
   draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
@@ -412,7 +411,8 @@ const ensureSharedBrain=()=>{
   const brain=textModels.selected.brain;
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
-live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:({guildId:g,userId,name})=>{if(!cascadeOn()&&!power.asrSidecar)return;grantFor(g,userId,name);}});
+const onProfilesChanged=g=>brainEvents.refreshProfiles(g);
+live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,onProfilesChanged,canListen:userId=>power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:voiceMemory.onConsent});
 function trackIntegration(work) {
   const running=Promise.resolve(work).catch(()=>console.warn('[Discord] Integration request failed.'));
   inflight.add(running);
@@ -533,6 +533,11 @@ residentModels=new ResidentModels({changes,roster:modelRoster,manager,textModels
 // Snapshots, polling and SSE all use the same scoped Rust service cursor.
 const defaultBrainScope=()=>`${guildId}:${[...operators][0]??''}`;
 const brainEvents=createServiceBrainEventStream({client:brainClient,defaultScope:defaultBrainScope,log:console.log});
+function refreshListening(previous){
+  if(previous.listenAll===power.listenAll&&previous.listenUserIds.join(',')===power.listenUserIds.join(','))return;
+  live.syncProfiles();
+  onProfilesChanged(guildId);
+}
 const modelRecommendations = createRecommendationHandler({
   modelRoster,probe:()=>manager.gpuProbe(),
   snapshot:()=>({
@@ -590,7 +595,8 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   // Brain service proxy for the Rune graph workspace. Mutations go through the
   // bridge's bearer-token check (control-token); the service itself stays on 127.0.0.1.
-  ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,avatarFor:discordAvatars(client),log:console.log}),
+  ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,avatarFor:discordAvatars(client),
+    profilesFor:scope=>live.callProfiles(scope),onProfilesChanged,log:console.log}),
   '/api/status':async()=>{
     const h=await manager.health();
     const owner=[...operators][0]??client.user?.id,scopeId=`${guildId}:${owner}`;
@@ -611,7 +617,9 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       const patch={};
       if(Object.hasOwn(body??{},'all'))patch.listenAll=body.all;
       if(Object.hasOwn(body??{},'ids'))patch.listenUserIds=body.ids;
+      const previous=power;
       power=mergePowerSettings(power,patch);writePower(power);lastSeen=Date.now();
+      refreshListening(previous);
     }
     return {ok:true,all:power.listenAll,ids:power.listenUserIds};
   },
@@ -702,7 +710,9 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
         }
       }
       if(!writePower(next))throw new UserError('Could not save the power settings.');
+      const previous=power;
       power=next;
+      refreshListening(previous);
       textModels.backend=power.dialogBackend;
       textModels.dialogOptions.gpuLayers=power.dialogGpuLayers;
       manager.applyPowerSettings(power);

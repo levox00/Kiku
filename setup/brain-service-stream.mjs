@@ -1,6 +1,6 @@
 // Scoped SSE backed exclusively by the Rust brain service's event cursor.
 import { STREAM } from './control-bridge.mjs';
-import { brainScope, brainAudience, serviceEvent } from './brain-bridge.mjs';
+import { brainScope, brainAudience, serviceEvent, isDesktopOverview } from './brain-bridge.mjs';
 
 export function createServiceBrainEventStream({client,defaultScope=()=>'',pollMs=1000,log=()=>{}}) {
   const subscribers=new Set();let closed=false;
@@ -34,9 +34,12 @@ export function createServiceBrainEventStream({client,defaultScope=()=>'',pollMs
     const raw=url.searchParams.get('since')??req.headers['last-event-id']??'0';
     const cursor=Math.max(0,Math.floor(Number(raw)||0));
     if(closed)throw new Error('Brain event stream is closed.');
-    res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store',Connection:'keep-alive'});
+    const overview=isDesktopOverview(url);
+    // Let the desktop see EOF as soon as the roster changes, without
+    // waiting for an idle keep-alive socket to time out.
+    res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store',Connection:overview?'close':'keep-alive'});
     res.write(': connected\n\n');
-    const sub={res,scope,users,cursor,running:false,blocked:false,closed:false,timer:null};
+    const sub={res,scope,users,cursor,overview,running:false,blocked:false,closed:false,timer:null};
     subscribers.add(sub);
     res.once('close',()=>drop(sub));res.once('error',()=>drop(sub));
     sub.timer=setInterval(()=>{if(!sub.blocked)void pump(sub);},pollMs);sub.timer.unref?.();
@@ -44,5 +47,12 @@ export function createServiceBrainEventStream({client,defaultScope=()=>'',pollMs
     return STREAM;
   }
   function close(){closed=true;for(const sub of [...subscribers])drop(sub);}
-  return {handle,close,get subscribers(){return subscribers.size;}};
+  // The desktop rebuilds its snapshot on reconnect. An independent Studio
+  // profile change must never consume a sequence number from Rust.
+  function refreshProfiles(guildId){
+    for(const sub of subscribers){
+      if(sub.overview&&sub.scope===defaultScope()&&sub.scope.split(':')[0]===guildId)drop(sub);
+    }
+  }
+  return {handle,refreshProfiles,close,get subscribers(){return subscribers.size;}};
 }

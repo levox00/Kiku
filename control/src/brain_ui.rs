@@ -841,7 +841,7 @@ fn apply_focus(s: &mut State, view: [f32; 2]) {
     match focus_ids(s, &level) {
         Some(ids) => {
             s.brain_ui.view.set_subgraph(Some(graph::Subgraph { ids: ids.clone(), anchor: level.anchor().map(str::to_string) }));
-            let margin = (view[1] * 0.24).clamp(48.0, 96.0);
+            let margin = (view[1] * 0.24).clamp(68.0, 96.0);
             let target = s.brain_ui.view.camera_for(Some(&ids), view, margin, 2.1);
             s.brain_ui.level_zoom = target.zoom;
             s.brain_ui.view.tween_camera(target, 0.38);
@@ -1105,8 +1105,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     let engine = &s.brain_ui.view;
     let camera = engine.camera_at(view);
     let visible = engine.visible_nodes(view);
-    // Root names remain visible in the overview even at low zoom or when
-    // the ordinary label budget/display setting would suppress them.
+    // Give visible root names first choice of space, even with labels off.
     let candidates = if s.brain_ui.level == FocusLevel::Overview {
         visible.clone()
     } else {
@@ -1119,7 +1118,8 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
         .collect();
     if s.brain_ui.level == FocusLevel::Overview {
         labels.sort_by_key(|&i| match engine.nodes[i].kind {
-            NodeKind::SelfNode => 0, NodeKind::Person => 1, _ if engine.nodes[i].subtitle=="folder" => 2, _ => 3,
+            NodeKind::Person if engine.hover.as_deref() == Some(&engine.nodes[i].id) => 0,
+            NodeKind::SelfNode => 1, NodeKind::Person => 2, _ if engine.nodes[i].subtitle=="folder" => 3, _ => 4,
         });
         links::add_memory_labels(engine, &mut labels);
     }
@@ -1154,7 +1154,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
             selected: engine.selected.as_deref() == Some(node.id.as_str()),
             pinned: engine.pinned.contains(&node.id),
             review,
-            proximity,
+            proximity: proximity * (camera.zoom * 3.0).min(1.0),
         });
     }
     let mut active_link = None;
@@ -1249,13 +1249,14 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     if engine.display.grid {
         area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera, spot, tint)));
     }
+    let (label_overlay, hover_labeled) = label_layer(s, view, &labels, &visible);
     area = area
         .child(el().absolute(0.0, 0.0).w_full().h_full().shape_with(shape))
         .child(reflections)
         .child(node_layer(&draw_nodes, intensity, motion, s.brain_ui.speed))
         .child(if engine.display.avatars { monogram_layer(s, view) } else { zero() })
-        .child(label_layer(s, view, &labels))
-        .child(hover_tip(s, view))
+        .child(label_overlay)
+        .child(hover_tip(s, view, hover_labeled))
         .child(memory_strip(s, view))
         .child(level_layer(s, view).key("level-layer"))
         .child(zoom_controls(s, view))
@@ -1595,7 +1596,13 @@ fn chrome_rects(s: &State, view: [f32; 2]) -> Vec<[f32; 4]> {
     if s.brain_ui.link.as_ref().is_some_and(|p| p.locked) { rects.push(links::bounds(view)); }
     rects.push([view[0] - 220.0, view[1] - 62.0 - lift, 220.0, 62.0]);
     if s.brain_ui.level != FocusLevel::Overview {
-        rects.push([0.0, 0.0, view[0], 68.0]);
+        let has_strip = match &s.brain_ui.level {
+            FocusLevel::Person(_) => true,
+            FocusLevel::Folder(..) => s.brain_ui.view.edges.iter().any(|e|
+                e.kind == "has_folder" && Some(e.from.as_str()) == s.brain_ui.level.anchor()),
+            _ => false,
+        };
+        rects.push([0.0, 0.0, view[0], if has_strip { 68.0 } else { 32.0 }]);
     }
     if s.brain_ui.drawer {
         let h = drawer_height(view);
@@ -1632,24 +1639,46 @@ fn show_graph_label(level: &FocusLevel, kind: NodeKind) -> bool {
     }
 }
 
-fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
+// Reserve visible dots as well as text. Horizontal bands keep crowded
+// overviews from scanning the entire graph for each placement attempt.
+#[derive(Default)]
+struct LabelSpace(HashMap<i32, Vec<[f32; 4]>>);
+
+impl LabelSpace {
+    fn bands([_, y, _, h]: [f32; 4]) -> std::ops::RangeInclusive<i32> {
+        ((y - 2.0) / 32.0).floor() as i32..=((y + h + 2.0) / 32.0).floor() as i32
+    }
+
+    fn reserve(&mut self, rect: [f32; 4]) {
+        for band in Self::bands(rect) {
+            self.0.entry(band).or_default().push(rect);
+        }
+    }
+
+    fn fits(&self, rect: [f32; 4], view: [f32; 2], pad: f32) -> bool {
+        let [x,y,w,h] = rect;
+        x >= 0.0 && y >= 0.0 && x + w <= view[0] && y + h <= view[1]
+            && Self::bands(rect).all(|band| self.0.get(&band).is_none_or(|taken|
+                !taken.iter().any(|other| overlap(other, &rect, pad))))
+    }
+}
+
+fn label_layer(s: &State, view: [f32; 2], ids: &[usize], visible: &[usize]) -> (El, bool) {
     let engine = &s.brain_ui.view;
     let camera = engine.camera_at(view);
+    let mut hover_labeled = false;
     let mut layer = el().absolute(0.0, 0.0).w_full().h_full();
     // Greedy placement in priority order: a label that would collide with
     // chrome or an already-placed label is skipped (LOD, not overlap).
-    let mut placed: Vec<[f32; 4]> = chrome_rects(s, view);
+    let mut placed = LabelSpace::default();
+    for rect in chrome_rects(s, view) { placed.reserve(rect); }
     let compact = camera.zoom < 0.55;
-    // Reserve identity discs even at low zoom where the initial is hidden.
-    for i in 0..engine.nodes.len() {
+    for &i in visible {
         let node = &engine.nodes[i];
-        if !matches!(node.kind, NodeKind::SelfNode | NodeKind::Person) || engine.node_alpha(i) <= 0.2 {
-            continue;
-        }
         let radius = engine.radius_at(i, camera.zoom);
         let at = camera.screen(node.pos);
         let r = radius + if compact { 1.0 } else { 3.0 };
-        placed.push([at[0] - r, at[1] - r, 2.0 * r, 2.0 * r]);
+        placed.reserve([at[0] - r, at[1] - r, 2.0 * r, 2.0 * r]);
     }
     for &i in ids {
         let node = &engine.nodes[i];
@@ -1682,25 +1711,20 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
             || (is_overview_root && screen[1] < view[1] * 0.40);
         let gap = if compact { 4.0 } else { 8.0 };
         let below = screen[1] + radius + gap;
-        let line_height = if compact { 14.0 } else { 16.0 };
+        let line_height = (style.size * LINE_HEIGHT_EM).ceil();
         let above = screen[1] - radius - gap - lines as f32 * line_height;
         let candidates = if prefer_above { [above, below] } else { [below, above] };
-        let rect = candidates
-            .into_iter()
-            .filter(|y| *y >= 0.0 && *y + lines as f32 * line_height <= view[1])
-            .map(|y| [x, y, width, line_height * lines as f32])
-            .find(|rect| !placed.iter().any(|other| overlap(other, rect, if compact { 0.5 } else { 2.0 })))
-            .or_else(|| if is_overview_root || category_level || node.kind==NodeKind::Topic {
-                (1..=if is_overview_root { 12 } else { 3 }).flat_map(|step| [below + step as f32 * 18.0, above - step as f32 * 18.0])
-                    .filter(|y| *y >= 0.0 && *y <= view[1] - 15.0)
-                    .map(|y| [x, y, width, 15.0])
-                    .find(|rect| !placed.iter().any(|other| overlap(other, rect, if compact { 0.5 } else { 2.0 })))
-            } else { None })
-            // Never silently omit a visible root name in the overview.
-            // In especially dense layouts its label may overlap another one.
-            .or_else(|| is_overview_root.then(|| [x, below.clamp(0.0, (view[1] - 15.0).max(0.0)), width, 15.0]));
-        let Some(rect) = rect else { continue };
-        let y = rect[1];
+        let height = line_height * lines as f32;
+        let side_y = screen[1] - height * 0.5;
+        let alternatives = if is_overview_root || category_level || node.kind==NodeKind::Topic { 2 } else { 0 };
+        let rect = candidates.into_iter().map(|y| [x, y, width, height])
+            .chain([[screen[0]+radius+gap,side_y,width,height],
+                    [screen[0]-radius-gap-width,side_y,width,height]])
+            .chain((1..=alternatives).flat_map(|step|
+                [[x,below+step as f32*18.0,width,height],[x,above-step as f32*18.0,width,height]]))
+            .find(|rect| placed.fits(*rect, view, if compact { 0.5 } else { 2.0 }));
+        let Some([x,y,_,_]) = rect else { continue };
+        hover_labeled |= engine.hover.as_deref() == Some(&node.id);
         let cap = if category_level && node.kind == NodeKind::Memory { 160 } else { 40 };
         let name = if node.kind==NodeKind::Topic && node.id.starts_with("folder:") {
             format!("{} · {}", node.label, node.weight)
@@ -1708,14 +1732,14 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize]) -> El {
             format!("In review · {}", node.label)
         } else { graph_label(&node.label, node.kind) };
         let label = if name.chars().count() > cap { name.chars().take(cap - 1).collect::<String>() + "…" } else { name.to_string() };
-        placed.push(rect);
+        placed.reserve([x, y, width, height]);
         layer = layer.child(
             el().key(format!("label-{}", node.id)).absolute(x, y).w(width).center()
                 .child(text(label).font(style).color(if node.kind==NodeKind::Topic && node.id.starts_with("folder:") { ink().alpha(opacity) } else { ink_for(node.kind, opacity) }).max_lines(lines).truncate()
                     .px(3.0).radius(4.0).fill(base().alpha(0.82))),
         );
     }
-    layer
+    (layer, hover_labeled)
 }
 
 /// Rune's line box for Inter is 1.25 em.
@@ -1804,12 +1828,14 @@ fn ink_for(kind: NodeKind, alpha: f32) -> rune::Color {
 
 // -- overlays ---------------------------------------------------------------
 
-fn hover_tip(s: &State, view: [f32; 2]) -> El {
-    // Overview names are already rendered at their points; do not turn the
-    // newly visible names into a second inspector-style hover card.
+fn hover_tip(s: &State, view: [f32; 2], hover_labeled: bool) -> El {
+    // Keep an identity reachable when no permanent label fits next to it.
     let Some(id) = &s.brain_ui.view.hover else { return zero() };
     let Some(node) = s.brain_ui.view.node(id) else { return zero() };
-    if matches!(node.kind, NodeKind::SelfNode | NodeKind::Person) || s.brain_ui.memory_focus.is_some() { return zero(); }
+    if s.brain_ui.memory_focus.is_some()
+        || (matches!(node.kind, NodeKind::SelfNode | NodeKind::Person)
+            && (hover_labeled || s.brain_ui.level != FocusLevel::Overview))
+    { return zero(); }
     let camera = s.brain_ui.view.camera_at(view);
     let at = camera.screen(node.pos);
     let w = 250.0f32.min(view[0] - 16.0);
@@ -2159,6 +2185,7 @@ fn controls_panel(s: &State, view: [f32; 2]) -> El {
 
 fn layout_tab(s: &State) -> El {
     let modes = [
+        (LayoutMode::Branches, "Branches"),
         (LayoutMode::Organic, "Organic"),
         (LayoutMode::Character, "Character"),
         (LayoutMode::Radial, "Radial"),
@@ -3149,6 +3176,18 @@ mod presentation_tests {
         invalidate_scope(&mut s);
         assert_eq!(s.brain_ui.level,FocusLevel::Overview);
         assert!(s.brain_ui.view.nodes.is_empty());
+    }
+
+    #[test]
+    fn labels_avoid_nodes_previous_labels_and_the_canvas_edge() {
+        let view = [340.0,210.0];
+        let mut layout = LabelSpace::default();
+        layout.reserve([76.0,62.0,8.0,8.0]); // dot across a band boundary
+        layout.reserve([99.0,88.0,120.0,16.0]);
+        assert!(!layout.fits([63.0,53.0,80.0,16.0],view,2.0));
+        assert!(!layout.fits([100.0,71.0,40.0,16.0],view,2.0));
+        assert!(!layout.fits([255.0,60.0,100.0,16.0],view,2.0));
+        assert!(layout.fits([87.0,60.0,80.0,16.0],view,2.0));
     }
 
     #[test]

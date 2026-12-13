@@ -1,0 +1,92 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Cascade} from '../src/cascade.js';
+import {TEXT_MODELS} from '../src/models/text-catalog.js';
+
+const phrase = 'The sky has a lovely colour.';
+const follow = 'Which fruit is yellow?';
+const first = 'What does the sky look like?';
+
+function fixture(responses, id = 'local-test') {
+  const spoken = [], requests = [];
+  const c = new Cascade({
+    localDialogId: () => id,
+    audience: () => [{id:'a'}], scopeFor: id => 'server:'+id,
+    tts:{sampleRate:24000, async *synthesize(text) {
+      spoken.push(text); yield Buffer.from([1,0,2,0]);
+    }},
+    play:async()=>{},
+    fetchImpl:async(url, init) => {
+      const body=JSON.parse(init.body);
+      requests.push(body);
+      const next = responses.shift();
+      assert.ok(next, 'unexpected extra generation');
+      async function* chunks(){
+        for (const token of next) {
+          if (typeof token==='function') {token(c); continue;}
+          yield 'data: '+JSON.stringify({choices:[{delta:{content:token}}]})+'\n\n';
+        }
+      }
+      return {ok:true,headers:{get:()=> 'text/event-stream'},body:chunks()};
+    },
+  });
+  c.beginSession({sessionId:'demo',ownerId:'a'});
+  const send = async (text,userId='a') => {
+    assert.equal(c.onTranscript({userId,name:'Sam',text}).queued,true);
+    await c.drain();
+  };
+  return {c,spoken,requests,send};
+}
+
+test('each managed dialog model retries an identical reply before audio with the latest question intact',async()=>{
+  for (const {id} of TEXT_MODELS.filter(x=>x.role==='dialog')){
+    const f=fixture([[phrase],['The sky has ','a lovely colour!'],['A banana.']],id);
+    await f.send(first); await f.send(follow);
+    assert.deepEqual(f.spoken,[phrase,'A banana.'],id);
+    assert.equal(f.requests.length,3);
+    const retry=f.requests.at(-1);
+    assert.equal(retry.messages.at(-1).content,'Sam: '+follow);
+    assert.equal(retry.messages.some(m=>m.content===phrase),false);
+    assert.equal(retry.chat_template_kwargs.enable_thinking,false);
+    assert.equal(f.c.history.at(-1).content,'A banana.');
+    assert.equal(f.c.liveTiming().repeatRetry,true);
+    assert.equal(JSON.stringify(f.c.liveTiming()).includes(follow),false);
+  }
+});
+
+test('one adjacent duplicate is removed from speech and future history',async()=>{
+  const f=fixture([['The water looks very blue. ', 'The water looks very blue! ', 'I like it.']]);
+  await f.send('What do you see?');
+  assert.deepEqual(f.spoken,['The water looks very blue.','I like it.']);
+  assert.equal(f.c.history.at(-1).content,f.spoken.join(' '));
+  assert.equal(f.c.liveTiming().duplicatesSkipped,1);
+});
+
+test('repeat requests, same question, short and numeric answers, speaker changes and remote chats do not retry',async()=>{
+  for(const [text,question,user,model] of [
+    [phrase,'Bitte wiederhole das.'],[phrase,'Say that again.'],[phrase,first],
+    ['Yes.',follow],['The number is 1234.',follow],[phrase,follow,'b'],[phrase,follow,'a',null],
+  ]){
+    const f=fixture([[text],[text]],model);
+    await f.send(first); await f.send(question,user);
+    assert.equal(f.requests.length,2,question);
+    assert.deepEqual(f.spoken,[text,text]);
+  }
+});
+
+test('matching openings can continue, short prefixes flush and one retry cannot loop',async()=>{
+  const f=fixture([[phrase],[phrase,' And it looks bright.'],['The sky has a lovely colour.'],[phrase],[phrase]]);
+  await f.send(first); await f.send('How about now?'); await f.send('Just the first sentence please.');
+  assert.deepEqual(f.spoken,[phrase,phrase,'And it looks bright.',phrase]);
+  await f.send(follow);
+  assert.equal(f.requests.length,5);
+  assert.equal(f.spoken.length,5);
+});
+
+test('a cancel during retry cannot emit the held answer or add to history',async()=>{
+  const f=fixture([[phrase],[phrase],[c=>c.cancel('barge-in'),'New response.']]);
+  await f.send(first); await f.send(follow);
+  assert.deepEqual(f.spoken,[phrase]);
+  assert.equal(f.c.history.length,2);
+  assert.equal(f.requests.length,3);
+});

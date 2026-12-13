@@ -78,6 +78,15 @@ test('unidentified ASR workers remain visible instead of disappearing',async()=>
  const view=await f.instance.snapshot(),entry=view.models.find(x=>x.id==='asr-worker');assert.ok(entry);assert.equal(entry.role,'asr');assert.equal(entry.memorySource,'cpu');
 });
 
+test('dialog workers report the launch device, including CPU and unknown backends',async()=>{
+  const f=fixture(), rec=f.textModels.running.get('dialog');
+  for(const device of [undefined,'cpu','cuda','vulkan','auto']){
+    rec.device=device;
+    const row=(await f.instance.snapshot()).models.find(x=>x.id===rec.id);
+    assert.equal(row.device,device??'unknown');
+    if(device==='cpu'){assert.equal(row.memorySource,'cpu');assert.equal(row.memoryMb,0);}
+  }
+});
 test('Redux ASR is CPU even when the ordinary ASR device is GPU',async()=>{
  const f=fixture(),child=new Worker(220);f.asr.backend='transcribe.cpp';f.asr.device='vulkan';f.asr.speakers.set('a',{child});
  const entry=(await f.instance.snapshot()).models.find(x=>x.id==='asr-test');assert.equal(entry.device,'cpu');assert.equal(entry.memorySource,'cpu');assert.equal(entry.memoryMb,0);

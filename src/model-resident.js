@@ -57,7 +57,9 @@ export class ResidentModels {
         _children:liveChildren,reason});
     };
     if (alive(this.manager?.client?.p)) add(this.manager.activeId,[this.manager.client.p],this.manager.info?.device ?? 'unknown');
-    for (const [,rec] of this.textModels?.running ?? []) if (alive(rec?.process)) add(rec.id,[rec.process],rec.id?.startsWith('brain-')?'cpu':'gpu');
+    for (const [role,rec] of this.textModels?.running ?? []) {
+      if (alive(rec?.process)) add(rec.id,[rec.process],role==='brain'?'cpu':rec.device ?? 'unknown');
+    }
     if (this.tts?.workerModel && alive(this.tts?.worker)) add('tts-'+this.tts.workerModel,[this.tts.worker],this.tts.workerDevice ?? 'unknown');
     if (this.tts?.transientWorkerModel && alive(this.tts?.transientWorker)) add('tts-'+this.tts.transientWorkerModel,[this.tts.transientWorker],'cpu');
     const asrChildren=[...this.asr?.speakers?.values?.() ?? []].map(s=>s.child).concat([...this.asr?.retiring ?? []]).filter(alive);

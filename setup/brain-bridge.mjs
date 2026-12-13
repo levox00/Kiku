@@ -72,7 +72,13 @@ export function projectBrainFolders(scope, revision, nodes, edges) {
   return {revision,nodes:[...graphNodes.values()],edges:graphEdges};
 }
 
-export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor, log = () => {} } = {}) {
+// Only the desktop overview has a local profile roster. Scoped requests,
+// audience filters and every service endpoint stay entirely service-backed.
+export function isDesktopOverview(url){
+  return !['scope','users','user'].some(key=>url.searchParams.has(key));
+}
+
+export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor, profilesFor, onProfilesChanged, log = () => {} } = {}) {
   if (!client) throw new Error('brainBridgeHandlers needs a brain client.');
   const guarded = (fn) => async (ctx) => {
     try { return wrap(await fn(ctx)); }
@@ -82,6 +88,10 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
       log(`[Brain] ${ctx?.method ?? 'GET'} ${ctx?.url?.pathname ?? ''} failed: ${message}`);
       throw e instanceof BrainError ? new BrainError(e.code, message, { endpoint: e.endpoint, status: e.status }) : new Error(message);
     }
+  };
+  const profiles=(ctx,scope)=>{
+    if(!profilesFor||!ctx.auth||scope!==defaultScope()||!isDesktopOverview(ctx.url))return [];
+    return profilesFor(scope).filter(({userId})=>SNOWFLAKE.test(userId));
   };
   const graphSnapshot = async (ctx) => {
     const scope = scopeOf(ctx, defaultScope());
@@ -97,7 +107,16 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
         revision=result.revision;
         for(const node of result.nodes)if(node?.id!=null)nodes.set(String(node.id),node);
         for(const edge of result.edges)edges.set(String(edge.id??`${edge.from}:${edge.to}:${edge.kind}`),edge);
-        if (!result.has_more) return projectBrainFolders(scope,revision,nodes,edges);
+        if (!result.has_more) {
+          // A profile is navigation only. Never join memories from another
+          // scope, shadow a service person or invent a service event.
+          for(const {userId,name} of profiles(ctx,scope)){
+            if(nodes.has('person:'+userId))continue;
+            const id='profile:'+userId;
+            nodes.set(id,{id,kind:'person',label:name,subtype:'profile'});
+          }
+          return projectBrainFolders(scope,revision,nodes,edges);
+        }
         if (!Number.isSafeInteger(result.next_cursor) || result.next_cursor <= (cursor??0)) throw new Error('Brain snapshot cursor did not advance.');
         cursor=result.next_cursor;
       }
@@ -127,9 +146,17 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
     if (!Array.isArray(result.events)) throw new Error('Brain returned invalid events.');
     return {...result,events:result.events.map(event=>serviceEvent(event,scope))};
   };
-  const graphNode = ctx => {
+  const graphNode = async ctx => {
     const scope=scopeOf(ctx,defaultScope()), users=audienceOf(ctx,scope);
     const id=tail(ctx.url,'/api/brain/node/');
+    if(id.startsWith('profile:')){
+      // Check the same service audience as the overview. This id can never
+      // be used to call person(), change scope or request an avatar.
+      const {nodes}=await client.snapshot({scope,users,limit:1});
+      const row=profiles(ctx,scope).find(({userId})=>id==='profile:'+userId);
+      if(!row||nodes.some(n=>n.id==='person:'+row.userId))throw new Error('Profile unavailable.');
+      return {person:{display_name:row.name},memories:[]};
+    }
     if(id.startsWith('person:'))return client.person(id.slice(7),{scope,users});
     if(id.startsWith('memory:'))return client.memory(id.slice(7),{scope,users});
     throw new Error('Unsupported brain node.');
@@ -179,12 +206,14 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
       if (!Number.isInteger(id) || id <= 0) throw new Error('A positive memory id is required.');
       return client.approve({ scope, id });
     }),
-    '/api/brain/service/revoke': guarded((ctx) => {
+    '/api/brain/service/revoke': guarded(async (ctx) => {
       if (ctx.method !== 'POST') throw new Error('Use POST.');
       const scope = scopeOf(ctx, defaultScope());
       const userId = String(ctx.body?.userId ?? ctx.body?.user_id ?? '').trim();
       if (!SNOWFLAKE.test(userId)) throw new Error('A 17-20 digit Discord user id is required.');
-      return client.revoke({ scope, userId });
+      const result=await client.revoke({ scope, userId });
+      onProfilesChanged?.(scope.split(':')[0]);
+      return result;
     }),
   };
 }

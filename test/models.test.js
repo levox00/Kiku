@@ -9,6 +9,25 @@ import { ModelManager } from '../src/models/manager.js';
 import { MoshiWorker } from '../src/models/moshi.js';
 import { ModelJobs } from '../src/model-jobs.js';
 
+test('all speech catalog entries expose only their implemented live backends and pipelines',()=>{
+  const live = new Map([
+    ['haru-q6','speechcpp'],['personaplex','moshi'],['moshika','moshi'],['moshiko','moshi'],
+  ]);
+  const unavailable = new Map([['saturn','blocked'],['minicpm-o','blocked'],['sov-omni-1-mini','download-only']]);
+  assert.deepEqual(new Set(CATALOG.map(m=>m.id)),new Set([...live.keys(),...unavailable.keys()]));
+  for(const entry of CATALOG){
+    if(live.has(entry.id)){
+      assert.equal(entry.backend,live.get(entry.id));
+      assert.ok(isUsable(entry) && isDownloadable(entry));
+      assert.deepEqual(entry.pipelines,['semi-full-duplex']);
+    }else{
+      assert.equal(entry.support.status,unavailable.get(entry.id));
+      assert.equal(isUsable(entry),false);
+      assert.equal(isDownloadable(entry),entry.support.status==='download-only');
+    }
+  }
+});
+
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'haru-model-test-'));
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));

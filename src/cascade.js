@@ -309,6 +309,10 @@ function memoryLines(result, limit) {
 }
 
 const LANGUAGE_NAME = { de: 'German', en: 'English', es: 'Spanish', fr: 'French', ja: 'Japanese', ko: 'Korean', pt: 'Portuguese', ru: 'Russian', zh: 'Chinese' };
+// Ignore case, whitespace and final punctuation. Keep numbers, signs and inner punctuation.
+const replyKey = value => clean(value).normalize('NFC').toLowerCase().replace(/[.!?…]+$/u, '').trim();
+const substantive = key => key.length >= 16 && key.split(/\s+/u).length >= 4 && !/\d/u.test(key);
+const wantsRepeat = text => /\b(?:repeat|again|once more|say that|noch ?mal|noch einmal|erneut|wiederhol\w*|sag das|zweimal|twice)\b/iu.test(text);
 function languageLine(language) {
   const lang = String(language ?? 'auto');
   if (!lang || lang === 'auto') return 'Reply in the language the person just used.';
@@ -332,6 +336,7 @@ export class Cascade {
     pausePlayback = null,       // () => one-shot resume callback for this queue
     enabled = () => true,
     reuseDialogContext = () => false,
+    localDialogId = () => null,
     draftDialog = () => false,
     draftVoice = () => false,
     draftIdentity = () => '',
@@ -357,6 +362,8 @@ export class Cascade {
     // an empty answer.
     this.dialog = { url: 'http://127.0.0.1:8081/v1/chat/completions', model: 'local', apiKey: '', temperature: 0.7, maxTokens: 220, chatTemplateKwargs: { enable_thinking: false }, ...dialog };
     this.fetchImpl = dialog.fetchImpl ?? fetchImpl;
+    this.localDialogId = localDialogId;
+    this.replyOwners = new WeakMap();
     this.speakers = new Map();
     this.active = null;
     this.running = new Set();
@@ -695,6 +702,8 @@ export class Cascade {
     return {
       turnId: t.turnId,
       phase: t.phase,
+      ...(t.repeatRetry ? {repeatRetry:true} : {}),
+      ...(t.duplicatesSkipped ? {duplicatesSkipped:t.duplicatesSkipped} : {}),
       transcriptToTurnMs: since(t.turnStartAt),
       brainLookupMs: t.brainLookupMs ?? null,
       transcriptToFirstTokenMs: since(t.firstTokenAt),
@@ -965,6 +974,14 @@ export class Cascade {
       delete segment.audioPcm;
     }
     const verifiedParts = directReply?.split('\n');
+    const localId = !directReply && !this.dialog.audioInput && this.localDialogId();
+    const previous = this.history.at(-1);
+    const owner = this.replyOwners.get(previous);
+    const guard = localId && !wantsRepeat(segment.text);
+    const previousKey = guard && owner?.id === localId && owner.userId === segment.userId &&
+      owner.scope === turn.scope && owner.audience === turn.audienceKey &&
+      replyKey(userText) !== replyKey(this.history.at(-2)?.content)
+      ? replyKey(previous.content) : '';
     const splitOpeningClause = turn.language === 'de' && this.splitOpeningClause();
     // Reserve room for every verified answer or the extra opening clause.
     const queuedParts = Math.max(verifiedParts?.length ?? 0, this.sentenceLimit + (splitOpeningClause ? 1 : 0));
@@ -973,8 +990,14 @@ export class Cascade {
     const chunker = new SentenceChunker({ maxChars: this.maxSentenceChars, splitOpeningClause, language: turn.language });
     const clauseParts = ['opening', 'continuation'];
     let chunksQueued = 0;
+    const accepted = [];
     const queueChunks = chunks => {
       for (const text of chunks) {
+        if (guard && accepted.length && substantive(replyKey(text)) && replyKey(accepted.at(-1)) === replyKey(text)) {
+          turn.timing.duplicatesSkipped = (turn.timing.duplicatesSkipped || 0) + 1;
+          continue;
+        }
+        accepted.push(text);
         const clausePart = chunker.didSplitOpeningClause ? clauseParts[chunksQueued] : undefined;
         turn.sentences.push({text,clausePart});
         chunksQueued++;
@@ -986,13 +1009,41 @@ export class Cascade {
         turn.reply = directReply;
         queueChunks(verifiedParts);
       } else {
-        await this.streamConfirmedDialog(messages, turn, (delta) => {
-          if (this.dead) return;
-          if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
-          const spoken = turn.avatarFilter ? turn.avatarFilter.push(delta) : delta;
+        // Only hold tokens while the reply could still be identical. New answers
+        // and continuations of a similar opening keep their normal streaming path.
+        let comparing = substantive(previousKey);
+        const receive = (spoken) => {
+          if (!spoken || signal.aborted || this.dead) return;
           turn.reply += spoken;
-          if (spoken) queueChunks(chunker.push(spoken));
-        });
+          if (comparing && previousKey.startsWith(replyKey(turn.reply))) return;
+          queueChunks(chunker.push(comparing ? turn.reply : spoken));
+          comparing = false;
+        };
+        const deltaIn = (delta) => {
+          if (this.dead || signal.aborted) return;
+          if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
+          receive(turn.avatarFilter ? turn.avatarFilter.push(delta) : delta);
+        };
+        await this.streamConfirmedDialog(messages, turn, deltaIn);
+        if (comparing && turn.avatarFilter) receive(turn.avatarFilter.push('',true));
+        if (comparing && !signal.aborted && !this.dead) {
+          comparing = false;
+          if (replyKey(turn.reply) === previousKey && this.sameAudience(turn) &&
+              turn.scope === String(this.scopeFor(segment.userId) ?? '') && this.localDialogId() === localId) {
+            // Retry once, before the first audio packet. Remove the triggering
+            // exchange from this request only. Keep the current question and memory.
+            turn.preview?.stop();
+            turn.preview = null;
+            if (turn.avatarFilter) turn.avatarFilter = new GestureFilter();
+            turn.reply = '';
+            turn.timing.repeatRetry = true;
+            const retry = [
+              {...messages[0], content: messages[0].content + '\nAnswer the latest utterance directly in its language. Avoid stock phrases. Ask a short clarification if it is unclear.'},
+              ...messages.slice(1,-3), messages.at(-1),
+            ];
+            await this.streamDialog(retry,turn,deltaIn);
+          } else if (turn.reply) queueChunks(chunker.push(turn.reply));
+        }
         if (!signal.aborted) {
           if (this.dialog.audioInput && !clean(turn.reply)) throw new Error('SOV-Omni returned no reply text.');
           this.failureCounts.delete('dialog');
@@ -1004,6 +1055,7 @@ export class Cascade {
       const tail = turn.avatarFilter?.push('', true);
       if (tail) { turn.reply += tail; queueChunks(chunker.push(tail)); }
       queueChunks(chunker.flush());
+      if (turn.timing.duplicatesSkipped) turn.reply = accepted.join(' ');
       turn.sentences.close();
     }
     await ttsRun;
@@ -1014,7 +1066,9 @@ export class Cascade {
     else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
     if (!signal.aborted && !turn.failed && clean(turn.reply)) {
       this.history.push({ role: 'user', content: userText.slice(0, 1000) });
-      this.history.push({ role: 'assistant', content: clean(turn.reply).slice(0, 2000) });
+      const answer = { role: 'assistant', content: clean(turn.reply).slice(0, 2000) };
+      this.history.push(answer);
+      if (localId) this.replyOwners.set(answer,{id:localId,userId:segment.userId,scope:turn.scope,audience:turn.audienceKey});
       this.trimHistory();
     }
   }

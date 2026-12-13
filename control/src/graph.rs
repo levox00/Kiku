@@ -14,6 +14,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::brain::NodeKind;
 
+mod branches;
+
 /// Every node kind, in menu order.
 pub const ALL_KINDS: [NodeKind; 8] = [
     NodeKind::SelfNode,
@@ -206,6 +208,8 @@ pub struct SimNode {
     pub at: u64,
     pub weight: u32,
     pub pos: [f32; 2],
+    /// Stable target in the default layout, only for unambiguous ownership links.
+    branch: Option<[f32; 2]>,
     pub vel: [f32; 2],
     pub pinned: bool,
     pub degree: u32,
@@ -314,8 +318,10 @@ impl Default for Physics {
 /// graph is pulled into place - no data is invented.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayoutMode {
-    /// Force-directed with plain springs.
+    /// People have separate sectors. Owned folders and memories grow outward.
     #[default]
+    Branches,
+    /// Force-directed with plain springs.
     Organic,
     /// Haru anchored in the middle, people around, memories hanging off them.
     Character,
@@ -452,7 +458,11 @@ impl GraphView {
     }
 
     fn fit_target(&self, view: [f32; 2]) -> Camera {
-        if view[1] < 360.0 {
+        if self.subgraph.is_some() {
+            // Both the breadcrumb/category row and zoom controls sit on
+            // top of the canvas. A focused folder needs room on both sides.
+            Camera::default().fitted(self.bounds(), view, 68.0)
+        } else if view[1] < 360.0 {
             // Reserve the bottom row for controls without wasting the same space above.
             Camera::default().fitted(self.bounds(), [view[0], (view[1] - 48.0).max(1.0)], 14.0)
         } else {
@@ -664,6 +674,7 @@ impl GraphView {
         // Lay out the first set of people around the character before relaxing.
         // Never redistribute existing people on subsequent events.
         let initial_people = !self.nodes.iter().any(|n| n.kind == NodeKind::Person);
+        let first_new = self.nodes.len();
         let people = ordered.iter().filter(|n| n.kind == NodeKind::Person).count();
         let mut slot = 0;
         for meta in ordered {
@@ -699,6 +710,7 @@ impl GraphView {
                 at: meta.at,
                 weight: meta.weight,
                 pos,
+                branch: None,
                 vel: [0.0, 0.0],
                 pinned: false,
                 degree: 0,
@@ -739,6 +751,19 @@ impl GraphView {
             changed_ids.extend(edges.iter().map(|e| e.from.clone()));
         }
         self.edges = edges;
+        // A folder can change parents without changing either count.
+        // Recompute targets only on data changes. Let existing branches ease
+        // into their new places, with new nodes already on the right side.
+        for (i, target) in branches::targets(self).into_iter().enumerate() {
+            let node = &mut self.nodes[i];
+            if self.layout == LayoutMode::Branches && node.branch != target {
+                changed_ids.insert(node.id.clone());
+                if i >= first_new && let Some(p) = target {
+                    node.pos = p;
+                }
+            }
+            node.branch = target;
+        }
         // Degree, for size and label priority.
         for node in &mut self.nodes {
             node.degree = 0;
@@ -999,6 +1024,10 @@ impl GraphView {
         self.rebuild_grid();
         for _ in 0..steps {
             self.relax();
+            if self.stats.kinetic == 0.0 && self.layout == LayoutMode::Branches
+                && self.nodes.iter().all(|node| node.branch == Some(node.pos)) {
+                break;
+            }
         }
         self.alpha = 0.35;
     }
@@ -1029,11 +1058,12 @@ impl GraphView {
             })
             .collect();
         let focused = self.subgraph.clone();
+        let placed = |i: usize| self.layout == LayoutMode::Branches && self.nodes[i].branch.is_some();
         let mut disp = vec![[0.0f32; 2]; n];
         let repulsion = 2600.0 * self.physics.repulsion;
         // Repulsion between nodes in neighbouring cells only.
         for i in 0..n {
-            if fixed[i] {
+            if fixed[i] || placed(i) {
                 continue;
             }
             let pi = self.nodes[i].pos;
@@ -1071,7 +1101,7 @@ impl GraphView {
         // Springs along real edges.
         for edge in &self.edges {
             let (Some(&i), Some(&j)) = (self.index.get(&edge.from), self.index.get(&edge.to)) else { continue };
-            if fixed[i] && fixed[j] {
+            if (fixed[i] || placed(i)) && (fixed[j] || placed(j)) {
                 continue;
             }
             if focused.as_ref().is_some_and(|f| !(f.ids.contains(&edge.from) && f.ids.contains(&edge.to))) {
@@ -1108,8 +1138,19 @@ impl GraphView {
             .and_then(|id| self.index.get(id))
             .map(|&i| self.nodes[i].pos)
             .unwrap_or([0.0, 0.0]);
+        let origin = self.node("self").filter(|n| n.pinned).map_or([0.0; 2], |n| n.pos);
         for i in 0..n {
             if fixed[i] {
+                continue;
+            }
+            if self.layout == LayoutMode::Branches && let Some(target) = self.nodes[i].branch {
+                // A cross-link is evidence of a relationship, not an instruction
+                // to pull a person's branch back through the middle.
+                let spacing = self.physics.link_distance.max(0.65);
+                for k in 0..2 {
+                    disp[i][k] = (origin[k] + target[k] * spacing - self.nodes[i].pos[k])
+                        * 0.13 * alpha;
+                }
                 continue;
             }
             let g = if self.nodes[i].kind == NodeKind::SelfNode {
@@ -1173,7 +1214,10 @@ impl GraphView {
             let mut corr = vec![[0.0f32; 2]; n];
             for i in 0..n {
                 let pi = self.nodes[i].pos;
-                let ri = self.nodes[i].radius * self.display.node_scale + self.physics.collision * 2.0;
+                if focused.as_ref().is_some_and(|f| !f.ids.contains(&self.nodes[i].id)) {
+                    continue;
+                }
+                let ri = self.radius_at(i, 1.0) + self.physics.collision * 2.0;
                 let (cx, cy) = cell_of(pi);
                 for gx in (cx - 1)..=(cx + 1) {
                     for gy in (cy - 1)..=(cy + 1) {
@@ -1186,17 +1230,22 @@ impl GraphView {
                                 continue;
                             }
                             let pj = self.nodes[j].pos;
-                            let rj = self.nodes[j].radius * self.display.node_scale + self.physics.collision * 2.0;
+                            let rj = self.radius_at(j, 1.0) + self.physics.collision * 2.0;
                             let mut delta = [pi[0] - pj[0], pi[1] - pj[1]];
                             let dist = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
                             let both_people = self.nodes[i].kind == NodeKind::Person && self.nodes[j].kind == NodeKind::Person;
                             let min = if both_people { (ri + rj).max(92.0) } else { ri + rj };
-                            if dist >= min || dist <= 0.0001 {
+                            if dist >= min || (fixed[i] && fixed[j]) {
                                 continue;
                             }
-                            let push = (min - dist) * 0.5;
-                            delta[0] /= dist;
-                            delta[1] /= dist;
+                            let push = (min - dist) * if fixed[i] || fixed[j] { 1.0 } else { 0.5 };
+                            if dist <= 0.0001 {
+                                let angle = unit(hash64(&self.nodes[j].id)) * std::f32::consts::TAU;
+                                delta = [angle.cos(), angle.sin()];
+                            } else {
+                                delta[0] /= dist;
+                                delta[1] /= dist;
+                            }
                             if !fixed[i] {
                                 corr[i][0] += delta[0] * push;
                                 corr[i][1] += delta[1] * push;
@@ -1245,6 +1294,16 @@ impl GraphView {
             NodeKind::Person => (8.0, if self.display.avatars { 1.58 + 0.14 * node.hot } else { 1.16 }),
             _ => (2.0, 1.20),
         };
+        // Avoid turning a tight fan into a solid band at overview zoom.
+        // Keep the larger hit target in hit() regardless of the dot size.
+        let min = if self.layout == LayoutMode::Branches {
+            match node.kind {
+                NodeKind::SelfNode => (zoom * 108.0).clamp(7.0, min),
+                NodeKind::Person => (zoom * 48.0).clamp(4.0, min),
+                NodeKind::Memory | NodeKind::Topic => (zoom * 12.0).clamp(1.3, min),
+                _ => min,
+            }
+        } else { min };
         (node.radius * self.display.node_scale * zoom * scale).clamp(min, 64.0)
     }
 
@@ -1892,7 +1951,7 @@ mod tests {
 
     #[test]
     fn every_layout_mode_converges_without_nan() {
-        for mode in [LayoutMode::Organic, LayoutMode::Character, LayoutMode::Radial, LayoutMode::Clustered, LayoutMode::Hierarchy] {
+        for mode in [LayoutMode::Branches, LayoutMode::Organic, LayoutMode::Character, LayoutMode::Radial, LayoutMode::Clustered, LayoutMode::Hierarchy] {
             let mut view = GraphView::new();
             view.layout = mode;
             view.sync(

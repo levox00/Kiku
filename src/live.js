@@ -31,12 +31,12 @@ export function liveProfile(snapshot,group=false,callerName=''){
 // Testable, explicit lease: only one live conversation; released after teardown.
 export class LiveLease {
   constructor(){this.current=null;}
-  begin(guildId,owner,channelId,group=false){ensure(!this.current,'Kiku is already in a call.');const s={guildId,owner,channelId,group,mics:new Map(),state:'Connecting',startedAt:Date.now(),closed:false};this.current=s;return s;}
+  begin(guildId,owner,channelId,group=false){ensure(!this.current,'Kiku is already in a call.');const s={guildId,owner,channelId,group,mics:new Map(),profileOptOut:new Set(),state:'Connecting',startedAt:Date.now(),closed:false};this.current=s;return s;}
   release(s){if(this.current===s)this.current=null;}
 }
 export class LiveCalls {
-  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,onConsent=null,notifyBrain=null,log=console.log}){
-    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,onConsent,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
+  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,onConsent=null,onProfilesChanged=null,notifyBrain=null,log=console.log}){
+    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,onConsent,onProfilesChanged,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
     this.onVoiceState=(old,next)=>{const s=this.lease.current;if(!s||s.closed||next.guild.id!==s.guildId)return;
       if(next.id===s.owner&&(next.channelId!==s.channelId||next.serverMute)){this.stop(s,'Caller left or was server-muted.');return;}
       if(next.id===this.client.user.id){
@@ -58,10 +58,53 @@ export class LiveCalls {
         return;
       }
       if(s.mics.has(next.id)&&(next.channelId!==s.channelId||next.serverMute))this.detachMic(s,next.id);
+      if(s.group&&next.channelId===s.channelId&&!next.serverMute&&
+        (old.channelId!==next.channelId||old.serverMute))this.syncProfiles(s,undefined,next.id);
     };
     this.client.on('voiceStateUpdate',this.onVoiceState);
   }
   get busy(){return !!this.lease.current;}
+  // Membership may initialize a name only. It never subscribes a microphone,
+  // changes preferences or grants permission to ingest speech.
+  syncProfiles(s=this.lease.current,channel,arrival){
+    if(!s||s!==this.lease.current||s.closed||s.setupPending)return;
+    const ch=channel??this.client.guilds?.cache?.get(s.guildId)?.channels?.cache?.get(s.channelId);
+    if(ch?.id!==s.channelId||ch.guildId!==s.guildId)return;
+    const members=ch.members;
+    if(!members)return;
+    let changed=false;
+    for(const [id,member] of arrival?[[arrival,members.get(arrival)]]:members){
+      if((!s.group&&id!==s.owner)||id===this.client.user.id||s.profileOptOut.has(id)||
+        member?.id!==id||member.user?.id!==id||member.user.bot!==false||member.user.system||
+        member.guild?.id!==s.guildId||member.voice?.channelId!==s.channelId||member.voice.serverMute)continue;
+      try{
+        const mic=s.mics.get(id);
+        if(!this.canListen(id)){
+          if(mic)mic.profileActive=false;
+          continue;
+        }
+        if(mic&&!mic.profileActive)this.activateMicProfile(s,id,mic,true);
+        else if(!mic&&this.studio.store.ensureCallProfile(s.guildId,id,member.displayName||member.user.username))changed=true;
+      }catch{this.log('[Live] Could not initialize a participant profile.');}
+    }
+    if(changed)this.onProfilesChanged?.(s.guildId);
+  }
+  callProfiles(scope){
+    const current=this.lease.current;
+    return this.studio.store.callProfiles(scope).filter(({userId})=>this.canListen(userId)&&
+      !(current?.guildId===scope.split(':')[0]&&current.profileOptOut.has(userId)));
+  }
+  activateMicProfile(s,user,mic,resumed=false){
+    const scope=`${s.guildId}:${user}`;
+    if((this.canListen&&!this.canListen(user))||this.studio.store.profileRevoked?.(scope,user))return;
+    const {name}=mic;
+    try{this.studio.store.notePerson(scope,{userId:user,name,transcript:null});this.onProfilesChanged?.(s.guildId);}
+    catch{this.log('[Live] Could not record the participant.');}
+    // Only the explicit /join path can reach this hook. The host checks
+    // personal memory settings before issuing any service consent grant.
+    try{this.onConsent?.({guildId:s.guildId,userId:user,name,...(resumed?{resumed:true}:{})});}catch{}
+    mic.profileActive=true;
+  }
   // Only ASR finals enter this path. Never wait for Discord before dialogue,
   // and never use generated text, memory, or a spoken name to pick a target.
   onTranscript(segment){
@@ -249,8 +292,12 @@ export class LiveCalls {
     return 'Kiku is connected. Just talk naturally! Use /leave to disconnect.'+moderation+(group?groupNotice():'')+(warn?' '+warn:'')+(started?.degradedNote?' '+started.degradedNote:'');
   }  async leave(i){
     const s=this.lease.current;if(!s)return 'Kiku is not in a call.';
-    if(s.guildId===i.guildId&&s.owner!==i.user.id&&s.mics.has(i.user.id)){
-      this.detachMic(s,i.user.id);return 'Kiku no longer listens to your microphone.';
+    if(s.guildId===i.guildId&&s.owner!==i.user.id&&(s.mics.has(i.user.id)||
+      (!mayStop(s,i,this.isOperator)&&s.group&&i.member?.voice?.channelId===s.channelId))){
+      s.profileOptOut.add(i.user.id);
+      this.detachMic(s,i.user.id);
+      this.onProfilesChanged?.(s.guildId);
+      return 'Kiku no longer listens to your microphone.';
     }
     ensure(mayStop(s,i,this.isOperator),'Only the caller or an authorized administrator can stop this conversation.');
     await this.stop(s,'Call ended by request.');return 'Kiku has disconnected.';
@@ -272,10 +319,8 @@ export class LiveCalls {
     // The per-user audio stream is now active. The person is recorded with transcript null first; a finalized ASR transcript updates the same person row by Discord id.
     const member=this.client.guilds?.cache?.get(s.guildId)?.members?.cache?.get(user),account=this.client.users?.cache?.get(user),name=member?.displayName||account?.globalName||account?.username||'';
     m.name=name;
-    try{this.studio.store.notePerson(`${s.guildId}:${user}`,{userId:user,name,transcript:null});}catch(e){this.log('[Live] Could not record the participant: '+(e?.message??e));}
-    // Explicit consent grant for this speaker's brain scope. The host decides
-    // what to do with it; failures never touch the call.
-    try{this.onConsent?.({guildId:s.guildId,userId:user,name});}catch{}
+    s.profileOptOut?.delete(user);
+    try{this.activateMicProfile(s,user,m);}catch{this.log('[Live] Participant profile unavailable.');}
     const failed=()=>{if(s.closed||s.mics.get(user)!==m)return;if(user===s.owner)this.stop(s,'Discord microphone stream failed.');else this.detachMic(s,user);};
     // Tap the per-speaker 24 kHz mono PCM for the ASR side channel. The voice
     // path is untouched: tap() is best-effort and never awaited.
@@ -283,7 +328,7 @@ export class LiveCalls {
       if(s.closed||s.mics.get(user)!==m)return;
       const capture={utcMs:Date.now(),monotonicMs:performance.now()};
       // The listening filter is re-read per packet, so changing it applies without a restart.
-      let allowed=true;try{allowed=this.canListen(user)!==false;}catch{}
+      let allowed=false;try{allowed=!!this.canListen(user);}catch{}
       if(!allowed){m.lastVoiceMs=undefined;if(!m.filtered){m.filtered=true;this.log('[Live] Not listening to '+user+': the listening allow-list does not include this user.');}return;}
       try{
         m.filtered=false;
@@ -399,7 +444,11 @@ export class LiveCalls {
       this.log(cascade?'[Live] Cascade conversation connected.':'[Live] Conversation connected.');
       return s;
     }catch(e){await this.stop(s,'Call setup failed.');throw e;}
-    finally{s.lastAudible=Date.now();s.setupPending=false;s.setupAbort=null;if(s.closed)this.lease.release(s);}
+    finally{
+      s.lastAudible=Date.now();s.setupPending=false;s.setupAbort=null;
+      if(s.closed)this.lease.release(s);
+      else this.syncProfiles(s,ch);
+    }
   }
   async openBridge(s,args){
     const session=await this.studio.haru.session(args);

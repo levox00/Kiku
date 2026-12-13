@@ -130,7 +130,7 @@ export class Studio {
   previewProfile(c,k,id){return this.preview(c,[this.store.get(c.s,k,id)],false);}
   async activateProfile(c,k,id){this.store.activate(c.s,k,id);const msg=await this.changed(c,k);return this.detail(c,k,id,msg);}
   memoriesPage(c,offset=0,query='',category='',about=''){return this.memories(c,{offset:Number(offset)||0,query,category,about});}
-  async toggleAutoMemory(c){this.store.setPrefs(c.s,{autoMemory:!this.store.prefs(c.s).autoMemory});return this.memories(c,{},await this.changed(c,'memory'));}
+  async toggleAutoMemory(c){this.store.setPrefs(c.s,{autoMemory:!this.store.prefs(c.s).autoMemory});return this.memories(c,{},await this.changed(c,'autoMemory'));}
   toggleConfirmMemory(c){this.store.setPrefs(c.s,{confirmMemory:!this.store.prefs(c.s).confirmMemory});return this.memories(c);}
   async acceptProposal(c,id){this.store.resolveProposal(c.s,id,true);return this.send(c,note(await this.changed(c,'personality')));}
   rejectProposal(c,id){this.store.resolveProposal(c.s,id,false);return this.personality(c);}

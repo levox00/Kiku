@@ -20,6 +20,22 @@ function fixture(t, { occupied=false, free=12000 }={}) {
   return {service,calls};
 }
 
+test('every dialog and brain bundle starts its selected file and reports the launched CPU worker',async t=>{
+  for(const model of TEXT_MODELS){
+    const {service,calls}=fixture(t);
+    service.backend='cpu';
+    await service.load(model.id);
+    const args=calls[0];
+    assert.equal(args[args.indexOf('-m')+1],service.path(model));
+    assert.equal(args[args.indexOf('--port')+1],model.role==='dialog'?'8081':'8082');
+    assert.equal(args[args.indexOf('-ngl')+1],'0');
+    assert.equal(service.running.get(model.role).device,'cpu');
+    assert.deepEqual(service.list().filter(m=>m.loaded).map(m=>m.id),[model.id]);
+    await service.unload(model.role);
+    assert.equal(service.running.size,0);
+  }
+});
+
 test('brain server uses CPU and unloads only its own child',async t=>{
   const {service,calls}=fixture(t);const id='brain-qwen35-2b-q6';
   const r=await service.load(id);assert.equal(r.loaded,true);

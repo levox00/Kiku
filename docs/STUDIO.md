@@ -53,7 +53,7 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
 
 **Upgrading to v0.16.0** · End calls and close Studio and the bot. Update the source, rebuild as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your data. [Autonomy](../control/docs/AUTONOMY.md) starts off. It only tracks new actions after you enable timers.
 
-**Upgrading to v0.23.0** · After your calls finish, close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings and voice presets. Update the host and desktop together for in-call model controls and reference imports.
+**Upgrading to v0.24.0** · After your calls finish, close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings, memories and voice presets. Update the host and desktop together to get the new graph layout, dialogue checks and worker device information.
 
 **Upgrading to v0.14.0** · Finish any call, close Studio and stop any
 separate bot process. Update the source, rebuild as in step 3 and reopen
@@ -335,6 +335,10 @@ Models and Test Center. These desktop previews use synthetic workspace data.
 
 ### Change models during a call
 
+Changing the Cascade voice changes how the reply sounds. To change the model writing the reply, select a **Dialog** model in **Models**. Check **Loaded models** to see which worker actually started. A worker launched with automatic placement may report Auto until its placement is known.
+
+When a managed local dialogue model repeats its last substantial answer to a different question from the same speaker, Kiku can try once more before speaking. The retry leaves the triggering exchange out of that request. It keeps the current question and its authorized memory context. Short replies, answers containing digits and explicit English or German requests to repeat are exempt. A second generation can still give the same answer. A retry can add latency. External dialogue services and direct memory replies are excluded.
+
 1. In **Loaded models**, select **Unload** beside the worker you want to stop. The top bar's **Unload** stops all managed models. The current reply stops and the Discord call stays connected.
 2. In Cascade, choose **Resume models** to use the same stages or choose replacements in **Models**. If a voice needs a recording, add one in **Voices** before resuming. Recognition and voice workers start on demand. A paused voice or conversation model can leave transcription running.
 3. In Semi-full-duplex, load a speech-to-speech model in **Models** to resume speech. To switch between architectures, leave the call first. Finish calls before benchmarking.
@@ -359,7 +363,19 @@ the decorative motion. Kiku saves both preferences locally.
 
 [![Appearance with Auto call view enabled and a pink tint preview over the saved white accent](media/kiku-appearance.png)](media/kiku-appearance.png)
 
+### Group call profiles
+
+In **Settings → Connection**, **Listen to everyone** allows Kiku to create a local profile for each eligible person in a group call. Switch it off to limit new profiles to the listening list. Kiku checks the channel at connection, on later joins and when the list changes. It skips bots and people muted by the server. An empty profile contains a name and a Discord identifier for that server. Rejoining uses the same profile.
+
+1. For several microphones, select **Parakeet** under **Models → Speech recognition**. Native Nemotron currently supports the caller's microphone only. If someone joins a private call, start a new group call with `/join`.
+2. Each additional speaker uses `/join` in Discord to share their own microphone. Use `/leave` to stop sharing.
+3. Each speaker can turn on **Auto memory** in `/memory studio`. It starts off. In Cascade, changing this setting during a call applies to that speaker's active microphone. Kiku skips earlier speech when the speaker opts in. Turning it off stops new automatic capture. It leaves existing memories in place.
+
+The default desktop **Brain** overview can show other allowed profiles on the same server by name. Their private memories stay in their own Brain. Changing the listening list controls which additional names appear. Explicitly scoped or audience-filtered views keep their existing access rules.
+
 ### Memory folders
+
+**Branches** gives each person an area around Kiku. Folders and individual memories expand outwards into that area. When labels compete for space, zoom in or select a node. Use **Graph controls → Layout** to switch views. Pinned nodes keep their position and may still overlap.
 
 Select a person in **Brain** to see their largest topics first. Open a folder
 such as **Projects**, then **Kiku**, to read the individual memories. Use

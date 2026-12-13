@@ -3050,10 +3050,10 @@ fn listening_card(s: &State) -> El {
         .child(row().w_full().center().flex_wrap()
             .child(col().gap(2.0).grow(1.0).min_w(0.0)
                 .child(text("Listen to everyone").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
-                .child(text("When off, only the allow-listed users are heard.").font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()))
+                .child(text("Each speaker shares their mic with /join. Turn off to limit access to the list below.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
             .child(switch(s, "listen-all", s.listen_all, "Listen to everyone", toggle_listen_all)));
     if s.listen_all {
-        body = body.child(text("Everyone in the call is heard.").font(type_::LABEL).color(dim()));
+        body = body.child(text("Group calls are open to everyone. Automatic memory is set per person.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
     } else {
         let mut list = col().w_full().gap(5.0);
         if s.listen_ids.is_empty() {
@@ -3690,12 +3690,11 @@ fn seed_brain(s: &mut State) {
         }
     }
     // Fill the self card the same way a loaded identity would.
-    s.identity_name = "Haru".to_string();
+    s.identity_name = "Kiku".to_string();
     s.identity_traits = vec!["warm".to_string(), "curious".to_string(), "direct".to_string()];
     s.identity_mood = "calm · focused".to_string();
     s.identity_loaded = true;
     s.name_input = TextEdit::new(&s.identity_name);
-    s.brain.set_self(&s.identity_name);
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     for (name, memories) in [
@@ -3718,6 +3717,7 @@ fn seed_brain(s: &mut State) {
         }
     }
     s.brain.apply_snapshot(&serde_json::json!({"revision":25,"nodes":nodes,"edges":edges}));
+    s.brain.set_self(&s.identity_name);
     s.brain_ui.portraits.demo();
     s.brain_ui.origin = "demo";
     s.brain_ui.dev = true;

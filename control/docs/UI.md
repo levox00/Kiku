@@ -22,6 +22,8 @@ Use **Later** or **Esc** to clear your draft and work without a bot. A banner of
 
 ![Connection settings with the Discord bot online, Start with Studio enabled and Edit setup and Stop bot controls](../../docs/media/kiku-discord-connection.png)
 
+In group calls, **Listen to everyone** creates a local profile for each eligible participant. Turn it off to use the listening list. Choose Parakeet for multiple microphones. Each speaker shares their microphone with `/join` and manages **Auto memory** in `/memory studio`. The [group call profile guide](../../docs/STUDIO.md#group-call-profiles) explains what appears in Brain.
+
 - **Start with Studio** defaults to on. Switching it off also disables the startup prompt. Use **Start bot** for a single session. Changing this preference leaves the current session alone.
 - **Edit setup** leaves the saved token hidden. Keep the field blank to reuse it. While connected, **Save for next start** applies the changes on the next launch.
 - **Online** means the gateway is connected and commands have registered. A startup notice links to the current step or a specific error. For detailed diagnostics, run `START.cmd` separately.
@@ -220,7 +222,13 @@ The **Brain** summary shows people, memories and items in review, along with sel
 
 ## Brain
 
-The graph uses the authorized snapshot and event stream. The overview includes linked memory points and labels the AI and people. Select a person or the AI to browse linked memories. Choose a category to narrow the view. Select a memory to read it, then use the breadcrumb or **Full brain** to return.
+The graph uses the authorized snapshot and event stream. **Branches** is the default layout. Each person has a separate sector around the AI. Folders, subfolders and memories fan out from their owner. Crowded branches spread across several rings. Shared or unrelated points keep their regular graph connections. You can still choose **Organic** and the other layouts in **Graph controls → Layout**.
+
+The overview places names before other labels and leaves labels out when they would cover a point or another name. Hover over a portrait to see its name. Zoom in or select a person or the AI to see more detail. Select a folder to follow its branches or a memory to read it, then use the breadcrumb or **Full brain** to return. Pins stay in place, so manually pinned points can still overlap.
+
+[![Six demo profiles, each with a separate fan of memories around Kiku](../../docs/media/kiku-brain.png)](../../docs/media/kiku-brain.png)
+
+The [folder overview](../../docs/media/kiku-brain-folders.png) and [project detail](../../docs/media/kiku-brain-folder-detail.png) show the same synthetic profile. These are isolated Studio captures. Layout tests also check outward links and point spacing in graphs with up to 496 nodes at two canvas sizes, 340 × 210 and 1000 × 730.
 
 Hover over a person in the graph or the inspector to highlight the matching portrait and connections. With labels and links enabled, the overview shows up to eight nearby memory labels where space permits. Move away to hide them.
 
@@ -275,6 +283,9 @@ Run these commands from the project root to capture the default tint.
 cargo build --locked --manifest-path control/Cargo.toml
 $env:HARU_WINDOW = "1320x840"
 .\control\target\debug\haru-control.exe --scene brain-rich --scale 1 --snap control/target/brain.png
+$env:HARU_WINDOW = "1180x900"
+.\control\target\debug\haru-control.exe --scene brain-folders --scale 1 --snap control/target/folders.png
+.\control\target\debug\haru-control.exe --scene brain-folder-detail --scale 1 --snap control/target/folder-detail.png
 $env:HARU_WINDOW = "1380x1500"
 .\control\target\debug\haru-control.exe --scene moderation --scale 1 --snap control/target/moderation.png
 $env:HARU_WINDOW = "1280x800"

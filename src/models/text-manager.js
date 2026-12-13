@@ -160,7 +160,9 @@ export class TextModels {
       catch{this.log('[Dialog] Could not lower the CPU dialog process priority.');}
     }
     let error=null,tail='';child.once('error',e=>{error=e;});child.stderr?.on('data',buf=>{tail=(tail+String(buf)).slice(-600);});
-    const record={id,process:child};this.running.set(role,record);
+    // Record the launch choice. A later settings change does not move a live worker.
+    const device=!isDialog||cpuDialog||Number(this.dialogOptions.gpuLayers)===0?'cpu':backend;
+    const record={id,process:child,device};this.running.set(role,record);
     child.once('exit',()=>{if(this.running.get(role)===record)this.running.delete(role);});
     const until=Date.now()+120000;
     try{

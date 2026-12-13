@@ -2,6 +2,16 @@
 
 Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den CPU-Brain-Builder. Der optionale E5-Embedding-Worker läuft ebenfalls auf der CPU. Im Duplex-Modus nutzt PersonaPlex ein eigenes Speech-to-Speech-Modell; der gemeinsame Brain-Dienst bleibt separat.
 
+## Wenn sich eine Antwort wiederholt
+
+Im Cascade-Modus schreibt das **Dialogmodell** den Antworttext. Ein Wechsel zwischen MOSS, Piper und anderen Stimmen ändert die Vertonung. Für ein anderes Antwortverhalten wähle unter **Models** das Dialogmodell. **Loaded models** zeigt den gestarteten Worker. Bei automatischer Platzierung kann der Gerätestatus Auto bleiben.
+
+Bei lokal von Kiku gestarteten Dialogmodellen vergleicht die App eine neue Antwort mit der letzten Antwort für dieselbe Person und dasselbe Publikum. Wenn die neue Frage anders ist und die vollständige Antwort übereinstimmt, versucht Kiku vor der Ausgabe einmal eine neue Formulierung ohne den letzten Austausch im Prompt. Der Versuch kann länger dauern und dieselbe Antwort liefern. Die Prüfung greift ab vier Wörtern und 16 Zeichen ohne Ziffern. Ausdrückliche Wiederholungswünsche auf Deutsch und Englisch, kurze Antworten und direkt bestätigte Erinnerungen sind ausgenommen. Unmittelbar doppelte längere Sätze innerhalb einer Antwort entfallen auch im Gesprächsverlauf. Die geschützte Zeitdiagnose meldet bei Bedarf `repeatRetry` und `duplicatesSkipped` ohne Antworttext.
+
+MOSS Nano und die englischen Piper-Stimmen sind für Englisch eingetragen. Für deutsche Texte eignet sich beispielsweise Piper Thorsten oder eine mehrsprachige Stimme. Der Auto-Modus kann auch deutschen Text an eine englische Stimme weiterreichen. Die CPU-Sitzungen von MOSS deaktivieren ab v0.24 die ONNX-Speicherarena und gespeicherte Speicherpläne. Der Effekt auf RAM und Latenz bei längeren Gesprächen ist noch offen.
+
+Die automatischen Integrationstests prüfen die Auswahl aller sechs ASR-Einträge, den Prozessstart der 13 Dialog- und acht Brain-Modelle, die Verfügbarkeit der sieben Sprachmodelleinträge und die Übergabe an 17 lokale Stimmeinträge und acht API-Modellvarianten. Der E5-Test prüft die Warteschlange und den Abbruch. Die Tests simulieren Prozesse und HTTP-Antworten. Sie prüfen keine Stimmqualität und keine Live-Verfügbarkeit eines Anbieters.
+
 ## Fish Audio Drama 3
 
 **Built with Fish Audio** · [Modell und Lizenz](https://huggingface.co/fishaudio/drama-3/blob/78e5ab79e49aa9a25abe8799eff2c4d73a1c3216/LICENSE) · [Einrichtung auf Englisch](docs/STUDIO.md#local-drama-3)

@@ -287,6 +287,45 @@ export class Store {
     this.setPrefs('@bot',{identity:{...(this.prefs('@bot').identity??{}),name:value}});
     return this.identity();
   }
+  // A local profile is just a name under the speaker's own guild:user key.
+  // The Brain service alone owns consent, transcripts and its event cursor.
+  hasBrainPeople(){
+    return !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'").get();
+  }
+  profileRevoked(scope,userId){
+    if(!this.hasBrainPeople())return false;
+    return !!this.db.prepare('SELECT 1 FROM people WHERE scope=? AND user_id=? AND allowed=0').get(scope,userId);
+  }
+  ensureCallProfile(guildId,userId,name){
+    if(![guildId,userId].every(id=>typeof id==='string'&&/^\d{17,20}$/.test(id)))return false;
+    const scope=`${guildId}:${userId}`;
+    if(this.profileRevoked(scope,userId))return false;
+    if(this.db.prepare("SELECT 1 FROM items WHERE scope=? AND kind='person' AND json_valid(body) AND json_extract(body,'$.userId')=? LIMIT 1").get(scope,userId))return false;
+    this.notePerson(scope,{userId,name,transcript:null});
+    return true;
+  }
+  callProfiles(scope){
+    if(!/^\d{17,20}:\d{17,20}$/.test(scope))return [];
+    const guild=scope.split(':')[0];
+    // Keep excerpts, facts, UUIDs and all other per-user data out of the
+    // desktop roster. A matching guild prefix alone is not proof of identity.
+    const hasPeople=this.hasBrainPeople();
+    const permitted=hasPeople?`AND NOT EXISTS (
+      SELECT 1 FROM people WHERE people.scope IN (items.scope,?)
+      AND people.user_id=json_extract(items.body,'$.userId') AND people.allowed=0)`:'';
+    const rows=this.db.prepare(`SELECT scope,json_extract(body,'$.userId') AS userId,
+      json_extract(body,'$.name') AS name FROM items WHERE scope GLOB ?
+      AND kind='person' AND json_valid(body) ${permitted} ORDER BY updated DESC`)
+      .all(guild+':*',...(hasPeople?[scope]:[]));
+    const people=new Map();
+    for(const row of rows){
+      const {userId,name}=row;
+      if(typeof userId!=='string'||!/^\d{17,20}$/.test(userId)||row.scope!==guild+':'+userId||
+        typeof name!=='string'||!name.trim()||people.has(userId))continue;
+      people.set(userId,{userId,name:name.slice(0,80)});
+    }
+    return [...people.values()];
+  }
   // One person row per Discord user in a scope. The same user id always
   // updates the existing row, so a later transcript never duplicates a person.
   // Transcripts are capped at 500 chars in the row and 160 in the event; an

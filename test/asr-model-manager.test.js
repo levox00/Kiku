@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {ASR_MODELS as speechRecognitionCatalog} from '../src/models/asr-catalog.js';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
@@ -22,6 +23,19 @@ function fixture(t){
  const models=new AsrModels({root,manager,hub,exe,exec:async(file,args,options)=>{calls.push({file,args,options});return {stdout:JSON.stringify({text:'Hello there'})};},env:{}});
  models.path=()=>join(root,'model.gguf');return {root,exe,manager,hub,models,calls};
 }
+test('switching across all ASR entries routes the selected model to exactly one correct backend',async t=>{
+  const {root,hub,models,exe}=fixture(t);
+  hub.reduxExe=exe;
+  models.path=m=>join(root,m.id,m.files[0].name);
+  models.runtime=m=>m.backend==='nemotron-stream'?{device:'cpu'}:null;
+  for(const entry of [...speechRecognitionCatalog,speechRecognitionCatalog[0]]){
+    await models.load(entry.id);
+    assert.equal(hub.backend,entry.backend);
+    assert.equal(hub.model,models.path(entry));
+    assert.equal(!!hub.nemotron,entry.backend==='nemotron-stream');
+    assert.deepEqual(models.list().filter(m=>m.active).map(m=>m.id),[entry.id]);
+  }
+});
 test('ASR selection persists and default benchmark uses WAV duration on CPU',async t=>{
  const f=fixture(t),wav=join(f.root,'assets','benchmark-english.wav');writeFileSync(wav,pcmWav({seconds:0.25}));
  await f.models.load('asr-nemotron35');assert.equal(f.hub.model,join(f.root,'model.gguf'));

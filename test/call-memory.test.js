@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { callMemory } from '../src/call-memory.js';
+import { Studio } from '../src/studio.js';
+
+const info = { guildId:'10', userId:'21', scope:'10:21', domain:'autoMemory' };
+const segment = { scope:info.scope, speaker:info.userId, atMs:101, text:'My project is called Forest.' };
+
+function setup() {
+  const guest = { name:'Guest' };
+  const mics = new Map([['20', {name:'Caller'}], ['21', guest]]);
+  const live = { lease:{current:{guildId:'10', mics}}, asr:{enabled:true}, canListen:()=>true };
+  const settings = { '10:21':{autoMemory:false}, '10:20':{autoMemory:true} };
+  const store = {
+    prefs:key=>settings[key],
+    setPrefs:(key, patch)=>Object.assign(settings[key],patch),
+    profileRevoked:()=>false,
+  };
+  const granted = [], saved = [];
+  const client = {
+    grant:async args=>granted.push(args),
+    ingestCallSegment:async args=>saved.push(args),
+  };
+  const memory = callMemory({ current:()=>live, store, client, now:()=>100 });
+  return { live, guest, mics, store, granted, saved, memory, client };
+}
+
+test('Memory Studio activates only the joined guest who opted in, including mid-call', async()=>{
+  const { memory, granted, saved, store } = setup();
+  const ui = Object.assign(Object.create(Studio.prototype), {
+    store, runtime:memory, defer:async()=>{}, memories:(_,params,status)=>status,
+  });
+  const actor = { s:info.scope, guild:info.guildId, user:info.userId };
+  memory.onConsent(info);
+  await memory.ingest(segment);
+  assert.deepEqual(granted,[]);
+  assert.deepEqual(saved,[]);
+  assert.match(await ui.toggleAutoMemory(actor), /Saved and applied/);
+  assert.deepEqual(granted,[{scope:'10:21',userId:'21',name:'Guest'}]);
+  await memory.ingest({...segment,atMs:99});
+  await memory.ingest({...segment,speaker:'20'});
+  await memory.ingest({...segment,scope:'11:21'});
+  await memory.ingest(segment);
+  assert.deepEqual(saved,[segment]);
+  await ui.toggleAutoMemory(actor);
+  await memory.ingest(segment);
+  assert.deepEqual(saved,[segment]);
+  assert.equal(store.prefs('10:20').autoMemory,true);
+});
+
+test('roster, revoked, filtered, inactive or different-server users cannot receive grants', async()=>{
+  for (const change of [
+    f=>f.mics.delete('21'), f=>f.live.lease.current.closed=true,
+    f=>f.store.profileRevoked=()=>true, f=>f.live.canListen=()=>false,
+    f=>f.live.asr.enabled=false, f=>f.live.lease.current.guildId='11',
+  ]) {
+    const f=setup();
+    f.store.setPrefs(info.scope,{autoMemory:true});
+    change(f);
+    assert.deepEqual(await f.memory.changed(info),{applied:false});
+    f.memory.onConsent(info);
+    await f.memory.ingest(segment);
+    assert.deepEqual(f.granted,[]);
+    assert.deepEqual(f.saved,[]);
+  }
+});
+
+test('a microphone readmitted by the listening list drops earlier segments', async()=>{
+  const f=setup();
+  f.store.setPrefs(info.scope,{autoMemory:true});
+  f.memory.onConsent({...info,resumed:true});
+  await f.memory.ingest({...segment,atMs:90});
+  await f.memory.ingest(segment);
+  assert.deepEqual(f.saved,[segment]);
+});
+
+test('a late grant is unusable after opt-out, list change or mic replacement', async()=>{
+  for (const change of [
+    f=>f.mics.set('21',{name:'Guest'}),
+    f=>f.live.canListen=()=>false,
+    f=>f.store.profileRevoked=()=>true,
+    f=>f.store.setPrefs(info.scope,{autoMemory:false}),
+  ]) {
+    const f=setup();
+    const deferred=Promise.withResolvers();
+    f.client.grant=()=>deferred.promise;
+    f.store.setPrefs(info.scope,{autoMemory:true});
+    f.memory.onConsent(info);
+    const writing=f.memory.ingest(segment);
+    change(f);
+    deferred.resolve();
+    await writing;
+    assert.deepEqual(f.saved,[]);
+  }
+});
+
+test('independent microphones can write to their own scopes, waiting for each grant', async()=>{
+  const f=setup();
+  const waiting=Promise.withResolvers();
+  f.client.grant=({userId})=>userId==='21'?waiting.promise:Promise.resolve();
+  f.store.setPrefs(info.scope,{autoMemory:true});
+  f.memory.onConsent(info);
+  f.memory.onConsent({guildId:'10',userId:'20'});
+  const guestWrite=f.memory.ingest(segment);
+  const owner={...segment,speaker:'20',scope:'10:20'};
+  await f.memory.ingest(owner);
+  assert.deepEqual(f.saved,[owner]);
+  waiting.resolve();
+  await guestWrite;
+  assert.deepEqual(f.saved,[owner,segment]);
+  assert.equal((await f.memory.changed({...info,domain:'memory'})).applied,false);
+  assert.equal((await f.memory.changed({...info,scope:'10:20'})).applied,false);
+});

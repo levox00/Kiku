@@ -85,7 +85,9 @@ In a private Nerve call, Kiku can [continue after a short “mhm”](control/doc
 
 **Cascade** transcribes speech, generates a reply and reads it aloud. **Duplex** handles audio directly, for example with Haru-4B Q6_K (5.61 GB). [Compare voice options](VOICE-MODELS.md).
 
-In [Brain](docs/STUDIO.md#memory-folders), select a person and open a topic such as **Projects → Kiku**. Folder counts include items in review. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
+In group calls, **Listen to everyone** creates an empty profile for each eligible participant. For multiple microphones, choose Parakeet. Each speaker shares their microphone with `/join` and can enable **Auto memory** in `/memory studio`. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
+
+In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 
 <details>
 <summary>Memory graph</summary>
