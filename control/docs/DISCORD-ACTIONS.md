@@ -2,7 +2,7 @@
 
 In **Discord → AI Actions**, choose a server, enable **Discord actions**, select **Chat mentions** or **Voice requests**, and switch on the individual actions. All switches start off. **Request access** starts with Kiku operators. You can choose Manage Server, one server role, or everyone. Limit chat requests to one channel if needed. The default cooldown is 30 seconds per requester and action on this server.
 
-[![AI Actions on a synthetic server with Manage Server selected, polls and teams enabled, and voluntary moves disabled](../../docs/media/kiku-actions.png)](../../docs/media/kiku-actions.png)
+[![AI Actions on a synthetic server with Manage Server selected and Join call enabled under Voice rooms and teams](../../docs/media/kiku-actions.png)](../../docs/media/kiku-actions.png)
 
 Start a message with an actual mention of Kiku in a text or voice channel, or say “Kiku,” before a request in a call. Voice requests require final speech recognition. Review the confirmation in the same channel’s chat. The request expires after 90 seconds, including any additional steps. Only the requester can start the action. Settings, permissions, membership and the current call are checked again. Pending buttons expire on restart.
 
@@ -27,6 +27,18 @@ Kiku needs View Channel and Send Messages for previews. Previews and rosters are
 - **Polls** require Send Polls for Kiku and the requester. Use 2–10 distinct answers separated by `|`, or configure defaults. **Extract spoken options** optionally sends an explicit poll question containing “or” or “oder” to the configured dialogue model. Only options copied from the question can replace the defaults. The requester reviews the result. Command selection always uses the original request.
 - **Roles** require Manage Roles for Kiku and a single configured cosmetic role below Kiku. It must have no server permissions or channel grants. Keep it separate from roles that grant access to Kiku or other tools. Granting it to someone else requires Manage Roles for the requester and **Accept role** from the recipient. Use an actual user mention in chat if a single name cannot be resolved uniquely from the member cache.
 - **Nicknames** apply only to the requester. The member needs Change Nickname, and Kiku needs Manage Nicknames and a higher role. Roulette shows the proposed name first. “Call me” and “Nenn mich” are separate social preferences.
+
+## Join call
+
+1. On the server configured for slash commands, turn on **Discord actions**, **Chat mentions** and **Voice rooms and teams → Join call**. Choose **Request access** and **Save**. The switch starts off, including on upgrade.
+2. Enter a regular voice channel where Kiku has View Channel, Connect and Speak. In an allowed text or voice chat, select the actual bot mention at the start of the message. Kiku needs View Channel and Send Messages there.
+3. Try `@Kiku join`, `@Kiku komm in den Call` or `@Kiku kannst du bitte dem Voice-Call beitreten?`. Only the requester can choose **Confirm** within 90 seconds. Kiku shows the microphone notice privately and starts the same call flow as `/join`. Use `/leave` to stop.
+
+The request uses your current voice channel. It expires if you leave, switch channels or lose access. Kiku keeps an existing call in place. Use `/join` to participate in an existing group call if the active speech model supports it.
+
+**Troubleshooting.** Check the activity line on **AI Actions** for disabled actions, channel limits, permissions or cooldowns. Chat replies and voice requests can stay off. With **Chat → AI replies** enabled, a bare mention offers a short hint. The chat model cannot initiate a call.
+
+The integration test simulates Discord messages and button clicks and runs the call logic up to the voice connection boundary. It checks the privacy notice and cancellation when the requester’s channel, session, permissions or settings change.
 
 ## Scheduled work
 

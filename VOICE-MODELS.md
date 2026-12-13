@@ -60,6 +60,8 @@ Wählst du unter **Discord → Moderation → Rules** einen Server aus, öffnet 
 
 ### Discord-Integrationen ab v0.11.0
 
+- Ab v0.17.0 kannst du auf dem Server für Slash-Befehle unter **Discord → AI Actions** die Schalter **Discord actions**, **Chat mentions** und **Join call** aktivieren. Prüfe **Request access** und speichere. Geh in einen Sprachkanal, wähle im Chat die echte Bot-Erwähnung aus und schreibe `@Kiku komm in den Call`. Bestätige mit **Confirm**. Die Erkennung braucht kein geladenes Chatmodell. Für den Anruf gilt derselbe Ablauf wie bei `/join`.
+
 - Für Chat-Antworten, Rückblicke und die optionale Erkennung von Umfrageoptionen nutzt Kiku das geladene Textmodell am Dialog-Endpunkt. Diese Anfragen enthalten keinen persönlichen Brain-Verlauf. Bei einem extern konfigurierten Dienst gehen die Eingaben an diesen Dienst. Der SOV-Omni-Audiopfad unterstützt diese Textanfragen hier nicht.
 - Vorlesen, gesprochene Rückblicke, Insider und spontane Beiträge verwenden die aktive Cascade-Stimme. Sie brauchen einen laufenden Anruf und freie Sprachausgabe. Ein Sprecherwechsel kann die Ausgabe abbrechen. Die nativen Discord-Sounds brauchen kein TTS-Modell. Befehle per Sprache erfordern eine fertige Transkription. In Duplex verarbeitet das Sprachmodell den Ton unabhängig davon weiter.
 - Für Bilder ist optional ein separat gestartetes, lokal erreichbares [Bildmodell](control/docs/DISCORD-VISION.md) nötig. Kiku sieht nur angeforderte Anhänge oder ein frisch exportiertes Einzelbild des Operators. Ein Discord-Livestream wird nicht ausgelesen.

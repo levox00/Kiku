@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.16.1 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.17.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -86,6 +86,8 @@ data directory. Existing rules, points and friendships carry over.
 3. Use Discord > AI Actions for confirmed requests, Gaming for game
    suggestions and shared images, Events for quiet moments, Soundboard
    for sounds and Moderation > Safety for channel limits and warnings.
+   For "@Kiku join", enable Discord actions, Chat mentions and Join call
+   on the command server. Join voice, mention the bot and choose Confirm.
 4. In Companion > Relationships, enable Social memory. Say "Kiku social on"
    in a transcribed call or send "@Kiku social on" with a real mention.
    These optional profiles stay on the selected server. Friendship and

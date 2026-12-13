@@ -94,6 +94,8 @@ To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model
 
 ### Discord integrations
 
+To invite Kiku from chat, open [Discord → AI Actions](control/docs/DISCORD-ACTIONS.md#join-call) on your command server. Enable **Discord actions**, **Chat mentions** and **Join call**, check **Request access** and save. Enter a voice channel, select the bot’s real mention, type `@Kiku join` and choose **Confirm**. You can also use `/join` directly.
+
 Open [Companion → Autonomy](control/docs/AUTONOMY.md) to choose when Kiku speaks in group calls, tune her humor and set timers for her own server mutes, deafens and moves. Select a server and save. Autonomy starts off.
 
 Start with [chat and mentions](control/docs/DISCORD.md#chat-and-recaps). For [voice moderation](control/docs/UI.md#voice-moderation), leave **Preview only** enabled while checking recognition errors and permissions. [Explore Studio](docs/STUDIO.md#desktop-tour).
