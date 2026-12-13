@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChannelType, Client, Guild, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
 import { applyVoiceAction } from '../src/voice-actions.js';
+import { VoiceRecovery } from '../src/voice-recovery.js';
+import { DatabaseSync } from 'node:sqlite';
 
 const permissions = P.MoveMembers | P.MuteMembers | P.DeafenMembers
   | P.SendMessages | P.ModerateMembers | P.KickMembers | P.BanMembers;
@@ -55,6 +57,154 @@ function fixture(t, { botPermissions = permissions, speakerPermissions = 0n, sou
   });
   return { run, writes, guild, session, client, speaker };
 }
+
+function timed(t,options={}) {
+  const x = fixture(t,{botPermissions:permissions | P.ViewAuditLog,...options});
+  const {client,guild} = x;
+  const store = {db:new DatabaseSync(':memory:')};
+  const cfg = {enabled:true,scope:'funny',mute:true,deafen:true,move:true,
+    muteSeconds:5,deafenSeconds:7,moveSeconds:9,resume:true};
+  const voice = guild.voiceStates.cache.get('20');
+  voice.sessionId = 'synthetic-session';
+  const event = change => {
+    const before = {...voice};
+    Object.assign(voice,change);
+    client.emit('voiceStateUpdate',before,voice);
+  };
+  guild.members.fetchMe = async () => guild.members.me;
+  let now = 100000;
+  const notes = [];
+  const deps = {client,store,operators:new Set(),settings:()=>cfg,now:()=>now,report:(_g,_p,n)=>notes.push(n)};
+  let recovery;
+  const restart = () => {
+    recovery?.close();
+    recovery = new VoiceRecovery(deps);
+    recovery.start(work=>work.catch(assert.fail));
+    clearInterval(recovery.timer);
+    return recovery;
+  };
+  restart();
+  t.after(()=>{recovery.close(); store.db.close();});
+  const run = (action,extra) => x.run({action,recovery,...extra});
+  const advance = async ms => { now += ms; await recovery.tick(); };
+  return {...x,run,cfg,event,notes,restart,advance,recovery,voice,store};
+}
+
+for (const [action, state, expected, duration] of [
+  ['mute',{serverMute:true},{mute:false},5000],
+  ['deafen',{serverDeaf:true},{deaf:false},7000],
+  ['move',{channelId:'31'},{channel_id:'30'},9000],
+]) {
+  test('timed '+action+' recovers once even after the caller ends Kiku’s session',async t=>{
+    const f = timed(t);
+    assert.equal(await f.run(action),'applied');
+    f.event(state);
+    f.session.closed = true;
+    f.guild.voiceStates.cache.delete('99');
+    f.event({selfMute:true});
+    await f.advance(duration-1);
+    assert.equal(f.writes.length,1);
+    assert.equal(f.recovery.rows('10')[0].detail,'1');
+    assert.doesNotMatch(JSON.stringify(f.recovery.rows('10')),/synthetic-session|#/);
+    await f.advance(1);
+    await f.advance(60000);
+    assert.equal(f.writes.length,2,JSON.stringify(f.notes));
+    assert.deepEqual(f.writes.at(-1).body,expected);
+    assert.equal(f.voice.selfMute,true);
+    assert.equal(f.recovery.rows('10')[0].detail,'0');
+  });
+}
+
+test('recovery cannot claim prior mutes, failures, excluded categories or switched-off jobs',async t=>{
+  const f = timed(t);
+  f.event({serverMute:true});
+  assert.equal(await f.run('mute'),'already-set');
+  f.event({serverMute:false});
+  assert.equal(await f.run('mute',{category:'serious'}),'applied');
+  assert.equal(f.recovery.rows('10')[0].detail,'0');
+  assert.equal(await f.run('mute'),'applied');
+  f.event({serverMute:true});
+  f.cfg.enabled=false;
+  f.recovery.reconfigure('10');
+  f.cfg.enabled=true;
+  await f.advance(5000);
+  assert.equal(f.writes.length,2);
+  f.event({serverMute:false});
+  f.client.rest.patch=async()=>{throw Error('offline');};
+  assert.equal(await f.run('mute'),'discord-error');
+  assert.equal(f.recovery.rows('10')[0].detail,'0');
+});
+
+test('manual unmute and remute, audience changes and lost roles cancel timers',async t=>{
+  for (const change of [
+    f=>{f.event({serverMute:false}); f.event({serverMute:true});},
+    f=>{f.event({channelId:'31'}); f.event({channelId:'30'});},
+    f=>f.event({sessionId:'new'}),
+    f=>{f.speaker.roles=['13'];},
+    f=>{f.guild.members.me.roles.cache.get('11').permissions={has:()=>false};},
+    f=>f.event({serverDeaf:true}),
+    f=>{f.guild.ownerId='20';},
+  ]) {
+    const f = timed(t);
+    assert.equal(await f.run('mute'),'applied');
+    f.event({serverMute:true});
+    change(f);
+    await f.advance(5000);
+    assert.equal(f.writes.length,1);
+  }
+});
+
+test('a user moving on, a full original room or a deleted return channel cancels the move',async t=>{
+  for (const change of [
+    f=>f.event({channelId:null}),
+    f=>{f.event({channelId:'32'}); f.event({channelId:'31'});},
+    f=>f.guild.channels.cache.delete('30'),
+    f=>Object.defineProperty(f.guild.channels.cache.get('30'),'full',{value:true}),
+  ]) {
+    const f = timed(t);
+    await f.run('move');
+    f.event({channelId:'31'});
+    change(f);
+    await f.advance(9000);
+    assert.equal(f.writes.length,1);
+  }
+});
+
+test('after restart only matching audit evidence and the same voice session can restore a timer',async t=>{
+  for(const mode of ['own','move','merged','staff','other-bot','unverified','changed','disabled']){
+    const f = timed(t);
+    const move = ['move','merged'].includes(mode);
+    await f.run(move ? 'move' : 'mute');
+    f.event(move ? {channelId:'31'} : {serverMute:true});
+    f.cfg.resume = mode !== 'disabled';
+    const own={executorId:mode==='other-bot'?'98':'99',targetId:'20',reason:f.writes[0].reason,
+      changes:[{key:'mute',new:true}],extra:{channel:{id:'31'},count:mode==='merged'?2:1}};
+    const staff={...own,executorId:'5',reason:'staff'};
+    f.guild.fetchAuditLogs=async()=>({entries:mode==='staff'?[staff,own]:mode==='unverified'?[]:[own]});
+    f.restart();
+    if (mode==='changed') f.voice.sessionId='other';
+    await f.advance(9000);
+    assert.equal(f.writes.length,['own','move'].includes(mode)?2:1,mode);
+  }
+});
+
+test('recovery rechecks state after async role lookup and never replays failed REST writes',async t=>{
+  const f = timed(t);
+  await f.run('mute');
+  f.event({serverMute:true});
+  f.guild.members.fetchMe=async()=>{ f.event({serverMute:false}); return f.guild.members.me; };
+  await f.advance(5000);
+  assert.equal(f.writes.length,1);
+  const g = timed(t);
+  await g.run('mute');
+  g.event({serverMute:true});
+  let attempts=0;
+  g.client.rest.patch=async()=>{attempts++; throw Error('offline');};
+  await g.advance(5000);
+  await g.advance(5000);
+  assert.equal(attempts,1);
+  assert.match(g.notes.at(-1),/manually/);
+});
 
 for (const [action, body] of [
   ['move', { channel_id: '31' }], ['disconnect', { channel_id: null }],

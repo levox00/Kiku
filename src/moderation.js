@@ -205,7 +205,7 @@ export class VoiceModeration {
       const perform = async (choice, points, valid = current) => {
         try {
           return await this.apply({
-            client: this.client, operators: this.operators, session, userId, category, points,
+            client: this.client, operators: this.operators, session, userId, category, points, recovery:this.recovery,
             action: choice.action, channelId: choice.channelId, timeoutMinutes: choice.timeoutMinutes,
             warning: rule.warning, isCurrent: () => valid() && !blocked(),
           });

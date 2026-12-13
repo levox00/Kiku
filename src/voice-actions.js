@@ -27,7 +27,7 @@ function warningText(warning, points) {
 // The only possible target is the speaker attached to the live Discord mic.
 // Callers may invalidate a pending lookup when policies or listening scopes change.
 export async function applyVoiceAction({
-  client, session, userId, action, channelId, category, operators, warning, points, timeoutMinutes, isCurrent = () => true,
+  client, session, userId, action, channelId, category, operators, warning, points, timeoutMinutes, recovery, isCurrent = () => true,
 }) {
   if (typeof action !== 'string' || !['funny', 'serious'].includes(category)
       || !(Object.hasOwn(voicePermissions, action) || (category === 'serious' && seriousOnly.has(action)))) return 'invalid-rule';
@@ -74,15 +74,15 @@ export async function applyVoiceAction({
           || target.id === source.id || target.full) return 'invalid-destination';
       if (!target.permissionsFor(me)?.has([...access, P.MoveMembers])
           || !target.permissionsFor(member)?.has(access)) return 'missing-permission';
-      write = () => voice.setChannel(target, reason);
+      write = audit => voice.setChannel(target, audit);
     } else if (action === 'disconnect') {
       write = () => voice.disconnect(reason);
     } else if (action === 'mute') {
       if (voice.serverMute) return 'already-set';
-      write = () => voice.setMute(true, reason);
+      write = audit => voice.setMute(true, audit);
     } else if (action === 'deafen') {
       if (voice.serverDeaf) return 'already-set';
-      write = () => voice.setDeaf(true, reason);
+      write = audit => voice.setDeaf(true, audit);
     } else if (action === 'warn') {
       write = () => source.send({
         content: `<@${userId}> ${message}`,
@@ -102,7 +102,10 @@ export async function applyVoiceAction({
       write = () => member.ban({ deleteMessageSeconds: 0, reason });
     }
     if (!present()) return 'inactive';
-    await write();
+    if (recovery && ['mute','deafen','move'].includes(action)) {
+      return await recovery.apply({guild,voice,category,action,destination:channelId,write,originalReason:reason});
+    }
+    await write(reason);
     return 'applied';
   } catch {
     // Discord errors can contain identifiers and request payloads.
