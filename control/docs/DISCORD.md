@@ -1,12 +1,14 @@
 # Discord integrations
 
+New settings use English examples and defaults. **Relationships**, **Gaming** and **Events** each have a **Reply language** selector. You can still issue German commands. Add your own phrases in **Moderation → Rules** and **Soundboard** for the words you want Kiku to recognize. Updating preserves saved phrases, names, reminders and language choices.
+
 Start with [Connect Discord](UI.md#connect-discord) in `KIKU-CONTROL.cmd`. **Settings → Connection** manages the bot token, server for slash commands and startup preference. Integration pages, including **Moderation**, remain in the sidebar.
 
 Studio reads `DISCORD_TOKEN`, `DISCORD_GUILD_ID` and `KIKU_DISCORD_AUTOSTART` from the local `.env`. Existing configurations default to automatic startup. When only the token is present, Studio checks for a single server and saves its ID. If you have multiple servers, select one by ID in setup. Turn off **Start with Studio** or set `KIKU_DISCORD_AUTOSTART=0` to skip automatic startup and the prompt. Standalone `START.cmd` requires both the token and server ID. Use it for custom `BOT_ENTRY` scripts. Studio leaves startup to the operator when a custom control bridge is configured.
 
 Open a page in the Studio sidebar, choose the server, enable the options you want and click **Save**. The seven new pages start off. Existing [voice rules](UI.md#voice-moderation), points, account friendships and banter preferences carry over.
 
-**Try a poll first.** Open **Discord → AI Actions**, turn on **Discord actions**, **Chat mentions** and **Discord polls**. Choose a test channel and who can ask. The default is the operators in `DISCORD_OPERATOR_IDS`. Grant Kiku View Channel, Send Messages and Send Polls there. With Send Polls yourself, type `@Kiku Umfrage Spiel? | Minecraft | Valorant`. Select Kiku's actual mention from Discord. Check the question and answers, then choose **Confirm** or **Cancel** within 90 seconds.
+**Try a poll first.** Open **Discord → AI Actions**, turn on **Discord actions**, **Chat mentions** and **Discord polls**. Choose a test channel and who can ask. The default is the operators in `DISCORD_OPERATOR_IDS`. Grant Kiku View Channel, Send Messages and Send Polls there. With Send Polls yourself, type `@Kiku Poll What should we play? | Minecraft | Valorant`. Select Kiku's actual mention from Discord. Check the question and answers, then choose **Confirm** or **Cancel** within 90 seconds.
 
 | Where | What to try |
 | --- | --- |

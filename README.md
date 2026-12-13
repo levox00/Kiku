@@ -94,7 +94,9 @@ To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model
 
 ### Discord integrations
 
-Under [Discord → AI Actions](control/docs/DISCORD-ACTIONS.md#natural-requests), **Natural requests** lets the dialogue model propose an enabled action from a chat mention or spoken request. Try `@Kiku lass alle abstimmen, was wir heute zocken: Minecraft, Valorant oder Rocket League?` Review the question and choices before confirming. You can also supply nickname roulette entries in the message. Both saved lists are optional.
+Studio uses English examples and defaults for new Discord settings. Change **Reply language** independently in Relationships, Gaming and Events. Saved language choices and custom phrases are preserved.
+
+Under [Discord → AI Actions](control/docs/DISCORD-ACTIONS.md#natural-requests), **Natural requests** lets the dialogue model propose an enabled action from a chat mention or spoken request. Try `@Kiku let everyone vote on what to play tonight: Minecraft, Valorant or Rocket League?` Review the question and choices before confirming. You can also supply nickname roulette entries in the message. Both saved lists are optional.
 
 To invite Kiku from chat, open [Discord → AI Actions](control/docs/DISCORD-ACTIONS.md#join-call) on your command server. Enable **Discord actions**, **Chat mentions** and **Join call**, check **Request access** and save. Enter a voice channel, select the bot’s real mention, type `@Kiku join` and choose **Confirm**. You can also use `/join` directly.
 
