@@ -78,6 +78,18 @@ function fixture(t, options = {}) {
     defaults, config, fields, ask, click, calls, cards, reports, replies };
 }
 
+test('only explicit join requests can open a call confirmation', () => {
+  for (const text of ['join', '/join', 'join bitte dem Voice-Call', 'Komm mal in den VC!',
+    'kannst du den Voice Call joinen?', 'Könntest du bitte in den Sprachkanal kommen?',
+    'Tritt dem Voicechat bei', 'Join my voice channel please', 'Could you join the call?', 'join us']) {
+    assert.deepEqual(parseAction(text), {kind:'join'}, text);
+  }
+  for (const text of ['bitte nicht joinen', 'join their call', 'join <#123>', 'join the call and move us',
+    'Kannst du nicht in den Call kommen?', 'Max sagt komm in den Call', 'how do I join?', 'join my team', 'join my chat']) {
+    assert.equal(parseAction(text), undefined, text);
+  }
+});
+
 test('action schema is opt-in and bilingual commands require an explicit request', t => {
   const f = fixture(t);
   for (const field of f.fields) if (field.type === 'toggle') assert.equal(field.default, false);

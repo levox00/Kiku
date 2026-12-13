@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { ChannelType, MessageFlags, OverwriteType, PermissionFlagsBits as P, escapeMarkdown } from 'discord.js';
 import { actionPage, choices, cosmetic, parseAction, validChoices, validName, validate } from './integration-actions-rules.js';
 import { ActionJobs } from './integration-actions-jobs.js';
+import { UserError } from './store.js';
 
 export { actionPage, validate };
 
@@ -62,8 +63,8 @@ function recipient(guild, userId, person) {
 }
 
 export class IntegrationActions {
-  constructor({ client, operators = new Set(), store, settings, report = () => {}, session = () => null, ask, now = Date.now }) {
-    Object.assign(this, { client, operators, settings, report, session, ask, now });
+  constructor({ client, operators = new Set(), store, settings, report = () => {}, session = () => null, ask, joinCall, now = Date.now }) {
+    Object.assign(this, { client, operators, settings, report, session, ask, joinCall, now });
     this.pending = new Map();
     this.cooldowns = new Map();
     this.jobs = new ActionJobs({
@@ -76,7 +77,10 @@ export class IntegrationActions {
   }
 
   validate(settings, guild) { validate(settings, guild); }
-  matches(text) { return !!parseAction(text, this.now()); }
+  matches(text, source) {
+    const cmd = parseAction(text, this.now());
+    return !!cmd && !(source === 'voice' && cmd.kind === 'join');
+  }
   rows(guildId) { return this.jobs.rows(guildId); }
   close() {
     this.closed = true;
@@ -133,24 +137,71 @@ export class IntegrationActions {
     if (!command || this.closed) return false;
     const active = this.settings(ctx.guild.id, 'actions');
     const policy = Object.isFrozen(active) ? active : { ...active };
-    if (!policy?.enabled || !policy[command.kind + 'Enabled'] || !policy[ctx.source + 'Enabled']) return false;
-    if (ctx.source === 'chat' && policy.chatChannel !== 'any' && policy.chatChannel !== ctx.channel.id) return false;
+    if (!policy?.enabled || (command.kind === 'join' && ctx.source !== 'chat')) return false;
+    const report = detail => this.report(ctx.guild.id, 'actions', detail);
+    if (!policy[ctx.source + 'Enabled']) {
+      report(ctx.source === 'chat' ? 'Chat mentions are off.' : 'Voice requests are off.');
+      return false;
+    }
+    if (ctx.source === 'chat' && policy.chatChannel !== 'any' && policy.chatChannel !== ctx.channel.id) {
+      report('Request outside the selected chat channel.');
+      return false;
+    }
+    if (!policy[command.kind + 'Enabled']) {
+      report('Disabled action: ' + command.kind);
+      if (command.kind === 'join' && allowedSource(policy, ctx.source, ctx.channel, ctx.member, this.operators)) {
+        const key = ctx.guild.id + ':' + ctx.userId + ':join-disabled';
+        if (!(this.cooldowns.get(key) > this.now())) {
+          this.cooldowns.set(key, this.now() + policy.cooldownSeconds * 1000);
+          await ctx.reply('„Join call“ ist unter AI Actions ausgeschaltet. Du kannst /join im Sprachkanal verwenden.');
+        }
+      }
+      return false;
+    }
     const key = `${ctx.guild.id}:${ctx.userId}:${command.kind}`;
     const now = this.now();
-    if (this.cooldowns.get(key) > now) return true;
+    if (this.cooldowns.get(key) > now) { report('Request on cooldown: ' + command.kind); return true; }
     this.cooldowns.set(key, now + policy.cooldownSeconds * 1000);
     const group = command.group || ['teams', 'move'].includes(command.kind);
     const call = group || ctx.source === 'voice' ? this.session() : null;
     const req = { ctx, policy, command, expires: now + 90000, call, mic: call?.mics.get(ctx.userId) };
+    if (command.kind === 'join') {
+      const state = ctx.guild.voiceStates.cache.get(ctx.userId);
+      req.room = state?.channelId;
+      req.voiceSession = state?.sessionId;
+    }
     try {
       if (group && !req.call) { await ctx.reply('Join Kiku’s current voice call first.'); return true; }
       const actor = await this.actor(req);
-      if (!actor) { if (ctx.isCurrent()) await ctx.reply('This action is unavailable here or for your role.'); return true; }
+      if (!actor) {
+        report('Request denied. Check Request access, channel permissions and call membership.');
+        if (ctx.isCurrent()) await ctx.reply('This action is unavailable here or for your role.');
+        return true;
+      }
+      if (command.kind === 'join') {
+        const problem = this.joinProblem(req);
+        if (problem) {
+          report(problem);
+          await ctx.reply(problem);
+          return true;
+        }
+      }
       const preview = await this.preview(req, actor);
       if (preview && await this.card(req, preview, [confirm, cancel])) return true;
       if (this.current(req)) await ctx.reply(unavailable);
     } catch { this.report(ctx.guild.id, 'actions', 'Request failed. Check Discord permissions.'); }
     return true;
+  }
+
+  joinProblem({ctx: {guild, userId}, room, voiceSession}) {
+    if (this.joinCall?.guildId !== guild.id) return 'Nutze den Server, auf dem /join eingerichtet ist.';
+    if (this.session()) return 'Ich bin bereits in einem Call. Nutze /callstatus oder /join im selben Kanal.';
+    const state = guild.voiceStates.cache.get(userId);
+    if (!room) return 'Geh zuerst in einen Sprachkanal und frag mich dann noch einmal.';
+    if (state?.channelId !== room || state.sessionId !== voiceSession) return 'Dein Sprachkanal hat sich geändert. Frag mich bitte erneut.';
+    const channel = guild.channels.cache.get(room);
+    if (channel?.type !== ChannelType.GuildVoice || !channel.members.has(userId)) return 'Bitte wähle einen normalen Sprachkanal.';
+    if (!channel.permissionsFor(guild.members.me)?.has([...access, P.Speak])) return 'Mir fehlen Rechte im Sprachkanal. Prüfe Kanal ansehen, Verbinden und Sprechen.';
   }
 
   async poll(command, policy) {
@@ -181,6 +232,7 @@ export class IntegrationActions {
       req.participants = new Map(ids.map(id => [id, call.mics.get(id)]));
     }
     switch (cmd.kind) {
+      case 'join': return 'Soll ich deinem aktuellen Sprachkanal beitreten? Dein Mikrofon wird live verarbeitet. Alle im Kanal können mich hören. Mit /leave beendest du den Call.';
       case 'private': return `Create private voice channel “${display(cmd.name)}” for ${cmd.group ? req.participants.size + ' call participants' : 'you'}? Server administrators retain access.`;
       case 'teams': return `Split ${req.participants.size} participants into two random teams in the voice chat?${policy.moveTeams ? ' Moves require opt-in.' : ''}`;
       case 'move': {
@@ -299,7 +351,7 @@ export class IntegrationActions {
     return `Moved ${moved} of ${optedIn.size} volunteers.`;
   }
 
-  async execute(req, action, id) {
+  async execute(req, action, id, interaction) {
     const { ctx, command: cmd, policy } = req;
     const actor = await this.actor(req);
     if (!actor) return stale;
@@ -311,6 +363,19 @@ export class IntegrationActions {
     }
     if (action === 'start') return this.move(req);
     switch (cmd.kind) {
+      case 'join': {
+        if (interaction.guild !== ctx.guild) return stale;
+        const problem = this.joinProblem(req);
+        if (problem) return problem;
+        try {
+          return await this.joinCall.join(interaction, async text => {
+            await interaction.editReply({ content: text, allowedMentions: { parse: [] } });
+            if (!this.current(req) || this.joinProblem(req)) throw new UserError(stale);
+          });
+        } catch (error) {
+          return error instanceof UserError ? error.message : 'Call konnte nicht gestartet werden. Prüfe /callstatus und die Modelle in Studio.';
+        }
+      }
       case 'role': return this.role(req, action === 'accept');
       case 'private': return this.room(req);
       case 'teams':
@@ -360,7 +425,7 @@ export class IntegrationActions {
     }
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     let result;
-    try { result = await this.execute(req, action, id); }
+    try { result = await this.execute(req, action, id, i); }
     catch { result = unavailable; }
     if (!volunteer) this.report(i.guildId, 'actions', result.startsWith('Private room created') ? 'Private room created.' : result);
     await i.editReply({ content: result, allowedMentions: { parse: [] } });

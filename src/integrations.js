@@ -16,11 +16,11 @@ const view = [P.ViewChannel,P.SendMessages];
 const packet = text => ({content:String(text).slice(0,1900),allowedMentions:noPing,flags:MessageFlags.SuppressEmbeds});
 
 export class DiscordIntegrations {
-  constructor({client,store,operators,dataDir,session,ask,speak,now=Date.now,track=()=>{},serious=()=>false}) {
+  constructor({client,store,operators,dataDir,session,ask,speak,joinCall,now=Date.now,track=()=>{},serious=()=>false}) {
     Object.assign(this,{client,session,now,track,serious});
     const report = (guild,page,detail) => this.config.report(guild,page,detail);
     const settings = (guild,page='actions') => this.config.get(guild,page);
-    const deps = {client,store,operators,dataDir,session,now,ask,speak,report,settings};
+    const deps = {client,store,operators,dataDir,session,now,ask,speak,joinCall,report,settings};
     this.seen = new WeakMap();
     this.messages = new Set();
     this.config = new IntegrationSettings({client,store,
@@ -127,11 +127,11 @@ export class DiscordIntegrations {
     this.vision.close?.();
     this.chat.buffers.clear();
   }
-  kind(text) {
+  kind(text, source) {
     if (!text) return;
     if (this.vision.matches(text)) return 'vision';
     if (this.social.matches(text)) return 'social';
-    if (this.actions.matches(text)) return 'actions';
+    if (this.actions.matches(text, source)) return 'actions';
     if (this.sounds.matches(text)) return 'sounds';
     if (this.chat.matches(text)) return 'chat';
   }
@@ -156,7 +156,7 @@ export class DiscordIntegrations {
     const addressed = mention?.[1] === this.client.user.id;
     if (!addressed && !this.config.get(guild.id,'chat').ambient) return;
     const text = message.content.trim().slice(addressed ? mention[0].length : 0).trim();
-    if (!text || this.messages.has(message.id)) return;
+    if ((!text && !addressed) || this.messages.has(message.id)) return;
     const isCurrent = () => !this.closed && guild.available && this.client.guilds.cache.get(guild.id) === guild &&
       guild.channels.cache.get(channel.id) === channel && channel.guild === guild && !!guild.members.me &&
       !!channel.permissionsFor(guild.members.me)?.has(view) && !!channel.permissionsFor(member)?.has(view);
@@ -172,7 +172,7 @@ export class DiscordIntegrations {
   onFinal({session,userId,text,eventId,isCurrent}) {
     this.autonomy.interrupt();
     const request = voiceRequest(text);
-    const kind = this.kind(request);
+    const kind = this.kind(request, 'voice');
     if (!isCurrent() || this.closed) return !!kind;
     const guild = this.client.guilds.cache.get(session.guildId);
     const channel = guild?.channels.cache.get(session.channelId);

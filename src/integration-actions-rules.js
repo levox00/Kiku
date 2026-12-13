@@ -33,6 +33,7 @@ export function actionPage({ guild }) {
         number('cooldownSeconds', 'Cooldown in seconds', 'Per requester and action on this server.', 30, 5, 3600),
       ] },
       { title: 'Voice rooms and teams', description: 'People choose whether to move. The requester starts the move after people opt in.', fields: [
+        toggle('joinEnabled', 'Join call', 'Chat only. “@Kiku komm in den Call” asks Kiku to join your current voice channel after you confirm.'),
         toggle('privateEnabled', 'Create private rooms', '“Erstell uns einen privaten Gaming-Channel.” Shared rooms include the active call participants.'),
         toggle('teamsEnabled', 'Make two teams', '“Mach zwei Teams.” Kiku shuffles the participants in its call.'),
         toggle('moveTeams', 'Offer team moves', 'Let each member choose to move to their assigned team room.'),
@@ -109,11 +110,29 @@ function reminder(input, now) {
   return date > now && date.getHours() === hour ? { due: date.getTime(), text: message } : null;
 }
 
+// Match the entire request. Never infer a destination from a name, link or model output.
+const target = '(?:(?:den|dem|meinen|meinem|unseren|unserem|the|my|our) )?(?:voice[ -]?(?:call|chat|channel)|call|voice|vc|sprachkanal|sprachchat|anruf)';
+const destination = '(?:(?:in|zum|zu|into|to) )?' + target;
+const fillers = '(?: (?:bitte|mal|kurz|please)){0,3}';
+const joinPatterns = [
+  new RegExp('^/?join(?:e|en)?' + fillers + '(?: (?:uns|us|mir|me|zu uns|zu mir|' + destination + '))?(?: rein)?$'),
+  new RegExp('^(?:komm(?:e|en)?|come|tritt)' + fillers + '(?: zu (?:mir|uns))? ' + destination + '(?: bei| rein)?$'),
+  new RegExp('^(?:(?:zu uns|zu mir) )?' + destination + fillers + ' (?:joinen|kommen|beitreten)$'),
+];
+function joinRequest(input) {
+  const phrase = input.toLowerCase().replace(/^(?:hey|hi|hallo)[, ]+/, '')
+    .replace(/^(?:bitte|please) /, '').replace(/,? (?:bitte|please)$/, '');
+  const request = phrase.replace(/^(?:kannst du|könntest du|würdest du|can you|could you|would you) /, '')
+    .replace(/^(?:(?:bitte|please|mal|kurz|jetzt) ){1,3}/, '');
+  return joinPatterns.some(pattern => pattern.test(request));
+}
+
 // Only imperative, addressed commands reach the action handler. An answer
 // from a model cannot choose the command, member, role, time or destination.
 export function parseAction(text, now) {
   if (typeof text !== 'string' || text.length > 900) return;
   const input = text.normalize('NFC').replace(/\s+/g, ' ').trim().replace(/^(?:bitte|please)\s+/i, '').replace(/[.!?]+$/, '').trim();
+  if (joinRequest(input)) return { kind: 'join' };
   let m = /^(?:erstell(?:e)?|mach(?:e)?) (uns|mir) (?:einen? )?privaten? (?:([\p{L}\p{N} _-]{1,40}?)[ -])?(?:sprachkanal|voice[ -]?channel|channel|kanal)$/iu.exec(input);
   if (m) return { kind: 'private', group: /^uns$/i.test(m[1]), name: m[2] || 'Gaming' };
   m = /^(?:make|create) (?:(us|me) )?(?:a )?private (?:([\p{L}\p{N} _-]{1,40}?)[ -])?(?:voice[ -]?)?(?:channel|room)$/iu.exec(input);

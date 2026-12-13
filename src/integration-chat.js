@@ -140,7 +140,7 @@ export class IntegrationChat {
     const aloud = addressed && !voice && text.match(read);
     if (command && !(voice ? config.voiceRecaps : config.recaps)) return;
     if (!addressed && (!config.ambient || !this.client.options.intents.has(GatewayIntentBits.MessageContent))) return;
-    if (!command && !aloud) this.collect(ctx,config);
+    if (text && !command && !aloud) this.collect(ctx,config);
     if (command === 'off') {
       this.buffer(ctx,config,command);
       return respond('Deine Teilnahme ist aus. Deine Beiträge sind aus dem Rückblick entfernt.');
@@ -155,6 +155,10 @@ export class IntegrationChat {
     }
     if (this.limits.get(key) > this.now()) return;
     const limit = () => this.limits.set(key,this.now()+config.cooldown*1000);
+    if (addressed && !voice && !text && config.answers) {
+      limit();
+      return respond('Hey! Schreib mir eine Frage oder nutze /join, wenn ich in deinen Sprachkanal kommen soll.');
+    }
     if (aloud) {
       if (!config.read) return;
       limit();

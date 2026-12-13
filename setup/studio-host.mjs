@@ -411,6 +411,7 @@ function trackIntegration(work) {
 const integrationDialog=new IntegrationDialog({live,cascade,tts:ttsVoices,client,touch});
 const integrations=new DiscordIntegrations({
   client,store:studio.store,operators,dataDir,session:()=>live.lease.current,
+  joinCall:{guildId,join:(interaction,notify)=>live.join(interaction,notify)},
   ask:request=>integrationDialog.ask(request),speak:request=>integrationDialog.speak(request),
   serious:(...args)=>moderation.seriousMatch(...args),track:trackIntegration,
 });

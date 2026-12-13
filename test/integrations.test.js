@@ -272,6 +272,101 @@ test('chat needs a leading bot mention, chat rights, an enabled scope and a fres
   assert.equal(messages.length,1);
 });
 
+test('a bare mention offers help once without invoking a model',async t=>{
+  const {send,save,asks,messages}=fixture(t);
+  save('chat',{enabled:true});
+  await send(mention);
+  await send(mention);
+  assert.equal(asks.length,0);
+  assert.equal(messages.length,1);
+  assert.match(messages[0].content,/\/join/);
+});
+
+function joinFixture(t) {
+  const x = fixture(t);
+  const {hub,env,guild,messages,save}=x;
+  const starts=[],edits=[];
+  env.operators.add(one);
+  guild.members.fetch=async ({user})=>guild.members.cache.get(user);
+  const live=new LiveCalls({client:env.client,channelFor:i=>guild.voiceStates.cache.get(i.user.id).channel});
+  live.start=async (i,{group})=>{ starts.push({id:i.user.id,group}); };
+  hub.actions.session=()=>live.lease.current;
+  hub.actions.joinCall={guildId:gid,join:(i,notify)=>live.join(i,notify)};
+  save('chat',{enabled:true});
+  save('actions',{enabled:true,chatEnabled:true,joinEnabled:true});
+  const click=async (user=one,overrides={})=>{
+    const reply=async packet=>{edits.push(packet.content);};
+    await hub.actions.interaction({
+      guild,guildId:gid,channelId:general,message:{id:'1'},user:guild.members.cache.get(user).user,
+      customId:messages[0].components[0].components[0].custom_id,isButton:()=>true,
+      deferReply:async()=>{},reply,editReply:reply,...overrides,
+    });
+  };
+  return {...x,starts,edits,click,live};
+}
+
+test('mention reaches the slash join path exactly once with privacy notice and no chat model',async t=>{
+  const {send,messages,asks,starts,edits,click}=joinFixture(t);
+  await send(mention+'kannst du bitte dem Voice Call beitreten?');
+  assert.equal(asks.length,0);
+  assert.match(messages[0].content,/Mikrofon/);
+  await click(two);
+  assert.equal(starts.length,0);
+  await click();
+  assert.match(edits[1],/microphone is processed/);
+  assert.match(edits[2],/connected/);
+  await click();
+  assert.deepEqual(starts,[{id:one,group:true}]);
+});
+
+test('join mentions follow the chat, action, operator and voice channel gates',async t=>{
+  const {save,send,advance,asks,messages,guild}=joinFixture(t);
+  save('actions',{chatChannel:room});
+  await send(mention+'join');
+  assert.equal(messages.length,0);
+  save('actions',{chatChannel:'any',joinEnabled:false});
+  await send(mention+'join');
+  assert.match(messages.at(-1).content,/ausgeschaltet/);
+  save('actions',{joinEnabled:true});
+  await send(mention+'join',{user:two});
+  assert.match(messages.at(-1).content,/role/);
+  const channel=guild.channels.cache.get(room);
+  channel.permissionsFor=()=>({has:()=>false});
+  await send(mention+'join');
+  assert.match(messages.at(-1).content,/Rechte/);
+  advance(31000);
+  guild.voiceStates.cache.delete(one);
+  await send(mention+'join');
+  assert.match(messages.at(-1).content,/zuerst/);
+  assert.equal(asks.length,0);
+  assert.equal(messages.some(m=>m.components),false);
+});
+
+test('a chat join is limited to the configured slash command server',async t=>{
+  const {hub,send,messages}=joinFixture(t);
+  hub.actions.joinCall.guildId=other;
+  await send(mention+'join');
+  assert.match(messages[0].content,/Server/);
+  assert.equal(messages[0].components,undefined);
+});
+
+for (const reason of ['move','rejoin','role','settings','permissions','expiry','busy','during notice']) {
+  test('pending join is cancelled on '+reason,async t=>{
+    const {save,send,guild,click,env,starts,advance,live}=joinFixture(t);
+    await send(mention+'komm bitte in den Call!');
+    const state=guild.voiceStates.cache.get(one);
+    if(reason==='move') state.channelId=general;
+    if(reason==='rejoin') state.sessionId='new';
+    if(reason==='role') env.operators.delete(one);
+    if(reason==='settings') save('actions',{joinEnabled:false});
+    if(reason==='permissions') guild.channels.cache.get(room).permissionsFor=()=>({has:()=>false});
+    if(reason==='expiry') advance(90001);
+    if(reason==='busy') live.lease.begin(other,two,room);
+    await click(one,reason==='during notice'?{editReply:async()=>{state.sessionId='new';}}:{});
+    assert.equal(starts.length,0);
+  });
+}
+
 test('text recaps are channel-local, time-limited, consented and cancelled when an author leaves',async t=>{
   const {hub,send,save,asks,messages,advance}=fixture(t);
   save('chat',{enabled:true,recaps:true,answers:false,minutes:1,ambient:true});
