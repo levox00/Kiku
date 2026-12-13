@@ -1,4 +1,4 @@
-KIKU DISCORD STUDIO 0.15.0 - WINDOWS QUICK START
+KIKU DISCORD STUDIO 0.16.0 - WINDOWS QUICK START
 ================================================
 
 INSTALL.cmd        Install the bot dependencies on this PC.
@@ -90,6 +90,11 @@ data directory. Existing rules, points and friendships carry over.
    in a transcribed call or send "@Kiku social on" with a real mention.
    These optional profiles stay on the selected server. Friendship and
    the banter preference still follow the account across servers.
+5. In Companion > Autonomy, pick a server and enable Autonomy. Set group
+   replies and style. For spontaneous comments, enable Events and have
+   every listener say "Kiku events on". In Moderation recovery choose
+   which new live actions should expire. Save. Review pending returns
+   before disabling timers. See control/docs/AUTONOMY.md.
 
 Read control/docs/DISCORD.md for commands, permissions, consent, model
 requirements and what is stored. Try moderation in preview first.

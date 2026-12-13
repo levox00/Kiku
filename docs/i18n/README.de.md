@@ -89,6 +89,8 @@ Verknüpfe für einen Avatar den [Kiku Model Viewer](https://github.com/levox00/
 
 Probiere zuerst [Chat und Erwähnungen](../../control/docs/DISCORD.md#chat-and-recaps) aus. Lass bei der [Sprachmoderation](../../control/docs/UI.md#voice-moderation) **Preview only** aktiviert, während du Erkennungsfehler und Berechtigungen prüfst. [Studio erkunden](../../docs/STUDIO.md#desktop-tour).
 
+Unter [Companion → Autonomy](../../control/docs/AUTONOMY.md) legst du pro Server fest, wann Kiku in einer Gruppe mitredet, wie sie neckt und wann sie eigene Mutes, Deafens und Kanalwechsel zurücknimmt. Autonomy ist anfangs ausgeschaltet.
+
 Wähle unter **Discord → Moderation → Rules** einen Server, um die Rechte des Bots zu prüfen. Mit **Check permissions** öffnest du den [Berechtigungsbericht](../../control/docs/UI.md#actions-and-permissions) erneut.
 
 ## Leistungsmessung

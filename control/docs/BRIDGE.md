@@ -80,7 +80,9 @@ a new call after unload.
 
 ## Discord integrations
 
-Authenticated GET returns `{ok, servers: [{id, name, pages}]}`. Each page includes its ID, display text, sections of fields with defaults and choices, `settings`, `revision`, `rows` and `lastResult`. The available page IDs are `chat`, `actions`, `gaming`, `events`, `soundboard`, `relationships` and `safety`. The bridge never returns stored jokes, individual game diaries or reminder bodies here. Treat settings and recent moderation activity as private.
+Authenticated GET returns `{ok, servers: [{id, name, pages}]}`. Each page includes its ID, display text, sections of fields with defaults and choices, `settings`, `revision`, `rows` and `lastResult`. The available page IDs are `chat`, `actions`, `gaming`, `events`, `soundboard`, `relationships`, `autonomy` and `safety`. The bridge never returns stored jokes, individual game diaries or reminder bodies here. Treat settings and recent moderation activity as private.
+
+The [Autonomy](AUTONOMY.md) page accepts settings only. There is no client-supplied target, return job or moderation command. Its activity rows include pending counts and remaining seconds at read time. They omit the voice session, member IDs and speech.
 
 POST `{guildId, page, revision, settings}` with the full flat values for that page from GET. The bot validates the fields against its current server schema and writes to SQLite only if the stored revision matches. Reload on conflict. A missing channel or role keeps its unavailable selection until explicitly replaced. All controls share the existing loopback authentication and 64 KiB request body limit. [Setup and permissions](DISCORD.md)
 

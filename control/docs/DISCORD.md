@@ -12,6 +12,7 @@ Open a page in the Studio sidebar, choose the server, enable the options you wan
 | --- | --- |
 | [Chat](#chat-and-recaps) | Ask for a short reply, a recap or a readout in the current call |
 | [AI Actions](DISCORD-ACTIONS.md) | Create a private room, split teams, move volunteers, set a reminder, request a cosmetic role or change your own nickname temporarily |
+| [Companion → Autonomy](AUTONOMY.md) | Set when Kiku joins in, adjust spoken style and configure automatic recovery for voice rules |
 | [Companion → Relationships](DISCORD-SOCIAL.md#relationships) | `Kiku sozial an`, then `Kiku nenn mich Pixel` in voice |
 | [Gaming](DISCORD-SOCIAL.md#gaming) | `Kiku gaming an`, `Kiku ich spiele Portal 2`, `Kiku gewonnen` and `Kiku Statistik` |
 | [Gaming → Images and game frames](DISCORD-VISION.md) | Send an attachment with `@Kiku schau mal` or request your own exported game frame as an operator |

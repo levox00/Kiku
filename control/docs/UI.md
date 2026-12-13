@@ -77,6 +77,8 @@ Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-i
 
 ## Voice moderation
 
+To time Kiku’s own mutes, deafens or moves, use [Companion → Autonomy → Moderation recovery](AUTONOMY.md#moderation-recovery). Review the pending count before disabling any timers. Automatic returns do not restart a call or reattach a microphone.
+
 1. Start the bot. In the **Discord** group of the Studio sidebar, open **Moderation** directly below **Call** and select a server. Both rules start off. Enable **Funny** on its own for jokes, **Serious** on its own for moderation, or both. Switching a rule off keeps its settings. Upgrades preserve existing actions, points and disabled rules.
 2. Enter phrases separated by commas or line breaks. Use up to 12 phrases for Funny and 50 for Serious, each with 2–64 characters including at least two letters or digits. Pick an action. Each **Move to channel** needs a destination on the same server.
 3. Keep **Preview only** on and click **Save rules**. Test phrases in a transcribed call. **Refresh** shows the last result. Preview starts with zero test points on every save. The permission report remains available. Preview skips live actions and cooldowns. The moderation log omits speaker IDs and spoken words.
@@ -175,7 +177,7 @@ The icon in a page title matches the one in the sidebar. A vertical mark identif
 | --- | --- |
 | Workspace | Overview |
 | Discord | Call, [Moderation](#voice-moderation), [Chat](DISCORD.md#chat-and-recaps), [AI Actions](DISCORD-ACTIONS.md), [Gaming](DISCORD-SOCIAL.md#gaming), [Events](DISCORD-SOCIAL.md#events), [Soundboard](DISCORD-SOUNDBOARD.md) |
-| Companion | Voices, Brain, Personality, [Relationships](DISCORD-SOCIAL.md#relationships), Kiku Waifu |
+| Companion | Voices, Brain, Personality, [Autonomy](AUTONOMY.md), [Relationships](DISCORD-SOCIAL.md#relationships), Kiku Waifu |
 | Tools | Models, Test Center |
 | App | Settings, Logs |
 

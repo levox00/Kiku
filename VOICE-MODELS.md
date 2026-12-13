@@ -42,6 +42,12 @@ Cohere-Profil. [Dialogentwurf aktivieren](control/docs/ASR-SIDECHANNEL.md#experi
 - Embedding: Multilingual E5 Small auf der CPU. Mit einem geprüften lokalen Export nutzt Kiku ONNX Runtime und hält Passage-Vektoren im Arbeitsspeicher. Beim Nachschlagen prüft Brain erneut, welche Einträge für die Zuhörer freigegeben sind. E5 bewertet bis zu 50 aktive Einträge und bevorzugt unterschiedliche Inhalte bei der Trefferauswahl. Startet der Worker noch oder fällt er aus, übernimmt die freigegebene Textsuche. [Einrichtung und Messwerte](control/docs/TEST_STUDIO.md)
 - Duplex: Haru-4B Q6_K über speech.cpp und Vulkan sowie PersonaPlex, Moshika und Moshiko über moshi.cpp. PersonaPlex kann beim Start einen kurzen Charakter- und autorisierten Erinnerungskontext übernehmen. Moshika und Moshiko unterstützen in Kiku keine Charakterprompts.
 
+### Autonomy ab v0.16.0
+
+Unter **Companion → Autonomy** wählst du den Server und aktivierst **Enable Autonomy**. In Cascade entscheidet Kiku nach dem erkannten Satz, ob sie antwortet. **Balanced** berücksichtigt Anreden, Fragen, kurze Bestätigungen und den Abstand zum letzten Beitrag. Für spontane Einwürfe brauchen alle Zuhörer **Events** und die Zustimmung über „Kiku Events an“. Ohne eigene Startzeilen kann das konfigurierte Textmodell die letzte freigegebene Bemerkung erhalten. Die Haru-Duplex-Pipeline steuert ihre Antworten selbst.
+
+Unter **Moderation recovery** kannst du eigene Server-Mutes, Server-Deafens und Moves für Funny, Serious oder beide zeitlich begrenzen. Aktiviere die gewünschten Timer und klicke **Save**. Die Rücknahme läuft unabhängig vom Anruf. Nach einem Neustart braucht sie **View Audit Log** und einen eindeutigen Nachweis. Bei geänderten Rechten, Kanalwechsel oder unklarer Zuordnung prüfst du den Status selbst in Discord. [Anleitung und Vorschau](control/docs/AUTONOMY.md)
+
 Im Cascade-Modus richtet sich der Ton je Antwort nach dem Freundschaftsstatus der sprechenden Person. Der Status und die persönliche Einstellung für Neckereien gelten auf allen Servern derselben Kiku-Installation. Private Erinnerungen und Moderationsregeln bleiben serverbezogen.
 
 Haru und PersonaPlex übernehmen den Ton beim Start eines Einzelgesprächs. Nach einer Änderung in `/personality bond` ist dafür ein neuer Duplex-Anruf nötig. In Duplex-Gruppen bleibt persönliches Necken aus. Der Wortlaut hängt vom Modell ab. Die Prüfung vor einer Funny-Aktion greift sofort und läuft unabhängig vom Sprachmodell. Discord-Aktionen benötigen in beiden Modi eine aktive Transkription.

@@ -51,6 +51,8 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.16.0** · End calls and close Studio and the bot. Update the source, rebuild as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your data. [Autonomy](../control/docs/AUTONOMY.md) starts off. It only tracks new actions after you enable timers.
+
 **Upgrading to v0.15.0** · End any active calls and close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings and voice presets. [Compare setups](#compare-setups) works with the updated host and desktop together.
 
 **Upgrading to v0.14.0** · Finish any call, close Studio and stop any
@@ -325,6 +327,7 @@ Mention the bot at the beginning of a message. In a transcribed call, say
 | [Events](../control/docs/DISCORD-SOCIAL.md#events) | Greetings, conversation starters and mini events after a quiet spell, with a cooldown and a limit per call |
 | [Soundboard](../control/docs/DISCORD-SOUNDBOARD.md) | Three Discord sounds with request names, automatic phrase reactions and friendship thresholds |
 | [Moderation → Safety](../control/docs/DISCORD.md#voice-safety) | Channel exceptions, review of possible jokes, conflict warnings and optional moderation history |
+| [Companion → Autonomy](../control/docs/AUTONOMY.md) | Group turn-taking, initiative, voice style and timers to undo Kiku’s own voice actions |
 | [Companion → Relationships](../control/docs/DISCORD-SOCIAL.md#relationships) | Opt-in names, birthdays, moods, familiar groups, inside jokes and gentle roasts |
 
 [![Chat page with AI replies, emoji reactions and temporary recaps enabled in a fictional game-night channel](media/kiku-chat.png)](media/kiku-chat.png)
