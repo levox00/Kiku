@@ -63,6 +63,146 @@ function fixture(t) {
   return {hub,mod,guild,env,session,messages,spoken,asks,reactions,send,voice,page,save,advance:ms=>{now+=ms;}};
 }
 
+function calls(t) {
+  const x = fixture(t);
+  const {hub,env,session} = x;
+  const live = new LiveCalls({client:env.client,asr:{enabled:true,speakers:new Map([[one,{streamId:'mic'}]])},
+    cascade:{onTranscript:segment=>segment.listenOnly ? 'listen' : 'reply'}});
+  live.lease.current=session;
+  live.integrations=hub;
+  let seq=0;
+  const turn = text=>live.onTranscript({userId:one,text,streamId:'mic',moderationId:String(++seq)});
+  const enable = async (patch={})=>{
+    x.save('events',{enabled:true,quietSeconds:15,cooldownMinutes:1,maxPerCall:4});
+    x.save('autonomy',{enabled:true,proactive:true,chance:100,quiet:15,cooldown:60,...patch});
+    for (const id of [one,two]) await x.voice('Kiku events on',id);
+    x.spoken.length=0;
+  };
+  return {...x,turn,enable};
+}
+
+test('Autonomy is isolated by server, validates limits and listens selectively in groups',async t=>{
+  const {turn,save,page,advance,session}=calls(t);
+  assert.equal(turn('Kai, kommst du?'),'reply');
+  save('autonomy',{enabled:true,talk:100,gap:12,alias:'Kiki'});
+  assert.equal(page('autonomy',other).settings.enabled,false);
+  assert.throws(()=>save('autonomy',{muteSeconds:0}));
+  assert.throws(()=>save('autonomy',{chance:101}));
+  assert.throws(()=>save('autonomy',{starters:'@everyone'}));
+  assert.equal(turn('Kai, kommst du?'),'listen');
+  assert.equal(turn('Hey Kiki, kommst du?'),'reply');
+  assert.equal(turn('Ich geh da lang.'),'listen');
+  advance(12000);
+  assert.equal(turn('Die Brücke ist weg.'),'reply');
+  assert.equal(turn('Was machen wir?'),'reply');
+  assert.equal(turn('mhm'),'listen');
+  save('autonomy',{turns:'direct'});
+  assert.equal(turn('Was machen wir?'),'listen');
+  assert.equal(turn('Kiku, was machen wir?'),'reply');
+  assert.equal(turn('Kiku events on').integration,true);
+  session.group=false;
+  assert.equal(turn('Die Brücke ist weg.'),'reply');
+  assert.equal(turn('okay'),'listen');
+  save('autonomy',{listen:false});
+  assert.equal(turn('okay'),'reply');
+  session.pipeline='duplex';
+  assert.equal(turn('mhm'),'reply');
+});
+
+test('Autonomy applies voice-only style with reciprocal friendship and mood boundaries',async t=>{
+  const {hub,save,env}=fixture(t);
+  save('autonomy',{enabled:true,teasing:'dry',stance:'strong',bond:60});
+  const args={guildId:gid,userId:one,group:false};
+  env.store.friendship=()=>({banter:true,score:61});
+  assert.match(hub.persona(args),/dry wit/);
+  assert.match(hub.persona(args),/Take a side/);
+  assert.equal(hub.persona({...args,source:'chat'}),'');
+  assert.equal(hub.persona({...args,serious:true}),'');
+  assert.match(hub.persona({...args,utterance:'Mir geht es heute echt mies.'}),/skip jokes/);
+  env.store.friendship=()=>({banter:false,score:99});
+  assert.match(hub.persona(args),/Do not tease/);
+  env.store.friendship=()=>({banter:true,score:59});
+  assert.match(hub.persona(args),/Do not tease/);
+  save('autonomy',{expressive:false});
+  assert.equal(hub.persona(args),'');
+});
+
+test('one spontaneous comment per topic, bounded by silence, Events consent, cooldown and call cap',async t=>{
+  const {turn,enable,hub,advance,spoken,asks,session,voice}=calls(t);
+  await enable({limit:2});
+  turn('Unser Boot steht auf dem Berg.');
+  advance(14000);
+  await hub.autonomy.tick();
+  assert.equal(asks.length,0);
+  advance(1000);
+  await hub.autonomy.tick();
+  assert.equal(spoken.length,1);
+  assert.match(asks[0].prompt,/Boot/);
+  await hub.autonomy.tick();
+  assert.equal(asks.length,1);
+  turn('Noch eine Runde.');
+  advance(15000);
+  await hub.autonomy.tick();
+  assert.equal(asks.length,1);
+  advance(45000);
+  hub.autonomy.ask=async()=> 'Auf zum Gipfel!';
+  await hub.autonomy.tick();
+  assert.equal(hub.social.state(session).events,2);
+  hub.social.spontaneous=()=>({kind:'prompt',text:'Should be capped'});
+  turn('Noch etwas.');
+  advance(70000);
+  await hub.autonomy.tick();
+  await hub.social.tick();
+  assert.equal(spoken.length,2);
+  await voice('Kiku pause events',two);
+  turn('Geheim.');
+  assert.equal(hub.autonomy.state(session).topic,null);
+});
+
+test('no delayed speech after an interruption, changed audience, withdrawal or serious topic',async t=>{
+  for (const change of ['interrupt','audience','speech','withdraw','config','serious']) {
+    const {turn,enable,hub,advance,spoken,session,voice,save}=calls(t);
+    await enable();
+    turn(change==='serious'?'Ich bin sehr traurig.':'Ein Boot.');
+    advance(16000);
+    const pending=Promise.withResolvers();
+    let asked=false;
+    hub.autonomy.ask=async()=>{asked=true;return pending.promise;};
+    const task=hub.autonomy.tick();
+    if (change==='interrupt') hub.autonomy.interrupt();
+    if (change==='audience') session.mics.delete(two);
+    if (change==='speech') session.mics.get(two).lastVoiceMs=123;
+    if (change==='withdraw') await voice('Kiku events off',two);
+    if (change==='config') save('autonomy',{proactive:false});
+    pending.resolve('An unsafe late reply.');
+    await task;
+    assert.equal(asked,change!=='serious');
+    assert.ok(!spoken.includes('An unsafe late reply.'),change);
+  }
+});
+
+test('spontaneous inside jokes stay with consenting friends in their original group',async t=>{
+  const {turn,enable,hub,advance,spoken,voice,save,env}=calls(t);
+  await enable({jokes:true,starters:'Noch eine Runde?'});
+  env.store.friendship=()=>({score:80,banter:true});
+  save('relationships',{enabled:true,jokes:true,groups:true});
+  for (const id of [one,two]) {
+    await voice('Kiku social on',id);
+    await voice('Kiku groups on',id);
+  }
+  await voice('Kiku Insider teilen Das Bergboot');
+  spoken.length=0;
+  turn('Ein Boot.');
+  advance(16000);
+  await hub.autonomy.tick();
+  assert.deepEqual(spoken,['Das Bergboot']);
+  turn('Wir sind oben.');
+  advance(60000);
+  await hub.autonomy.tick();
+  assert.deepEqual(spoken,['Das Bergboot','Noch eine Runde?']);
+  assert.doesNotMatch(JSON.stringify(hub.config.control({method:'GET'})),/Bergboot/);
+});
+
 test('private bridge authenticates both methods and persists just the selected page and guild',async t=>{
   const {hub,env}=fixture(t);
   const bridge=startControlBridge({dataDir:env.dataDir,port:0,log:()=>{},handlers:{'/api/integrations':req=>hub.control(req)}});
@@ -74,7 +214,7 @@ test('private bridge authenticates both methods and persists just the selected p
   assert.equal((await fetch(url,{method:'POST',body:'{}'})).status,401);
   const {servers}=await (await fetch(url,{headers})).json();
   assert.equal(servers.length,2);
-  assert.equal(servers[0].pages.length,7);
+  assert.equal(servers[0].pages.length,8);
   for (const p of servers[0].pages) {
     assert.equal(p.settings.enabled,false);
     assert.equal(p.sections.flatMap(s=>s.fields).length,Object.keys(p.settings).length);

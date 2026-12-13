@@ -80,6 +80,9 @@ export class LiveCalls {
         this.cascade?.cancelDialogDraft?.();
         return {queued:false,integration:true};
       }
+      if(this.integrations?.autonomy?.listenOnly(final)){
+        return this.cascade?.onTranscript({...segment,listenOnly:true});
+      }
     }
     return this.cascade?.onTranscript(segment);
   }

@@ -546,6 +546,15 @@ export class IntegrationSocial {
     }
     return ids;
   }
+  eventLimits(guild,events) {
+    const cfg = this.settings(guild,'autonomy');
+    const active = cfg?.enabled && cfg.proactive;
+    return {
+      max:active ? Math.min(events.maxPerCall,cfg.limit) : events.maxPerCall,
+      quiet:1000*(active ? Math.max(events.quietSeconds,cfg.quiet) : events.quietSeconds),
+      interval:1000*(active ? Math.max(events.cooldownMinutes*60,cfg.cooldown) : events.cooldownMinutes*60),
+    };
+  }
   greeting(call, config, ids) {
     const guild = call.guildId;
     const social = this.settings(guild, 'relationships');
@@ -601,8 +610,9 @@ export class IntegrationSocial {
     const state = this.state(call);
     const lastActivity = Math.max(state.lastVoice, call.lastAudible ?? call.lastActivity ?? 0, call.startedAt);
     const previous = this.lastEvent.get(guildId);
-    if (state.busy || state.events >= config.maxPerCall || now - lastActivity < config.quietSeconds * 1000 ||
-        (previous != null && now - previous < config.cooldownMinutes * 60_000)) return;
+    const {max,quiet,interval} = this.eventLimits(guildId,config);
+    if (state.busy || state.events >= max || now - lastActivity < quiet ||
+        (previous != null && now - previous < interval)) return;
     const ids = this.eventAudience(call);
     if (!ids) return;
     const event = this.greeting(call, config, ids) ?? this.spontaneous(config, state.previous);

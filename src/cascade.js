@@ -611,6 +611,11 @@ export class Cascade {
     // The consented transcript store is independent of cascade health: a dead
     // TTS must not silently stop transcripts from reaching the brain.
     if (text) this.ingest(segment, text);
+    if (segment.listenOnly) {
+      this.cancelDialogDraft();
+      this.unheardFragment = null;
+      return { queued:false, reason:'listening' };
+    }
     if (!this.enabled) {
       this.unheardFragment = null;
       return { queued: false, reason: 'disabled' };

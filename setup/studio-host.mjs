@@ -306,8 +306,9 @@ const cascade=new Cascade({
     const server=live?.lease?.current?.guildId;
     const serious=!!server && scope===`${server}:${userId}` && moderation.seriousTone(server,utterance,live.lease.current.channelId);
     const persona=characterOptions(character??{},language==='auto'?(character?.language||'en'):language,
-      {...p,group,serious,includeLanguageDirective:false},false,studio.store.identity().name).persona;
-    const extra=integrations.persona({guildId:server,userId,group,serious});
+      {...p,group,serious,banter:p.banter !== false && integrations.autonomy.allowBanter(server,userId,utterance),
+        includeLanguageDirective:false},false,studio.store.identity().name).persona;
+    const extra=integrations.persona({guildId:server,userId,group,serious,utterance});
     return extra ? persona.slice(0,1199-extra.length)+' '+extra : persona;
   },
   play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
@@ -319,7 +320,7 @@ const cascade=new Cascade({
 // The dialog adapter retained its own copy. Workers do not need API credentials.
 delete process.env.HARU_DIALOG_KEY;
 delete process.env.KIKU_SOV_OMNI_KEY;
-const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(integrations.candidate(candidate)),onSpeechStart:userId=>{integrationDialog.interrupt();cascade.onSpeechStart(userId);},log:console.log});
+const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(integrations.candidate(candidate)),onSpeechStart:userId=>{integrations.autonomy.interrupt();integrationDialog.interrupt();cascade.onSpeechStart(userId);},log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';
@@ -415,6 +416,7 @@ const integrations=new DiscordIntegrations({
 });
 live.integrations=integrations;
 moderation.safety=integrations.safety;
+moderation.recovery=integrations.recovery;
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,
   dialogOptions:{gpuLayers:power.dialogGpuLayers,multiTokenPrediction:process.env.KIKU_DIALOG_MTP==='1'&&!process.env.HARU_DIALOG_URL}});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
@@ -744,7 +746,10 @@ client.on(Events.VoiceStateUpdate,(before,after)=>{
     if(state.channelId)integrations.chat.voiceChanged(state.guild.id,state.channelId);
   }
   const call=live.lease.current;
-  if(call?.guildId===before.guild.id && [before.channelId,after.channelId].includes(call.channelId))integrationDialog.interrupt();
+  if(call?.guildId===before.guild.id && [before.channelId,after.channelId].includes(call.channelId)){
+    integrations.autonomy.interrupt();
+    integrationDialog.interrupt();
+  }
 });
 client.on(Events.InteractionCreate,i=>{
   touch();

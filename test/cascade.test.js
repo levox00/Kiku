@@ -66,6 +66,20 @@ function setup(overrides = {}) {
   return { cascade, played };
 }
 
+test('Autonomy listening preserves consented ingestion but cancels speculative answers before playback',async()=>{
+  const brain=fakeBrain();
+  const {cascade,played}=setup({brain,draftDialog:()=>true});
+  cascade.beginSession({sessionId:'s',group:true});
+  const result=cascade.onTranscript({userId:'20',text:'Hi there',listenOnly:true});
+  await cascade.drain();
+  assert.equal(result.reason,'listening');
+  assert.equal(brain.ingests.length,1);
+  assert.equal(brain.calls.length,0);
+  assert.equal(played.length,0);
+  assert.equal(cascade.dialogDraft,null);
+  cascade.close();
+});
+
 test('the model can cue a gesture at first playout without speaking or storing the control tag', async () => {
   const avatar = new AvatarDrive();
   const tts = fakeTts();

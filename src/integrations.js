@@ -6,6 +6,9 @@ import { IntegrationSafety, safetyPage, validateSafety } from './integration-saf
 import { IntegrationChat, chatPage } from './integration-chat.js';
 import { IntegrationSoundboard, soundboardPage } from './integration-soundboard.js';
 import { IntegrationVision, visionSection, validateVision } from './integration-vision.js';
+import { autonomyPage, validateAutonomy } from './autonomy-page.js';
+import { ConversationAutonomy } from './autonomy.js';
+import { VoiceRecovery } from './voice-recovery.js';
 
 const voiceRequest = text => String(text).trim().match(/^(?:(?:hey|hi|hallo|okay|ok)[, ]+)?kiku[\s,.:!?-]+(.+)$/isu)?.[1]?.trim();
 const supported = [ChannelType.GuildText,ChannelType.GuildVoice];
@@ -25,9 +28,10 @@ export class DiscordIntegrations {
         const pages = socialPages({client,guild});
         pages.find(page=>page.id === 'gaming').sections.push(visionSection({guild}));
         return [chatPage({guild,client}), actionPage({guild}), ...pages,
-          soundboardPage({guild,defaults:this.sounds.defaults}),safetyPage({guild})];
+          soundboardPage({guild,defaults:this.sounds.defaults}),safetyPage({guild}),autonomyPage()];
       },
       validate:(page,value,guild)=>{
+        if (page === 'autonomy') return validateAutonomy(value);
         if (page === 'actions') return this.actions.validate(value,guild);
         if (page === 'safety') return validateSafety(value,guild);
         if (page === 'soundboard') return this.sounds.validate(value,guild);
@@ -35,12 +39,15 @@ export class DiscordIntegrations {
         if (['relationships','gaming','events'].includes(page)) validateSocial(page,value,guild);
       },
       rows:(guild,page)=>{
+        if (page === 'autonomy') return this.recovery.rows(guild);
         if (page === 'actions') return this.actions.rows(guild);
         if (page === 'safety') return this.safety.rows(guild);
         if (page === 'chat' || page === 'soundboard') return [];
         return this.social.rows(guild,page);
       },
       changed:(guild,page)=>{
+        if (['autonomy','relationships','events'].includes(page) && session()?.guildId === guild) this.autonomy.interrupt();
+        if (page === 'autonomy') this.recovery.reconfigure(guild);
         if (page === 'chat') this.chat.clear(guild);
         if (page === 'safety') this.safety.expire();
       },
@@ -48,6 +55,8 @@ export class DiscordIntegrations {
     this.chat = new IntegrationChat({...deps,persona:args=>this.persona(args)});
     this.actions = new IntegrationActions(deps);
     this.social = new IntegrationSocial(deps);
+    this.autonomy = new ConversationAutonomy({...deps,social:this.social,serious});
+    this.recovery = new VoiceRecovery(deps);
     this.sounds = new IntegrationSoundboard(deps);
     this.vision = new IntegrationVision(deps);
     this.safety = new IntegrationSafety(deps);
@@ -60,14 +69,20 @@ export class DiscordIntegrations {
   }
   persona(args) {
     if (!args.guildId) return '';
-    try { return this.social.persona(args); } catch { return ''; }
+    try { return [this.social.persona(args),this.autonomy.style(args)].filter(Boolean).join(' '); } catch { return ''; }
   }
   notice(guildId) {
-    const active = ['safety','chat','events','relationships','gaming','actions','soundboard']
+    const active = ['safety','chat','events','relationships','gaming','actions','soundboard','autonomy']
       .some(page=>this.config.get(guildId,page).enabled);
     if (!active) return '';
     const safety = this.config.get(guildId,'safety');
     let message = 'Discord integrations are on. Say “Kiku” before a request. Confirm actions in voice chat. Recaps and social profiles need opt-in.';
+    const cfg = this.config.get(guildId,'autonomy');
+    if (cfg.enabled) {
+      message += ' Autonomy can choose when to speak.';
+      if (cfg.proactive) message += ' Events opt-in allows spontaneous comments about this conversation.';
+      if (cfg.mute || cfg.deafen || cfg.move) message += ' Kiku can undo her own timed voice actions.';
+    }
     if (safety.enabled) {
       if (safety.spam || safety.loud || safety.overlap) message += safety.preview ?
         ' Voice conflict signals are in preview.' : ' Voice conflict signals are on and may trigger reminders.';
@@ -82,6 +97,9 @@ export class DiscordIntegrations {
     await channel.send(packet(text));
   }
   start() {
+    this.recovery.start(this.track);
+    this.initiative = setInterval(()=>this.track(this.autonomy.tick()),3000);
+    this.initiative.unref?.();
     this.track(this.sounds.discover());
     this.timer = setInterval(()=>this.track(this.tick()),15000);
     this.timer.unref?.();
@@ -100,6 +118,9 @@ export class DiscordIntegrations {
   }
   close() {
     this.closed = true;
+    this.recovery.close();
+    this.autonomy.interrupt();
+    clearInterval(this.initiative);
     clearInterval(this.timer);
     this.actions.close();
     this.sounds.close();
@@ -149,6 +170,7 @@ export class DiscordIntegrations {
   // Return synchronously so neither speculative replies nor auto-memory
   // consume private commands. Async work is tied to the same mic and call.
   onFinal({session,userId,text,eventId,isCurrent}) {
+    this.autonomy.interrupt();
     const request = voiceRequest(text);
     const kind = this.kind(request);
     if (!isCurrent() || this.closed) return !!kind;
