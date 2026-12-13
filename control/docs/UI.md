@@ -193,6 +193,8 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 
 In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. For VoxCPM2, switch between **Voice Design** and **Reference WAV**. The active label shows the choice used for synthesis. Select or save a preset to activate it. The speed test takes a separate WAV.
 
+In **Voices**, use **Choose local voice**, **Fish Audio API** or **ElevenLabs API**. Editing provider settings leaves the current voice active until **Use API voice**. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
+
 In **Models → Compare setups**, select a profile and use **Filters** to keep one stage, require voice features or limit results to installed models. The same microphone, speech bubble and speaker identify each stage. **Use next call** saves all three choices. Duplex offers **Load model** instead. [Read the selection guide](MODELS.md#compare-setups).
 
 The **Brain** summary shows people, memories and items in review, along with selected memory components when reported. Use **Open Brain** to explore the graph. The **GPU memory** card links to **Loaded models**. Use **Models** on the worker list to return to the library.
@@ -260,6 +262,8 @@ $env:HARU_WINDOW = "1280x800"
 .\control\target\debug\haru-control.exe --scene workspace-preview --scale 1 --snap control/target/overview.png
 $env:HARU_WINDOW = "1280x720"
 .\control\target\debug\haru-control.exe --scene appearance --scale 1 --snap control/target/appearance.png
+$env:HARU_WINDOW = "1180x830"
+.\control\target\debug\haru-control.exe --scene voice-api --scale 1 --snap control/target/voice-api.png
 ```
 
 These preview scenes skip live initialization and preference writes. Earlier isolated checks covered Appearance, Connection, Voice, Runtime, the inspector and graph layout at seven sizes from 420×400 to 1400×900. The Appearance captures at two and four seconds matched with idle motion off and differed with it on. An offline restart in a separate local profile restored the tint and motion setting. No live Discord call or production memory session was used. The debug renderer exceeded the 16.7 ms frame budget during some transitions.

@@ -325,7 +325,7 @@ fn filters(s: &State) -> El {
             |st| set_recommend_anchor(st, ""),
         ));
         for role in ["asr", "dialog", "tts"] {
-            if let Some(m) = s.models.iter().find(|m| m.active && m.role == role) {
+            if let Some(m) = s.models.iter().find(|m| m.active && m.role == role && !m.id.starts_with("tts-api-")) {
                 let id = m.id.clone();
                 pin = pin.child(toggle(
                     s,

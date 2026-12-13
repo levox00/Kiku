@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
 import { sovOmniDialog } from '../src/models/sov-omni.js';
+import { speechApiKeys } from '../src/models/api-tts.js';
 export function cascadeOverrides(config, env = process.env) {
   const read = key => (env[key] ?? config[key] ?? '').trim();
   const url = read('HARU_DIALOG_URL');
@@ -56,7 +57,9 @@ export function loadConfig(root) {
     if (key.startsWith('KIKU_DISCORD_') && value && !['0','1'].includes(value)) throw new Error(key+' must be 0 or 1.');
     discordOptions[key] = value;
   }
-  return {cascadeOverrides:cascadeOverrides(c),nerveDraft,nemotronDevice,discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
+  const overrides = cascadeOverrides(c);
+  if (entry === resolve(root,'setup/studio-host.mjs')) Object.assign(overrides,speechApiKeys(c));
+  return {cascadeOverrides:overrides,nerveDraft,nemotronDevice,discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

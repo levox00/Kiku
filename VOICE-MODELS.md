@@ -2,6 +2,16 @@
 
 Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den CPU-Brain-Builder. Der optionale E5-Embedding-Worker läuft ebenfalls auf der CPU. Im Duplex-Modus nutzt PersonaPlex ein eigenes Speech-to-Speech-Modell; der gemeinsame Brain-Dienst bleibt separat.
 
+## Sprachsynthese über eine API
+
+Für **Cascade** kannst du Fish Audio oder ElevenLabs wählen. Die Stimme braucht dann weder einen lokalen TTS-Download noch eigene GPU-Kapazität. Die Spracherkennung und das Dialogmodell laufen weiterhin mit deinen bisherigen Einstellungen.
+
+1. Trage in der privaten `.env` im Kiku-Ordner entweder `KIKU_FISH_API_KEY` oder `KIKU_ELEVENLABS_API_KEY` ein und starte den Bot neu. Die Datei enthält Zugangsdaten im Klartext.
+2. Öffne **Voices** und wähle **Fish Audio API** oder **ElevenLabs API**. Wähle das Modell und gib die ID einer Stimme ein, die du verwenden darfst. Für Fish Audio ist das die `reference_id`, für ElevenLabs die `voice_id`.
+3. **Use API voice** aktiviert die Auswahl. Unter **Test Center → Voice speed test** lässt sich die Laufzeit messen. Über **Choose local voice → Use** wechselst du zurück. Auch **Use next call** im lokalen Modellvergleich ersetzt die aktive API-Stimme.
+
+Der Anbieter erhält den zu sprechenden Text mit allen darin enthaltenen Erinnerungen. Das gilt auch für gesprochene Hinweise und Testantworten. Dabei können Kosten entstehen. Die TTS-Anbindung lädt keine Mikrofonaufnahmen oder lokalen Referenzdateien hoch. [Modelle und Konfiguration](docs/STUDIO.md#speech-apis)
+
 ## Modelle vergleichen
 
 Öffne **Models → Compare setups** und wähle **Balanced**, **Fast replies**, **Voice quality** oder **Gaming**. Beim ersten Vergleich bleibt eine installierte GPU-Stimme wie VoxCPM2 angeheftet, sofern du keine andere Komponente festgelegt hast. **Unpin** löst diese Auswahl. Unter **Filters** kannst du mit **Both** eine Stimme verlangen, die Voice Design und Referenzaufnahmen unterstützt. **Multiple** berücksichtigt mehrere Mikrofone. **Use next call** speichert alle drei Cascade-Modelle gemeinsam und lässt Brain sowie deine Stimmprofile unverändert. Die VRAM-Werte sind Schätzungen. [Details zur Auswahl](control/docs/MODELS.md#compare-setups)

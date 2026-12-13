@@ -1,0 +1,215 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {loadConfig, safeEnv} from '../setup/config.mjs';
+import {safeChildEnv} from '../src/safe-child-env.js';
+import {Cascade} from '../src/cascade.js';
+import {ResidentModels} from '../src/model-resident.js';
+import {activeApiVoice, localVoiceModels} from '../src/models/studio-roster.js';
+import {speechApiKeys} from '../src/models/api-tts.js';
+import {TtsVoices} from '../src/tts-voices.js';
+import {TestStudio} from '../src/test-studio.js';
+
+const keys = {KIKU_FISH_API_KEY:'fish-secret',KIKU_ELEVENLABS_API_KEY:'eleven-secret'};
+const fish = {model:'drama-3',voice:'demo-fish'};
+const eleven = {model:'eleven_flash_v2_5',voice:'demo-eleven'};
+const pcm = Buffer.alloc(2400,7);
+function response(data=pcm, mime='audio/pcm') {
+  const body = new ReadableStream({start(controller) {
+    for (const chunk of [data.subarray(0,1),data.subarray(1,1111),data.subarray(1111)])
+      controller.enqueue(chunk);
+    controller.close();
+  }});
+  return new Response(body,{headers:{'content-type':mime}});
+}
+function fixture(t, fetchImpl=async()=>response(), apiKeys=keys) {
+  const root = mkdtempSync(join(tmpdir(),'kiku-tts-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const config = {root,dataDir:root,apiKeys,fetchImpl,
+    spawnImpl:()=>assert.fail('local TTS worker'),probeImpl:()=>assert.fail('local voice probe')};
+  return {voices:new TtsVoices(config),root,config};
+}
+
+test('host receives only configured speech secrets, unrelated worker and custom bot environments do not', t=>{
+  const {root} = fixture(t);
+  const env = {...keys,PATH:'runtime',KIKU_UNKNOWN:'ignore'};
+  assert.deepEqual(speechApiKeys({},env),keys);
+  assert.deepEqual(speechApiKeys(keys,{KIKU_FISH_API_KEY:''}),{KIKU_ELEVENLABS_API_KEY:'eleven-secret'});
+  assert.deepEqual(safeChildEnv(env),{PATH:'runtime',KIKU_UNKNOWN:'ignore'});
+  assert.deepEqual(safeEnv(env),{PATH:'runtime'});
+  mkdirSync(join(root,'setup'));
+  for (const file of ['studio-host.mjs','custom.mjs']) writeFileSync(join(root,'setup',file),'');
+  const sample = 'DISCORD_TOKEN=dummy\nDISCORD_GUILD_ID=10000000000000000\nKIKU_FISH_API_KEY=fish-secret\n';
+  writeFileSync(join(root,'.env'),sample);
+  const loaded = loadConfig(root);
+  assert.equal(loaded.cascadeOverrides.KIKU_FISH_API_KEY,(process.env.KIKU_FISH_API_KEY??'fish-secret').trim()||undefined);
+  writeFileSync(join(root,'.env'),sample+'BOT_ENTRY=setup/custom.mjs\n');
+  assert.equal(loadConfig(root).cascadeOverrides.KIKU_FISH_API_KEY,undefined);
+});
+
+test('API voice requires explicit setup, persists only metadata and excludes local jobs and warm-up',async t=>{
+  const {voices,config} = fixture(t,async()=>assert.fail('unexpected API request'));
+  assert.equal(voices.usesApi,false);
+  assert.equal(activeApiVoice(voices.view()).length,0);
+  assert.throws(()=>voices.selectModel('api-fish'));
+  assert.throws(()=>voices.selectTestVoice('api-fish'),/Activate/);
+  for (const bad of [{...fish,model:'other'},{...fish,voice:'../bad'},{...fish,voice:'sk_example'},
+    {...fish,voice:keys.KIKU_ELEVENLABS_API_KEY},{...fish,voice:''},eleven]) {
+    assert.throws(()=>voices.selectApi('api-fish',bad));
+  }
+  assert.throws(()=>voices.selectApi('unknown',fish));
+  let stopped=false;
+  voices.worker = {kill(){stopped=true;}};
+  voices.selectApi('api-fish',{...fish,key:'unwanted-secret'});
+  assert.ok(stopped);
+  assert.equal(voices.worker,null);
+  assert.equal(voices.reference(),undefined);
+  assert.equal(voices.usesApi,true);
+  assert.doesNotThrow(()=>voices.selectTestVoice('api-fish'));
+  assert.throws(()=>voices.selectTestVoice('api-elevenlabs'),/Activate/);
+  assert.equal(voices.isPiper('api-fish'),false);
+  assert.equal(await voices.warmPiper(),false);
+  assert.equal(await voices.warmVoxCPM2(),false);
+  assert.equal(localVoiceModels(voices.view()).some(m=>m.id.startsWith('tts-api-')),false);
+  const rows=activeApiVoice(voices.view());
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].id,'tts-api-fish');
+  assert.equal(rows[0].vramEstimateMb,0);
+  assert.equal(rows[0].loaded,false);
+  assert.doesNotMatch(JSON.stringify(rows),/demo-fish/);
+  for (const text of [readFileSync(voices.file,'utf8'),JSON.stringify(voices),JSON.stringify(voices.view()),voices.draftVoiceKey()])
+    assert.doesNotMatch(text,/fish-secret|eleven-secret|unwanted-secret/);
+  assert.deepEqual(new TtsVoices(config).state.apiVoices['api-fish'],fish);
+  const noKey=new TtsVoices({...config,apiKeys:{}});
+  assert.equal(noKey.state.model,'api-fish');
+  assert.match(noKey.configurationIssue(),/KIKU_FISH_API_KEY/);
+  await assert.rejects(Array.fromAsync(noKey.synthesize('Hello')),/KIKU_FISH_API_KEY/);
+  assert.throws(()=>noKey.selectApi('api-elevenlabs',eleven),/KIKU_ELEVENLABS_API_KEY/);
+});
+
+test('active speech API satisfies Cascade readiness with zero TTS workers',async t=>{
+  const {voices,config}=fixture(t);
+  voices.selectApi('api-fish',fish);
+  let tts=voices;
+  const resident=new ResidentModels({
+    roster:async()=>({models:[],apiVoices:activeApiVoice(tts.view())}),
+    pipeline:()=> 'cascade',busy:()=>false,gpuProcesses:async()=>new Map(),
+  });
+  const status=await resident.snapshot();
+  assert.equal(status.requirements.find(r=>r.role==='tts').state,'on_demand');
+  assert.deepEqual(status.models,[]);
+  tts=new TtsVoices({...config,apiKeys:{}});
+  assert.equal((await resident.snapshot()).requirements.find(r=>r.role==='tts').state,'needs_voice');
+});
+
+test('Fish and ElevenLabs isolate endpoints, models and keys and stream whole 24 kHz samples',async t=>{
+  const calls=[];
+  const {voices}=fixture(t,async(url,request)=>{calls.push({url,...request}); return response();});
+  voices.selectApi('api-fish',fish);
+  const chunks=await Array.fromAsync(voices.synthesize('Guten Tag.',{language:'de'}));
+  assert.equal(voices.sampleRate,24000);
+  assert.deepEqual(chunks.map(c=>c.length),[960,960,480]);
+  assert.deepEqual(Buffer.concat(chunks),pcm);
+  assert.equal(calls[0].url,'https://api.fish.audio/v1/tts');
+  assert.deepEqual(calls[0].headers,{'content-type':'application/json',authorization:'Bearer fish-secret',model:'drama-3'});
+  assert.deepEqual(JSON.parse(calls[0].body),{text:'Guten Tag.',reference_id:'demo-fish',format:'pcm',sample_rate:24000});
+  voices.selectApi('api-elevenlabs',eleven);
+  const audio=await Array.fromAsync(voices.synthesize('Hello.',{language:'en'}));
+  assert.deepEqual(Buffer.concat(audio),pcm);
+  assert.equal(calls[1].url,'https://api.elevenlabs.io/v1/text-to-speech/demo-eleven/stream?output_format=pcm_24000');
+  assert.deepEqual(calls[1].headers,{'content-type':'application/json','xi-api-key':'eleven-secret'});
+  assert.deepEqual(JSON.parse(calls[1].body),{text:'Hello.',model_id:eleven.model});
+  assert.equal(calls.length,2);
+  for (const request of calls) {
+    assert.equal(request.method,'POST');
+    assert.equal(request.redirect,'error');
+  }
+});
+
+test('failed API replies do not leak text, response bodies, keys or send fallback requests',async t=>{
+  const secret='fish-secret private reply';
+  const failures=[
+    [()=>new Response(secret,{status:401}),/401/],
+    [()=>new Response(secret,{status:429}),/quota/],
+    [()=>{throw new Error(secret);},/connection failed/],
+    [()=>response(Buffer.from(secret),'application/json'),/PCM/],
+    [()=>response(Buffer.alloc(0)),/empty/],
+    [()=>response(Buffer.alloc(3)),/incomplete/],
+    [()=>response(Buffer.from('RIFF0000')),/unsupported/],
+  ];
+  let attempts=0;
+  const {voices}=fixture(t,async()=>failures[attempts++][0]());
+  voices.selectApi('api-fish',fish);
+  for (const [,pattern] of failures) {
+    await assert.rejects(Array.fromAsync(voices.synthesize(secret)),error=>{
+      assert.match(error.message,pattern);
+      assert.doesNotMatch(error.message,/secret|private reply/);
+      return true;
+    });
+  }
+  assert.equal(attempts,failures.length);
+  assert.equal(voices.state.model,'api-fish');
+});
+
+test('interruption, provider changes and early playback end abort the HTTP stream', async t=>{
+  const signals=[];
+  const {voices}=fixture(t,async(url,request)=>{signals.push(request.signal);return response();});
+  voices.selectApi('api-fish',fish);
+  assert.deepEqual(await Array.fromAsync(voices.synthesize('Ignored.',{signal:AbortSignal.abort()})),[]);
+  assert.equal(signals.length,0);
+  for (const stop of ['barge-in','change','return']) {
+    const controller=new AbortController();
+    const iterator=voices.synthesize('Hello.',{signal:controller.signal});
+    assert.equal((await iterator.next()).value.length,960);
+    assert.equal(signals.at(-1).aborted,false);
+    if(stop==='barge-in')controller.abort();
+    if(stop==='change')voices.selectApi('api-elevenlabs',eleven);
+    if(stop==='return')await iterator.return();
+    assert.equal(signals.at(-1).aborted,true);
+    assert.equal((await iterator.next()).done,true);
+  }
+});
+
+test('Cascade holds local drafts and sends only the spoken reply to the API after confirmation',async t=>{
+  const calls=[],played=[];
+  const {voices}=fixture(t,async(url,request)=>{calls.push(JSON.parse(request.body));return response();});
+  voices.selectApi('api-fish',{...fish,model:'s2-pro'});
+  const cascade=new Cascade({
+    dialog:{fetchImpl:async()=>new Response('data: {"choices":[{"delta":{"content":"Your bicycle is purple."}}]}\n\n',
+      {headers:{'content-type':'text/event-stream'}})},
+    tts:voices,play:async pcm=>played.push(pcm),
+    audience:()=>[{id:'20',name:'Alex'}],scopeFor:id=>'10:'+id,language:()=>'en',
+    draftDialog:()=>true,draftVoice:()=>!voices.usesApi,
+  });
+  t.after(()=>cascade.close());
+  cascade.beginSession({sessionId:'call',ownerId:'20'});
+  const candidate={userId:'20',name:'Alex',streamId:'worker',key:'100:800',text:'What color is my bicycle?'};
+  cascade.onCandidate(candidate);
+  await cascade.dialogDraft.run;
+  assert.equal(calls.length,0);
+  assert.equal(played.length,0);
+  cascade.onTranscript({...candidate,asrDraftKey:candidate.key});
+  await cascade.drain();
+  assert.deepEqual(calls.map(c=>c.text),['Your bicycle is purple.']);
+  assert.equal(played.length,3);
+  assert.equal(voices.worker,null);
+});
+
+test('Test Center labels online timing and sends only the response',async t=>{
+  const calls=[];
+  const {voices}=fixture(t,async(url,request)=>{calls.push(JSON.parse(request.body));return response();});
+  voices.selectApi('api-elevenlabs',eleven);
+  const studio=new TestStudio({
+    isBusy:()=>false,prepare:async()=>{},transcribe:async()=>({audioSec:1,transcript:'private input'}),
+    reply:async()=> 'Test reply.',synthesize:(text,options)=>voices.synthesize(text,options),
+  });
+  studio.start({asrId:'asr-local',dialogId:'dialog-local',ttsId:'tts-api-elevenlabs'});
+  for(let i=0;i<100 && studio.status().running;i++)await new Promise(r=>setTimeout(r,1));
+  assert.equal(studio.status().phase,'done');
+  assert.equal(studio.status().result.mode,'api-sequential');
+  assert.equal(studio.status().result.outputAudioSec,0.05);
+  assert.deepEqual(calls,[{text:'Test reply.',model_id:eleven.model}]);
+  assert.doesNotMatch(JSON.stringify(studio.status()),/secret|private input|Test reply/);
+});

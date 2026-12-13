@@ -12,12 +12,26 @@ import {CHATTERBOX_TURBO} from './chatterbox-tts.js';
 
 // The job registry needs these IDs before the first async roster request.
 export function localVoiceModels(voices) {
-  return voices.models.filter(m=>!m.downloadId).map(m=>({
+  return voices.models.filter(m=>!m.downloadId && !m.api).map(m=>({
     id:'tts-'+m.id,voiceId:m.id,label:m.label,short:m.label,role:'tts',component:true,
     backend:m.reference?'CPU':'Piper',quantization:'',languages:m.languages??['en'],
     pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},
     installed:m.available,support:{status:m.available?'supported':'missing',reason:m.detail},
   }));
+}
+
+// Only the explicitly selected API is eligible in Test Center. Never include a
+// provider in local downloads, recommendations, resident models or benchmarks.
+export function activeApiVoice(voices) {
+  const m = voices.models.find(m=>m.id===voices.model && m.api);
+  if (!m) return [];
+  return [{
+    id:'tts-'+m.id,voiceId:m.id,label:m.label+' · '+m.api.model,short:m.label,role:'tts',component:true,
+    backend:'API',deviceLabel:'API',quantization:'',languages:m.languages,pipelines:['cascade'],
+    active:true,loaded:false,installed:m.available,runtimeReady:m.available,vramEstimateMb:0,
+    capabilities:{tts:true},configurationIssue:m.configurationIssue,
+    support:{status:m.available?'supported':'missing',reason:m.configurationIssue||m.detail},
+  }];
 }
 
 export async function studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding}) {
@@ -51,7 +65,7 @@ export async function studioRoster({manager,power,asrModels,textModels,ttsVoices
     voice(CHATTERBOX_TURBO,manager.installed(CHATTERBOX_TURBO),ttsVoices.chatterRuntime()),
     ...textModels.list(bench),...embedding.list(bench),
   ]);
-  return {mode:power.languageMode,models:runtimeRows(rows,{
+  return {mode:power.languageMode,apiVoices:activeApiVoice(voices),models:runtimeRows(rows,{
     speechExe:manager.exe,moshiDir:manager.moshiDir,asrDevice:asrModels.hub.device,
     speechDevice:manager.device,moshiDevice:manager.moshiDevice,voiceDevice:voices.workerDevice,
     nemotronDevice:asrModels.env.KIKU_NEMOTRON_DEVICE||'auto',

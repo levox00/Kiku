@@ -11,8 +11,13 @@ passes its actual transcript to the selected conversation model, and sends that
 model's actual response to the selected voice. It consumes the generated PCM to
 measure first output and total generation; it does not play or save the audio.
 
-This is a **sequential offline test**, not a Discord call. It does not include
-microphone capture, network transport, Brain retrieval, personality context or
+For an offline test, select a local voice. To include [online speech](../../docs/STUDIO.md#speech-apis),
+activate an API in **Voices** first. The **Voice** dropdown then includes that
+provider. The generated reply goes to the provider when the test reaches the
+voice stage. Charges may apply. The test WAV stays local.
+
+This **sequential test** includes network time for online speech. It excludes
+microphone capture, Discord transport, Brain retrieval, personality context and
 the sentence-streaming overlap of a live conversation. It cannot determine
 recognition or answer quality. Use the same short recording when comparing
 models. The recognizer uses speech.cpp on CPU with four threads. The local
@@ -37,7 +42,7 @@ at most 120 seconds using 16/24/32-bit PCM or 32-bit floating-point samples.
 Phases are `preparing`, `listening`, `thinking`, `speaking`, `done` and
 `error`. The result contains `inputAudioSec`, `asrSec`, `dialogSec`,
 `ttsFirstSec`, `ttsCompleteSec`, `firstAudioSec`, `totalSec`, `outputAudioSec`
-and `mode: "offline-sequential"`. Neither transcript nor generated speech is
+and `mode`, either `offline-sequential` or `api-sequential`. Neither transcript nor generated speech is
 persisted by this test. ASR, text response and TTS each have timeouts, and a
 failed run releases the operation lock.
 

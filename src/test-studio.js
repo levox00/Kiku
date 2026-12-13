@@ -1,4 +1,4 @@
-// An offline, sequential cascade measurement. It deliberately does not pretend
+// A sequential cascade measurement. It deliberately does not pretend
 // to measure Discord transport, microphone capture or streaming overlap.
 import { performance } from 'node:perf_hooks';
 
@@ -42,7 +42,8 @@ export class TestStudio {
       const end=this.now();
       if(firstAudio===null || !bytes)throw new Error('The voice model produced no audio.');
       const sec=n=>Math.max(0,Number((n/1000).toFixed(3)));
-      job.result={inputAudioSec:input.audioSec,asrSec:sec(afterAsr-start),dialogSec:sec(afterDialog-afterAsr),ttsFirstSec:sec(firstAudio-afterDialog),ttsCompleteSec:sec(end-afterDialog),firstAudioSec:sec(firstAudio-start),totalSec:sec(end-start),outputAudioSec:Number((bytes/(2*this.sampleRate)).toFixed(3)),mode:'offline-sequential'};
+      const mode=ids.ttsId.startsWith('tts-api-')?'api-sequential':'offline-sequential';
+      job.result={inputAudioSec:input.audioSec,asrSec:sec(afterAsr-start),dialogSec:sec(afterDialog-afterAsr),ttsFirstSec:sec(firstAudio-afterDialog),ttsCompleteSec:sec(end-afterDialog),firstAudioSec:sec(firstAudio-start),totalSec:sec(end-start),outputAudioSec:Number((bytes/(2*this.sampleRate)).toFixed(3)),mode};
       job.running=false;job.phase='done';job.finished=Date.now();
     }).catch(error=>{job.running=false;job.phase='error';job.error=String(error?.message??error).slice(0,300);job.finished=Date.now();}).finally(()=>this.release());
     return this.status();

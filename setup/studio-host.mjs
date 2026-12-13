@@ -48,6 +48,7 @@ import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrie
 import { Cascade } from '../src/cascade.js';
 import { AvatarDrive } from '../src/avatar-drive.js';
 import { TtsVoices } from '../src/tts-voices.js';
+import { speechApiKeys } from '../src/models/api-tts.js';
 import { brainBridgeHandlers } from './brain-bridge.mjs';
 import { characterOptions } from '../src/haru.js';
 const { DISCORD_TOKEN:token, DISCORD_GUILD_ID:guildId, DISCORD_OPERATOR_IDS:ids='', HARU_PYTHON:python, HARU_SPEECH_EXE:speechExe, HARU_MODEL_DEVICE:modelDevice='gpu', FFMPEG_PATH:ffmpeg='ffmpeg', FFPROBE_PATH:ffprobe='ffprobe', HARU_DATA_DIR, HARU_HF_TOKEN:hfToken='' }=process.env;
@@ -55,6 +56,9 @@ const dataDir=HARU_DATA_DIR||resolve(process.cwd(),'data/companion-studio');
 const studioSession=takeStudioSession();
 // The Studio does not need the token in FFmpeg/Python child processes.
 delete process.env.DISCORD_TOKEN;
+const apiKeys = speechApiKeys({});
+delete process.env.KIKU_FISH_API_KEY;
+delete process.env.KIKU_ELEVENLABS_API_KEY;
 if(!token||!guildId||!dataDir){
   studioMarker(studioSession,!token?'token':'guild');
   console.error('Run START.cmd instead of starting the host directly.');process.exit(1);
@@ -261,7 +265,7 @@ const localBrain = URL.canParse(brainClient.url) &&
 let brainVoiceQueue=Promise.resolve();
 const notifyBrain=state=>{brainVoiceQueue=brainVoiceQueue.catch(()=>{}).then(()=>brainClient.voiceState(state)).catch(()=>{console.log('[Brain] Voice state update unavailable.');});};
 const piperExe=process.env.HARU_PIPER_EXE||resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'piper.exe':'piper');
-const ttsVoices=new TtsVoices({root:process.cwd(),dataDir,piperExe,ffprobe,piperPython:resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),python:resolve(process.cwd(),'.venv-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),qwenPython:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),chatterPython:resolve(process.cwd(),'.venv-chatterbox',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
+const ttsVoices=new TtsVoices({apiKeys,root:process.cwd(),dataDir,piperExe,ffprobe,piperPython:resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),python:resolve(process.cwd(),'.venv-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),qwenPython:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),chatterPython:resolve(process.cwd(),'.venv-chatterbox',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
 const embeddingPython=resolve(process.cwd(),'.venv-embedding',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python');
 const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSync(embeddingPython)
   ? embeddingPython
@@ -284,7 +288,7 @@ const cascade=new Cascade({
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
   draftDialog:()=>nerveDraft() || cohereDialogDraft(),
-  draftVoice:nerveDraft,
+  draftVoice:()=>!ttsVoices.usesApi && nerveDraft(),
   draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
     textModels.running.get('dialog')?.id, ttsVoices.draftVoiceKey()]),
   savedClock:()=>(process.env.KIKU_VOICE_SAVED_CLOCK==='1'||process.env.KIKU_VOICE_DIRECT_MEMORY==='1') && cohereDialogDraft(),
@@ -331,6 +335,7 @@ const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   } catch { return ''; }
 };
 const ensureCascadeModels=async({name,signal})=>{
+  if(ttsVoices.usesApi && ttsVoices.configurationIssue()) throw new UserError(ttsVoices.configurationIssue());
   const session=live?.lease?.current;
   const scope=session?`${session.guildId}:${session.owner}`:'';
   if(sovOmni){
@@ -473,12 +478,9 @@ testStudio=new TestStudio({
     const voiceId=ttsId.startsWith('tts-')?ttsId.slice(4):'';
     if(!asr||!asrModels.path(asr))throw new Error('Download the selected speech recognition model first.');
     if(!dialog||!textModels.installed(dialog))throw new Error('Download the selected conversation model first.');
-    if(!voiceId||!ttsVoices.view().models.some(m=>m.id===voiceId&&m.available))throw new Error('Install the selected voice model first.');
-    const voiceIssue=ttsVoices.configurationIssue(voiceId);
-    if(voiceIssue)throw new Error(voiceIssue);
     // This switches the same active conversation model and voice used by calls.
     // Prepare is excluded from the measured response time.
-    ttsVoices.selectModel(voiceId);
+    ttsVoices.selectTestVoice(voiceId);
     if(manager.client)await manager.unload();
     await textModels.load(dialogId);
   },
@@ -542,6 +544,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     if(method==='POST'){
       if(testStudio.status().running||residentModels.status().running)throw new Error('Wait until the current voice or unload operation finishes.');
       if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));
+      else if(body?.action==='api')ttsVoices.selectApi(body.id,{model:body.model,voice:body.voice});
       else if(body?.action==='reference')ttsVoices.selectReference(String(body.id??''),String(body.model||ttsVoices.state.model));
       else if(body?.action==='import')ttsVoices.importReference(body.path,body.text,body.name,String(body.model||ttsVoices.state.model));
       else if(body?.action==='default-design')ttsVoices.useDefaultDesign(String(body.model??''));
@@ -729,7 +732,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
   '/api/models/recommend':modelRecommendations,
-  '/api/models':async()=>{const {mode,models}=await modelRoster();return {ok:true,mode,models:models.filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
+  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{
     const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));
     let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}

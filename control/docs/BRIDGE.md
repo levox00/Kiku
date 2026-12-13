@@ -4,6 +4,12 @@ The local HTTP API exposes bot state and actions to Studio. The optional [Kiku W
 
 **Index:** [PLAN.md](../PLAN.md) · related: [UI.md](UI.md) (`what is shown`), [LIVE_BRAIN.md](LIVE_BRAIN.md) (`event contract`), [MODELS.md](MODELS.md) (`model actions`), [PIPELINES.md](PIPELINES.md) (`call actions`), [ROADMAP.md](ROADMAP.md) (`when`).
 
+## Speech APIs
+
+The authenticated `GET /api/tts` lists online voices alongside local models. Online rows include `api.models`, `api.model`, `api.voice`, `api.keyName` and `api.configured`. The bridge never returns a credential. The bundled host reads provider-specific keys on startup and removes them from the worker environment.
+
+To select a provider, use authenticated `POST /api/tts` with `{"action":"api","id":"api-fish","model":"s2-pro","voice":"demo-id"}` or the corresponding `api-elevenlabs` settings. The host validates the model and voice ID. The ordinary `model` action selects local voices only. Switching does not synthesize speech. Only the active provider appears in `GET /api/models` for Test Center. Local downloads, speed benchmarks and recommendations exclude providers.
+
 ## Model recommendations
 
 `GET /api/models/recommend` returns the top-level `models`, `why` and `vramEstimateMb` for older clients, plus `budget`, `stats`, up to three `choices` and a `revision` for the desktop. It reads model metadata, saved benchmark metrics and current GPU telemetry. It starts no inference. The response omits voice descriptions, transcripts and local file paths.

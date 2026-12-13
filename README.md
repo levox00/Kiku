@@ -14,7 +14,7 @@
   <a href="docs/i18n/README.ko.md">한국어</a>
 </p>
 
-**Talk to a local AI in a Discord voice channel.** Kiku Discord Studio runs speech recognition, conversation and voice generation on your Windows PC. You can try your first call without an avatar or camera.
+**Talk to an AI in a Discord voice channel.** Kiku Discord Studio runs speech recognition, conversation and voice generation on your Windows PC by default. You can try your first call without an avatar or camera.
 
 **[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Release](https://github.com/levox00/Kiku/releases/latest)
 
@@ -54,7 +54,7 @@ Update to v0.16.1 or later and restart `KIKU-CONTROL.cmd` after your call. You c
 <details>
 <summary>Kiku joins but stays silent</summary>
 
-Check **Speak** in the channel and wait for the first model load. To isolate the voice pipeline, run **Test Center → Voice speed test** with a short uncompressed WAV. The [offline test](control/docs/TEST_STUDIO.md) reports timings without playing audio.
+Check **Speak** in the channel and wait for the first model load. To isolate the voice pipeline, run **Test Center → Voice speed test** with a short uncompressed WAV. The [voice test](control/docs/TEST_STUDIO.md) reports timings without playing audio.
 
 </details>
 
@@ -62,7 +62,9 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or use a 1–30 second **Reference WAV** you have permission to use. [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades).
 
-Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to keep your voice, compare up to three setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.
+To free up GPU memory for other tasks, choose [Fish Audio or ElevenLabs](docs/STUDIO.md#speech-apis) in **Voices**. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
+
+Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to compare up to three local setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.
 
 In a private Nerve call, Kiku can [continue after a short “mhm”](control/docs/PIPELINES.md#short-listener-responses) without generating another reply.
 

@@ -15,6 +15,7 @@ mod navigation;
 mod dashboard;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
+mod speech_api;
 mod moderation;
 mod integrations;
 mod discord_bot;
@@ -244,6 +245,7 @@ struct State {
     voice_configured: bool,
     voice_name: String,
     tts_view: serde_json::Value,
+    api_voice: speech_api::VoiceForm,
     tts_transcript: TextEdit,
     tts_preset_name: TextEdit,
     tts_edit_model: String,
@@ -368,6 +370,7 @@ impl Default for State {
             voice_configured: false,
             voice_name: String::new(),
             tts_view: serde_json::Value::Null,
+            api_voice: speech_api::VoiceForm::new(),
             tts_transcript: TextEdit::new(""),
             tts_preset_name: TextEdit::new(""),
             tts_edit_model: String::new(),
@@ -945,7 +948,7 @@ fn refresh_settings(st: &mut State) {
 
 fn refresh_tts(st: &mut State) {
     match bridge::get_private("/api/tts") {
-        Ok(v) => st.tts_view = v,
+        Ok(v) => { st.tts_view = v; speech_api::sync(st); }
         Err(_) => st.tts_view = serde_json::Value::Null,
     }
 }
@@ -953,7 +956,18 @@ fn update_tts(st: &mut State, body: serde_json::Value) {
     st.model_action_notice.clear();
     let chosen = if body["action"].as_str() == Some("model") { body["id"].as_str().map(|id| format!("tts-{id}")) } else { None };
     match bridge::post("/api/tts", &body) {
-        Ok(v) => { st.tts_view = v; st.tts_notice = "Voice selection saved.".into(); st.model_action_notice.clear(); refresh_models(st); if let Some(id) = chosen { set_recommend_anchor(st, &id); } }
+        Ok(v) => {
+            st.tts_view = v;
+            if matches!(body["action"].as_str(), Some("model" | "api")) {
+                st.test_choices.remove("tts");
+                st.tts_edit_model = st.tts_view["model"].as_str().unwrap_or_default().to_owned();
+                st.tts_choose = false;
+            }
+            st.tts_notice = "Voice selection saved.".into();
+            st.model_action_notice.clear();
+            refresh_models(st);
+            if let Some(id) = chosen { set_recommend_anchor(st, &id); }
+        }
         Err(e) => { st.tts_notice = e.clone(); st.model_action_notice = e; },
     }
 }
@@ -964,14 +978,32 @@ fn tts_card(s: &State) -> El {
     if let Some(models) = s.tts_view["models"].as_array() {
         let edit_model = if s.tts_edit_model.is_empty() { s.tts_view["model"].as_str().unwrap_or("amy") } else { &s.tts_edit_model };
         let key = if s.tts_choose { "voices-done" } else { "voices-choose" };
-        let label = if s.tts_choose { "Done" } else { "Choose another voice model" };
-        body = body.child(controls::button(s,key,row().h(32.0).px(11.0).gap(8.0).self_start().radius(8.0).center()
-            .expanded(s.tts_choose)
+        let label = if s.tts_choose { "Done" } else { "Choose local voice" };
+        let mut sources = row().w_full().flex_wrap().gap(8.0).center_y().child(controls::button(s,key,row().h(32.0).px(11.0).gap(8.0).radius(8.0).center()
+            .role("button").label(label).focusable(true).press_on_return().expanded(s.tts_choose)
             .on_press(|st: &mut State| st.tts_choose = !st.tts_choose)
             .child(text(label).font(type_::LABEL).color(ink()))
             .child(icon(&controls::CHEVRON,14.0).color(muted())
                 .rotate(if s.tts_choose { std::f32::consts::PI } else { 0.0 }).rotate_motion(motion::SNAPPY))));
+        for model in models.iter().filter(|model| model["api"].is_object()) {
+            let id = model["id"].as_str().unwrap_or_default().to_owned();
+            let title = model["label"].as_str().unwrap_or("Speech API").to_owned();
+            let open = !s.tts_choose && edit_model == id;
+            sources = sources.child(controls::tab(s, &format!("tts-edit-{id}"), open,
+                el().h(32.0).px(12.0).radius(8.0).center().role("button").label(title.clone())
+                    .focusable(true).press_on_return()
+                    .on_press(move |st: &mut State| speech_api::edit(st,&id))
+                    .child(text(title).font(type_::LABEL).color(if open { base() } else { ink() }))));
+        }
+        body = body.child(sources);
+        if s.tts_choose || s.tts_view["model"] != edit_model {
+            if let Some(active) = models.iter().find(|m| m["id"] == s.tts_view["model"]) {
+                body = body.child(text(format!("Active · {}",active["label"].as_str().unwrap_or("Voice")))
+                    .font(type_::LABEL).color(muted()).w_full().max_lines(2));
+            }
+        }
         for model in models {
+            if s.tts_choose && model["api"].is_object() { continue; }
             if !s.tts_choose && model["id"].as_str() != Some(edit_model) { continue; }
             let id = model["id"].as_str().unwrap_or("").to_string();
             let selected = s.tts_view["model"].as_str() == Some(id.as_str());
@@ -990,9 +1022,13 @@ fn tts_card(s: &State) -> El {
                     .child(text(if edit_model == id { "Editing presets" } else { "Voice presets" }).font(type_::LABEL).color(ink()))));
             }
             if selected { item = item.child(text("Active").font(type_::LABEL).color(ink())); }
+            else if model["api"].is_object() {
+                item = item.child(text("Editing").font(type_::LABEL).color(dim()));
+            }
             else if available {
                 let use_id = id.clone();
                 item = item.child(controls::button(s,&format!("tts-use-{id}"),el().h(28.0).px(12.0).radius(7.0).center()
+                    .role("button").label("Use local voice").focusable(true).press_on_return()
                     .on_press(move |st: &mut State| { update_tts(st, serde_json::json!({"action":"model","id":use_id})); if st.tts_notice == "Voice selection saved." { st.tts_edit_model = use_id.clone(); st.tts_choose = false; } })
                     .child(text("Use").font(type_::LABEL).color(ink()))));
             } else if let Some(download_id) = model["downloadId"].as_str().map(str::to_string) {
@@ -1029,7 +1065,9 @@ fn tts_card(s: &State) -> El {
                         .child(text("Use built-in voice").font(type_::LABEL).color(ink()))));
                 }
             }
-            if editing_reference || (!dual && model["reference"].as_bool() == Some(true)) {
+            if model["api"].is_object() {
+                body = body.child(speech_api::editor(s,model));
+            } else if editing_reference || (!dual && model["reference"].as_bool() == Some(true)) {
                 let needs_transcript = model["transcriptRequired"].as_bool().unwrap_or(edit_model != "moss" && edit_model != "chatterbox-turbo");
                 let recording_hint = if edit_model == "chatterbox-turbo" { "Use a reference WAV longer than 5 seconds and up to 30 seconds." } else { "Use a reference WAV between 1 and 30 seconds." };
                 body = body.child(text(format!("{name} · voice presets")).font(type_::BODY).color(ink()))
@@ -1944,7 +1982,7 @@ fn can_download(m: &ModelRow) -> bool {
 }
 
 fn model_action_button(s: &State, key: &str, label: &str, enabled: bool, action: impl Fn(&mut State) + 'static) -> El {
-    let primary=key=="test-run";
+    let primary=matches!(key,"test-run"|"tts-api-use");
     let fg=if primary && enabled {base()} else if enabled {ink()} else {dim()};
     let glyph=match label {
         "Unload"=>Some(&navigation::EJECT),
@@ -2096,7 +2134,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     let ready = m.installed && m.runtime_ready != Some(false) && supported && !unsupported;
     let use_label = if m.loaded || (m.active && (is_tts || is_asr || is_embedding)) { "Selected" } else if m.active { "Load" } else { "Use" };
     let use_enabled = ready && actionable && use_label != "Selected" && !busy_job && (!s.joined || is_tts || !cascade);
-    let can_benchmark = ready && actionable && !busy_job && !s.joined && if is_asr { true } else if is_tts || is_embedding { m.active } else { m.loaded };
+    let can_benchmark = ready && actionable && !busy_job && !s.joined && !m.id.starts_with("tts-api-") && if is_asr { true } else if is_tts || is_embedding { m.active } else { m.loaded };
     let mut heading = row().w_full().items_start().gap(6.0)
         .child(text(title.to_string()).font(type_::BODY).color(ink()).grow(1.0).min_w(0.0).max_lines(2).truncate());
     if can_download(m) {
@@ -2136,7 +2174,14 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     if is_tts {
         let voice_id = m.id.trim_start_matches("tts-").to_string();
         let supports_presets = s.tts_view["models"].as_array().is_some_and(|models| models.iter().any(|v| v["id"].as_str() == Some(&voice_id) && (v["reference"].as_bool() == Some(true) || v["prompt"].as_bool() == Some(true))));
-        if supports_presets {
+        if m.id.starts_with("tts-api-") {
+            actions = actions.child(model_action_button(s,&format!("model-api-{}",m.id),"API settings",true,
+                move |st: &mut State| {
+                    speech_api::edit(st,&voice_id);
+                    Destination::Page(Tab::Voices).visit(st);
+                }));
+            action_count += 1;
+        } else if supports_presets {
             actions = actions.child(model_action_button(s, &format!("model-voice-presets-{}", m.id), "Voice presets",true,move |st: &mut State| {
                 st.tts_reference_editor = None; st.tts_edit_model = voice_id.clone(); st.tts_choose = false; st.tts_notice.clear();
                 st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new("");
@@ -2158,7 +2203,9 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
     }
     if same_download_family(&s.model_job,m) { card=card.child(download_card_status(s,m)); }
-    if m.runtime_ready == Some(false) {
+    if m.id.starts_with("tts-api-") {
+        card = card.child(text("Online speech · Charges may apply").font(micro_tok()).color(muted()).w_full());
+    } else if m.runtime_ready == Some(false) {
         let hint = if m.id == "asr-parakeet-redux" { "Runtime missing · run setup/install-redux.ps1" }
             else if m.id == "asr-nemotron35-stream" { "Run setup/install-nemotron.ps1" }
             else if m.id == "tts-voxcpm2" { "Run setup/install-voxcpm2.ps1" }
@@ -2297,7 +2344,7 @@ fn model_group_description(title: &str) -> &'static str {
 }
 
 fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models: &[&ModelRow], cascade: bool, pipeline: &str, columns: usize) -> El {
-    let installed = models.iter().filter(|m| m.installed).count();
+    let installed = models.iter().filter(|m| m.installed && !m.id.starts_with("tts-api-")).count();
     let mut families: Vec<String> = Vec::new();
     // Keep active and installed choices visible, even as the catalog grows.
     let mut sorted = models.to_vec();
@@ -2588,6 +2635,10 @@ fn test_studio_card(s: &State) -> El {
     let ids = (test_selected(s, 0), test_selected(s, 1), test_selected(s, 3));
     let enabled = !s.brain_ui.dev && !s.test_status.is_null() && !running && !s.joined && s.model_job["running"].as_bool() != Some(true) && ids.0.is_some() && ids.1.is_some() && ids.2.is_some();
     if let (Some(asr), Some(dialog), Some(tts)) = ids {
+        if tts.id.starts_with("tts-api-") {
+            body = body.child(text(format!("{} receives the generated reply text. Provider charges may apply.",tts.label))
+                .key("test-api-notice").font(type_::LABEL).color(muted()).w_full().max_lines(6));
+        }
         let (asr, dialog, tts) = (asr.id.clone(), dialog.id.clone(), tts.id.clone());
         body = body.child(model_action_button(s, "test-run", if running { "Testing…" } else { "Test full voice flow" }, enabled, move |st: &mut State| {
             let mut req = serde_json::json!({"asrId":asr,"dialogId":dialog,"ttsId":tts});
@@ -3235,7 +3286,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
             .child(models_card(s, columns)),
         Tab::TestCenter => test_center_page(s,cx.system_reduced_motion()),
         Tab::Voices => col().w_full().gap(18.0)
-            .child(page_title(Tab::Voices, "Reference recordings and named voice descriptions"))
+            .child(page_title(Tab::Voices, "Choose a local voice or speech API and manage voice presets."))
             .child(tts_card(s)),
         Tab::Brain => return brain_ui::workspace(s, cx, compact),
         Tab::Personality => personality_page(s, compact),
@@ -3337,7 +3388,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && scene == "moderation-permissions" { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -3586,16 +3637,36 @@ fn seed_workspace(s:&mut State) {
 }
 
 fn seed_vox(s: &mut State) {
+    seed_voice_api(s);
+    let mut models = s.tts_view["models"].as_array().cloned().unwrap_or_default();
+    models.push(serde_json::json!({"id":"voxcpm2","label":"VoxCPM2","detail":"English and German · CUDA · Voice Design or reference WAV",
+            "available":true,"reference":true,"transcriptRequired":false,"prompt":true}));
+    s.tts_view = serde_json::json!({
+        "model":"voxcpm2", "voxMode":"design",
+        "models":models,
+        "references":[], "activeReferences":{}, "activePrompts":{"voxcpm2":"studio"},
+        "promptPresets":[{"model":"voxcpm2","name":"Studio","text":"A warm, expressive voice with a relaxed conversational pace.","id":"studio"}]
+    });
+}
+
+fn seed_voice_api(s: &mut State) {
     seed_workspace(s);
     s.identity_name = "Kiku".into();
     s.tab = Tab::Voices;
     s.tts_view = serde_json::json!({
-        "model":"voxcpm2", "voxMode":"design",
-        "models":[{"id":"voxcpm2","label":"VoxCPM2","detail":"English and German · CUDA · Voice Design or reference WAV",
-            "available":true,"reference":true,"transcriptRequired":false,"prompt":true}],
-        "references":[], "activeReferences":{}, "activePrompts":{"voxcpm2":"studio"},
-        "promptPresets":[{"model":"voxcpm2","name":"Studio","text":"A warm, expressive voice with a relaxed conversational pace.","id":"studio"}]
+        "model":"api-fish","models":[
+            {"id":"api-fish","label":"Fish Audio API","available":true,
+                "detail":"s2-pro · Online · English and German",
+                "api":{"models":["s2-pro","drama-3","s2.1-pro","s3-pro","s3-pro-free"],
+                    "model":"s2-pro","voice":"demo-studio","keyName":"KIKU_FISH_API_KEY","configured":true}},
+            {"id":"api-elevenlabs","label":"ElevenLabs API","available":false,
+                "detail":"eleven_flash_v2_5 · Online · English and German",
+                "api":{"models":["eleven_flash_v2_5","eleven_multilingual_v2","eleven_turbo_v2_5"],
+                    "model":"eleven_flash_v2_5","voice":"","keyName":"KIKU_ELEVENLABS_API_KEY","configured":false}},
+            {"id":"amy","label":"Amy","available":true,"detail":"English (US) · Piper · female"}
+        ]
     });
+    speech_api::sync(s);
 }
 
 // HARU_WINDOW=800x480 lets a resize be checked headlessly.
@@ -3638,6 +3709,7 @@ fn main() {
             ("model-advisor", recommendations::seed),
             ("advisor-filters", |s| { recommendations::seed(s); s.advisor.filters = true; }),
             ("voice-design", seed_vox),
+            ("voice-api", seed_voice_api),
             ("voice-reference", |s| { seed_vox(s); s.tts_reference_editor = Some(true); }),
             ("discord-setup", |s| { seed_workspace(s); discord_bot::open(s); }),
             ("discord-later", |s| { seed_workspace(s); discord_bot::later(s); }),
@@ -3865,6 +3937,64 @@ mod status_tests {
         let (x,y) = (button[0] + button[2] * 0.5, button[1] + button[3] * 0.5);
         rt.pointer_down(x,y); rt.pointer_up(x,y); rt.frame(0.1);
         assert!(rt.presented("cascade-dialog-example-7").is_some());
+    }
+
+    #[test]
+    fn speech_api_chooser_separates_local_models_and_does_not_activate_on_edit() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El { col().w_full().child(tts_card(s)) }
+        for width in [340.0, 900.0] {
+            let mut s = State::default();
+            seed_voice_api(&mut s);
+            s.animations = false;
+            let mut rt = rune::Runtime::new(s, scene, (width,1050.0), rune::Env::new(true,1.0));
+            rt.frame(0.0);
+            for name in ["tts-api-notice","tts-api-voice","tts-api-use","tts-api-model-drama-3","tts-edit-api-elevenlabs"] {
+                let [x,_,w,_] = rt.presented(name).expect(name).0;
+                assert!(x >= 0.0 && x+w <= width + 1.0,"{name} extends outside {width}");
+            }
+            assert!(rt.presented("tts-add-reference").is_none());
+            assert!(rt.presented("tts-download-api-fish").is_none());
+            let [x,y,w,h] = rt.presented("tts-edit-api-elevenlabs").unwrap().0;
+            rt.pointer_down(x+w/2.0,y+h/2.0);
+            rt.pointer_up(x+w/2.0,y+h/2.0);
+            rt.frame(0.1);
+            rt.frame(0.5);
+            assert_eq!(rt.state.tts_edit_model,"api-elevenlabs");
+            assert_eq!(rt.state.tts_view["model"],"api-fish");
+            assert!(rt.presented("tts-api-model-eleven_flash_v2_5").is_some());
+            assert!(rt.presented("tts-api-model-drama-3").is_none());
+            rt.update(|st,_| st.tts_choose = true);
+            rt.frame(0.6);
+            rt.frame(1.0);
+            assert!(rt.presented("tts-use-amy").is_some());
+            assert!(rt.presented("tts-use-api-fish").is_none());
+            assert!(rt.presented("tts-api-use").is_none());
+        }
+    }
+
+    #[test]
+    fn api_voice_tests_have_an_explicit_notice_and_no_local_speed_test() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            col().w_full().child(model_tile(s,&s.models[2],"Voice API",el(),true,"cascade"))
+                .child(test_studio_card(s))
+        }
+        let mut s = State::default();
+        s.test_status = serde_json::json!({"running":false});
+        for (id,role) in [("asr-test","asr"),("dialog-test","dialog"),("tts-api-fish","tts"),("tts-amy","tts")] {
+            let mut m = variant(id, id != "tts-amy", true);
+            m.role = role.into();
+            s.models.push(m);
+        }
+        let mut rt = rune::Runtime::new(s, scene, (620.0,1200.0), rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("test-api-notice").is_some());
+        assert!(rt.presented("model-speed-tts-api-fish").is_none());
+        assert!(rt.presented("model-api-tts-api-fish").is_some());
+        rt.update(|st,_| { st.test_choices.insert("tts".into(),"tts-amy".into()); });
+        rt.frame(0.1);
+        rt.frame(0.5);
+        assert_eq!(test_selected(&rt.state,3).unwrap().id,"tts-amy");
+        assert!(rt.presented("test-api-notice").is_none());
     }
 
     #[test]

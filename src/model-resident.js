@@ -66,7 +66,8 @@ export class ResidentModels {
     return entries;
   }
   async snapshot() {
-    const catalog=await this.roster(), models=catalog.models ?? [];
+    // The active speech API satisfies the voice stage without a local process.
+    const catalog=await this.roster(), models=(catalog.models ?? []).concat(catalog.apiVoices ?? []);
     const entries=this.handles(models), usage=await this.gpuProcesses();
     const owners=new Map();
     for(const e of entries)for(const p of e._children)if(Number.isInteger(p.pid)) owners.set(p.pid,(owners.get(p.pid) ?? 0)+1);
@@ -88,7 +89,8 @@ export class ResidentModels {
       if(selected.length!==1)return {role,id:null,label:null,state:'missing_selection'};
       const m=selected[0];
       let state;
-      if(!m.installed)state='missing_files';
+      if(m.backend==='API' && m.configurationIssue)state='needs_voice';
+      else if(!m.installed)state='missing_files';
       else if(m.runtimeReady===false || (role==='asr' && m.runtimeReady!==true && typeof this.asr?.exe==='string' && !this.asr.exe))state='missing_runtime';
       else if(m.support?.status && !['supported','experimental'].includes(m.support.status))state='unsupported';
       else if(m.configurationIssue)state='needs_voice';
