@@ -327,7 +327,7 @@ const cascade=new Cascade({
 // The dialog adapter retained its own copy. Workers do not need API credentials.
 delete process.env.HARU_DIALOG_KEY;
 delete process.env.KIKU_SOV_OMNI_KEY;
-const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(integrations.candidate(candidate)),onSpeechStart:userId=>{integrations.autonomy.interrupt();integrationDialog.interrupt();cascade.onSpeechStart(userId);},log:console.log});
+const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(integrations.candidate(candidate)),onSpeechStart:userId=>{integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();cascade.onSpeechStart(userId);},log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';
@@ -418,7 +418,9 @@ function trackIntegration(work) {
 }
 const integrationDialog=new IntegrationDialog({live,cascade,tts:ttsVoices,client,touch});
 const integrations=new DiscordIntegrations({
-  client,store:studio.store,operators,dataDir,session:()=>live.lease.current,
+  client,store:studio.store,operators,dataDir,session:()=>live.lease.current,moderation,
+  toolsReady:()=>!closing && !cascade.active && !integrationDialog.busy && !integrationDialog.playing &&
+    !live.lease.current?.output?.buffer?.length && !unloadController?.status().running,
   joinCall:{guildId,join:(interaction,notify)=>live.join(interaction,notify)},
   ask:request=>integrationDialog.ask(request),speak:request=>integrationDialog.speak(request),
   serious:(...args)=>moderation.seriousMatch(...args),track:trackIntegration,
@@ -746,9 +748,13 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
 client.on(Events.MessageCreate,message=>{
   if(!closing)trackIntegration(integrations.message(message));
 });
-client.on(Events.MessageDelete,message=>integrations.chat.forgetMessage(message));
-client.on(Events.MessageUpdate,(_,message)=>integrations.chat.forgetMessage(message));
-client.on(Events.MessageBulkDelete,messages=>messages.forEach(message=>integrations.chat.forgetMessage(message)));
+function forgetMessage(message) {
+  integrations.chat.forgetMessage(message);
+  integrations.tools.forget(message);
+}
+client.on(Events.MessageDelete,forgetMessage);
+client.on(Events.MessageUpdate,(_,message)=>forgetMessage(message));
+client.on(Events.MessageBulkDelete,messages=>messages.forEach(forgetMessage));
 client.on(Events.VoiceStateUpdate,(before,after)=>{
   if(closing || before.channelId===after.channelId)return;
   for(const state of [before,after]){
@@ -757,6 +763,7 @@ client.on(Events.VoiceStateUpdate,(before,after)=>{
   const call=live.lease.current;
   if(call?.guildId===before.guild.id && [before.channelId,after.channelId].includes(call.channelId)){
     integrations.autonomy.interrupt();
+    integrations.tools.interrupt(true);
     integrationDialog.interrupt();
   }
 });

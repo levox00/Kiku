@@ -100,7 +100,7 @@ export class IntegrationSoundboard {
     return state?.banter === true && Number.isFinite(state.score) && state.score >= FRIENDSHIP_LEVELS[policy.minimumBond];
   }
 
-  async handle(ctx, addressed, serious) {
+  async handle(ctx, addressed, serious, selectedSlot) {
     const { guild, userId, source } = ctx;
     const active = this.settings(guild.id, 'soundboard');
     if (this.closed || !active?.enabled || serious) return false;
@@ -109,7 +109,7 @@ export class IntegrationSoundboard {
     const direct = !!addressed && !!alias;
     if (direct ? !policy[source + 'Enabled'] : (alias || addressed || source !== 'voice' || !policy.automatic)) return false;
     const said = ' ' + words(ctx.text) + ' ';
-    const slot = slots.find(n => policy['sound' + n] !== 'none' && (direct
+    const slot = slots.find(n => policy['sound' + n] !== 'none' && (selectedSlot ? n === selectedSlot && phrases(policy['phrases'+n]).length : direct
       ? alias === words(policy['alias' + n])
       : phrases(policy['phrases' + n]).some(p => said.includes(' ' + p + ' '))));
     if (!slot || this.pending.has(guild.id) || this.cooldowns.get(guild.id) > this.now()) return direct;
@@ -146,6 +146,7 @@ export class IntegrationSoundboard {
       this.cooldowns.set(guild.id, this.now() + policy.cooldownSeconds * 1000);
       await ctx.channel.sendSoundboardSound(sound);
       this.report(guild.id, 'soundboard', `Sound ${slot} played · ${direct ? 'Request' : 'Reaction'}`);
+      if (selectedSlot) return true;
     } catch { this.report(guild.id, 'soundboard', 'Discord soundboard request failed.'); }
     finally { this.pending.delete(guild.id); }
     return direct;

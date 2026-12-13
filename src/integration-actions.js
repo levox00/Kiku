@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { ChannelType, MessageFlags, OverwriteType, PermissionFlagsBits as P, escapeMarkdown } from 'discord.js';
 import { actionPage, choices, cosmetic, inlineList, parseAction, validChoices, validName, validNames, validate } from './integration-actions-rules.js';
-import { candidates, possibleTools, proposeAction } from './integration-action-tools.js';
+import { candidates, enabledTools, possibleTools, proposeAction } from './integration-action-tools.js';
 import { ActionJobs } from './integration-actions-jobs.js';
 import { UserError } from './store.js';
 
@@ -96,7 +96,8 @@ export class IntegrationActions {
     await this.jobs.tick();
   }
 
-  current({ ctx, policy, expires, call, mic }) {
+  current({ ctx, policy, expires, call, mic, planning }) {
+    if (planning && !planning()) return false;
     const { guild, channel, userId, source } = ctx;
     if (this.closed || this.now() >= expires || !guild.available || this.client.guilds.cache.get(guild.id) !== guild
         || guild.channels.cache.get(channel.id) !== channel || channel.guild !== guild || ctx.isCurrent() !== true) return false;
@@ -129,7 +130,7 @@ export class IntegrationActions {
       components: [{ type: 1, components }],
     });
     if (!message?.id || !this.current(req)) return false;
-    this.pending.set(token, { ...req, finished: false, cardChannel: channel, messageId: message.id, actions: buttons.map(b => b.action) });
+    this.pending.set(token, { ...req, planning:undefined, finished: false, cardChannel: channel, messageId: message.id, actions: buttons.map(b => b.action) });
     return true;
   }
 
@@ -140,9 +141,24 @@ export class IntegrationActions {
     return possibleTools(text,policy,source).length>0;
   }
 
-  async handle(ctx) {
+  availableTools(ctx) {
+    const policy = this.settings(ctx.guild.id,'actions');
+    if (this.closed || !policy?.naturalRequests || !allowedSource(policy,ctx.source,ctx.channel,ctx.member,this.operators)
+        || !ctx.channel.permissionsFor(ctx.guild.members.me)?.has([P.ViewChannel,P.SendMessages])) return [];
+    const call = this.session();
+    return enabledTools(policy,ctx.source).filter(kind=>{
+      if (this.cooldowns.get(`${ctx.guild.id}:${ctx.userId}:${kind}`)>this.now()) return false;
+      if (kind==='join') return this.joinCall?.guildId===ctx.guild.id && !call && !!ctx.guild.voiceStates.cache.get(ctx.userId)?.channelId;
+      if (kind==='teams' || kind==='move') return call?.guildId===ctx.guild.id && call.mics.has(ctx.userId) && call.mics.size>=2;
+      if (kind==='poll') return [ctx.member,ctx.guild.members.me].every(m=>ctx.channel.permissionsFor(m)?.has(P.SendPolls));
+      return true;
+    });
+  }
+
+  async handle(ctx, plan) {
     if (this.closed) return false;
-    let command = parseAction(ctx.text, this.now());
+    if (plan && (!ctx.isCurrent() || !this.availableTools(ctx).includes(plan.command.kind))) return false;
+    let command = plan?.command ?? parseAction(ctx.text, this.now());
     const active = this.settings(ctx.guild.id, 'actions');
     const policy = Object.isFrozen(active) ? active : { ...active };
     if (!policy?.enabled || (command?.kind === 'join' && ctx.source !== 'chat')) return false;
@@ -155,7 +171,7 @@ export class IntegrationActions {
       report('Request outside the selected chat channel.');
       return false;
     }
-    if (!command || (command.kind === 'poll' && !command.answers.length && policy.pollEnabled && policy.naturalRequests)) {
+    if (!plan && (!command || (command.kind === 'poll' && !command.answers.length && policy.pollEnabled && policy.naturalRequests))) {
       if (!this.canPropose(ctx) || !ctx.isCurrent()) return false;
       const allowed = command ? ['poll'] : possibleTools(ctx.text,policy,ctx.source);
       const callBefore = this.session();
@@ -201,16 +217,18 @@ export class IntegrationActions {
     this.cooldowns.set(key, now + policy.cooldownSeconds * 1000);
     const group = command.group || ['teams', 'move'].includes(command.kind);
     const call = group || ctx.source === 'voice' ? this.session() : null;
-    const req = { ctx, policy, command, expires: now + 90000, call, mic: call?.mics.get(ctx.userId) };
+    const req = { ctx, policy, command, expires: plan?.expires ?? now + 90000, call, mic: call?.mics.get(ctx.userId), automatic:!!plan?.automatic, planning:plan?.valid };
     if (command.kind === 'join') {
       const state = ctx.guild.voiceStates.cache.get(ctx.userId);
       req.room = state?.channelId;
       req.voiceSession = state?.sessionId;
     }
     try {
+      if (plan && group && !req.call) return false;
       if (group && !req.call) { await ctx.reply('Join Kiku’s current voice call first.'); return true; }
       const actor = await this.actor(req);
       if (!actor) {
+        if (plan) return false;
         report('Request denied. Check Request access, channel permissions and call membership.');
         if (ctx.isCurrent()) await ctx.reply('This action is unavailable here or for your role.');
         return true;
@@ -219,15 +237,26 @@ export class IntegrationActions {
         const problem = this.joinProblem(req);
         if (problem) {
           report(problem);
+          if (plan) return false;
           await ctx.reply(problem);
           return true;
         }
       }
       const preview = await this.preview(req, actor);
+      if (plan) {
+        if (!preview || !this.current(req)) return false;
+        if (plan.automatic && ['poll','private','teams','move'].includes(command.kind)) {
+          const outcome = await this.execute(req,'confirm',ctx.userId);
+          report(outcome.startsWith('Private room created') ? 'Private room created.' : outcome);
+          if (outcome.startsWith('Private room created') && this.current(req)) await ctx.channel.send(packet(outcome));
+          return outcome !== stale && outcome !== unavailable;
+        }
+        return this.card(req,'Kiku suggests · '+preview,[confirm,cancel]);
+      }
       if (preview && await this.card(req, preview, [confirm, cancel])) return true;
       if (this.current(req)) await ctx.reply(command.kind==='poll' ? 'Welche Antworten sollen zur Wahl stehen? Nenne die Frage mit 2 bis 10 verschiedenen Optionen, z. B. „Poll Essen? | Pizza | Sushi“.' :
         command.kind==='roulette' ? 'Welche Namen soll ich verlosen? Nenne mindestens zwei verschiedene Namen, z. B. „Nickname Roulette: Fuchs, Hase, Bär“.' : unavailable);
-    } catch { this.report(ctx.guild.id, 'actions', 'Request failed. Check Discord permissions.'); }
+    } catch { this.report(ctx.guild.id, 'actions', 'Request failed. Check Discord permissions.'); if (plan) return false; }
     return true;
   }
 
@@ -340,7 +369,7 @@ export class IntegrationActions {
     const ids = cmd.group ? [...req.participants.keys()] : [userId];
     if (cmd.group && ids.some(id => !this.attached(req, id))) return stale;
     const room = await guild.channels.create({
-      type: ChannelType.GuildVoice, name: cmd.name, reason,
+      type: ChannelType.GuildVoice, name: cmd.name, reason:req.automatic ? 'Kiku · autonomous private room' : reason,
       permissionOverwrites: [
         { id: guild.id, type: OverwriteType.Role, deny: access },
         ...[...ids, me.id].map(id => ({ id, type: OverwriteType.Member, allow: [...access, P.Speak] })),

@@ -8,6 +8,7 @@ import { IntegrationSoundboard, soundboardPage } from './integration-soundboard.
 import { IntegrationVision, visionSection, validateVision } from './integration-vision.js';
 import { autonomyPage, validateAutonomy } from './autonomy-page.js';
 import { ConversationAutonomy } from './autonomy.js';
+import { ConversationTools } from './conversation-tools.js';
 import { VoiceRecovery } from './voice-recovery.js';
 import { ServerProfiles, voiceAddress } from './server-profile.js';
 
@@ -16,7 +17,7 @@ const view = [P.ViewChannel,P.SendMessages];
 const packet = text => ({content:String(text).slice(0,1900),allowedMentions:noPing,flags:MessageFlags.SuppressEmbeds});
 
 export class DiscordIntegrations {
-  constructor({client,store,operators,dataDir,session,ask,speak,joinCall,now=Date.now,track=()=>{},serious=()=>false}) {
+  constructor({client,store,operators,dataDir,session,ask,speak,joinCall,moderation,toolsReady,now=Date.now,track=()=>{},serious=()=>false}) {
     Object.assign(this,{client,session,now,track,serious});
     const report = (guild,page,detail) => this.config.report(guild,page,detail);
     const settings = (guild,page='actions') => this.config.get(guild,page);
@@ -40,13 +41,14 @@ export class DiscordIntegrations {
         if (['relationships','gaming','events'].includes(page)) validateSocial(page,value,guild);
       },
       rows:(guild,page)=>{
-        if (page === 'autonomy') return this.recovery.rows(guild);
+        if (page === 'autonomy') return [...this.recovery.rows(guild),...this.tools.rows(guild)];
         if (page === 'actions') return this.actions.rows(guild);
         if (page === 'safety') return this.safety.rows(guild);
         if (page === 'chat' || page === 'soundboard') return [];
         return this.social.rows(guild,page);
       },
       changed:(guild,page)=>{
+        this.tools.clear(guild);
         if (['autonomy','relationships','events'].includes(page) && session()?.guildId === guild) this.autonomy.interrupt();
         if (page === 'autonomy') this.recovery.reconfigure(guild);
         if (page === 'chat') this.chat.clear(guild);
@@ -61,6 +63,7 @@ export class DiscordIntegrations {
     this.sounds = new IntegrationSoundboard(deps);
     this.vision = new IntegrationVision(deps);
     this.safety = new IntegrationSafety(deps);
+    this.tools = new ConversationTools({hub:this,store,ask,moderation,ready:toolsReady});
     this.say = speak;
   }
 
@@ -78,7 +81,7 @@ export class DiscordIntegrations {
   }
   persona(args) {
     if (!args.guildId) return '';
-    try { return [this.social.persona(args),this.autonomy.style(args)].filter(Boolean).join(' '); } catch { return ''; }
+    try { return [this.social.persona(args),this.autonomy.style(args),this.tools.voiceCue(args)].filter(Boolean).join(' '); } catch { return ''; }
   }
   notice(guildId) {
     const active = ['safety','chat','events','relationships','gaming','actions','soundboard','autonomy']
@@ -90,6 +93,8 @@ export class DiscordIntegrations {
     const cfg = this.config.get(guildId,'autonomy');
     if (cfg.enabled) {
       message += ' Autonomy can choose when to speak.';
+      if (cfg.tools!=='off' && cfg.toolVoice) message += ' Events opt-in lets the dialogue model consider recent speech for Discord actions.'+
+        (cfg.contextFunny || cfg.contextSerious ? ' Context moderation can also assess the latest speaker.' : '');
       if (cfg.proactive) message += ' Events opt-in allows spontaneous comments about this conversation.';
       if (cfg.mute || cfg.deafen || cfg.move) message += ' Kiku can undo her own timed voice actions.';
     }
@@ -110,6 +115,8 @@ export class DiscordIntegrations {
     this.recovery.start(this.track);
     this.initiative = setInterval(()=>this.track(this.autonomy.tick()),3000);
     this.initiative.unref?.();
+    this.toolTimer = setInterval(()=>this.track(this.tools.tick()),1000);
+    this.toolTimer.unref?.();
     this.track(this.sounds.discover());
     this.timer = setInterval(()=>this.track(this.tick()),15000);
     this.timer.unref?.();
@@ -131,6 +138,8 @@ export class DiscordIntegrations {
     this.recovery.close();
     this.autonomy.interrupt();
     clearInterval(this.initiative);
+    clearInterval(this.toolTimer);
+    this.tools.clear();
     clearInterval(this.timer);
     this.actions.close();
     this.sounds.close();
@@ -151,6 +160,7 @@ export class DiscordIntegrations {
   }
   async dispatch(ctx,kind,addressed,serious=false) {
     if (!ctx.isCurrent()) return;
+    if (kind==='social') this.tools.clear(ctx.guild.id);
     if (kind === 'sounds') return this.sounds.handle(ctx,true,serious);
     if (kind && kind !== 'chat') return this[kind].handle(ctx);
     if (!kind && addressed && ctx.source === 'chat' && this.actions.canPropose(ctx) &&
@@ -177,12 +187,17 @@ export class DiscordIntegrations {
     if (this.messages.size > 1024) this.messages.delete(this.messages.values().next().value);
     const ctx = {guild,channel,member,userId,text,source:'chat',eventId:message.id,message,isCurrent,
       reply:line=>isCurrent() && channel.send(packet(line))};
+    if (this.config.get(guild.id,'autonomy').tools!=='off') {
+      if (!addressed && [undefined,'actions'].includes(this.kind(text,'chat'))) this.tools.observe(ctx);
+      else this.tools.cancel([guild.id,channel.id,userId].join(':'));
+    }
     return this.dispatch(ctx,addressed && this.kind(text),addressed);
   }
   // Return synchronously so neither speculative replies nor auto-memory
   // consume private commands. Async work is tied to the same mic and call.
   onFinal({session,userId,text,eventId,isCurrent}) {
     this.autonomy.interrupt();
+    this.tools.interrupt();
     const request = voiceAddress(text,this.profiles.name(session.guildId));
     let kind = this.kind(request, 'voice');
     if (!isCurrent() || this.closed) return !!kind;
@@ -211,6 +226,10 @@ export class DiscordIntegrations {
     const ctx = {guild,channel,member,userId,source:'voice',eventId,isCurrent:current,reply,text:kind ? request : text};
     try {
       this.social.voice(ctx);
+      if (this.config.get(guild.id,'autonomy').tools!=='off') {
+        if (!kind && [undefined,'actions'].includes(this.kind(text,'voice'))) this.tools.observe(ctx,session);
+        else this.tools.interrupt(true);
+      }
       this.track(this.dispatch(ctx,kind,!!request,this.serious(session.guildId,text,channel.id)));
     } catch { this.config.report(guild.id,'chat','Could not process the speech request.'); }
     return !!kind;

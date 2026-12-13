@@ -45,8 +45,8 @@ function fixture(t) {
   const env={dataDir,client,store,operators:new Set(),session:()=>session,now:()=>now,track:work=>pending.push(work),
     ask:async args=>{asks.push(args);return 'A short answer.';},
     speak:async ({text,isCurrent})=>{if(!isCurrent()) return false;spoken.push(text);return true;}};
-  const hub=new DiscordIntegrations(env);
   const mod=new VoiceModeration({...env,log:()=>{}});
+  const hub=new DiscordIntegrations({...env,moderation:mod});
   mod.safety=hub.safety;
   const send=(content,{user=one,channel=general,id=String(++seq),...extra}={})=>hub.message({
     guild,id,content,author:guild.members.cache.get(user).user,member:guild.members.cache.get(user),
@@ -74,7 +74,7 @@ function calls(t) {
   live.lease.current=session;
   live.integrations=hub;
   let seq=0;
-  const turn = text=>live.onTranscript({userId:one,text,streamId:'mic',moderationId:String(++seq)});
+  const turn = text=>live.onTranscript({userId:one,text,streamId:'mic',moderationId:'stream-'+String(++seq)});
   const enable = async (patch={})=>{
     x.save('events',{enabled:true,quietSeconds:15,cooldownMinutes:1,maxPerCall:4});
     x.save('autonomy',{enabled:true,proactive:true,chance:100,quiet:15,cooldown:60,...patch});
@@ -83,6 +83,287 @@ function calls(t) {
   };
   return {...x,turn,enable};
 }
+
+async function toolsFixture(t,config={}) {
+  const x=calls(t);
+  const {hub,guild,save,enable,env,advance}=x;
+  const everyone=guild.roles.everyone;
+  everyone.permissions=everyone.permissions.add(P.SendPolls);
+  guild.members.fetch=async({user})=>guild.members.cache.get(user);
+  save('actions',{enabled:true,voiceEnabled:true,chatEnabled:true,naturalRequests:true,requestRole:'everyone',pollEnabled:true});
+  await enable({tools:'auto',autoPoll:true,toolVoice:true,toolPause:2,toolCooldown:5,proactive:false,...config});
+  env.store.friendship=()=>({score:78,banter:true});
+  const requests=[];
+  const decide=(kind='poll',details={question:'What shall we play?',options:['Minecraft','Valorant']})=>{
+    hub.tools.ask=async request=>{
+      requests.push(request);
+      switch(request.responseFormat.json_schema.name){
+        case 'conversation_choice':return JSON.stringify({action:kind});
+        case 'discord_request':return JSON.stringify({action:kind,...details});
+        case 'voice_evidence':return JSON.stringify({verdict:'match',evidence:request.prompt});
+      }
+    };
+  };
+  decide();
+  const tick=async(ms=3000)=>{advance(ms);await hub.tools.tick();};
+  return {...x,requests,tick,decide,tools:hub.tools};
+}
+
+test('Cascade still speaks or listens while a later tool pass can resolve an unaddressed group choice',async t=>{
+  const {voice,turn,tick,requests,messages,tools}=await toolsFixture(t);
+  await voice('I prefer Minecraft.',two);
+  assert.ok(['listen','reply'].includes(turn('I prefer Valorant. What shall we play?')));
+  await tick(1000);
+  assert.equal(requests.length,0);
+  await tick();
+  assert.match(requests[0].prompt,/Minecraft.*\n.*Valorant/);
+  assert.match(requests[0].system,/close friend/);
+  assert.doesNotMatch(JSON.stringify(requests),new RegExp([one,two,gid].join('|')));
+  assert.deepEqual(requests[0].responseFormat.json_schema.schema.properties.action.enum,['none','poll']);
+  assert.deepEqual(messages[0].poll.answers.map(a=>a.text),['Minecraft','Valorant']);
+  assert.equal(messages[0].poll.question.text,'What shall we play?');
+  assert.deepEqual(messages[0].allowedMentions.parse,[]);
+  assert.match(tools.hub.persona({guildId:gid,userId:one,group:true}),/poll posted/);
+  assert.doesNotMatch(tools.hub.persona({guildId:gid,userId:one,source:'chat'}),/poll posted/);
+  await tick();
+  assert.equal(messages.length,1);
+  await tick(60000);
+  assert.equal(tools.streams.size,0);
+  assert.equal(tools.voiceCue({guildId:gid}),'');
+});
+
+test('tool mode and action switches separate preview, confirmed proposals and live execution',async t=>{
+  const {hub,save,tick,voice,requests,messages,tools}=await toolsFixture(t,{tools:'preview'});
+  const text='What shall we play? Minecraft or Valorant?';
+  await voice(text);
+  await tick();
+  assert.match(tools.rows(gid)[0].detail,/Preview only/);
+  assert.equal(messages.length,0);
+  save('autonomy',{tools:'auto',autoPoll:false});
+  await tick(6000);
+  await voice(text);
+  await tick();
+  assert.match(messages[0].content,/Kiku suggests/);
+  assert.equal(messages[0].poll,undefined);
+  const req=[...hub.actions.pending.values()][0];
+  assert.ok(hub.actions.current(req));
+  save('autonomy',{tools:'off'});
+  assert.equal(hub.actions.current(req),false);
+  await voice(text);
+  await tick(100000);
+  assert.equal(requests.length,4);
+});
+
+test('no planning outside the selected source, access role, consent or tool set',async t=>{
+  const {hub,save,voice,tick,requests,messages,session,decide}=await toolsFixture(t);
+  for(const settings of [{voiceEnabled:false},{voiceEnabled:true,naturalRequests:false},
+    {naturalRequests:true,requestRole:'operators'},{requestRole:'everyone',pollEnabled:false}]){
+    save('actions',settings);
+    await voice('We could play Minecraft or Valorant.');
+    await tick();
+  }
+  save('actions',{pollEnabled:true});
+  session.mics.get(two).filtered=true;
+  await voice('Should we play Minecraft or Valorant?');
+  await tick();
+  session.mics.get(two).filtered=false;
+  await voice('Kiku events off',two);
+  await voice('Should we play Minecraft or Valorant?');
+  await tick();
+  assert.equal(requests.length,0);
+  await voice('Kiku events on',two);
+  decide('private');
+  await voice('I need a room.');
+  await tick();
+  assert.equal(requests.length,1);
+  assert.equal(messages.length,0);
+  assert.equal(hub.actions.pending.size,0);
+});
+
+test('a later interruption, changed consent, discarded evidence or new policy cancels in-flight tools',async t=>{
+  const {hub,save,voice,tick,messages,session,tools}=await toolsFixture(t);
+  for(const invalidate of [()=>tools.interrupt(),()=>{session.mics.get(two).lastVoiceMs=42;},
+    ()=>save('actions',{pollEnabled:false}),()=>voice('Kiku events off',two)]){
+    let asked=false;
+    tools.ask=async()=>{
+      asked=true;
+      await invalidate();
+      return '{"action":"teams"}';
+    };
+    save('actions',{pollEnabled:true,teamsEnabled:true});
+    await voice('Could use two teams today.');
+    await tick();
+    assert.ok(asked);
+  }
+  assert.equal(messages.length,0);
+  assert.equal(hub.actions.pending.size,0);
+});
+
+test('ordinary chat isolates authors, drops edits and respects the action budget',async t=>{
+  const {save,send,tick,requests,messages,tools}=await toolsFixture(t,{toolChat:true,toolLimit:1});
+  save('chat',{enabled:true,ambient:true});
+  await send('Earlier message.',{id:'early'});
+  await send('Unrelated text.',{user:two,id:'other'});
+  tools.forget({id:'other'});
+  await tick(59000);
+  await send('What shall we play? Minecraft or Valorant?');
+  await tick();
+  assert.equal(requests[0].prompt,'What shall we play? Minecraft or Valorant?');
+  assert.equal(messages.length,1);
+  await tick(120000);
+  await send('What shall we play? Minecraft or Valorant?');
+  await tick();
+  assert.equal(requests.length,2);
+  assert.equal(messages.length,1);
+});
+
+test('only the final speaker can receive one verified context point, and exact matches take priority',async t=>{
+  const {mod,hub,env,decide,requests,tick,voice,save}=await toolsFixture(t,{contextSerious:true});
+  const rules=defaults(),applied=[];
+  rules.previewOnly=false;
+  rules.serious.enabled=true;
+  mod.rules.set(gid,rules);
+  mod.apply=async req=>{applied.push(req);return 'applied';};
+  decide('serious');
+  await voice('you idiot',one);
+  await tick();
+  assert.equal(requests.length,0);
+  await voice('You absolute clown!',one);
+  await tick();
+  assert.equal(applied.length,0);
+  assert.match(mod.lastResult.get(gid),/Preview only/);
+  save('autonomy',{contextLive:true});
+  await tick(7000);
+  await voice('Good work!',one);
+  await voice('You absolute clown!',two);
+  await tick();
+  assert.equal(requests.at(-1).prompt,'You absolute clown!');
+  assert.equal(applied.length,1);
+  assert.equal(applied[0].action,'warn');
+  assert.equal(applied[0].userId,two);
+  assert.equal(env.store.moderationScore(gid,two,1440,env.now()),1);
+  await tick(70000);
+  await voice('You absolute clown!',two);
+  await tick();
+  assert.equal(applied.length,1);
+  assert.match(hub.tools.rows(gid)[0].detail,/Held for review/);
+});
+
+test('quotes, missing evidence, missing voice recovery and severe context sanctions cannot run',async t=>{
+  const {mod,tools,decide,tick,voice}=await toolsFixture(t,{contextSerious:true,contextLive:true,contextRemoval:true,toolLimit:10});
+  const rules=defaults(),applied=[];
+  rules.previewOnly=false;
+  rules.serious.enabled=true;
+  mod.rules.set(gid,rules);
+  mod.apply=async req=>{applied.push(req);return 'applied';};
+  decide('serious');
+  await voice('Alex said "you clown"');
+  await tick();
+  tools.ask=async req=>req.responseFormat.json_schema.name==='conversation_choice'?'{"action":"serious"}':'{"evidence":"different"}';
+  await voice('You absolute clown!');
+  await tick();
+  assert.equal(mod.lastResult.get(gid),undefined);
+  decide('serious');
+  for(const action of ['mute','deafen','move','kick','ban']){
+    rules.serious.action=action;
+    await tick(70000);
+    await voice('You absolute clown!');
+    await tick();
+    assert.match(mod.lastResult.get(gid),/Held for review/);
+  }
+  assert.equal(applied.length,0);
+});
+
+test('automatic rooms use the current call only, teams are posted, and nickname roulette waits for confirmation',async t=>{
+  const {guild,save,decide,voice,tick,messages,hub}=await toolsFixture(t,{autoRoom:true,autoTeams:true});
+  const role=guild.roles.everyone;
+  role.permissions=role.permissions.add(P.ManageChannels,P.ManageRoles);
+  const rooms=[];
+  guild.channels.create=async room=>{rooms.push(room);return {id:general};};
+  save('actions',{privateEnabled:true,teamsEnabled:true,rouletteEnabled:true});
+  decide('private',{name:'Moon',group:true});
+  await voice('Our group needs its own channel called Moon.');
+  await tick();
+  assert.equal(rooms[0].name,'Moon');
+  assert.deepEqual(rooms[0].permissionOverwrites.map(r=>r.id),[gid,one,two,bot]);
+  await tick(6000);
+  decide('teams');
+  await voice('Who plays on which side?');
+  await tick();
+  assert.match(messages.at(-1).content,/Team 1.*\nTeam 2/);
+  await tick(6000);
+  decide('roulette',{options:['Eagle','Fox']});
+  await voice('Give me a random nickname from Eagle or Fox.');
+  await tick();
+  assert.match(messages.at(-1).content,/Eagle.*Fox/);
+  assert.equal(hub.actions.pending.size,1);
+  assert.equal(guild.members.cache.get(one).nickname,null);
+});
+
+test('friendship gates playful actions and gaming requires the player’s own opt-in',async t=>{
+  const {env,save,voice,tick,hub,requests,decide,spoken,mod}=await toolsFixture(t,{autoGame:true,contextFunny:true});
+  save('actions',{enabled:false});
+  save('gaming',{enabled:true,suggestions:true,games:'Minecraft'});
+  const rules=defaults();
+  rules.funny.enabled=true;
+  mod.rules.set(gid,rules);
+  env.store.friendship=()=>({score:80,banter:false});
+  await voice('I could use a new game.');
+  await tick();
+  assert.equal(requests.length,0);
+  await voice('Kiku gaming on');
+  decide('game');
+  await voice('I could use a new game.');
+  await tick();
+  assert.deepEqual(requests[0].responseFormat.json_schema.schema.properties.action.enum,['none','game']);
+  assert.match(spoken.at(-1),/Minecraft/);
+  await tick(6000);
+  env.store.friendship=()=>({score:80,banter:true});
+  decide('funny');
+  await voice('I volunteer for a silly challenge.');
+  await tick();
+  assert.match(hub.tools.rows(gid)[0].detail,/Funny.*Preview only/);
+});
+
+test('contextual sounds honor the selected slot, opt-out and sound cooldown',async t=>{
+  const {hub,guild,save,voice,tick,env,decide}=await toolsFixture(t,{autoSound:true});
+  const role=guild.roles.everyone;
+  role.permissions=role.permissions.add(P.UseSoundboard);
+  const played=[];
+  guild.channels.cache.get(room).sendSoundboardSound=async sound=>played.push(sound.soundId);
+  hub.sounds.defaults.set('1',{soundId:'1',name:'Victory'});
+  save('soundboard',{enabled:true,automatic:true,sound2:'1',chance:100});
+  decide('sound2');
+  await voice('That was a great shot.');
+  await tick();
+  assert.deepEqual(played,['1']);
+  await tick(6000);
+  await voice('That was even better.');
+  await tick();
+  assert.deepEqual(played,['1']);
+  await tick(60000);
+  env.store.friendship=()=>({score:80,banter:false});
+  await voice('That one was cool.');
+  await tick();
+  assert.deepEqual(played,['1']);
+});
+
+test('automatic polls recheck access on Discord and discard unrelated generated questions',async t=>{
+  const {guild,voice,decide,tick,messages}=await toolsFixture(t);
+  decide('poll',{options:['Minecraft','Valorant'],question:'What is for dinner?'});
+  await voice('Should we try Minecraft or Valorant?');
+  await tick();
+  assert.equal(messages[0].poll.question.text,'Which do you prefer?');
+  await tick(60000);
+  guild.members.fetch=async({user})=>{
+    const role=guild.roles.everyone;
+    role.permissions=role.permissions.remove(P.SendPolls);
+    return guild.members.cache.get(user);
+  };
+  await voice('Should we try Minecraft or Valorant?');
+  await tick();
+  assert.equal(messages.length,1);
+});
 
 test('Autonomy is isolated by server, validates limits and listens selectively in groups',async t=>{
   const {turn,save,page,advance,session}=calls(t);

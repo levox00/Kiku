@@ -4,7 +4,7 @@ import { ensure } from './store.js';
 export function autonomyPage() {
   return {
     id:'autonomy', title:'Autonomy',
-    description:'Choose when Kiku joins a conversation and how long her own voice actions last on this server.',
+    description:'Choose when Kiku speaks, which tools she can use and how long her voice actions last on this server.',
     sections:[
       {
         title:'Conversation', description:'Applies to Cascade voice calls. Commands and moderation always run first.',
@@ -17,6 +17,39 @@ export function autonomyPage() {
           number('talk','Join other remarks (%)','Chance of commenting on a group remark in Balanced mode. Kiku skips turns addressed to someone else.',35,0,100),
           number('gap','Time between comments (s)','Minimum gap before joining in again without a direct question.',8,0,300),
           toggle('listen','Skip short acknowledgements','Let “mhm” and similar responses pass in solo and Balanced calls.',true),
+        ],
+      },
+      {
+        title:'Conversation tools', description:'After a pause, the configured text model sees recent remarks and may choose one tool. Enable Events and say “Kiku events on”. Everyone in a call must opt in.',
+        fields:[
+          select('tools','Tool mode','Preview records decisions here. Suggest sends confirmation cards. Automatic also allows the direct actions selected below.',[
+            option('off','Off'),option('preview','Preview only'),option('suggest','Suggest actions'),option('auto','Automatic'),
+          ]),
+          toggle('toolVoice','Cascade voice','Use final speech from the current call. AI Actions also requires Voice requests and Natural requests.'),
+          toggle('toolChat','Channel chat','Consider ordinary messages by opted-in authors. Requires Chat, Include ordinary messages, Chat mentions and Natural requests.'),
+          number('toolTurns','Recent remarks','Keep this many short remarks in memory for up to one minute. Chat history stays with one author and channel.',4,1,8),
+          number('toolPause','Pause before choosing (s)','Wait for a break. New speech cancels the pending decision.',4,1,20),
+          number('toolCooldown','Action interval (s)','Minimum time between choices on this server. Each feature keeps its own limits.',60,5,3600),
+          number('toolLimit','Action limit','Maximum per call or per ten minutes of chat on this server.',4,1,30),
+        ],
+      },
+      {
+        title:'Direct actions', description:'Automatic mode only. Enable each feature on its own page too. Personal changes and reminders still need confirmation.',
+        fields:[
+          toggle('autoPoll','Publish polls','Post a vote with choices from the conversation in the same channel.'),
+          toggle('autoRoom','Create private rooms','Create a private room for the speaker or current call. Nobody is moved.'),
+          toggle('autoTeams','Teams and move invitations','Post teams or invite volunteers to move. Each person still opts in.'),
+          toggle('autoSound','Play sounds','Choose a Soundboard slot with reaction phrases. Requires automatic reactions, friendship and permission to play.'),
+          toggle('autoGame','Suggest games','Offer a game from Gaming to an opted-in player.'),
+        ],
+      },
+      {
+        title:'Context moderation', description:'Cascade voice only. An exact rule always takes priority. Context can flag the latest speaker once. Preview never changes points or Discord.',
+        fields:[
+          toggle('contextSerious','Recognize targeted abuse','Use the enabled Serious rule or one point for a personal insult. The model can misread context. Test in Preview first.'),
+          toggle('contextFunny','Recognize playful challenges','Use the enabled Funny rule for a willing speaker. Friendship and banter settings apply.'),
+          toggle('contextLive','Apply context matches','Requires Automatic mode and live Moderation rules. Voice mutes, deafens and moves require matching recovery timers. Kicks and bans always stay in review.'),
+          toggle('contextRemoval','Allow disconnects and timeouts','Also allow these configured outcomes for context matches. Leave off to hold them for review.'),
         ],
       },
       {

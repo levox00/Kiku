@@ -116,8 +116,8 @@ export class VoiceModeration {
     }) };
   }
 
-  // The model receives a tone cue only. It cannot change a rule, grant
-  // friendship or decide whether to run a Discord action.
+  // The speaking model receives only a tone cue. The separate tool pass
+  // can flag a category, never choose a target, sanction or point amount.
   seriousTone(guildId, text, channelId) {
     return !this.rules.get(guildId)?.previewOnly && this.seriousMatch(guildId,text,channelId);
   }
@@ -171,6 +171,31 @@ export class VoiceModeration {
     const hit = settings && match(settings, text);
     if ((!hit && !policy?.enabled) || this.duplicate(session,userId,eventId)) return;
     if (!hit) return this.safety.observe({session,userId,text,isCurrent},policy);
+    return this.processHit({session,userId,text,isCurrent},settings,policy,hit);
+  }
+
+  contextChoices({session,userId,text},cfg) {
+    const g = session.guildId, rules = this.rules.get(g);
+    if (!cfg.enabled || cfg.tools==='off' || !cfg.toolVoice || !rules || !text || match(rules,text)) return [];
+    const policy = this.safety?.settings(g,'safety');
+    const allowed = category=>!this.safety || this.safety.allows(policy,session.channelId,category);
+    const kinds = [];
+    if (cfg.contextSerious && rules.serious.enabled && allowed('serious')) kinds.push('serious');
+    if (cfg.contextFunny && rules.funny.enabled && allowed('funny') && !this.funnyBlock(g,userId,rules)) kinds.push('funny');
+    return kinds;
+  }
+
+  async onContext(final,category,cfg,expected) {
+    const {session,userId,eventId,isCurrent} = final;
+    const rules = this.rules.get(session.guildId);
+    if (!eventId || rules!==expected || !isCurrent() || !this.contextChoices(final,cfg).includes(category) ||
+        this.duplicate(session,userId,'context:'+eventId)) return;
+    const policy = this.safety?.settings(session.guildId,'safety');
+    return this.processHit(final,rules,policy,{category,hits:1},cfg);
+  }
+
+  async processHit({session,userId,text,isCurrent},settings,policy,hit,context) {
+    const {guildId} = session;
     const { category, hits } = hit;
     if (this.safety && !this.safety.allows(policy,session.channelId,category)) return;
     const key = `${guildId}:${userId}`;
@@ -179,16 +204,18 @@ export class VoiceModeration {
     const current = () => this.rules.get(guildId) === settings && this.safety?.settings(guildId,'safety') === policy
       && this.now() - now < 10000 && isCurrent();
     const report = (action, result, score = '') => {
-      const summary = [category === 'funny' ? 'Funny' : 'Serious', score, action,
+      const summary = [context && 'Context',category === 'funny' ? 'Funny' : 'Serious', score, action,
         outcomes.get(result) ?? 'Skipped'].filter(Boolean).join(' · ');
       if (this.rules.get(guildId) === settings) this.lastResult.set(guildId, summary);
       this.log(`[Moderation] ${summary}`);
       if (this.safety && ['applied','review','already-set','cooldown'].includes(result))
         this.safety.record(guildId,userId,summary,true,policy);
+      return summary;
     };
     const blocked = () => category === 'funny' ? this.funnyBlock(guildId, userId, settings) : null;
     const block = blocked();
     if (block) return report(rule.action, block);
+    if (context && (settings.previewOnly || context.tools!=='auto' || !context.contextLive)) return report(rule.action,'preview');
     if (settings.previewOnly) {
       if (rule.action !== 'points') return report(rule.action, 'preview');
       return this.preview(guildId, userId, rule, hits, now, report);
@@ -203,6 +230,13 @@ export class VoiceModeration {
       if (previous) await previous;
       if (!current()) return;
       const perform = async (choice, points, valid = current) => {
+        if (context) {
+          const action=choice.action;
+          if (['ban','kick'].includes(action) ||
+              (['disconnect','timeout'].includes(action) && !context.contextRemoval) ||
+              (['mute','deafen','move'].includes(action) && (!this.recovery || !context[action] ||
+                !['both',category].includes(context.scope)))) return 'review';
+        }
         try {
           return await this.apply({
             client: this.client, operators: this.operators, session, userId, category, points, recovery:this.recovery,
@@ -221,11 +255,11 @@ export class VoiceModeration {
         return this.score({ guildId, userId, key, settings, hits, now, current, perform, report });
       }
       this.cooldowns.set(key, now + settings.cooldownSeconds * 1000);
-      report(rule.action, await perform(rule, hits));
+      return report(rule.action, await perform(rule, hits));
     };
     const work = run();
     this.pending.set(key, work);
-    try { await work; }
+    try { return await work; }
     finally { if (this.pending.get(key) === work) this.pending.delete(key); }
   }
 
@@ -264,7 +298,7 @@ export class VoiceModeration {
       this.cooldowns.set(repeatKey, until);
       this.cooldowns.set(key, until);
     }
-    report(step?.action ?? 'count', cooling ? 'cooldown' : result, pointLabel(points, reset && !cooling));
+    return report(step?.action ?? 'count', cooling ? 'cooldown' : result, pointLabel(points, reset && !cooling));
   }
 }
 

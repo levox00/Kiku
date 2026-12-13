@@ -305,7 +305,11 @@ export class IntegrationSocial {
         events:t('Events sind aktiv. Mit „Events pausieren“ kannst du sie anhalten.', 'Events are on. Say pause events to take a break.'),
       };
       if (page === 'events' && profile?.paused) save({paused:false});
-      return reply(help[page]);
+      const tools=page==='events' && this.settings(guild,'autonomy');
+      const notice=page==='events' && tools?.enabled && tools.tools!=='off' && (tools.toolVoice || tools.toolChat)
+        ? t(' Für Discord-Aktionen können letzte Beiträge an das konfigurierte Textmodell gehen. Mit „events aus“ aussteigen.',
+          ' Recent remarks can go to the configured text model for Discord actions. Use “events off” to opt out.') : '';
+      return reply(help[page]+notice);
     }
     if (!profile) return reply(t(`Aktiviere zuerst „${activation} an“.`, `Opt in first with “${activation} on”.`));
     const action = {ctx, guild, user, command, value, config, t, profile, save};
