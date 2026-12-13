@@ -67,6 +67,7 @@ enum Tab {
     Events,
     Soundboard,
     Relationships,
+    Autonomy,
     Models,
     TestCenter,
     Voices,
@@ -89,6 +90,7 @@ impl Tab {
             Tab::Events => "Events",
             Tab::Soundboard => "Soundboard",
             Tab::Relationships => "Relationships",
+            Tab::Autonomy => "Autonomy",
             Tab::Models => "Models",
             Tab::TestCenter => "Test Center",
             Tab::Voices => "Voices",
@@ -1699,6 +1701,7 @@ fn tab_icon(tab: Tab) -> &'static Icon {
         Tab::Events => &integrations::EVENTS,
         Tab::Soundboard => &integrations::SOUNDBOARD,
         Tab::Relationships => &integrations::RELATIONSHIPS,
+        Tab::Autonomy => &integrations::AUTONOMY,
         Tab::Models => &ICON_MODELS,
         Tab::TestCenter => &ICON_TEST_CENTER,
         Tab::Voices => &ICON_VOICE,
@@ -3224,7 +3227,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
         Tab::Overview => dashboard::overview(s, cx.system_reduced_motion(),cx.window_size().0),
         Tab::Call => call_page(s,cx.system_reduced_motion()),
         Tab::Moderation => integrations::moderation_page(s, cx.window_size().0, cx.system_reduced_motion()),
-        Tab::Chat | Tab::Actions | Tab::Gaming | Tab::Events | Tab::Soundboard | Tab::Relationships =>
+        Tab::Chat | Tab::Actions | Tab::Gaming | Tab::Events | Tab::Soundboard | Tab::Relationships | Tab::Autonomy =>
             integrations::page(s, cx.window_size()),
         Tab::Models => col().w_full().gap(18.0)
             .child(page_title(Tab::Models, "Browse, download and select models for each part of the voice pipeline."))

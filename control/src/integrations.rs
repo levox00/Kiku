@@ -34,6 +34,11 @@ pub(super) static SOUNDBOARD: Icon = Icon {
     view: 24.0,
     body: r#"<path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 9v6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>"#,
 };
+pub(super) static AUTONOMY: Icon = Icon {
+    name: "autonomy-compass",
+    view: 24.0,
+    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><path d="M17 7 14 14 7 17 10 10Z"/></g>"#,
+};
 pub(super) static RELATIONSHIPS: Icon = Icon {
     name: "discord-relationships",
     view: 24.0,
@@ -53,6 +58,7 @@ pub(super) fn page_id(tab: Tab) -> Option<&'static str> {
         Tab::Events => "events",
         Tab::Soundboard => "soundboard",
         Tab::Relationships => "relationships",
+        Tab::Autonomy => "autonomy",
         _ => return None,
     })
 }
@@ -649,6 +655,13 @@ fn toolbar(s: &State, page: Option<&Page>) -> El {
     } else {
         "No servers available. Start the bot, then refresh.".into()
     };
+    let message = if s.tab == Tab::Autonomy && !panel.offline && let Some(page) = page {
+        let enabled = if page.latest["settings"]["enabled"] == true { "On" } else { "Off" };
+        let pending = page.latest["rows"][0]["detail"].as_str().and_then(|v| v.parse::<u32>().ok()).unwrap_or_default();
+        format!("Saved · {enabled}     Pending returns · {pending}     {message}")
+    } else {
+        message
+    };
     bar = bar.child(help(message).key("integration-status").role("status"));
     bar
 }
@@ -775,6 +788,26 @@ fn section(s: &State, section: &Section, index: usize) -> El {
     block
 }
 
+// Shortcuts move within the same draft. No server save or navigation history
+// entry is created when jumping between the autonomy sections.
+fn autonomy_links(s: &State, page: &Page) -> El {
+    let mut links = row().w_full().gap(7.0).center_y().flex_wrap();
+    for (i, section) in page.form.sections.iter().enumerate() {
+        let key = format!("autonomy-link-{i}");
+        let first = Choice::Setting(i, 0).key(s);
+        links = links.child(controls::button(s, &key, row()
+            .h(32.0).px(11.0).radius(8.0).center()
+            .role("button").label(format!("Go to {}", section.title))
+            .focusable(true).press_on_return()
+            .on_press_tx(move |_: &mut State, tx| {
+                tx.focus(first.clone(), true);
+                tx.scroll_into_view(first.clone());
+            })
+            .child(text(section.title.clone()).font(type_::LABEL).color(ink()))));
+    }
+    links
+}
+
 fn fields(s: &State, page: &Page, wide: bool) -> El {
     let sections = &page.form.sections;
     let stack = || col().w_full().gap(14.0);
@@ -848,6 +881,9 @@ fn editor(s: &State, width: f32, pinned: bool) -> El {
     }
     body = body.child(toolbar(s, page));
     if let Some(page) = page {
+        if s.tab == Tab::Autonomy {
+            body = body.child(autonomy_links(s, page));
+        }
         let sections = fields(s, page, width >= 1080.0);
         if pinned {
             return body.h_full().min_h(0.0).child(
@@ -896,6 +932,7 @@ fn demo() -> Value {
         ("events", "Events", "Allow events"),
         ("soundboard", "Soundboard", "Play sounds"),
         ("relationships", "Relationships", "Social memory"),
+        ("autonomy", "Autonomy", "Enable Autonomy"),
         ("safety", "Safety", "Safety checks"),
     ] {
         pages.push(json!({
@@ -994,6 +1031,29 @@ mod tests {
         rt.key(event);
         rt.frame(time);
         rt.frame(time + 0.25);
+    }
+
+    #[test]
+    fn autonomy_shortcuts_reach_sections_without_saving_or_toggling() {
+        let data = preview_data();
+        for size in [(430., 540.), (1150., 745.)] {
+            let mut rt = start(&data, "autonomy", size);
+            let last = current(&rt.state).unwrap().form.sections.len() - 1;
+            let link = format!("autonomy-link-{last}");
+            let target = Choice::Setting(last, 0).key(&rt.state);
+            rt.update(move |_, tx| {
+                tx.scroll_into_view(link.clone());
+                tx.focus(link, true);
+            });
+            rt.frame(0.1);
+            rt.frame(0.45);
+            key(&mut rt, Key::Enter, 0.6);
+            assert_eq!(rt.presented_focus_key(), Some(target.as_str()));
+            let [_, y, _, h] = rt.presented(&target).unwrap().0;
+            assert!(y > 0.0 && y + h <= size.1, "control at {y}+{h} on {size:?}");
+            assert!(!current(&rt.state).unwrap().form.dirty());
+            assert!(rt.state.integrations.notice.is_empty());
+        }
     }
 
     #[test]
@@ -1183,6 +1243,7 @@ mod tests {
                 Tab::Events,
                 Tab::Soundboard,
                 Tab::Relationships,
+                Tab::Autonomy,
             ]
             .into_iter()
             .enumerate()
@@ -1214,6 +1275,7 @@ mod tests {
             "events",
             "soundboard",
             "relationships",
+            "autonomy",
             "safety",
         ] {
             for size in [(420.0, 480.0), (1100., 720.)] {

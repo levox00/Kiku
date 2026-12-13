@@ -47,7 +47,7 @@ static BACK: Icon = Icon {
 pub(super) const GROUPS: &[(&str, &[Tab])] = &[
     ("WORKSPACE", &[Tab::Overview]),
     ("DISCORD", &[Tab::Call, Tab::Moderation, Tab::Chat, Tab::Actions, Tab::Gaming, Tab::Events, Tab::Soundboard]),
-    ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Relationships, Tab::Waifu]),
+    ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Autonomy, Tab::Relationships, Tab::Waifu]),
     ("TOOLS", &[Tab::Models, Tab::TestCenter]),
     ("APP", &[Tab::Settings, Tab::Logs]),
 ];
