@@ -4,7 +4,7 @@ import {existsSync} from 'node:fs';
 import {effectiveLanguage} from '../power-settings.js';
 import {runtimeRows} from '../recommendation-service.js';
 import {mergeModelRoster} from './cascade.js';
-import {DRAMA3} from './drama3-tts.js';
+import {LOCAL_FISH} from './drama3-tts.js';
 import {VOXCPM2} from './voxcpm2-tts.js';
 import {QWEN_TTS_MODELS} from './qwen-tts.js';
 import {PIPER_VOICES} from './piper-voices.js';
@@ -57,8 +57,11 @@ export async function studioRoster({manager,power,asrModels,textModels,ttsVoices
   const rows = mergeModelRoster(speech,[
     ...asrModels.list(bench),
     voice(VOXCPM2,ttsVoices.extraWeights(VOXCPM2),ttsVoices.voxRuntime()),
-    {...voice(DRAMA3,ttsVoices.drama.installed(),ttsVoices.drama.runtimeReady()),
-      path:ttsVoices.drama.weights,manualDownload:ttsVoices.drama.external},
+    ...LOCAL_FISH.map(model=>{
+      const worker=ttsVoices.localFish(model.voiceId);
+      return {...voice(model,worker.installed(),worker.runtimeReady()),
+        path:worker.weights,manualDownload:worker.external,external:worker.external};
+    }),
     ...local,
     ...QWEN_TTS_MODELS.map(m=>voice({...m,support:qwenReady ? m.support :
       {status:'experimental',reason:'Install the Qwen-TTS Python runtime to use this downloaded model.'}},

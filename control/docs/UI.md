@@ -210,7 +210,9 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 
 In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. For VoxCPM2, switch between **Voice Design** and **Reference audio**. The active label shows the choice used for synthesis. Select or save a preset to activate it. The speed test takes a separate WAV.
 
-For [local Drama 3](../../docs/STUDIO.md#local-drama-3), open **Voices → Choose local voice**. Studio shows the model download separately from the Fish Speech runtime. **Use** becomes available when both are present. The selector states the free VRAM requirement. **Models** offers a speed test after selection. The hosted option stays under **Fish Audio API**.
+For [local S2-Pro](../../docs/STUDIO.md#local-s2-pro) or [local Drama 3](../../docs/STUDIO.md#local-drama-3), open **Voices → Choose local voice**. Studio shows the model download separately from the Fish Speech runtime. **Use** becomes available when both are present. Check the required free VRAM and RAM before loading. S2-Pro moves weights from RAM to the GPU. Drama 3 also reads weights from SSD as it speaks. The estimated read volume counts requests to the file system, including those served from cache. **Models** offers a speed test after selection. The hosted option stays under **Fish Audio API**.
+
+![S2-Pro as a local voice with estimated resource use, shown with sample data](../../docs/media/kiku-s2-pro.png)
 
 ![Local Drama 3 entry with the CUDA requirement and its own Use button, shown with sample data](../../docs/media/kiku-drama-3.png)
 

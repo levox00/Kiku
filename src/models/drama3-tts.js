@@ -4,13 +4,15 @@ import {existsSync, readFileSync, statSync} from 'node:fs';
 import {delimiter, isAbsolute, join} from 'node:path';
 import {homedir} from 'node:os';
 import {safeChildEnv} from '../safe-child-env.js';
+import resources from './fish-resources.json' with {type:'json'};
 
 export const DRAMA3 = {
   id:'tts-drama-3', voiceId:'drama-3', label:'Fish Audio Drama 3 · Local',
   role:'tts', component:true, backend:'drama-3', repo:'fishaudio/drama-3',
   revision:'78e5ab79e49aa9a25abe8799eff2c4d73a1c3216', dir:'tts/drama-3',
   quantization:'FP8 + BF16', languages:['en','de'], pipelines:['cascade'],
-  license:'Fish Audio Community License 1.0', vramEstimateMb:9216, manualSelection:true,
+  license:'Fish Audio Community License 1.0', resources:resources['drama-3'],
+  vramEstimateMb:resources['drama-3'].freeVramMiB, manualSelection:true,
   capabilities:{tts:true,voiceCloning:false,voiceDesign:false,streaming:false},
   support:{status:'experimental',reason:'Local CUDA · 40 layers · slower than real time. Allow about 9 GiB free VRAM. See VOICE-MODELS.md for Fish Speech setup.'},
   files:[
@@ -37,38 +39,70 @@ export const DRAMA3 = {
 };
 
 export const DRAMA3_CONFIG = 'drama3-local.json';
+export const S2PRO_CONFIG = 's2pro-local.json';
 
-export function dramaRuntime(root, dataDir) {
+export const S2PRO = {
+  id:'tts-s2-pro', voiceId:'s2-pro', label:'Fish Audio S2-Pro · Local',
+  role:'tts', component:true, backend:'s2-pro', repo:'fishaudio/s2-pro',
+  revision:'1de9996b6be38b745688de084d87a5633f714e4e', dir:'tts/s2-pro',
+  quantization:'FP16 + BF16 DAC', languages:['en','de'], pipelines:['cascade'],
+  license:'Fish Audio Research License', resources:resources['s2-pro'],
+  vramEstimateMb:resources['s2-pro'].freeVramMiB, manualSelection:true,
+  capabilities:{tts:true,voiceCloning:false,voiceDesign:false,streaming:false},
+  support:{status:'experimental',reason:'Local CUDA · 15 layers in RAM · slower than real time. See VOICE-MODELS.md for Fish Speech setup.'},
+  files:[
+    {name:'LICENSE.md',size:10360,sha256:'aa7d9206e9d710590987a3636934f643529c00cd490323594e6206aaa0c32d80'},
+    {name:'README.md',size:5117,sha256:'3c2d78af0f3991ef6047272d4df18f204b4340e1e5fcc975d0e720d4312c4b29'},
+    {name:'config.json',size:1863,sha256:'261b519a2a9576710fc8533a77297fae007f0e7b3aa28a217f8352b7f32fe993'},
+    {name:'model.safetensors.index.json',size:32686,sha256:'c8cb9974d3d17663a95dba1d6c3ea531fc42d377c0dff946f3a01a0ec48d45a3'},
+    {name:'chat_template.jinja',size:4116,sha256:'87a2728cb8dc9fe424d624542f6060ec05a1d285ebbec578bb078900e33396b5'},
+    {name:'special_tokens_map.json',size:101864,sha256:'c2ff18fde6e43b7408435bc8ed079af74531befba549358a97cbc59ce606bc6b'},
+    {name:'tokenizer_config.json',size:860832,sha256:'b8d149343ae425b0da67e6708686aceb51be7815d9792f265fc12ff04d5e9856'},
+    {name:'tokenizer.json',size:12217872,sha256:'f24e08099d45a8adf3f52f5f0b03276e433bb9d689bb15fcbcc48ce58744588b'},
+    {name:'codec.pth',size:1871099728,sha256:'74fc41c5a7151c6f350af8bd7e5d6e3accfcc7f3dfbfac23afd35af07052bb2f'},
+    {name:'model-00001-of-00002.safetensors',size:4986872984,sha256:'c4218e8ac93be83b35eee30b4f94cb2e9b5ecff40f3e21611438d2f4f8804aad'},
+    {name:'model-00002-of-00002.safetensors',size:4136876104,sha256:'76738d23465deaac431433232c0762908cc99a6eddc3d49f67307d92680827be'},
+  ],
+};
+
+export const LOCAL_FISH = [DRAMA3,S2PRO];
+
+export function dramaRuntime(root, dataDir, model = DRAMA3) {
+  const s2 = model === S2PRO;
+  const config = s2 ? S2PRO_CONFIG : DRAMA3_CONFIG;
+  const name = s2 ? 'S2-Pro' : 'Drama 3';
   let profile;
-  try { profile = JSON.parse(readFileSync(join(dataDir, DRAMA3_CONFIG), 'utf8')); } catch {}
+  try { profile = JSON.parse(readFileSync(join(dataDir, config), 'utf8')); } catch {}
   const valid = value => typeof value === 'string' && isAbsolute(value);
-  const defaults = join(root, 'models', DRAMA3.dir);
-  const script = join(root, 'setup', 'drama3_worker.py');
+  const defaults = join(root, 'models', model.dir);
+  const script = join(root, 'setup', s2 ? 's2pro_worker.py' : 'drama3_worker.py');
   const weights = valid(profile?.weights) ? profile.weights : defaults;
+  const codec = s2 && valid(profile?.weights) && valid(profile?.codec) ? profile.codec : null;
   const python = profile?.python;
   const paths = profile?.paths;
   function runtimeReady() {
-    return profile?.revision === DRAMA3.revision && valid(python) && existsSync(python) &&
+    return profile?.revision === model.revision && valid(python) && existsSync(python) &&
       existsSync(script) && Array.isArray(paths) && paths.every(p=>valid(p) && existsSync(p)) &&
+      (!s2 || (existsSync(join(root,'setup','drama3_worker.py')) && paths.some(p=>existsSync(join(p,'fish_speech','models','text2semantic','llama.py'))))) &&
       paths.some(p=>existsSync(join(p,'fish_speech','models','text2semantic','fish_omni','generate.py')));
   }
   function installed() {
-    return DRAMA3.files.every(f=>{
-      try { const s = statSync(join(weights, f.name)); return s.isFile() && s.size === f.size; }
+    return model.files.every(f=>{
+      try { const s = statSync(codec && f.name==='codec.pth' ? codec : join(weights, f.name)); return s.isFile() && s.size === f.size; }
       catch { return false; }
     });
   }
   function issue() {
-    if (!installed()) return weights === defaults ? 'Download the local Drama 3 files in Models.' :
-      'Check the external Drama 3 files or reconfigure the weights directory. See VOICE-MODELS.md.';
+    if (!installed()) return weights === defaults ? `Download the local ${name} files in Models.` :
+      `Check the external ${name} files or reconfigure the weights directory. See VOICE-MODELS.md.`;
     return runtimeReady() ? '' : 'Configure the Fish Speech CUDA runtime with setup/configure-drama3.mjs. See VOICE-MODELS.md.';
   }
   function view() {
-    return {id:DRAMA3.voiceId, label:DRAMA3.label, detail:'CUDA · 40 layers · FP8 + BF16',
-      languages:DRAMA3.languages, reference:false, prompt:false, downloadId:DRAMA3.id,
-      installed:installed(), runtimeReady:runtimeReady()};
+    return {id:model.voiceId, label:model.label, detail:s2 ? 'CUDA · 36 + 4 layers · FP16 + BF16 DAC' : 'CUDA · 40 layers · FP8 + BF16',
+      languages:model.languages, resources:model.resources, reference:false, prompt:false, downloadId:model.id,
+      external:weights!==defaults, installed:installed(), runtimeReady:runtimeReady()};
   }
-  return {installed, runtimeReady, issue, view, weights, python, script, paths, external:weights!==defaults};
+  return {name,installed, runtimeReady, issue, view, weights, codec, python, script, paths, external:weights!==defaults};
 }
 
 export function dramaEnv(paths) {

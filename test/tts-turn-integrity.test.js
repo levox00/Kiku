@@ -20,7 +20,7 @@ const workers = new Map([
   ...KOKORO_MODELS.map(v=>[v.voiceId,'kokoro']),
   ...QWEN_TTS_MODELS.map(v=>[v.voiceId,'qwen_tts']),
   ['moss','moss'],['zipvoice','zipvoice'],['voxcpm2','voxcpm2'],
-  ['chatterbox-turbo','chatterbox'],['drama-3','drama3'],
+  ['chatterbox-turbo','chatterbox'],['drama-3','drama3'],['s2-pro','s2pro'],
 ]);
 const lines = ['The blue train left at noon.', 'I found two apples.', 'The blue train left at noon.'];
 const collect = async (v,text,options={})=>Buffer.concat(await Array.fromAsync(v.synthesize(text,options)));
@@ -44,7 +44,7 @@ function fixture(t,{reply,fetchImpl=()=>assert.fail('Unexpected API request')}={
       // A stale packet must never be accepted for a later request. Distinct,
       // constant PCM markers survive all current sample-rate conversions.
       const packet=(id,value)=>({id,pcm:Buffer.alloc(4096,value).toString('base64'),
-        ...(worker==='voxcpm2'?{seq:0,rate:48000}:worker==='drama3'?{device:'cuda',rate:44100}:{})});
+        ...(worker==='voxcpm2'?{seq:0,rate:48000}:['drama3','s2pro'].includes(worker)?{device:'cuda',rate:44100}:{})});
       job.send(packet(req.id-1,90));
       job.send(packet(req.id,req.id));
       if(worker==='voxcpm2') job.send({id:req.id,done:true});
@@ -59,6 +59,7 @@ function fixture(t,{reply,fetchImpl=()=>assert.fail('Unexpected API request')}={
   v.available=()=>true;
   v.piperWorkerAvailable=()=>true;
   Object.assign(v.drama,{issue:()=>'',python:'drama',paths:[]});
+  Object.assign(v.s2pro,{issue:()=>'',python:'s2pro',paths:[]});
   mkdirSync(v.dir);
   const reference=(model,tag)=>{
     const id=model+'-'+tag;

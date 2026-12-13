@@ -1,0 +1,19 @@
+{
+  "drama-3": {
+    "freeVramMiB": 9216,
+    "freeRamMiB": 10240,
+    "storageBytes": 41495467385,
+    "ssdOffload": true,
+    "cacheLimitMiB": 4608,
+    "readEstimateGiB": [17, 44],
+    "sampleDurationSec": [1, 3.5]
+  },
+  "s2-pro": {
+    "freeVramMiB": 8192,
+    "freeRamMiB": 10240,
+    "storageBytes": 11008083526,
+    "ssdOffload": false,
+    "offloadedLayers": 15,
+    "ramWeightsMiB": 2888
+  }
+}

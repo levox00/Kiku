@@ -3,20 +3,23 @@ import assert from 'node:assert/strict';
 import {EventEmitter, once} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {join, dirname} from 'node:path';
-import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {DRAMA3, DRAMA3_CONFIG, dramaEnv} from '../src/models/drama3-tts.js';
+import {DRAMA3, DRAMA3_CONFIG, S2PRO, S2PRO_CONFIG, dramaEnv} from '../src/models/drama3-tts.js';
+import {ModelManager} from '../src/models/manager.js';
 import {TtsVoices} from '../src/tts-voices.js';
 import {studioRoster} from '../src/models/studio-roster.js';
 import {recommend} from '../src/recommend.js';
 
-function setup(t, respond) {
+function setup(t, respond, model=DRAMA3) {
   const root = mkdtempSync(join(tmpdir(),'kiku-drama-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const dataDir = join(root,'profile');
   const python = join(root,'python');
   const fish = join(root,'fish');
   const weights = join(root,'external');
+  const s2 = model === S2PRO;
+  const codec = s2 ? join(root,'shared','codec.pth') : null;
   const file = (path, text='') => {
     mkdirSync(dirname(path),{recursive:true});
     writeFileSync(path,text);
@@ -27,7 +30,8 @@ function setup(t, respond) {
   function spawnImpl(exe,args,{env}) {
     starts++;
     assert.equal(exe,python);
-    assert.equal(args.at(-1),weights);
+    assert.deepEqual(args,['-u','-P','-B',join(root,'setup',s2?'s2pro_worker.py':'drama3_worker.py'),
+      weights,...(codec?[codec]:[])]);
     assert.equal(env.PYTHONPATH,fish);
     assert.equal(env.HF_HUB_OFFLINE,'1');
     assert.equal(env.FISH_DRAMA3_CUDA_GRAPH,'0');
@@ -46,18 +50,23 @@ function setup(t, respond) {
   }
   const open = () => new TtsVoices({root,dataDir,spawnImpl,fetchImpl:()=>assert.fail('unexpected API request')});
   const empty = open();
-  file(join(dataDir,DRAMA3_CONFIG),JSON.stringify({python,paths:[fish],weights,revision:DRAMA3.revision}));
+  file(join(dataDir,s2?S2PRO_CONFIG:DRAMA3_CONFIG),JSON.stringify({python,paths:[fish],weights,codec,revision:model.revision}));
   file(python);
   file(join(root,'setup','drama3_worker.py'));
+  if(s2) {
+    file(join(root,'setup','s2pro_worker.py'));
+    file(join(fish,'fish_speech','models','text2semantic','llama.py'));
+  }
   file(join(fish,'fish_speech','models','text2semantic','fish_omni','generate.py'));
   const ready = () => {
     const voice = open();
-    // Exercise selection and worker I/O without writing a 41 GB fixture.
-    voice.drama.issue=()=> '';
-    voice.drama.installed=()=>true;
+    // Exercise selection and worker I/O without writing multi-GB fixtures.
+    const worker = voice.localFish(model.voiceId);
+    worker.issue=()=> '';
+    worker.installed=()=>true;
     return voice;
   };
-  return {empty,open,ready,events,messages,starts:()=>starts,weights};
+  return {empty,open,ready,events,messages,starts:()=>starts,weights,root};
 }
 
 test('empty Triton variables get a private default and provider secrets stay out of the worker',t=>{
@@ -88,18 +97,32 @@ test('Drama 3 is an opt-in pinned download, distinct from the Fish API',t=>{
   assert.equal(f.starts(),0);
 });
 
-test('roster preserves the CUDA budget and requires a deliberate pin to rank Drama 3',async t=>{
-  const f=setup(t);
+for (const model of [DRAMA3,S2PRO]) test(model.voiceId+' keeps the CUDA budget and requires explicit selection',async t=>{
+  const f=setup(t,null,model);
   const ttsVoices=f.ready();
   const manager={list:async()=>[],benchmarks:async()=>({}),installed:()=>false,dirFor:()=>''};
   const {models}=await studioRoster({manager,power:{languageMode:'auto'},ttsVoices,
     asrModels:{list:()=>[],hub:{},env:{}},textModels:{list:()=>[]},embedding:{list:()=>[]}});
-  const voice=models.find(m=>m.id===DRAMA3.id);
+  const voice=models.find(m=>m.id===model.id);
   assert.equal(voice.path,f.weights);
   assert.equal(voice.deviceLabel,'CUDA');
   assert.equal(voice.installed,true);
   assert.equal(voice.runtimeReady,true);
-  assert.equal(voice.vramEstimateMb,9216);
+  assert.equal(voice.vramEstimateMb,model===DRAMA3?9216:8192);
+  assert.equal(voice.manualDownload,true);
+  assert.deepEqual(voice.resources,model.resources);
+  assert.equal(voice.resources.storageBytes,model.files.reduce((sum,f)=>sum+f.size,0));
+  assert.equal(voice.resources.freeRamMiB,10240);
+  assert.deepEqual(ttsVoices.view().models.find(m=>m.id===model.voiceId).resources,voice.resources);
+  assert.equal(voice.resources.ssdOffload,model===DRAMA3);
+  if (model===DRAMA3) {
+    assert.equal(voice.resources.cacheLimitMiB,4608);
+    assert.deepEqual(voice.resources.readEstimateGiB,[17,44]);
+  } else {
+    assert.equal(voice.resources.offloadedLayers,15);
+    assert.equal(voice.resources.ramWeightsMiB,2888);
+    assert.equal(voice.resources.readEstimateGiB,undefined);
+  }
   const catalog=['asr','dialog'].map(role=>({id:role,role,installed:true,pipelines:['cascade'],languages:['en'],vramEstimateMb:0})).concat(voice);
   const params={pipeline:'cascade',language:'en',catalog,gpu:{free:11000,total:12288}};
   assert.deepEqual(recommend(params).models,[]);
@@ -107,13 +130,13 @@ test('roster preserves the CUDA budget and requires a deliberate pin to rank Dra
   assert.equal(f.starts(),0);
 });
 
-test('Drama 3 selection survives restart, reuses CUDA and sends plain text only',async t=>{
-  const f=setup(t,()=>({pcm:Buffer.alloc(4096,1).toString('base64'),device:'cuda',rate:44100}));
-  f.ready().selectTestVoice(DRAMA3.voiceId);
+for (const model of [DRAMA3,S2PRO]) test(model.voiceId+' survives restart, reuses CUDA and sends plain text only',async t=>{
+  const f=setup(t,()=>({pcm:Buffer.alloc(4096,1).toString('base64'),device:'cuda',rate:44100}),model);
+  f.ready().selectTestVoice(model.voiceId);
   const v=f.ready();
-  assert.equal(v.state.model,'drama-3');
+  assert.equal(v.state.model,model.voiceId);
   assert.equal(v.usesApi,false);
-  assert.equal(v.isPiper('drama-3'),false);
+  assert.equal(v.isPiper(model.voiceId),false);
   assert.equal(await v.warmPiper(),false);
   for(const [text,language] of [['Found it.','en'],['Gefunden.','de']]) {
     const chunks=await Array.fromAsync(v.synthesize(text,{language}));
@@ -124,6 +147,39 @@ test('Drama 3 selection survives restart, reuses CUDA and sends plain text only'
   assert.equal(v.workerDevice,'cuda');
   assert.equal(f.starts(),1);
   v.stopWorker();
+});
+
+test('S2-Pro is a pinned local download independent of the Fish API and Drama 3',async t=>{
+  const f=setup(t,null,S2PRO);
+  const local=v=>v.view().models.find(m=>m.id===S2PRO.voiceId);
+  assert.equal(S2PRO.files.length,11);
+  assert.equal(S2PRO.files.filter(m=>m.name.endsWith('.safetensors')).length,2);
+  assert.equal(S2PRO.resources.storageBytes,11008083526);
+  assert.ok(S2PRO.files.every(m=>/^[a-f0-9]{64}$/.test(m.sha256)));
+  assert.equal(local(f.empty).downloadId,'tts-s2-pro');
+  assert.equal(local(f.empty).runtimeReady,false);
+  assert.equal(local(f.empty).external,false);
+  const configured=f.open();
+  assert.equal(local(configured).runtimeReady,true);
+  assert.equal(configured.drama.runtimeReady(),false);
+  assert.equal(local(configured).installed,false);
+  assert.equal(local(configured).external,true);
+  assert.equal(local(configured).api,undefined);
+  assert.throws(()=>configured.selectTestVoice('s2-pro'),/external S2-Pro files/);
+  assert.equal(f.starts(),0);
+
+  // Verify a real pinned file and the URL without contacting the Hub.
+  const license=S2PRO.files.find(file=>file.name==='LICENSE.md');
+  const contents=readFileSync(new URL('../licenses/fish-audio/S2-Pro.md',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  const manager=new ModelManager({root:f.root,fetchImpl:async url=>{
+    assert.equal(url,'https://huggingface.co/fishaudio/s2-pro/resolve/'+S2PRO.revision+'/LICENSE.md?download=true');
+    return new Response(contents);
+  }});
+  const downloaded=await manager.downloadFile(S2PRO,license);
+  assert.equal(downloaded.path,join(f.root,'models','tts','s2-pro','LICENSE.md'));
+  assert.equal(manager.installed(S2PRO),false);
+  writeFileSync(downloaded.path,Buffer.alloc(license.size));
+  await assert.rejects(manager.downloadFile(S2PRO,license),/SHA-256/);
 });
 
 test('cancellation stops the in-flight Drama worker without launching a fallback',async t=>{

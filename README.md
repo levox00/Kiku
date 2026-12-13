@@ -64,12 +64,19 @@ Native Nemotron listens to one speaker in English or German. For several microph
 
 **During a Discord call**, open **Loaded models** to unload a worker and free memory. Choose **Resume models** for paused Cascade stages or load a compatible replacement in **Models**. Switching interrupts the current reply and keeps the call connected. [See the controls](docs/STUDIO.md#change-models-during-a-call).
 
-**[Fish Audio Drama 3 · Local](VOICE-MODELS.md#fish-audio-drama-3)** is an optional CUDA voice for short English and German clips. It runs all 40 layers and generates a complete clip before playback. Allow 41.5 GB on disk and about 9 GiB of free VRAM. It runs slower than real time on the tested RTX 5070. **Built with Fish Audio**.
+**[Fish Audio S2-Pro · Local](docs/STUDIO.md#local-s2-pro)** and **[Drama 3 · Local](docs/STUDIO.md#local-drama-3)** generate short English and German clips on CUDA. Studio shows how much memory to leave free and where each model gets its weights. Both experimental voices finish each clip before playback. Keep VoxCPM2 for live conversations. **Built with Fish Audio** · [Licenses and attribution](NOTICE)
+
+| Local voice | Model files | Free VRAM at startup | Free RAM at startup | During synthesis |
+|---|---:|---:|---:|---|
+| S2-Pro | 10.25 GiB | 8 GiB | 10 GiB | Transfers 15 layers from RAM to the GPU each step |
+| Drama 3 | 38.65 GiB | 9 GiB | 10 GiB | Reads FP8 experts from a fast SSD with up to 4.5 GiB of RAM cache |
 
 <details>
-<summary>See the local voice selector</summary>
+<summary>See the local voice selector and resource estimates</summary>
 
-[![Studio showing the local Drama 3 voice, its GPU requirements and the separate Fish Audio API option. VoxCPM2 is still selected.](docs/media/kiku-drama-3.png)](docs/STUDIO.md#local-drama-3)
+[![Local S2-Pro voice and RAM requirements in Studio, using sample data](docs/media/kiku-s2-pro.png)](docs/STUDIO.md#local-s2-pro)
+
+[![Local Drama 3 voice with SSD offloading and memory estimates, using sample data](docs/media/kiku-drama-3.png)](docs/STUDIO.md#local-drama-3)
 
 </details>
 

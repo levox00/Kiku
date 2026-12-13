@@ -191,9 +191,9 @@ class CompactMaskInit(TorchFunctionMode):
         return func(*args, **kwargs)
 
 
-def decoder(root):
+def decoder(root, codec_path=None):
     with CompactMaskInit():
-        codec = load_codec_model(root / "codec.pth", "cpu", BF)
+        codec = load_codec_model(codec_path or root / "codec.pth", "cpu", BF)
     del codec.encoder, codec.quantizer.pre_module, codec.quantizer.downsample
     for module in codec.modules():
         if hasattr(module, "causal_mask"):

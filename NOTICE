@@ -1,0 +1,15 @@
+Kiku • optional Fish Audio integrations
+Built with Fish Audio
+
+Fish Audio S2-Pro
+This model is licensed under the Fish Audio Research License, Copyright © 39 AI, INC. All Rights Reserved.
+License copy in licenses/fish-audio/S2-Pro.md
+
+Fish Audio Drama 3
+These Fish Audio Materials are licensed under the Fish Audio Community License, Version 1.0. Copyright © 39 AI, INC. All Rights Reserved.
+License copy in licenses/fish-audio/Drama-3.md
+
+Kiku provides its own local adapters. Users obtain Fish Speech and the model
+weights separately. The S2-Pro adapter converts generator weights to FP16 in
+memory and stages layers from system memory. The Drama 3 adapter stages FP8
+experts on demand. The original model files remain unchanged.

@@ -53,7 +53,7 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
 
 **Upgrading to v0.16.0** · End calls and close Studio and the bot. Update the source, rebuild as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your data. [Autonomy](../control/docs/AUTONOMY.md) starts off. It only tracks new actions after you enable timers.
 
-**Upgrading to v0.24.0** · After your calls finish, close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings, memories and voice presets. Update the host and desktop together to get the new graph layout, dialogue checks and worker device information.
+**Upgrading to v0.25.0** · After your calls finish, close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings, memories and voice presets. [Local S2-Pro](#local-s2-pro) requires its own setup. Existing Drama 3 registrations keep working.
 
 **Upgrading to v0.14.0** · Finish any call, close Studio and stop any
 separate bot process. Update the source, rebuild as in step 3 and reopen
@@ -219,6 +219,29 @@ This preview uses synthetic workspace data.
 
 </details>
 
+### Local S2-Pro
+
+**Built with Fish Audio** · [S2-Pro checkpoint](https://huggingface.co/fishaudio/s2-pro/tree/1de9996b6be38b745688de084d87a5633f714e4e) · [Fish Audio Research License](../licenses/fish-audio/S2-Pro.md) · [Notice](../NOTICE)
+
+The local S2-Pro voice runs in Cascade without a Fish API key. The model license permits research and non-commercial use. Commercial use requires a separate license from Fish Audio. Review the terms before downloading. The [Fish Audio API](#speech-apis) is a separate hosted service.
+
+[![S2-Pro in the local voice selector with memory requirements, using sample data](media/kiku-s2-pro.png)](media/kiku-s2-pro.png)
+
+1. Allow **10.25 GiB on disk** for the model files including the codec. Leave **8 GiB free VRAM** and **10 GiB available RAM** before starting. Use NVIDIA CUDA with BF16 support. Budget separately for the Python environment, speech recognition and dialogue.
+2. Install the [Fish Speech checkout and CUDA Python dependencies](#local-drama-3) described in steps 2 and 3 of the Drama 3 setup. You can reuse that environment. Skip the Drama 3 registration and weights if you only want S2-Pro.
+3. From the Kiku folder, register the environment for S2-Pro. Change the example paths to match your installation. Use `--packages` for any additional trusted dependency folders.
+
+~~~powershell
+node setup/configure-drama3.mjs --model s2-pro --python .venv-drama3/Scripts/python.exe --fish vendor/fish-speech
+~~~
+
+4. Restart Studio and the bot. In **Models**, download **Fish Audio S2-Pro · Local**. For an existing checkpoint, add `--weights "D:/Models/s2-pro"` to the registration command and skip the download. If the identical codec is already in another directory, add `--codec "D:/Models/drama-3/codec.pth"` together with `--weights`. The helper checks file hashes before saving the configuration. The remaining S2-Pro files occupy about 8.51 GiB when the codec is shared.
+5. In **Voices → Choose local voice**, select **Fish Audio S2-Pro · Local → Use**. Test a short English or German sentence with **Models → Speed test**. The first request loads the worker. Use **Loaded models** to unload it when finished.
+
+The generator runs in FP16 with a BF16 audio decoder. All 36 main layers and four fast layers run on CUDA. Kiku keeps the weights of 15 main layers in system RAM and transfers about **2.82 GiB per generation step** to the GPU. The same buffer is reused. PCIe speed affects synthesis time. After loading, Kiku does not explicitly page S2-Pro weights from SSD. The worker returns a complete clip. It supports up to 400 characters, 256 prompt positions and 256 generation steps. Use short sentences. A missing end marker discards the clip. Voice design, reference recordings and live streaming are unavailable for this local adapter.
+
+**Validation** used a local copy of the pinned checkpoint. A CPU check matched all 4,561,852,416 parameters by key and shape and tokenized three prompts. The adapter processed 92 recorded audio frames and their end markers with the sampler replaced by a replay. Isolated tests exercised layer swapping and rejected invalid frames. The new worker has not been tested end to end on CUDA or in a Discord call. In an earlier, separate RTX 5070 lab run with the same FP16 placement, a warm English clip took about 2.9 seconds to generate per second of audio. The lab used a different playback path.
+
 ### Local Drama 3
 
 **Built with Fish Audio**. Kiku runs the [40-layer Drama 3 checkpoint](https://huggingface.co/fishaudio/drama-3) on demand. The [Fish Audio Community License](https://huggingface.co/fishaudio/drama-3/blob/78e5ab79e49aa9a25abe8799eff2c4d73a1c3216/LICENSE) applies to the separately obtained Fish materials. Review it before downloading or using the model. Kiku ships its own adapter and does not bundle Fish code or weights.
@@ -226,6 +249,8 @@ This preview uses synthetic workspace data.
 [![Local voice picker showing the separate Drama 3 and API choices, using sample data](media/kiku-drama-3.png)](media/kiku-drama-3.png)
 
 The **Local** option works offline after setup. It supports short English and German text in Cascade. The worker keeps all 40 layers, reads the selected FP8 experts from a fast SSD and runs the BF16 decoder on CUDA. It returns a complete clip. It has no reference input, voice design, API fallback or streaming playback. The voice can change between sentences. For live calls, keep the default VoxCPM2 voice.
+
+**SSD offloading** means that the worker continues to request weights while generating speech. Its RAM cache holds up to **4.5 GiB** of experts. Replaying four English and German routing traces through the Studio cache logic with an empty 4.5 GiB cache per clip produced **17–44 GiB of logical reads** for clips lasting about 1–3.5 seconds, including text processing. These estimates count requested weight bytes. Windows caching can reduce physical SSD reads, and less available RAM can increase requests. This traffic does not increase the size of the model on disk.
 
 1. Allow **41.5 GB** for weights, plus space for the separate runtime and cache. Use an NVIDIA GPU with FP8 support (SM 8.9 or newer), about **9 GiB free VRAM** and at least **10 GiB available system RAM** before starting the voice. Leave room for the rest of the pipeline. Choose **Loaded models** to release unused workers.
 2. Install a trusted [Fish Speech checkout](https://github.com/fishaudio/fish-speech/tree/0f8a12e8a651062fdee9c33a894bdccd3a8513f1) and a separate CUDA Python environment. Pin the checkout shown below. The tested Windows environment used Python 3.12, PyTorch and torchaudio 2.11.0+cu128, Triton Windows 3.6.0.post26, Hydra Core 1.3.8, descript-audio-codec 1.0.0, tokenizers 0.22.2 and psutil 7.2.2. Windows needs a compatible Triton build. Installing only the model files is insufficient.

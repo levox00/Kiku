@@ -30,7 +30,7 @@ import { createModelUnloader } from '../src/model-unload.js';
 import { ModelJobs } from '../src/model-jobs.js';
 import { ResidentModels } from '../src/model-resident.js';
 import { TestStudio } from '../src/test-studio.js';
-import { DRAMA3 } from '../src/models/drama3-tts.js';
+import { LOCAL_FISH } from '../src/models/drama3-tts.js';
 import { VOXCPM2 } from '../src/models/voxcpm2-tts.js';
 import { QWEN_TTS_MODELS } from '../src/models/qwen-tts.js';
 import { PIPER_VOICES } from '../src/models/piper-voices.js';
@@ -289,7 +289,7 @@ const cascade=new Cascade({
   enabled:cascadeOn,
   localDialogId:()=>!sovOmni && !process.env.HARU_DIALOG_URL ? textModels.running.get('dialog')?.id : null,
   draftDialog:()=>nerveDraft() || cohereDialogDraft(),
-  draftVoice:()=>!ttsVoices.usesApi && ttsVoices.state.model!==DRAMA3.voiceId && nerveDraft(),
+  draftVoice:()=>!ttsVoices.usesApi && !ttsVoices.localFish(ttsVoices.state.model) && nerveDraft(),
   draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
     runtime.serverName?.(live?.lease?.current?.guildId),
     textModels.running.get('dialog')?.id, ttsVoices.draftVoiceKey()]),
@@ -339,7 +339,7 @@ const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   } catch { return ''; }
 };
 const ensureCascadeModels=async({name,signal})=>{
-  if((ttsVoices.usesApi || ttsVoices.state.model===DRAMA3.voiceId) && ttsVoices.configurationIssue()) throw new UserError(ttsVoices.configurationIssue());
+  if((ttsVoices.usesApi || ttsVoices.localFish(ttsVoices.state.model)) && ttsVoices.configurationIssue()) throw new UserError(ttsVoices.configurationIssue());
   const session=live?.lease?.current;
   const scope=session?`${session.guildId}:${session.owner}`:'';
   if(sovOmni){
@@ -441,13 +441,14 @@ const changes=new LiveModelChanges({live,cascade,asr:asrHub,asrModels,tts:ttsVoi
   interrupt:()=>{integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}});
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,changes,tts:ttsVoices,asr:asrHub,textModels,embedding,
   previewActive:()=>active,blocked:()=>active||closing||changes.busy||directModelOperations>0||!!testStudio?.status().running||!!residentModels?.status().running});
-const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,DRAMA3,...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:action=>active||closing||changes.busy||(action!=='load'&&live.busy)||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
+const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...LOCAL_FISH,...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:action=>active||closing||changes.busy||(action!=='load'&&live.busy)||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
   installExtra:async(model,onProgress)=>{
-    if (model.id===DRAMA3.id && ttsVoices.drama.external) {
-      if (!ttsVoices.drama.installed()) throw new UserError(ttsVoices.drama.issue());
+    const fish=ttsVoices.localFish(model.voiceId);
+    if (fish?.external) {
+      if (!fish.installed()) throw new UserError(fish.issue());
       return {installed:true};
     }
-    if (model.id===DRAMA3.id) await manager.checkDownloadSpace(model);
+    if (fish) await manager.checkDownloadSpace(model);
     await manager.downloadFiles(model,{onProgress});
     return {installed:true};
   },
@@ -469,7 +470,7 @@ const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,DRAMA3,...QWEN_TTS_M
       if(id===E5_MODEL.id)return await embedding.benchmark(manager);
       if(ASR_MODELS.some(m=>m.id===id))return await asrModels.benchmark(id);
       if(TEXT_MODELS.some(m=>m.id===id))return await textModels.benchmark(id);
-      const ttsModel=[VOXCPM2,DRAMA3,...QWEN_TTS_MODELS].find(m=>m.id===id)??PIPER_VOICES.find(m=>m.id===id)??KOKORO_MODELS.find(m=>m.id===id)??(CHATTERBOX_TURBO.id===id?CHATTERBOX_TURBO:null)??existingTts.find(m=>m.id===id);
+      const ttsModel=[VOXCPM2,...LOCAL_FISH,...QWEN_TTS_MODELS].find(m=>m.id===id)??PIPER_VOICES.find(m=>m.id===id)??KOKORO_MODELS.find(m=>m.id===id)??(CHATTERBOX_TURBO.id===id?CHATTERBOX_TURBO:null)??existingTts.find(m=>m.id===id);
       if(ttsModel){
         const voiceId=ttsModel.voiceId??ttsModel.id.slice(4);
         if(ttsVoices.state.model!==voiceId||!ttsVoices.available(voiceId))throw new UserError('Select the installed voice in Voices and complete its setup first.');
