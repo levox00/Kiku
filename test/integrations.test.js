@@ -272,6 +272,34 @@ test('chat needs a leading bot mention, chat rights, an enabled scope and a fres
   assert.equal(messages.length,1);
 });
 
+test('natural requests route addressed chat and final speech only, never ordinary messages',async t=>{
+  const {hub,guild,save,send,voice,advance,messages,asks}=fixture(t);
+  guild.members.fetch=async ({user})=>guild.members.cache.get(user);
+  save('actions',{enabled:true,chatEnabled:true,voiceEnabled:true,requestRole:'everyone',naturalRequests:true,pollEnabled:true});
+  const text='Lass alle entscheiden ob Pizza oder Sushi!';
+  const proposals=[];
+  hub.actions.ask=async request=>{
+    proposals.push(request.prompt);
+    return JSON.stringify({action:'poll',question:'Was essen wir?',options:['Pizza','Sushi']});
+  };
+  await send(text);
+  await send(mention+'lies vor Lass alle abstimmen');
+  await send(mention+'wie funktioniert eine Umfrage?');
+  await send(mention+text);
+  assert.equal(messages.length,1);
+  assert.match(messages[0].content,/Pizza · Sushi/);
+  assert.equal(await voice(text),false);
+  assert.equal(await voice('Kiku, wie geht es dir?'),false);
+  advance(31000);
+  assert.equal(await voice('Kiku, '+text),true);
+  assert.equal(messages.length,2);
+  assert.deepEqual(proposals,[text,text]);
+  assert.equal(asks.length,0);
+  save('actions',{naturalRequests:false});
+  assert.equal(await voice('Kiku, '+text),false);
+  assert.equal(proposals.length,2);
+});
+
 test('a bare mention offers help once without invoking a model',async t=>{
   const {send,save,asks,messages}=fixture(t);
   save('chat',{enabled:true});

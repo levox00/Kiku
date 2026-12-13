@@ -7,7 +7,7 @@ export class IntegrationDialog {
     Object.assign(this,{live,cascade,tts,client,touch});
     this.stop = new AbortController();
   }
-  async ask({system,prompt,signal}) {
+  async ask({system,prompt,signal,responseFormat}) {
     if (this.busy || this.stop.signal.aborted || this.cascade.dialog.audioInput || this.cascade.active)
       throw new Error('Text dialogue unavailable.');
     this.busy = true;
@@ -16,7 +16,7 @@ export class IntegrationDialog {
       const request = AbortSignal.any([this.stop.signal,AbortSignal.timeout(25000),...(signal ? [signal] : [])]);
       const result = await this.cascade.requestDialog([
         {role:'system',content:system},{role:'user',content:prompt},
-      ],{signal:request,stream:false,maxTokens:400,temperature:0.45});
+      ],{signal:request,stream:false,maxTokens:400,temperature:responseFormat ? 0 : 0.45,responseFormat});
       const answer = (await result.json()).choices?.[0]?.message?.content;
       request.throwIfAborted();
       if (typeof answer !== 'string' || !answer.trim())

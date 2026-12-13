@@ -157,9 +157,122 @@ test('native polls publish only confirmed options and model output cannot choose
   await f.ask('Umfrage: @everyone | <@123> | Nein');
   await f.click('Confirm');
   const polls = f.calls.filter(c => c.body.poll).map(c => c.body.poll);
-  assert.deepEqual(polls.map(p => p.answers.map(a => a.poll_media.text)), [['A','B'], ['A','B'], ['Tea','coffee'], ['‹＠123>', 'Nein']]);
+  assert.deepEqual(polls.map(p => p.answers.map(a => a.poll_media.text)), [['A','B'], ['Tea','coffee'], ['Tea','coffee'], ['‹＠123>', 'Nein']]);
   assert.equal(polls[3].question.text, '＠everyone');
   for (const c of f.calls) assert.deepEqual(c.body.allowed_mentions.parse, []);
+});
+
+test('natural polls use the message options, restore missing list items and need confirmation',async t=>{
+  const f=fixture(t,{naturalRequests:true,pollEnabled:true,pollChoices:'A | B'});
+  const text='Lass alle abstimmen, was wir zocken: Minecraft, Valorant oder Rocket League?';
+  let request;
+  f.actions.ask=async r=>{
+    request=r;
+    return JSON.stringify({action:'poll',question:'Was zocken wir?',options:['Minecraft','Valorant']});
+  };
+  await f.ask(text);
+  assert.equal(request.prompt,text);
+  assert.deepEqual(request.responseFormat.json_schema.schema.oneOf.map(x=>x.properties.action.enum[0]),['poll','none']);
+  assert.equal(f.calls.some(c=>c.body.poll),false);
+  assert.match(f.cards[0].content,/Minecraft · Valorant · Rocket League/);
+  await f.click('Confirm');
+  const poll=f.calls.find(c=>c.body.poll).body.poll;
+  assert.equal(poll.question.text,'Was zocken wir?');
+  assert.deepEqual(poll.answers.map(a=>a.poll_media.text),['Minecraft','Valorant','Rocket League']);
+});
+
+test('inline polls and roulette require no saved choices or dialogue model',async t=>{
+  const f=fixture(t,{pollEnabled:true,rouletteEnabled:true});
+  assert.equal(f.defaults.pollChoices,'');
+  assert.equal(f.defaults.rouletteNames,'');
+  validate(f.config,f.guild);
+  await f.ask('Poll Dinner? Pizza, Sushi or Pasta');
+  assert.match(f.cards[0].content,/Pizza · Sushi · Pasta/);
+  await f.ask('Nickname roulette: Fuchs, Hase und Bär');
+  assert.match(f.cards.at(-1).content,/Fuchs · Hase · Bär/);
+  await f.click('Confirm');
+  assert.ok(['Fuchs','Hase','Bär'].includes(f.members[1].nick));
+  f.advance(31000);
+  await f.ask('Spitznamen-Roulette');
+  await f.ask('Umfrage Abendessen?');
+  assert.equal(f.cards.length,2);
+  assert.match(f.replies[0],/Namen/);
+  assert.match(f.replies[1],/Antworten/);
+});
+
+test('natural requests accept indirect chat without a keyword and reject a disabled action from the model',async t=>{
+  const f=fixture(t,{naturalRequests:true,pollEnabled:true});
+  const text='Alle sollen mitbestimmen, Pizza oder Pasta?';
+  f.actions.ask=async()=>JSON.stringify({action:'nickname',name:'Pasta'});
+  await f.ask(text);
+  assert.equal(f.cards.length,0);
+  f.advance(31000);
+  f.actions.ask=async()=>JSON.stringify({action:'poll',question:'Was essen wir?',options:['Pizza','Pasta']});
+  await f.ask(text);
+  assert.match(f.cards.at(-1).content,/Pizza · Pasta/);
+});
+
+test('natural private room, temporary name and roulette stay within existing permissions',async t=>{
+  const f=fixture(t,{naturalRequests:true,privateEnabled:true,nicknameEnabled:true,rouletteEnabled:true,rouletteNames:'Alpha | Beta'});
+  f.actions.ask=async()=>JSON.stringify({action:'private',name:'Mondbasis',group:false});
+  await f.ask('Könntest du mir einen neuen Sprachkanal namens Mondbasis bauen?');
+  assert.match(f.cards[0].content,/Mondbasis/);
+  assert.equal(f.calls.some(c=>c.path.endsWith('/channels')),false);
+  await f.click('Confirm');
+  assert.equal(f.calls.find(c=>c.path==='/guilds/10/channels').body.name,'Mondbasis');
+  f.advance(3000);
+  f.actions.ask=async()=>JSON.stringify({action:'nickname',name:'Pixel'});
+  await f.ask('Verpass mir vorübergehend den Nicknamen Pixel!');
+  assert.match(f.cards.at(-1).content,/Pixel/);
+  await f.click('Cancel');
+  assert.equal(f.members[1].nick,null);
+  f.advance(3000);
+  f.actions.ask=async()=>JSON.stringify({action:'roulette',options:['Fuchs','Hase','Bär']});
+  await f.ask('Such mir per Nickname Roulette einen Namen aus Fuchs, Hase und Bär aus.');
+  assert.match(f.cards.at(-1).content,/Fuchs · Hase · Bär\n/);
+  await f.click('Confirm');
+  assert.ok(['Fuchs','Hase','Bär'].includes(f.members[1].nick));
+});
+
+test('natural action translation never runs for disabled tools, sources, roles or negation',async t=>{
+  const f=fixture(t,{nicknameEnabled:true});
+  let asks=0;
+  f.actions.ask=async()=>{asks++;return '{"action":"none"}';};
+  const text='Verpass mir den Nicknamen Pixel';
+  await f.ask(text);
+  f.config.naturalRequests=true;
+  await f.ask('Kannst du eine Umfrage zu Essen erstellen?');
+  await f.ask('Wähle für mich per Nickname Roulette einen neuen Namen');
+  await f.ask('Ändere meinen Nicknamen bitte nicht');
+  await f.ask('Wie funktioniert ein Nickname?');
+  f.config.chatEnabled=false;
+  await f.ask(text);
+  f.config.chatEnabled=true;
+  f.config.requestRole='operators';
+  await f.ask(text);
+  assert.equal(asks,0);
+  assert.equal(f.cards.length,0);
+});
+
+test('invalid model output, invented names, settings races and stale cards cannot trigger actions',async t=>{
+  const f=fixture(t,{nicknameEnabled:true,naturalRequests:true});
+  const text='Verpass mir den Nicknamen Pixel';
+  for (const result of ['not json', '{"action":"join"}','{"action":"nickname","name":"Admin"}',
+    '{"action":"nickname","name":"Nebula"}','{"action":"nickname","name":"Pixel","target":"22"}']) {
+    f.actions.ask=async()=>result;
+    await f.ask(text);
+    f.advance(31000);
+  }
+  f.actions.ask=async()=>{f.config.naturalRequests=false;return '{"action":"nickname","name":"Pixel"}';};
+  await f.ask(text);
+  assert.equal(f.cards.length,0);
+  f.advance(31000);
+  f.config.naturalRequests=true;
+  f.actions.ask=async()=>'{"action":"nickname","name":"Pixel"}';
+  await f.ask(text);
+  f.config.nicknameEnabled=false;
+  assert.match(await f.click('Confirm'),/expired/);
+  assert.equal(f.members[1].nick,null);
 });
 
 test('private channel has explicit per-member access, denied everyone, and no forced moves', async t => {
@@ -275,7 +388,7 @@ test('reminders survive handler restart, deliver by DM once and stop on revoked 
 });
 
 test('temporary nickname restores survive restart and respect later manual edits', async t => {
-  const f = fixture(t, { nicknameEnabled: true, rouletteEnabled: true, nicknameMinutes: 1 });
+  const f = fixture(t, { nicknameEnabled: true, rouletteEnabled: true, rouletteNames: 'Pixel | Nebula | Kiwi | Mochi', nicknameMinutes: 1 });
   f.members[1].nick = 'Original';
   await f.ask('Discord-Nickname Pixel');
   assert.equal(f.members[1].nick, 'Original');

@@ -133,7 +133,7 @@ export class DiscordIntegrations {
     if (this.social.matches(text)) return 'social';
     if (this.actions.matches(text, source)) return 'actions';
     if (this.sounds.matches(text)) return 'sounds';
-    if (this.chat.matches(text)) return 'chat';
+    if (this.chat.matches(text, source)) return 'chat';
   }
   // Drafts can contain only the first few words of a command.
   candidate(candidate) {
@@ -143,6 +143,8 @@ export class DiscordIntegrations {
     if (!ctx.isCurrent()) return;
     if (kind === 'sounds') return this.sounds.handle(ctx,true,serious);
     if (kind && kind !== 'chat') return this[kind].handle(ctx);
+    if (!kind && addressed && ctx.source === 'chat' && this.actions.canPropose(ctx) &&
+        await this.actions.handle(ctx)) return true;
     if (ctx.source === 'chat' || kind === 'chat') return this.chat.handle(ctx,addressed);
     this.chat.collect(ctx,this.config.get(ctx.guild.id,'chat'));
     return this.sounds.handle(ctx,addressed,serious);
@@ -172,7 +174,7 @@ export class DiscordIntegrations {
   onFinal({session,userId,text,eventId,isCurrent}) {
     this.autonomy.interrupt();
     const request = voiceRequest(text);
-    const kind = this.kind(request, 'voice');
+    let kind = this.kind(request, 'voice');
     if (!isCurrent() || this.closed) return !!kind;
     const guild = this.client.guilds.cache.get(session.guildId);
     const channel = guild?.channels.cache.get(session.channelId);
@@ -184,6 +186,7 @@ export class DiscordIntegrations {
       guild.voiceStates.cache.get(this.client.user.id)?.channelId === channel.id &&
       member?.id === userId && member.user?.bot === false && !member.user.system && !member.pending;
     if (!current()) return !!kind;
+    if (!kind && request && this.actions.canPropose({guild,channel,member,source:'voice',text:request})) kind = 'actions';
     let seen = this.seen.get(session);
     if (!seen) this.seen.set(session,seen = new Set());
     const key = userId+':'+eventId;

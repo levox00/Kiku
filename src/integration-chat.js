@@ -44,7 +44,7 @@ export class IntegrationChat {
     this.buffers = new Map();
     this.limits = new Map();
   }
-  matches(text) { return commands.has(words(text)); }
+  matches(text, source) { return commands.has(words(text)) || (source !== 'voice' && read.test(text)); }
   clear(guild) {
     for (const key of this.buffers.keys()) if (key.startsWith(guild + ':')) this.buffers.delete(key);
   }

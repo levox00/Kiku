@@ -1062,12 +1062,14 @@ export class Cascade {
     return parts.join('\n\n');
   }
 
-  async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false }) {
+  async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false, responseFormat }) {
     const res = await this.fetchImpl(this.dialog.url, {
       method: 'POST',
       redirect:'error',
       headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
-      body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens, ...(stream && returnProgress ? { return_progress:true } : {}), ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
+      body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens,
+        ...(responseFormat ? { response_format:responseFormat } : {}),
+        ...(stream && returnProgress ? { return_progress:true } : {}), ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
       signal,
     });
     if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);
