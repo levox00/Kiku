@@ -42,7 +42,7 @@ import { EmbeddingSearch, E5_MODEL } from '../src/models/embedding.js';
 import { searchMembers } from '../src/members.js';
 import { discordAvatars } from './discord-avatars.mjs';
 import { projectGraph } from '../src/brain-graph.js';
-import { studioRoster } from '../src/models/studio-roster.js';
+import { localVoiceModels, studioRoster } from '../src/models/studio-roster.js';
 import { BrainClient } from '../src/brain-client.js';
 import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrieval.js';
 import { Cascade } from '../src/cascade.js';
@@ -421,6 +421,7 @@ const textModels=new TextModels({root:process.cwd(),manager,log:console.log,back
   dialogOptions:{gpuLayers:power.dialogGpuLayers,multiTokenPrediction:process.env.KIKU_DIALOG_MTP==='1'&&!process.env.HARU_DIALOG_URL}});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
+const existingTts=localVoiceModels(ttsVoices.view());
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,tts:ttsVoices,asr:asrHub,textModels,embedding,previewActive:()=>active,blocked:()=>!!testStudio?.status().running||!!residentModels?.status().running});
 const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...QWEN_TTS_MODELS,...PIPER_VOICES,...KOKORO_MODELS,CHATTERBOX_TURBO,...TEXT_MODELS,...ASR_MODELS,...existingTts,E5_MODEL],isBusy:()=>active||live.busy||!!unloadController?.status().running,blockAll:()=>!!testStudio?.status().running||!!residentModels?.status().running||directModelOperations>0,
   installExtra:async(model,onProgress)=>{await manager.downloadFiles(model,{onProgress});return {installed:true};},

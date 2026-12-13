@@ -10,6 +10,16 @@ import {PIPER_VOICES} from './piper-voices.js';
 import {KOKORO_MODELS} from './kokoro-tts.js';
 import {CHATTERBOX_TURBO} from './chatterbox-tts.js';
 
+// The job registry needs these IDs before the first async roster request.
+export function localVoiceModels(voices) {
+  return voices.models.filter(m=>!m.downloadId).map(m=>({
+    id:'tts-'+m.id,voiceId:m.id,label:m.label,short:m.label,role:'tts',component:true,
+    backend:m.reference?'CPU':'Piper',quantization:'',languages:m.languages??['en'],
+    pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},
+    installed:m.available,support:{status:m.available?'supported':'missing',reason:m.detail},
+  }));
+}
+
 export async function studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding}) {
   const [speechModels,bench] = await Promise.all([manager.list(),manager.benchmarks()]);
   const voices = ttsVoices.view();
@@ -25,12 +35,7 @@ export async function studioRoster({manager,power,asrModels,textModels,ttsVoices
       benchmark:bench[m.id]??null,configurationIssue:ttsVoices.configurationIssue(m.voiceId),
       ...(m.dir ? {path:manager.dirFor(m)} : {})};
   }
-  const local = voices.models.filter(m=>!m.downloadId).map(m=>voice({
-    id:'tts-'+m.id,voiceId:m.id,label:m.label,role:'tts',component:true,
-    backend:m.reference?'CPU':'Piper',quantization:'',languages:m.languages??['en'],
-    pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},
-    support:{status:m.available?'supported':'missing',reason:m.detail},
-  },m.available));
+  const local = localVoiceModels(voices).map(m=>voice(m,m.installed));
   const qwenReady = ttsVoices.qwenRuntime();
   const piperReady = !!ttsVoices.piperExe && existsSync(ttsVoices.piperExe);
   const kokoroReady = ttsVoices.kokoroRuntime();
