@@ -12,8 +12,10 @@ import os
 from pathlib import Path
 import struct
 import sys
-import threading
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from drama3_storage import ExpertReader, prepare
 
 # Reserve stdout for one JSON reply per request, including during third-party imports.
 protocol = sys.stdout
@@ -89,30 +91,21 @@ def read_layout(root):
 class ExpertBank:
     """A single GPU layer shared by all 40 blocks and a bounded host LRU."""
 
-    def __init__(self, root):
+    def __init__(self, root, stripes=()):
         self.locations, scales = read_layout(root)
+        self.reader = ExpertReader(self.locations, stripes)
         self.down_scales = scales[:, :, :64].reshape(40, 256, 16, 4).contiguous().cuda()
         self.pair_scales = scales[:, :, 64:].reshape(40, 256, 8, 16).contiguous().cuda()
         self.down = torch.empty((256, 2048, 512), dtype=torch.float8_e4m3fn, device="cuda")
         self.pair = torch.empty((256, 1024, 2048), dtype=torch.float8_e4m3fn, device="cuda")
         self.raw_down = self.down.view(torch.uint8).flatten(1)
         self.raw_pair = self.pair.view(torch.uint8).flatten(1)
-        self.local = threading.local()
-        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=8 * self.reader.drives)
         self.rows = collections.OrderedDict()
         self.last_check = 0
 
     def read(self, key, row):
-        path, pos = self.locations[key]
-        if not hasattr(self.local, "files"):
-            self.local.files = {}
-        files = self.local.files
-        if path not in files:
-            files[path] = path.open("rb", buffering=0)
-        file = files[path]
-        file.seek(pos)
-        if file.readinto(row.numpy()) != 3 * MIB:
-            raise VoiceError("Incomplete Drama 3 expert weights.")
+        self.reader.primary(key, memoryview(row.numpy()))
 
     def stage(self, layer, ids):
         # The preceding layer's copies have completed at indices.tolist().
@@ -124,18 +117,21 @@ class ExpertBank:
             for expert in ids[start:start+16]:
                 key = (layer, expert)
                 row = self.rows.pop(key, None)
-                pending = None
+                pending = ()
                 if row is None:
                     if len(self.rows) >= self.limit:
                         _, row = self.rows.popitem(last=False)
                     else:
                         row = torch.empty(3 * MIB, dtype=torch.uint8, pin_memory=True)
-                    pending = self.pool.submit(self.read, key, row)
+                    if self.reader.drives == 1:
+                        pending = (self.pool.submit(self.read, key, row),)
+                    else:
+                        pending = self.reader.submit(self.pool, key, memoryview(row.numpy()))
                 self.rows[key] = row
                 batch.append((expert, row, pending))
             for expert, row, pending in batch:
-                if pending is not None:
-                    pending.result()
+                for job in pending:
+                    job.result()
                 self.raw_down[expert].copy_(row[:MIB], non_blocking=True)
                 self.raw_pair[expert].copy_(row[MIB:], non_blocking=True)
 
@@ -207,13 +203,14 @@ def decoder(root, codec_path=None):
 
 
 class Voice:
-    def __init__(self, root):
+    def __init__(self, root, stripes=()):
         headroom(start=True)
         config = FishOmniConfig.from_dict(json.loads((root / "config.json").read_text(encoding="utf-8")))
         tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))
         if not config.fp8_experts or config.text.num_hidden_layers != 40:
             raise VoiceError("The selected model is not the 40-layer FP8 Drama 3 checkpoint.")
-        bank = ExpertBank(root)
+        bank = ExpertBank(root, stripes) if stripes else ExpertBank(root)
+        self.reader = getattr(bank, "reader", None)
         with torch.device("meta"):
             backbone = FishOmniBackbone(config.text, fp8_experts=True, dtype=BF)
             backbone.model.embed_tokens = nn.Identity()
@@ -256,6 +253,10 @@ class Voice:
 @torch.inference_mode()
 def main():
     torch.set_num_threads(4)
+    if sys.argv[1] == "--prepare-ssd":
+        locations, _ = read_layout(Path(sys.argv[2]))
+        print(json.dumps(prepare(locations, sys.argv[3:])), file=protocol, flush=True)
+        return
     if not torch.cuda.is_available() or not fp8_gemm_supported([torch.device("cuda", 0)]):
         raise VoiceError("Drama 3 needs CUDA, Triton and a GPU with FP8 support (SM 8.9 or newer).")
     if sys.argv[1] == "--check":
@@ -272,8 +273,9 @@ def main():
             if not text or len(text) > 400:
                 raise VoiceError("Use a short sentence of 1 to 400 characters for Drama 3.")
             if voice is None:
-                voice = Voice(root)
-            reply.update(pcm=voice.synthesize(text), rate=44100, device="cuda")
+                voice = Voice(root, sys.argv[2:])
+            reply.update(pcm=voice.synthesize(text), rate=44100, device="cuda",
+                         ssdDrives=voice.reader.drives if voice.reader else 1)
         except VoiceError as error:
             reply["error"] = str(error)
         except Exception as error:

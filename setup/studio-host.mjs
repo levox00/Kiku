@@ -14,6 +14,7 @@ import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { startControlBridge } from './control-bridge.mjs';
+import { DramaStorage } from './drama3-storage.mjs';
 import { connectStudioBot, takeStudioSession, studioLifecycle, startupStatus, studioMarker } from './studio-session.mjs';
 import { createServiceBrainEventStream } from './brain-service-stream.mjs';
 import { ModelManager } from '../src/models/manager.js';
@@ -577,6 +578,7 @@ const discord=studioLifecycle({
     manager.switching||directModelOperations>0||modelJobs.status().running||testStudio.status().running||
     residentModels.status().running||unloadController.status().running||integrations.actions.pending.size>0,
 });
+const dramaStorage=new DramaStorage(ttsVoices);
 const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:discord.handlers({
   '/api/waifu/drive':({method,auth})=>{
     if(method!=='POST'||!auth)throw new UserError('Authenticated POST required.');
@@ -591,6 +593,12 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       if(closing||changes.busy||directModelOperations||modelJobs.status().running||unloadController.status().running||testStudio.status().running||residentModels.status().running)throw new Error('Wait until the current voice or model operation finishes.');
       const updateVoice=async()=>{
         if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));
+        else if(body?.action==='fish-preference'){
+          if(body.option==='split' && (live.lease.current || active || previewConnection || inflight.size))
+            throw new Error('Finish the call or preview before changing drives.');
+          ttsVoices.setFishPreference(body.model,body.option,body.enabled);
+          return;
+        }
         else if(body?.action==='api')ttsVoices.selectApi(body.id,{model:body.model,voice:body.voice});
         else if(body?.action==='reference')ttsVoices.selectReference(String(body.id??''),String(body.model||ttsVoices.state.model));
         else if(body?.action==='import')await ttsVoices.importReference(body.path,body.text,body.name,String(body.model||ttsVoices.state.model));
@@ -601,9 +609,33 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
         cascade.cancelDialogDraft();
         cascade.resetFailure('tts');
       };
-      await directModelOperation(()=>['model','api'].includes(body?.action)?changes.selectVoice(changes.session,updateVoice):updateVoice());
+      if(body?.action==='drama-storage'){
+        if(ttsVoices.state.model!=='drama-3')throw new Error('Select local Drama 3 first.');
+        if(body.choice==='scan')void dramaStorage.scan();
+        else if(body.choice==='later')dramaStorage.dismiss();
+        else if(body.choice==='prepare'){
+          if(live.busy||active||previewConnection||controlJoin.pending||inflight.size||manager.switching)
+            throw new Error('Finish the call or preview before preparing extra storage.');
+          if(!dramaStorage.view()?.offers.some(offer=>offer.letter===body.letter))
+            throw new Error('Check SSDs again before creating a cache.');
+          void directModelOperation(()=>dramaStorage.approve(body.letter))
+            .catch(()=>console.warn('[Drama 3] SSD setup failed. The model drive remains available.'));
+        }else throw new Error('Unknown storage action.');
+      }else await directModelOperation(()=>['model','api'].includes(body?.action)?changes.selectVoice(changes.session,updateVoice):updateVoice());
     }
-    return {ok:true,...ttsVoices.view()};
+    const view=ttsVoices.view();
+    if(view.fishSettings){
+      if(view.model==='drama-3')view.fishSettings.storage=dramaStorage.view();
+      for(const role of ['dialog','brain']){
+        const external=role==='dialog' ? !!(sovOmni || process.env.HARU_DIALOG_URL) : !localBrain;
+        const running=textModels.running.get(role)?.id;
+        const selected=textModels.selected[role];
+        const label=textModels.spec(running || selected)?.label;
+        view.fishSettings[role+'Status']=external ? 'Configured endpoint' :
+          label ? label+(running?' · Loaded':' · Selected') : 'No Studio model selected';
+      }
+    }
+    return {ok:true,...view};
   },
   // Brain service proxy for the Rune graph workspace. Mutations go through the
   // bridge's bearer-token check (control-token); the service itself stays on 127.0.0.1.

@@ -71,12 +71,16 @@ Native Nemotron listens to one speaker in English or German. For several microph
 | S2-Pro | 10.25 GiB | 8 GiB | 10 GiB | Transfers 15 layers from RAM to the GPU each step |
 | Drama 3 | 38.65 GiB | 9 GiB | 10 GiB | Reads FP8 experts from a fast SSD with up to 4.5 GiB of RAM cache |
 
+**Have a second SSD?** Select local Drama 3 under **Voices**. On supported Windows systems, Kiku asks before creating a [20 GiB cache](docs/STUDIO.md#optional-ssd-cache). Keep the model drive or choose **Split reads** after verification. Speed depends on the drives and workload. Conversation and Brain building still use their configured text models. [See the Fish text checks](docs/STUDIO.md#fish-text-compatibility).
+
 <details>
 <summary>See the local voice selector and resource estimates</summary>
 
 [![Local S2-Pro voice and RAM requirements in Studio, using sample data](docs/media/kiku-s2-pro.png)](docs/STUDIO.md#local-s2-pro)
 
 [![Local Drama 3 voice with SSD offloading and memory estimates, using sample data](docs/media/kiku-drama-3.png)](docs/STUDIO.md#local-drama-3)
+
+[![Studio asking whether to create an optional cache on a second SSD, using sample data](docs/media/kiku-fish-ssd.png)](docs/STUDIO.md#optional-ssd-cache)
 
 </details>
 

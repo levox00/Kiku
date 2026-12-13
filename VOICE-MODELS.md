@@ -45,6 +45,14 @@ Ab v0.22.0 findest du die lokale Variante unter **Voices → Choose local voice 
 - **Laufzeit** und Gewichte werden getrennt eingerichtet. Folge der [Anleitung für Fish Speech](docs/STUDIO.md#local-drama-3). Nach der Konfiguration Studio und Bot neu starten. **Use** wählt die lokale Stimme aus. **Speed test** prüft die Stimme allein und **Test Center** die gesamte Kaskade.
 - **Grenzen** der experimentellen Ausgabe sind kurze Texte auf Englisch oder Deutsch und höchstens 256 Audioframes pro Anfrage. Bei fehlendem Satzende wird der Clip verworfen. Referenzaufnahmen, Voice Design und Live-Streaming sind für diese lokale Integration deaktiviert. Ohne Referenz kann sich die Stimme zwischen Anfragen ändern. Auf der getesteten RTX 5070 ist die Synthese langsamer als die Wiedergabe. VoxCPM2 bleibt die Voreinstellung.
 
+### Zweite SSD für Drama 3
+
+Unter **Voices → SSD offloading** fragt Kiku bei einer geeigneten zweiten SSD nach deiner Zustimmung. **Not now** lässt die bisherige Auswahl bestehen. Mit **Check SSDs** suchst du erneut. Eine zusätzliche Partition auf derselben SSD reicht nicht. Plane mindestens 23 GiB freien Platz ein.
+
+**Create cache on** legt auf dem gewählten Laufwerk rund 20 GiB geprüfte Gewichtsdaten an. Starte die Vorbereitung außerhalb eines Anrufs und lass Studio geöffnet. Erst **Split reads** nutzt beide SSDs. **Model drive** schaltet zurück und behält die Datei. Die Geschwindigkeit hängt vom System ab. Der [Leitfaden](docs/STUDIO.md#optional-ssd-cache) erklärt das Entfernen und die experimentelle Verteilung auf drei Laufwerke.
+
+Bei **Conversation** und **Brain building** speichert Kiku **Share if verified** getrennt pro lokaler Fish-Stimme. Die getesteten Checkpoints bestanden die [Textprüfungen](docs/STUDIO.md#fish-text-compatibility) nicht. Die eingestellten Textmodelle bleiben für beide Rollen zuständig. Für S2-Pro gilt weiterhin RAM-Offloading.
+
 ## Sprachsynthese über eine API
 
 Für **Cascade** kannst du Fish Audio oder ElevenLabs wählen. Die Stimme braucht dann weder einen lokalen TTS-Download noch eigene GPU-Kapazität. Die Spracherkennung und das Dialogmodell laufen weiterhin mit deinen bisherigen Einstellungen.

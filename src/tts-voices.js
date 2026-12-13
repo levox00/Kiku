@@ -115,6 +115,41 @@ export class TtsVoices {
   localFish(id) {
     return id === DRAMA3.voiceId ? this.drama : id === S2PRO.voiceId ? this.s2pro : null;
   }
+  reloadDrama() {
+    this.drama = dramaRuntime(this.root, this.dataDir);
+  }
+  fishSettings(model = this.state.model) {
+    const fish = this.localFish(model);
+    if (!fish) return null;
+    const saved = this.state.fish?.[model];
+    // Both pinned speech checkpoints failed the local text checks. A preference
+    // is never a capability or permission to send a prompt to a provider.
+    const settings = {conversation:saved?.conversation !== false, brain:saved?.brain === true,
+      sharedTextAvailable:false};
+    if (model === DRAMA3.voiceId) {
+      const loaded = this.worker && this.workerModel===model && this.workerDevice==='cuda';
+      const stripes = fish.readyStripes();
+      Object.assign(settings,{split:saved?.split===true, prepared:fish.stripeCount,
+        ready:stripes.length, drives:loaded ? this.workerDrives : null,
+        cacheDrives:stripes.map(p=>/^[A-Z]:/i.exec(p)?.[0].toUpperCase()).filter(Boolean)});
+    }
+    return settings;
+  }
+  setFishPreference(model, option, enabled) {
+    const settings = this.fishSettings(model);
+    if (!settings || model !== this.state.model || typeof enabled !== 'boolean' ||
+        !['conversation','brain','split'].includes(option) ||
+        (option === 'split' && (model !== DRAMA3.voiceId || (enabled && !settings.ready)))) {
+      throw new Error('Check the selected local Fish voice and its storage setup.');
+    }
+    if (option === 'split' && (this.workerBusy || this.workerPendingCancel)) {
+      throw new Error('Wait for voice generation to finish before changing drives.');
+    }
+    const previous = this.state.fish;
+    this.state.fish = {...previous,[model]:{...previous?.[model],[option]:enabled}};
+    try { this.save(); } catch (error) { this.state.fish = previous; throw error; }
+    if (option === 'split' && this.workerModel===model && this.worker) this.stopWorker();
+  }
   available(id) {
     if (isApiVoice(id)) return !this.configurationIssue(id);
     if (this.localFish(id)) return !this.localFish(id).issue();
@@ -151,6 +186,7 @@ export class TtsVoices {
   view() {
     return { model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
       voxMode:this.state.voxMode ?? 'design',
+      fishSettings:this.fishSettings(),
       models: [...this.#apis.views(this.state.apiVoices),
         { id:VOXCPM2.voiceId, label:VOXCPM2.label, detail:'English and German · CUDA · Voice Design or reference audio', languages:VOXCPM2.languages, reference:true, prompt:true, transcriptRequired:false, downloadId:VOXCPM2.id }, this.drama.view(), this.s2pro.view(), { id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'thorsten', label:'Thorsten', detail:'German · Piper · male', languages:['de'], reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true, transcriptRequired:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true, transcriptRequired:false }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'Multilingual · voice description · sentence-level':'Multilingual · reference audio and transcript · sentence-level',languages:m.languages,reference:!m.design,transcriptRequired:!m.design,prompt:!!m.design,downloadId:m.id})), ...PIPER_VOICES.map(m=>({id:m.voiceId,label:m.label,detail:m.detail,reference:false,downloadId:m.id})), ...KOKORO_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:'English (US) · Kokoro · female preset',reference:false,downloadId:m.id})), {id:CHATTERBOX_TURBO.voiceId,label:CHATTERBOX_TURBO.label,detail:'English · female reference recording over 5 seconds',reference:true,transcriptRequired:false,referenceMinSeconds:5,referenceMinExclusive:true,downloadId:CHATTERBOX_TURBO.id}].map(m => ({...m, languages:m.languages??['en'], transcriptRequired:!!m.transcriptRequired, referenceMinSeconds:m.reference ? (m.referenceMinSeconds ?? 1) : null, referenceMaxSeconds:m.reference ? 30 : null, available:this.available(m.id),configurationIssue:this.configurationIssue(m.id)})),
       references: this.state.references.map(({id,name,text,model}) => ({id,name,text,model:model || ''})), promptPresets:this.state.promptPresets, activePrompts:this.state.activePrompts };
@@ -372,6 +408,8 @@ export class TtsVoices {
       const spec=this.qwenSpec(model), kokoro=this.kokoroSpec(model), chatter=this.chatterSpec(model);
       const piper=this.isPiper(model);
       const args = fish ? ['-P', '-B', fish.script, fish.weights, ...(fish.codec ? [fish.codec] : [])] : piper ? [join(this.root,'setup','piper_worker.py'),this.modelPath(model)] : kokoro ? [join(this.root,'setup','kokoro_worker.py'),join(this.root,'models',kokoro.dir),String(kokoro.sid)] : chatter ? [join(this.root,'setup','chatterbox_worker.py'),join(this.root,'models',chatter.dir)] : spec ? [join(this.root,'setup','qwen_tts_worker.py'),join(this.root,'models',spec.dir),String(spec.vramEstimateMb)] : model === 'zipvoice' ? [join(this.root,'setup','zipvoice_worker.py'),this.zipDir,join(this.root,'models','tts')] : [join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano'),this.mossDir];
+      if (model === DRAMA3.voiceId && this.state.fish?.[model]?.split === true) args.push(...fish.readyStripes());
+      this.workerDrives = null;
       const proc = this.spawnImpl(fish ? fish.python : piper ? this.piperPython : chatter ? this.chatterPython : spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true, env:fish ? dramaEnv(fish.paths) : safeChildEnv()});
       this.worker = proc;
       this.workerModel = model;
@@ -416,6 +454,7 @@ export class TtsVoices {
             throw new Error('Invalid '+fish.name+' audio.');
           }
           this.workerDevice = result.device ?? 'cpu';
+          if (model===DRAMA3.voiceId) this.workerDrives = [1,2,3].includes(result.ssdDrives) ? result.ssdDrives : 1;
           finish(null, result.rate ? resamplePcm16(pcm,result.rate,this.sampleRate) : pcm);
         } catch (error) {
           finish(error);

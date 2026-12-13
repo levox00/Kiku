@@ -47,3 +47,4 @@ control/*.png
 /control/PLAN.md
 generated-mods/
 assets/kiku-mark.png
+*.stripe

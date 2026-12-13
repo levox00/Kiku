@@ -80,6 +80,17 @@ export function dramaRuntime(root, dataDir, model = DRAMA3) {
   const codec = s2 && valid(profile?.weights) && valid(profile?.codec) ? profile.codec : null;
   const python = profile?.python;
   const paths = profile?.paths;
+  // Only the local, revision-pinned installer can specify files. No paths on the bridge.
+  const stripes = !s2 && profile?.revision === model.revision &&
+    Array.isArray(profile.stripes) && [1,2].includes(profile.stripes.length) &&
+    profile.stripes.every(p=>valid(p) && p.endsWith('.stripe')) ? profile.stripes : [];
+  function readyStripes() {
+    if (!stripes.length) return [];
+    const bytes = (2 * 1024**2 / stripes.length + 32) * 40 * 256;
+    return stripes.length && stripes.every(p=>{
+      try {const s=statSync(p); return s.isFile() && s.size === bytes;} catch {return false;}
+    }) ? stripes : [];
+  }
   function runtimeReady() {
     return profile?.revision === model.revision && valid(python) && existsSync(python) &&
       existsSync(script) && Array.isArray(paths) && paths.every(p=>valid(p) && existsSync(p)) &&
@@ -102,7 +113,8 @@ export function dramaRuntime(root, dataDir, model = DRAMA3) {
       languages:model.languages, resources:model.resources, reference:false, prompt:false, downloadId:model.id,
       external:weights!==defaults, installed:installed(), runtimeReady:runtimeReady()};
   }
-  return {name,installed, runtimeReady, issue, view, weights, codec, python, script, paths, external:weights!==defaults};
+  return {name,installed, runtimeReady, issue, view, weights, codec, python, script, paths, readyStripes,
+    stripeCount:stripes.length, external:weights!==defaults};
 }
 
 export function dramaEnv(paths) {

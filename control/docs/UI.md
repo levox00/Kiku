@@ -228,6 +228,10 @@ For [local S2-Pro](../../docs/STUDIO.md#local-s2-pro) or [local Drama 3](../../d
 
 ![Local Drama 3 entry with the CUDA requirement and its own Use button, shown with sample data](../../docs/media/kiku-drama-3.png)
 
+For local Drama 3, **SSD offloading** offers a [second drive](../../docs/STUDIO.md#optional-ssd-cache) if Windows confirms a separate SSD with room for a cache. **Not now** skips creation. **Create cache on** requests about 20 GiB on the named SSD. After verification, switch between **Model drive** and **Split reads** outside calls. **Conversation** and **Brain building** show their separate model selections. The [shared Fish text path](../../docs/STUDIO.md#fish-text-compatibility) is unavailable for both current voices.
+
+![Optional cache and separate text preferences in Voices with sample data](../../docs/media/kiku-fish-settings.png)
+
 In **Voices**, use **Choose local voice**, **Fish Audio API** or **ElevenLabs API**. Editing provider settings leaves the current voice active until **Use API voice**. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
 
 In **Models → Compare setups**, select a profile and use **Filters** to keep one stage, require voice features or limit results to installed models. The same microphone, speech bubble and speaker identify each stage. **Use next call** saves all three choices. Duplex offers **Load model** instead. [Read the selection guide](MODELS.md#compare-setups).

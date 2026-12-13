@@ -970,7 +970,11 @@ fn refresh_tts(st: &mut State) {
 }
 fn update_tts(st: &mut State, body: serde_json::Value) {
     if st.brain_ui.dev || st.tts_save.is_some() { return; }
-    st.tts_notice = if body["action"] == "import" { "Converting reference audio…" } else { "Saving voice selection…" }.into();
+    st.tts_notice = match body["action"].as_str() {
+        Some("import") => "Converting reference audio…",
+        Some("drama-storage") => "Updating SSD options…",
+        _ => "Saving voice selection…",
+    }.into();
     st.model_action_notice = st.tts_notice.clone();
     st.tts_save = Some(std::thread::spawn(move || {
         let result = bridge::save_voice(&body);
@@ -1000,7 +1004,7 @@ fn poll_voice_save(st: &mut State, tx: &mut Tx) -> bool {
                 st.tts_edit_model = st.tts_view["model"].as_str().unwrap_or_default().to_owned();
                 st.tts_choose = false;
             }
-            st.tts_notice = "Voice selection saved.".into();
+            st.tts_notice = if body["action"] == "drama-storage" { String::new() } else { "Voice selection saved.".into() };
             st.model_action_notice.clear();
             refresh_models(st);
             if let Some(id) = chosen { set_recommend_anchor(st, &id); }
@@ -1197,6 +1201,9 @@ fn tts_card(s: &State) -> El {
             } else if fish_voice::local_voice(edit_model) {
                 body = body.child(text(format!("Local {} accepts plain text only.",fish_voice::name(edit_model)))
                     .key(format!("tts-{}-plain",fish_voice::key(edit_model))).font(type_::LABEL).color(dim()).w_full().max_lines(3));
+                if s.tts_view["model"] == edit_model && s.tts_view["fishSettings"].is_object() {
+                    body = body.child(fish_voice::settings(s, edit_model));
+                }
             } else {
                 body = body.child(text("This voice uses a fixed speaker. Reference audio and voice description prompts are not supported.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
             }
@@ -3496,7 +3503,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -3825,6 +3832,25 @@ fn seed_voice_drama(s: &mut State) {
     });
 }
 
+fn seed_fish_settings(s: &mut State) {
+    seed_voice_drama(s);
+    s.tts_choose = false;
+    s.tts_view["model"] = DRAMA_VOICE.into();
+    s.tts_view["fishSettings"] = serde_json::json!({
+        "conversation":true, "brain":false, "sharedTextAvailable":false,
+        "dialogStatus":"Qwen3 0.6B FP32 · Selected", "brainStatus":"Qwen3.5 2B Q6_K · Selected",
+        "split":false, "ready":1, "prepared":1, "drives":null, "cacheDrives":["E:"]
+    });
+}
+
+fn seed_fish_ssd(s: &mut State) {
+    seed_fish_settings(s);
+    let data = &mut s.tts_view["fishSettings"];
+    data["ready"] = 0.into();
+    data["prepared"] = 0.into();
+    data["storage"] = serde_json::json!({"state":"ready","offers":[{"letter":"E","freeGiB":156}]});
+}
+
 fn seed_voice_s2(s: &mut State) {
     seed_voice_drama(s);
     s.tts_view["models"].as_array_mut().unwrap().push(serde_json::json!({
@@ -3922,6 +3948,8 @@ fn main() {
             ("voice-design", seed_vox),
             ("voice-api", seed_voice_api),
             ("voice-drama", seed_voice_drama),
+            ("voice-fish-settings", seed_fish_settings),
+            ("voice-fish-ssd", seed_fish_ssd),
             ("voice-s2-pro", seed_voice_s2),
             ("voice-reference", |s| { seed_vox(s); s.tts_reference_editor = Some(true); }),
             ("discord-setup", |s| { local_call::preview(s); s.tab=Tab::Overview; discord_bot::open(s); }),
@@ -4242,6 +4270,41 @@ mod status_tests {
             assert_eq!(rt.state.tts_view["model"], DRAMA_VOICE);
             assert!(rt.presented("tts-api-model-drama-3").is_some());
             assert!(rt.presented("tts-drama-notice").is_none());
+        }
+    }
+
+    #[test]
+    fn fish_settings_show_separate_roles_and_storage_only_for_drama() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El { col().w_full().child(tts_card(s)) }
+        for width in [340.0, 900.0] {
+            let mut s = State::default();
+            seed_fish_settings(&mut s);
+            s.animations = false;
+            let mut rt = rune::Runtime::new(s, scene, (width, 1600.0), rune::Env::new(true, 1.0));
+            rt.frame(0.0);
+            for key in ["fish-split-0", "fish-split-1", "fish-storage-status", "fish-brain-0",
+                        "fish-brain-1", "fish-conversation-0", "fish-conversation-1", "fish-brain-status"] {
+                let [x, _, w, h] = rt.presented(key).expect(key).0;
+                assert!(x >= 0.0 && x + w <= width + 1.0 && h > 0.0, "{key} at {width}");
+            }
+            rt.update(|st,_| seed_fish_ssd(st));
+            rt.frame(0.1);
+            rt.frame(0.5);
+            for key in ["fish-storage-prepare-E", "fish-storage-later-"] {
+                let [x, _, w, h] = rt.presented(key).expect(key).0;
+                assert!(x >= 0.0 && x + w <= width + 1.0 && h > 0.0, "{key} at {width}");
+            }
+            assert!(rt.presented("fish-split-1").is_none());
+            rt.update(|st,_| {
+                st.tts_view["model"] = S2_VOICE.into();
+                st.tts_view["models"].as_array_mut().unwrap().push(serde_json::json!({
+                    "id":S2_VOICE, "available":true, "label":"S2-Pro"
+                }));
+            });
+            rt.frame(0.6);
+            rt.frame(1.0);
+            assert!(rt.presented("fish-brain-status").is_some());
+            assert!(rt.presented("fish-storage-status").is_none());
         }
     }
 

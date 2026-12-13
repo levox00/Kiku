@@ -11,7 +11,7 @@ import {TtsVoices} from '../src/tts-voices.js';
 import {studioRoster} from '../src/models/studio-roster.js';
 import {recommend} from '../src/recommend.js';
 
-function setup(t, respond, model=DRAMA3) {
+function setup(t, respond, model=DRAMA3, extraArgs=[]) {
   const root = mkdtempSync(join(tmpdir(),'kiku-drama-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const dataDir = join(root,'profile');
@@ -31,7 +31,7 @@ function setup(t, respond, model=DRAMA3) {
     starts++;
     assert.equal(exe,python);
     assert.deepEqual(args,['-u','-P','-B',join(root,'setup',s2?'s2pro_worker.py':'drama3_worker.py'),
-      weights,...(codec?[codec]:[])]);
+      weights,...(codec?[codec]:[]),...extraArgs]);
     assert.equal(env.PYTHONPATH,fish);
     assert.equal(env.HF_HUB_OFFLINE,'1');
     assert.equal(env.FISH_DRAMA3_CUDA_GRAPH,'0');
@@ -68,6 +68,48 @@ function setup(t, respond, model=DRAMA3) {
   };
   return {empty,open,ready,events,messages,starts:()=>starts,weights,root};
 }
+
+for (const model of [DRAMA3,S2PRO]) test(model.voiceId+' keeps role preferences local, independent and fail-closed',t=>{
+  const f=setup(t,null,model), v=f.ready();
+  v.selectModel(model.voiceId);
+  const initial=v.view().fishSettings;
+  assert.equal(initial.conversation,true);
+  assert.equal(initial.brain,false);
+  assert.equal(initial.sharedTextAvailable,false);
+  v.setFishPreference(model.voiceId,'brain',true);
+  assert.equal(v.view().fishSettings.conversation,true);
+  v.setFishPreference(model.voiceId,'conversation',false);
+  const reopened=f.ready().view().fishSettings;
+  assert.equal(reopened.conversation,false);
+  assert.equal(reopened.brain,true);
+  assert.equal(reopened.sharedTextAvailable,false);
+  assert.throws(()=>v.setFishPreference(model.voiceId,'brain','yes'));
+  assert.throws(()=>v.setFishPreference(model.voiceId,'sharedTextAvailable',true));
+  assert.throws(()=>v.setFishPreference('api-fish','conversation',true));
+  assert.throws(()=>v.setFishPreference(model.voiceId,'split',true));
+  assert.equal(f.starts(),0);
+});
+
+test('only opt-in Drama 3 gets trusted stripe paths and reports single-drive recovery',async t=>{
+  const args=['private.stripe'];
+  const f=setup(t,()=>({pcm:Buffer.alloc(4096,1).toString('base64'),device:'cuda',rate:44100,ssdDrives:1}),DRAMA3,args);
+  const v=f.ready();
+  v.drama.readyStripes=()=>args;
+  v.drama.stripeCount=1;
+  v.selectModel('drama-3');
+  assert.equal(v.view().fishSettings.split,false);
+  v.workerBusy=true;
+  assert.throws(()=>v.setFishPreference('drama-3','split',true),/Wait/);
+  v.workerBusy=false;
+  v.setFishPreference('drama-3','split',true);
+  assert.equal(f.ready().view().fishSettings.split,true);
+  await Array.fromAsync(v.synthesize('Hello',{language:'en'}));
+  assert.deepEqual(f.messages,[{id:1,text:'Hello'}]);
+  assert.equal(v.view().fishSettings.drives,1);
+  assert.ok(!JSON.stringify(v.view()).includes('private.stripe'));
+  v.setFishPreference('drama-3','split',false);
+  assert.equal(v.worker,null);
+});
 
 test('empty Triton variables get a private default and provider secrets stay out of the worker',t=>{
   for (const [name,value] of Object.entries({TRITON_HOME:'',TRITON_CACHE_DIR:'',KIKU_FISH_API_KEY:'example'})) {

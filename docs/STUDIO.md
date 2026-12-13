@@ -55,7 +55,7 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
 
 **Upgrading to v0.16.0** · End calls and close Studio and the bot. Update the source, rebuild as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your data. [Autonomy](../control/docs/AUTONOMY.md) starts off. It only tracks new actions after you enable timers.
 
-**Upgrading to v0.25.0** · After your calls finish, close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings, memories and voice presets. [Local S2-Pro](#local-s2-pro) requires its own setup. Existing Drama 3 registrations keep working.
+**Upgrading to v0.27.0** · After your calls finish, close Studio and the bot. Update the source, rebuild the desktop as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your existing models, settings, memories and voice presets. Existing Drama 3 registrations stay on the model drive. [A second SSD](#optional-ssd-cache) is optional.
 
 **Upgrading to v0.14.0** · Finish any call, close Studio and stop any
 separate bot process. Update the source, rebuild as in step 3 and reopen
@@ -268,6 +268,30 @@ node setup/configure-drama3.mjs --python .venv-drama3/Scripts/python.exe --fish 
 5. Select **Voices → Choose local voice → Fish Audio Drama 3 · Local → Use**. Test it alone with **Models → Speed test**. For a full Cascade test select the same voice in **Test Center**. The first request loads the worker. Requests are limited to 400 characters, 256 prompt rows and 256 generated frames (about 11.9 seconds). If the end marker is missing the clip is discarded. Cancelling an in-flight request releases this worker. **Loaded models → Unload** frees the idle worker.
 
 **Validation** on an RTX 5070 with 12 GB and 32 GiB of system RAM used the local voice worker and existing external weights. One cold run of the voice speed test sentence took 42.48 seconds to return 3.48 seconds of audio, including process startup and loading. This is a single isolated worker measurement. With the same seed, “Found it.” and “Gefunden.” produced identical codes and 44.1 kHz PCM samples to the warmed full-model references before Kiku resampled the output to 24 kHz. This checks two short clips. A fresh installation, a complete new download and an end-to-end Discord call were not tested.
+
+### Optional SSD cache
+
+After selecting **Drama 3 · Local**, open **Voices → SSD offloading**. By default all experts come from the model drive. Windows can offer another healthy fixed SSD when the storage provider identifies both physical disks and reports enough free space. A second partition on the same disk is ineligible. Leave at least 23 GiB free for roughly 20 GiB of data, checksums and a 2 GiB reserve.
+
+![An example offer to create a cache on drive E or defer it](media/kiku-fish-ssd.png)
+
+1. Choose **Not now** to keep using the model drive. **Check SSDs** repeats detection. Discovery creates no cache. The offer can return after restarting Studio.
+2. Outside a call or preview, choose **Create cache on** with the drive letter you want. Kiku checks the physical drive again, copies the gate and up projections for 10,240 experts and verifies the new file with SHA-256. Keep Studio open until verification finishes. The source weights stay in place.
+3. Choose **Split reads** to read each expert from both SSDs. **Model drive** reverses the selection. Changing the drive mode releases the idle Drama 3 worker. A missing, incomplete or corrupt cache falls back to original weights. A cache can reduce read latency, but verification and parallel I/O also cost time. No speedup is guaranteed.
+
+The cache contains licensed weight data. Keep it private. On the local app data drive the folder is `%LOCALAPPDATA%/Kiku/Drama3/ssd`. For another destination look for `Kiku-SSD-Cache` at the drive root. Switching modes retains the cache. To reclaim the space, return to **Model drive**, close Studio and its host, and remove only the matching `.stripe` file listed in the profile's `drama3-local.json`. Run the original registration command again after removing the file to reset the registration.
+
+For manual setup, append `--ssd E:/KikuCache` to the Drama 3 registration with `--weights`. Use existing folders on separate local SSDs. Adding a second `--ssd F:/KikuCache` splits the extra data into roughly 10 GiB per drive. This three-drive layout has been tested with synthetic files only. The setup command itself authorizes creation of those files.
+
+**Validation** used a full verified cache on a second physical NVMe SSD. Reading 160 sampled experts across all 40 layers produced 480 MiB identical to direct reads. Synthetic tests cover missing and damaged files. These checks cover storage integrity. End-to-end speech performance with this new Studio reader and live Discord calls remain unmeasured.
+
+### Fish text compatibility
+
+![Separate Conversation and Brain building preferences with the current fallback models, using sample data](media/kiku-fish-settings.png)
+
+**Conversation** and **Brain building** each save a preference per local Fish voice. **Dedicated** keeps the configured text model. **Share if verified** records a preference for a compatible version. It defaults on for conversation and off for Brain building. The current speech checkpoints have no enabled shared text route. Selecting either preference leaves the existing text models and endpoints intact. Kiku does not send prompts to the Fish API as a fallback.
+
+In isolated local tests, Drama 3 and S2-Pro each passed **0 of 28** short text checks. Seven prompts covered instructions, arithmetic in English and German, a supplied fact, memory extraction, a greeting to ignore and a Brain tool request. Four prompt variants used greedy decoding with up to 24 output tokens. The test required a correct short answer or equivalent JSON and an end marker. A separate experimental S2-Pro Fast worker passed **0 of 14**. These results apply to the tested checkpoints and prompts. They do not measure voice quality. A model serving both text and speech would still need concurrent listening and speaking to support full duplex.
 
 ### Speech APIs
 
