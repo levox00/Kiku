@@ -59,9 +59,20 @@ export function startControlBridge({ dataDir, port = 8765, handlers = {}, onRequ
       if ((method !== 'GET' || privateGet(url.pathname)) && !auth) return send(res, 401, { error: 'Unauthorized.' });
       let body = null;
       if (method !== 'GET') {
-        let raw = '';
-        for await (const chunk of req) { raw += chunk; if (raw.length > MAX_BODY) return send(res, 413, { error: 'Body too large.' }); }
-        try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'Invalid JSON.' }); }
+        // A server avatar is the only larger payload. Keep byte limits and UTF-8
+        // intact even when a nickname spans more than one network chunk.
+        const profile = method === 'POST' && url.pathname === '/api/integrations';
+        const limit = profile ? 530 * 1024 : MAX_BODY;
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > limit) return send(res, 413, { error: 'Body too large.' });
+          chunks.push(chunk);
+        }
+        try { body = size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; }
+        catch { return send(res, 400, { error: 'Invalid JSON.' }); }
+        if (size > MAX_BODY && body?.page !== 'profile') return send(res, 413, { error: 'Body too large.' });
       }
       const out = await route({ method, url, body, auth, req, res });
       if (out === STREAM) {

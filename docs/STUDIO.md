@@ -333,6 +333,30 @@ video. Right-clicking a name in the inspector opens the picker directly.
 
 [![Hovering over Alex in the inspector highlights linked memories on the lavender Brain graph](media/kiku-inspector.png)](media/kiku-inspector.png)
 
+### Server profile
+
+In **Personality → Server profile**, choose a connected Discord server. The page shows the current **Discord name** and **Conversation name** separately.
+
+1. Enter a **Server nickname** of up to 32 characters. To edit or clear it, the bot needs **Change Nickname** in that server.
+2. Select **Choose picture** to preview a PNG or JPEG up to 8 MiB and 4096 pixels per side. Studio crops the center locally and sends a 256 × 256 PNG to Discord when you save. For an existing picture, Studio shows whether the server uses its own avatar or the global one.
+3. Enable **Use Discord name in conversations** if the bot should use that name when speaking or writing. You can enable this without changing an existing Discord nickname.
+4. Choose **Save** for the selected server. **Cancel** drops unsaved edits. **Reset nickname** and **Reset picture** let you restore the corresponding Discord defaults independently.
+
+With the switch on, the bot follows changes to its own nickname on this server. If it has no nickname, it uses its Discord display name. Chat and Cascade use the name on the next reply. Rejoin a Duplex call to update the character card. Mention the bot as usual in chat. Both the inherited name and “Kiku” work for spoken commands in transcribed calls. How reliably a model follows the name in free conversation depends on the model.
+
+The switch starts off. Turning it off restores the usual conversation identity and leaves the Discord profile in place. The global bot profile, saved characters, voice selection and other servers keep their settings.
+
+[![Server profile showing a Discord nickname, server picture controls and the conversation name switch](media/kiku-server-profile.png)](media/kiku-server-profile.png)
+
+<details>
+<summary>Character settings</summary>
+
+[![Personality with the character settings and separate Server profile tab](media/kiku-personality.png)](media/kiku-personality.png)
+
+</details>
+
+The preview uses synthetic data. Tests used a simulated Discord connection and local image processing. No live server was edited during verification.
+
 ### Discord integrations
 
 Start with **Discord → Chat**. Select a server and one channel, enable **Chat**
@@ -445,13 +469,6 @@ conversation and voice. This preview uses demo models.
 <summary>Earlier desktop previews and recorded offline test</summary>
 
 These captures show the previous interface. The navigation and colors have changed.
-
-<details>
-<summary>Personality presets</summary>
-
-[![Personality page with the AI name, editing modes and three demo presets](media/kiku-personality.png)](media/kiku-personality.png)
-
-</details>
 
 <details>
 <summary>Navigation demo</summary>

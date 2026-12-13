@@ -9,8 +9,8 @@ import { IntegrationVision, visionSection, validateVision } from './integration-
 import { autonomyPage, validateAutonomy } from './autonomy-page.js';
 import { ConversationAutonomy } from './autonomy.js';
 import { VoiceRecovery } from './voice-recovery.js';
+import { ServerProfiles, voiceAddress } from './server-profile.js';
 
-const voiceRequest = text => String(text).trim().match(/^(?:(?:hey|hi|hallo|okay|ok)[, ]+)?kiku[\s,.:!?-]+(.+)$/isu)?.[1]?.trim();
 const supported = [ChannelType.GuildText,ChannelType.GuildVoice];
 const view = [P.ViewChannel,P.SendMessages];
 const packet = text => ({content:String(text).slice(0,1900),allowedMentions:noPing,flags:MessageFlags.SuppressEmbeds});
@@ -20,7 +20,8 @@ export class DiscordIntegrations {
     Object.assign(this,{client,session,now,track,serious});
     const report = (guild,page,detail) => this.config.report(guild,page,detail);
     const settings = (guild,page='actions') => this.config.get(guild,page);
-    const deps = {client,store,operators,dataDir,session,now,ask,speak,joinCall,report,settings};
+    this.profiles = new ServerProfiles({client,store,now});
+    const deps = {serverName:id=>this.profiles.name(id),client,store,operators,dataDir,session,now,ask,speak,joinCall,report,settings};
     this.seen = new WeakMap();
     this.messages = new Set();
     this.config = new IntegrationSettings({client,store,
@@ -65,7 +66,15 @@ export class DiscordIntegrations {
 
   control(request) {
     if (request.method === 'GET') this.track(this.sounds.discover());
-    return this.config.control(request);
+    const view = req => {
+      const result=this.config.control(req);
+      for (const server of result.servers)
+        server.pages.push(this.profiles.page(this.client.guilds.cache.get(server.id)));
+      return result;
+    };
+    if (request.method==='POST' && request.body?.page==='profile')
+      return this.profiles.save(request.body).then(()=>view({method:'GET'}));
+    return view(request);
   }
   persona(args) {
     if (!args.guildId) return '';
@@ -76,7 +85,8 @@ export class DiscordIntegrations {
       .some(page=>this.config.get(guildId,page).enabled);
     if (!active) return '';
     const safety = this.config.get(guildId,'safety');
-    let message = 'Discord integrations are on. Say “Kiku” before a request. Confirm actions in voice chat. Recaps and social profiles need opt-in.';
+    const name=this.profiles.name(guildId) || 'Kiku';
+    let message = 'Discord integrations are on. Say “'+name+'” before a request. Confirm actions in voice chat. Recaps and social profiles need opt-in.';
     const cfg = this.config.get(guildId,'autonomy');
     if (cfg.enabled) {
       message += ' Autonomy can choose when to speak.';
@@ -137,7 +147,7 @@ export class DiscordIntegrations {
   }
   // Drafts can contain only the first few words of a command.
   candidate(candidate) {
-    return /^(?:(?:hey|hi|hallo|okay|ok)[, ]+)?kiku\b/iu.test(candidate.text?.trim()) ? {...candidate,text:''} : candidate;
+    return voiceAddress(candidate.text,this.profiles.name(this.session()?.guildId)) !== undefined ? {...candidate,text:''} : candidate;
   }
   async dispatch(ctx,kind,addressed,serious=false) {
     if (!ctx.isCurrent()) return;
@@ -173,7 +183,7 @@ export class DiscordIntegrations {
   // consume private commands. Async work is tied to the same mic and call.
   onFinal({session,userId,text,eventId,isCurrent}) {
     this.autonomy.interrupt();
-    const request = voiceRequest(text);
+    const request = voiceAddress(text,this.profiles.name(session.guildId));
     let kind = this.kind(request, 'voice');
     if (!isCurrent() || this.closed) return !!kind;
     const guild = this.client.guilds.cache.get(session.guildId);

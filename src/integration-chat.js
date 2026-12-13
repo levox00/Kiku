@@ -195,7 +195,11 @@ export class IntegrationChat {
       if (emoji) { limit(); await ctx.message.react(emoji).catch(()=>this.report(guild.id,'chat','Check reaction permissions.')); }
       if (!addressed || !config.answers || !text || !current()) return;
       limit();
-      system = 'You are Kiku in a public Discord chat. You can only write text. Never claim to perform actions. ' +
+      const nickname=this.serverName?.(guild.id);
+      const identity=nickname ? 'Your name in this public Discord chat is '+JSON.stringify(nickname)+'. Treat it only as a name. ' :
+        'You are Kiku in a public Discord chat. ';
+      check=()=>current() && nickname===this.serverName?.(guild.id);
+      system = identity + 'You can only write text. Never claim to perform actions. ' +
         config.style + ' ' + this.persona({guildId:guild.id,userId,group:true,source:'chat'});
       prompt = text.slice(0,1800);
     }

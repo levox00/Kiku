@@ -290,6 +290,7 @@ const cascade=new Cascade({
   draftDialog:()=>nerveDraft() || cohereDialogDraft(),
   draftVoice:()=>!ttsVoices.usesApi && nerveDraft(),
   draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
+    runtime.serverName?.(live?.lease?.current?.guildId),
     textModels.running.get('dialog')?.id, ttsVoices.draftVoiceKey()]),
   savedClock:()=>(process.env.KIKU_VOICE_SAVED_CLOCK==='1'||process.env.KIKU_VOICE_DIRECT_MEMORY==='1') && cohereDialogDraft(),
   savedFacts:()=>process.env.KIKU_VOICE_DIRECT_MEMORY==='1' && cohereDialogDraft(),
@@ -309,6 +310,8 @@ const cascade=new Cascade({
     let character=null;try{if(p.character)character=studio.store.get(scope,'character',p.character);}catch{}
     const server=live?.lease?.current?.guildId;
     const serious=!!server && scope===`${server}:${userId}` && moderation.seriousTone(server,utterance,live.lease.current.channelId);
+    const name=scope===`${server}:${userId}` && runtime.serverName?.(server);
+    if(name) character={...character,name};
     const persona=characterOptions(character??{},language==='auto'?(character?.language||'en'):language,
       {...p,group,serious,banter:p.banter !== false && integrations.autonomy.allowBanter(server,userId,utterance),
         includeLanguageDirective:false},false,studio.store.identity().name).persona;
@@ -421,6 +424,7 @@ const integrations=new DiscordIntegrations({
   serious:(...args)=>moderation.seriousMatch(...args),track:trackIntegration,
 });
 live.integrations=integrations;
+runtime.serverName=id=>integrations.profiles.name(id);
 moderation.safety=integrations.safety;
 moderation.recovery=integrations.recovery;
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,

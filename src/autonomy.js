@@ -10,8 +10,8 @@ const sensitive = mood => ['low','stressed','tired'].includes(mood);
 // Decisions use the current call only. The optional topic is kept in RAM until
 // the next turn or a single attempt. Commands never reach the topic buffer.
 export class ConversationAutonomy {
-  constructor({social, settings, session, client, store, ask, speak, now, report, serious, random = Math.random}) {
-    Object.assign(this,{social,settings,session,client,store,ask,speak,now,report,serious,random});
+  constructor({social, settings, session, client, store, ask, speak, now, report, serious, serverName, random = Math.random}) {
+    Object.assign(this,{social,settings,session,client,store,ask,speak,now,report,serious,serverName,random});
     this.calls = new WeakMap();
   }
   state(call) {
@@ -36,7 +36,7 @@ export class ConversationAutonomy {
     this.interrupt();
     const normalized = words(text);
     const line = start(normalized);
-    const direct = addressed(line,'kiku') || addressed(line,words(cfg.alias));
+    const direct = addressed(line,'kiku') || addressed(line,words(cfg.alias)) || addressed(line,words(this.serverName?.(guild) || ''));
     const serious = this.serious(guild,text,call.channelId) || distress.test(normalized);
     const channel = this.client.guilds.cache.get(guild)?.channels.cache.get(call.channelId);
     const other = !direct && call.group && [...(channel?.members?.values() ?? [])].some(member =>

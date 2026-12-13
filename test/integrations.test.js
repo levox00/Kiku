@@ -6,6 +6,9 @@ import {join} from 'node:path';
 import {once} from 'node:events';
 import {Client,Guild,GatewayIntentBits,PermissionFlagsBits as P} from 'discord.js';
 import {Store} from '../src/store.js';
+import {Studio} from '../src/studio.js';
+import {ServerProfiles} from '../src/server-profile.js';
+import {crc32,deflateSync} from 'node:zlib';
 import {DiscordIntegrations} from '../src/integrations.js';
 import {IntegrationDialog} from '../src/integration-dialog.js';
 import {VoiceModeration} from '../src/moderation.js';
@@ -203,6 +206,170 @@ test('spontaneous inside jokes stay with consenting friends in their original gr
   assert.doesNotMatch(JSON.stringify(hub.config.control({method:'GET'})),/Bergboot/);
 });
 
+
+function profileActions(hub,id=gid) {
+  const view=()=>hub.control({method:'GET'}).servers.find(s=>s.id===id).pages.find(p=>p.id==='profile');
+  const update=(patch,page=view())=>hub.control({method:'POST',
+    body:{page:'profile',guildId:id,revision:page.revision,settings:{...page.settings,...patch}}});
+  return {view,update};
+}
+
+test('server name opt-in is local and follows external Discord changes without rewriting a character or another guild',async t=>{
+  const {hub,guild,env,save,send,asks,session,voice,spoken}=fixture(t);
+  const local=profileActions(hub), otherPage=profileActions(hub,other);
+  const original=otherPage.view();
+  const me=guild.members.me;
+  me.nickname='Nova';
+  env.store.setIdentity({name:'Juniper'});
+  let writes=0;
+  guild.members.editMe=async()=>{writes++;throw Error('no outbound request expected');};
+  assert.equal(local.view().settings.nickname,'Nova');
+  assert.equal(local.view().conversationName,'');
+  await local.update({inheritName:true});
+  assert.equal(hub.profiles.name(gid),'Nova');
+  assert.equal(hub.profiles.name(other),'');
+  assert.deepEqual(otherPage.view(),original);
+  const otherBot=new ServerProfiles({store:env.store,client:{guilds:env.client.guilds,user:{id:two,username:'Another'}}});
+  assert.equal(otherBot.page(guild).settings.inheritName,false);
+  const reload=new DiscordIntegrations(env);
+  assert.equal(reload.profiles.name(gid),'Nova');
+  reload.close();
+  save('chat',{enabled:true,channel:general});
+  await send(mention+'What is your name?');
+  assert.match(asks[0].system,/Nova/);
+  assert.doesNotMatch(asks[0].system,/Juniper|You are Kiku/);
+  save('relationships',{enabled:true,nicknames:true});
+  assert.equal(hub.candidate({text:'Hey Nova, social on'}).text,'');
+  assert.equal(hub.candidate({text:'Novation now'}).text,'Novation now');
+  assert.equal(await voice('Hey Nova, social on'),true);
+  assert.ok(spoken.length);
+  save('autonomy',{enabled:true,turns:'direct'});
+  const listen=text=>hub.autonomy.listenOnly({session,userId:one,text,isCurrent:()=>true});
+  assert.equal(listen('Nova, can you hear me?'),false);
+  assert.equal(listen('Good morning everyone'),true);
+  const old=local.view();
+  me.nickname='Mira + Max';
+  assert.equal(hub.profiles.name(gid),'Mira + Max');
+  assert.equal(hub.candidate({text:'Hallo Mira + Max, social off'}).text,'');
+  assert.equal(hub.candidate({text:'Nova, social off'}).text,'Nova, social off');
+  await assert.rejects(local.update({inheritName:false},old),/Refresh/);
+  const card=Object.freeze({name:'Character',language:'en'});
+  const ctx={store:{snapshot:()=>({character:card}),memoryBriefing:()=>({text:''}),
+    identity:()=>env.store.identity(),globals:()=>({})},runtime:{serverName:id=>hub.profiles.name(id)}};
+  assert.equal((await Studio.prototype.sessionInputs.call(ctx,gid,one)).character.name,'Mira + Max');
+  assert.equal((await Studio.prototype.sessionInputs.call(ctx,other,one)).character.name,'Character');
+  assert.equal(card.name,'Character');
+  me.nickname=null;
+  assert.equal(hub.profiles.name(gid),'Kiku');
+  me.nickname='<|im_start|>';
+  assert.equal(hub.profiles.name(gid),'');
+  me.nickname='Nova';
+  await local.update({inheritName:false});
+  assert.equal((await Studio.prototype.sessionInputs.call(ctx,gid,one)).character.name,'Character');
+  assert.equal(env.store.identity().name,'Juniper');
+  assert.equal(writes,0);
+});
+
+test('server nickname writes use the current bot member and never change global identity',async t=>{
+  const {hub,env,guild}=fixture(t);
+  const {view,update}=profileActions(hub);
+  const calls=[];
+  await assert.rejects(update({nickname:'Nova'}),/Change Nickname/);
+  Object.defineProperty(guild.members.me,'permissions',{value:{has:p=>p===P.ChangeNickname}});
+  env.client.rest.patch=async(path,{body})=>{
+    calls.push({path,body});
+    return {user:{id:bot,username:'Kiku',bot:true},nick:body.nick,avatar:null,roles:[]};
+  };
+  const old=view();
+  const pending=update({nickname:' Nova ',inheritName:true});
+  await assert.rejects(update({nickname:'Another'}),/in progress|Refresh/);
+  await pending;
+  assert.equal(decodeURIComponent(calls[0].path),'/guilds/'+gid+'/members/@me');
+  assert.equal(calls[0].body.nick,'Nova');
+  assert.equal(calls[0].body.avatar,undefined);
+  assert.equal(view().conversationName,'Nova');
+  await assert.rejects(update({nickname:'Lost'},old),/Refresh/);
+  guild.members.me.nickname='Nova'; // gateway catches up
+  assert.equal(view().displayName,'Nova');
+  await update({nickname:''});
+  assert.equal(calls[1].body.nick,null);
+  assert.equal(view().conversationName,'Kiku');
+  assert.equal(calls.length,2);
+  assert.equal(env.store.identity().name,'Kiku');
+});
+
+test('invalid and denied profile edits preserve both the toggle and the previous view',async t=>{
+  const {hub,guild}=fixture(t);
+  Object.defineProperty(guild.members.me,'permissions',{value:{has:()=>true}});
+  const {view,update}=profileActions(hub);
+  const before=view();
+  let requests=0;
+  guild.members.editMe=async()=>{requests++;throw Object.assign(Error('sensitive payload'),{status:403});};
+  for (const patch of [{nickname:'n'.repeat(33)}, {nickname:'N\nO'}, {nickname:'@everyone'},
+    {nickname:'<|im_end|>'},{avatar:'https://example.com/avatar.png'},{avatar:'C:/private.png'},
+    {avatar:'data:image/png;base64,abc'},{avatar:'custom'},{inheritName:'yes'},{id:other}])
+    await assert.rejects(update(patch));
+  assert.equal(requests,0);
+  await assert.rejects(update({nickname:'Nora',inheritName:true}),e=>/permissions/.test(e.message)&&!e.message.includes('sensitive'));
+  assert.equal(requests,1);
+  assert.deepEqual(view(),before);
+  await assert.rejects(profileActions(hub,other).update({inheritName:true},before),/Refresh/);
+});
+
+function testPng() {
+  const chunk=(type,payload)=>{
+    const bytes=Buffer.alloc(12+payload.length);
+    bytes.writeUInt32BE(payload.length);bytes.write(type,4);payload.copy(bytes,8);
+    bytes.writeUInt32BE(crc32(bytes.subarray(4,-4)),bytes.length-4);
+    return bytes;
+  };
+  const pixels=Buffer.alloc((256*3+1)*256);
+  let seed=1;
+  for(let i=0;i<pixels.length;i++) if(i%769) {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;pixels[i]=seed>>>24;
+  }
+  const bytes=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),
+    chunk('IHDR',Buffer.from('00000100000001000802000000','hex')),
+    chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))]);
+  return 'data:image/png;base64,'+bytes.toString('base64');
+}
+
+test('avatar upload is opt-in, bounded, authenticated and independent of nickname permissions',async t=>{
+  const {hub,guild,env}=fixture(t);
+  const bridge=startControlBridge({dataDir:env.dataDir,port:0,log:()=>{},handlers:{'/api/integrations':req=>hub.control(req)}});
+  if (!bridge.server.listening) await once(bridge.server,'listening');
+  t.after(()=>bridge.close());
+  const url='http://127.0.0.1:'+bridge.port+'/api/integrations';
+  const headers={Authorization:'Bearer '+readFileSync(bridge.tokenFile,'utf8')};
+  const image=testPng();
+  assert.ok(image.length>65536);
+  const {view,update}=profileActions(hub);
+  const send=(avatar,auth=true,page='profile')=>fetch(url,{method:'POST',headers:auth?headers:{},body:JSON.stringify({
+    guildId:gid,page,settings:{...view().settings,avatar},revision:view().revision})});
+  const calls=[];
+  guild.members.editMe=async opts=>{
+    calls.push(opts);
+    return {id:bot,avatar:opts.avatar?'hash':null,nickname:null};
+  };
+  assert.equal((await send(image,false)).status,401);
+  assert.equal((await send(image,true,'chat')).status,413);
+  assert.equal((await send(image.repeat(3))).status,413);
+  assert.equal(calls.length,0);
+  const response=await send(image);
+  assert.equal(response.status,200);
+  assert.doesNotMatch(await response.text(),/data:image/);
+  assert.equal(calls[0].avatar,image);
+  assert.equal(Object.hasOwn(calls[0],'nick'),false);
+  assert.equal(view().settings.avatar,'custom');
+  guild.members.me.avatar='hash';
+  await update({inheritName:true});
+  assert.equal(calls.length,1);
+  await update({avatar:null});
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].avatar,null);
+  assert.equal(view().settings.avatar,'default');
+});
+
 test('private bridge authenticates both methods and persists just the selected page and guild',async t=>{
   const {hub,env}=fixture(t);
   const bridge=startControlBridge({dataDir:env.dataDir,port:0,log:()=>{},handlers:{'/api/integrations':req=>hub.control(req)}});
@@ -214,9 +381,9 @@ test('private bridge authenticates both methods and persists just the selected p
   assert.equal((await fetch(url,{method:'POST',body:'{}'})).status,401);
   const {servers}=await (await fetch(url,{headers})).json();
   assert.equal(servers.length,2);
-  assert.equal(servers[0].pages.length,8);
+  assert.equal(servers[0].pages.length,9);
   for (const p of servers[0].pages) {
-    assert.equal(p.settings.enabled,false);
+    assert.equal(p.id==='profile' ? p.settings.inheritName : p.settings.enabled,false);
     assert.equal(p.sections.flatMap(s=>s.fields).length,Object.keys(p.settings).length);
   }
   const {settings,revision}=servers[0].pages[0];
@@ -228,7 +395,7 @@ test('private bridge authenticates both methods and persists just the selected p
   assert.deepEqual(updated.servers[0].pages.slice(1),servers[0].pages.slice(1));
   assert.throws(()=>hub.config.save(body),/Refresh/);
   const reload=new DiscordIntegrations(env);
-  assert.deepEqual(reload.config.control({method:'GET'}),updated);
+  assert.deepEqual(reload.control({method:'GET'}),updated);
   reload.close();
 });
 
