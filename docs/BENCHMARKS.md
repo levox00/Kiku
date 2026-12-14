@@ -655,7 +655,7 @@ continues after the lookup deadline.
 Cohere Nano was a completed-clip prototype with a scripted 120 ms packet gap.
 Its behavior with natural pauses, continuous silence packets and overlapping
 speakers remains unverified. These experiments include development changes.
-Users can run the shipped WAV test directly from Test Center.
+Use **Choose test audio** in Test Center to run the voice speed test.
 [Cohere Transcribe documentation](https://docs.cohere.com/v2/docs/transcribe) · [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0)
 
 ## Qwen3.5 4B Q6_K with a reusable dialog prompt
@@ -2337,7 +2337,7 @@ model generated a reply with the free-memory report simulated at
 
 ## Compare on your system
 
-Use the same WAV and language in **Test Center → Voice speed test**. Record
+Use the same recording and language in **Test Center → Voice speed test**. Record
 one first run and several repeats, and verify that the transcript and reply
 make sense. Include GPU, driver, runtime, model IDs, background load and the
 first-audio and full-output measurements. Compare timings from the same

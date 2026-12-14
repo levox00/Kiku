@@ -47,7 +47,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>Kiku rejoint le salon mais reste muet</summary>
 
-Vérifiez le droit **Speak** dans le salon et attendez la fin du chargement des modèles. Dans **Test Center → Voice speed test**, essayez un court WAV non compressé. Le [test hors ligne](../../control/docs/TEST_STUDIO.md) affiche les durées sans jouer de son.
+Vérifiez le droit **Speak** dans le salon et attendez la fin du chargement des modèles. Dans **Test Center → Voice speed test**, essayez un court enregistrement, par exemple en MP3 ou en FLAC. Le [test hors ligne](../../control/docs/TEST_STUDIO.md) affiche les durées sans jouer de son.
 
 </details>
 
@@ -87,7 +87,7 @@ Choisissez un serveur dans **Discord → Moderation → Rules** pour vérifier l
 
 ## Mesures de performance
 
-Le test WAV mesure la durée de chaque étape. La relecture locale en Opus mesure le délai entre la fin de la parole et la première trame audible. [Comparer sur votre matériel](../../docs/BENCHMARKS.md#compare-on-your-system).
+Le test vocal mesure la durée de chaque étape. La relecture locale en Opus mesure le délai entre la fin de la parole et la première trame audible. [Comparer sur votre matériel](../../docs/BENCHMARKS.md#compare-on-your-system).
 
 ## Communauté
 

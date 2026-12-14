@@ -47,7 +47,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>機器人已進入頻道卻沒有聲音</summary>
 
-確認頻道的 **Speak** 權限並等候模型載入。在 **Test Center → Voice speed test** 開啟一段未壓縮的 WAV 音訊。[離線測試](../../control/docs/TEST_STUDIO.md)只顯示各階段耗時，不會播放聲音。
+確認頻道的 **Speak** 權限並等候模型載入。在 **Test Center → Voice speed test** 開啟一段簡短的錄音，例如 MP3 或 FLAC 檔案。[離線測試](../../control/docs/TEST_STUDIO.md)只顯示各階段耗時，不會播放聲音。
 
 </details>
 
@@ -87,7 +87,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## 效能測試
 
-WAV 測試會記錄各階段耗時。本機 Opus 重播測量從說話結束到聽見第一個音訊影格的延遲。[在自己的電腦上比較結果](../../docs/BENCHMARKS.md#compare-on-your-system)。
+語音測速會記錄各階段耗時。本機 Opus 重播測量從說話結束到聽見第一個音訊影格的延遲。[在自己的電腦上比較結果](../../docs/BENCHMARKS.md#compare-on-your-system)。
 
 ## 社群
 

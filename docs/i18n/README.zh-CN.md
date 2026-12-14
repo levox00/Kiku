@@ -47,7 +47,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>机器人已进入频道却没有声音</summary>
 
-检查频道的 **Speak** 权限，等待模型加载完成。在 **Test Center → Voice speed test** 中打开一段未压缩的 WAV 音频。[离线测试](../../control/docs/TEST_STUDIO.md)只显示各阶段耗时，不会播放声音。
+检查频道的 **Speak** 权限，等待模型加载完成。在 **Test Center → Voice speed test** 中打开一段简短的录音，例如 MP3 或 FLAC 文件。[离线测试](../../control/docs/TEST_STUDIO.md)只显示各阶段耗时，不会播放声音。
 
 </details>
 
@@ -87,7 +87,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## 性能测试
 
-WAV 测试会记录每个阶段的耗时。本地 Opus 回放测量从说话结束到听见第一帧音频的延迟。[在自己的电脑上比较结果](../../docs/BENCHMARKS.md#compare-on-your-system)。
+语音测速会记录每个阶段的耗时。本地 Opus 回放测量从说话结束到听见第一帧音频的延迟。[在自己的电脑上比较结果](../../docs/BENCHMARKS.md#compare-on-your-system)。
 
 ## 社区
 

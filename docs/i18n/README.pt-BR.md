@@ -47,7 +47,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>A Kiku entra no canal, mas fica em silêncio</summary>
 
-Confira a permissão **Speak** no canal e aguarde o carregamento dos modelos. Teste um WAV curto sem compressão em **Test Center → Voice speed test**. O [teste offline](../../control/docs/TEST_STUDIO.md) mostra os tempos sem reproduzir o áudio.
+Confira a permissão **Speak** no canal e aguarde o carregamento dos modelos. Teste uma gravação curta, por exemplo em MP3 ou FLAC em **Test Center → Voice speed test**. O [teste offline](../../control/docs/TEST_STUDIO.md) mostra os tempos sem reproduzir o áudio.
 
 </details>
 
@@ -87,7 +87,7 @@ Selecione um servidor em **Discord → Moderation → Rules** para conferir as p
 
 ## Desempenho
 
-O teste WAV mede o tempo de cada etapa. A reprodução local de Opus mede o intervalo entre o fim da fala e o primeiro quadro de áudio audível. [Compare no seu computador](../../docs/BENCHMARKS.md#compare-on-your-system).
+O teste de voz mede o tempo de cada etapa. A reprodução local de Opus mede o intervalo entre o fim da fala e o primeiro quadro de áudio audível. [Compare no seu computador](../../docs/BENCHMARKS.md#compare-on-your-system).
 
 ## Comunidade
 

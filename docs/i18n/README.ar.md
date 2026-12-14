@@ -65,7 +65,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>ينضم Kiku إلى القناة لكنه يظل صامتًا</summary>
 
-تحقّق من صلاحية **Speak** في القناة وانتظر تحميل النماذج. جرّب ملف WAV قصيرًا غير مضغوط في **Test Center → Voice speed test**. يعرض [الاختبار دون اتصال](../../control/docs/TEST_STUDIO.md) زمن كل مرحلة دون تشغيل الصوت.
+تحقّق من صلاحية **Speak** في القناة وانتظر تحميل النماذج. جرّب تسجيلًا قصيرًا بصيغة MP3 أو FLAC مثلًا في **Test Center → Voice speed test**. يعرض [الاختبار دون اتصال](../../control/docs/TEST_STUDIO.md) زمن كل مرحلة دون تشغيل الصوت.
 
 </details>
 
@@ -113,7 +113,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## قياس الأداء
 
-يقيس اختبار WAV مدة كل مرحلة. أما إعادة تشغيل Opus محليًا فتقيس الزمن بين انتهاء الكلام وأول إطار صوتي مسموع. [قارن النتائج على جهازك](../../docs/BENCHMARKS.md#compare-on-your-system).
+يقيس اختبار الصوت مدة كل مرحلة. أما إعادة تشغيل Opus محليًا فتقيس الزمن بين انتهاء الكلام وأول إطار صوتي مسموع. [قارن النتائج على جهازك](../../docs/BENCHMARKS.md#compare-on-your-system).
 
 ## المجتمع
 

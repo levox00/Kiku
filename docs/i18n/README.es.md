@@ -47,7 +47,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>Kiku entra al canal pero no habla</summary>
 
-Comprueba **Speak** en el canal y espera a que se carguen los modelos. Prueba un WAV corto sin comprimir en **Test Center → Voice speed test**. La [prueba sin conexión](../../control/docs/TEST_STUDIO.md) muestra tiempos sin reproducir audio.
+Comprueba **Speak** en el canal y espera a que se carguen los modelos. Prueba una grabación corta, por ejemplo en MP3 o FLAC en **Test Center → Voice speed test**. La [prueba sin conexión](../../control/docs/TEST_STUDIO.md) muestra tiempos sin reproducir audio.
 
 </details>
 
@@ -87,7 +87,7 @@ Selecciona un servidor en **Discord → Moderation → Rules** para revisar los 
 
 ## Rendimiento
 
-La prueba WAV mide el tiempo de cada etapa. La reproducción local de Opus mide desde el fin del habla hasta el primer fotograma de audio audible. [Comparar en tu equipo](../../docs/BENCHMARKS.md#compare-on-your-system).
+La prueba de voz mide el tiempo de cada etapa. La reproducción local de Opus mide desde el fin del habla hasta el primer fotograma de audio audible. [Comparar en tu equipo](../../docs/BENCHMARKS.md#compare-on-your-system).
 
 ## Comunidad
 

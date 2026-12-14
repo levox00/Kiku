@@ -47,7 +47,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>参加した Kiku の声が聞こえないとき</summary>
 
-チャンネルの **Speak** 権限を確認し、モデルの読み込みを待ちます。**Test Center → Voice speed test** で短い非圧縮 WAV を試してください。[オフラインテスト](../../control/docs/TEST_STUDIO.md)では処理時間が表示され、音声は再生されません。
+チャンネルの **Speak** 権限を確認し、モデルの読み込みを待ちます。**Test Center → Voice speed test** でMP3 や FLAC などの短い録音を試してください。[オフラインテスト](../../control/docs/TEST_STUDIO.md)では処理時間が表示され、音声は再生されません。
 
 </details>
 
@@ -87,7 +87,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## ベンチマーク
 
-WAV テストは各処理の所要時間を測ります。ローカルの Opus 再生では発話終了から最初の音声フレームが聞こえるまでを測ります。[自分の環境で比較](../../docs/BENCHMARKS.md#compare-on-your-system)。
+音声テストは各処理の所要時間を測ります。ローカルの Opus 再生では発話終了から最初の音声フレームが聞こえるまでを測ります。[自分の環境で比較](../../docs/BENCHMARKS.md#compare-on-your-system)。
 
 ## コミュニティ
 

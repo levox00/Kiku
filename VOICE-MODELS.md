@@ -87,7 +87,7 @@ Für den separaten Betrieb mit Konsolenausgabe gibt es weiterhin `START.cmd`. Be
 4. Unter **Voices** kannst du mit demselben VoxCPM2-Modell zwischen **Voice Design** und **Reference audio** wechseln. Wähle eine gespeicherte Beschreibung oder eine Aufnahme von 1 bis 30 Sekunden, die du verwenden darfst. VoxCPM2 braucht dafür kein Transkript.
 5. Für neue Erinnerungen in Duplex-Calls unter **Settings → Voice → Full-duplex memory** die zusätzliche lokale Transkription einschalten. Das persönliche Auto-Memory bleibt eine separate Einstellung und ist standardmäßig aus. Ohne Sidechannel kann der Duplex-Pfad vorhandenen freigegebenen Kontext beim Callstart lesen, aber keine neuen Transkripte erzeugen.
 
-Über **Add reference audio** kannst du WAV, MP3, FLAC, M4A, AAC, Ogg, Opus, AIFF, MP4 oder WebM importieren. Verwende eine einzelne Tonspur ohne Video mit maximal 20 MB. Kiku prüft die Aufnahme mit FFprobe und speichert über FFmpeg eine lokale Mono-WAV-Kopie mit der ursprünglichen Abtastrate. Die Originaldatei bleibt unverändert. Qwen3-TTS Base und ZipVoice brauchen den genauen Wortlaut der Aufnahme. Chatterbox Turbo braucht mehr als 5 und höchstens 30 Sekunden. Für separate Discord-Sprachprofile gelten 3 bis 180 Sekunden. [Formate und Modellanforderungen](control/docs/TTS.md#reference-recordings)
+Über **Add reference audio** kannst du unter anderem WAV, MP3, FLAC, M4A, AAC, Ogg, Opus, AIFF, WMA, CAF, WavPack und reine Audioaufnahmen in MP4 oder WebM importieren. Verwende eine einzelne Tonspur ohne Video mit maximal 20 MB. Kiku prüft die Aufnahme mit FFprobe und speichert über FFmpeg eine lokale Mono-WAV-Kopie mit der Abtastrate des gewählten Modells. Die Dateiendung spielt dabei keine Rolle. Die Originaldatei bleibt unverändert. Qwen3-TTS Base und ZipVoice brauchen den genauen Wortlaut der Aufnahme. Chatterbox Turbo braucht mehr als 5 und höchstens 30 Sekunden. Für separate Discord-Sprachprofile gelten 3 bis 180 Sekunden. [Formate und Modellanforderungen](control/docs/TTS.md#reference-recordings)
 
 Unter **Settings → Runtime → Dialog Runtime** lassen sich Auto, CPU, CUDA oder Vulkan für den lokalen Dialogprozess wählen. Das CPU-Profil verwendet zwei Threads für die Ausgabe und vier für die Prompt-Verarbeitung. **22 layers** und **26 layers** verlagern die übrigen Schichten auf die CPU. Die Auswahl gilt beim nächsten Laden. [Einrichtung und Speicherabschätzung](control/docs/MODELS.md#dialog-gpu-offload)
 
@@ -98,7 +98,7 @@ Mehrtoken-Vorhersage des lokalen Dialogmodells testen. [Einrichtung](control/doc
 
 Für deutsche Solo-Cascade-Anrufe gibt es ein optionales CPU-Profil mit
 Cohere Transcribe 2 Nano und Parakeet v3 als Fallback. Die Modelle für
-den Offline-WAV-Test wählst du weiterhin separat. [Einrichtung](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
+den Offline-Sprachtest wählst du weiterhin separat. [Einrichtung](control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
 Mit **Qwen3.5 4B Q6_K** kann Cascade den Dialog bei kurzen Sprechpausen
 vorbereiten. Die experimentelle Option nutzt lokale Modelle und das
@@ -246,12 +246,12 @@ Geschwindigkeit und Erkennungsqualität müssen im eigenen Call geprüft werden.
 
 ## Messungen
 
-Benchmarks laufen lokal und nur, wenn kein Call oder Preview aktiv ist. Für ASR wird eine eigene lokale, unkomprimierte PCM- oder Float-WAV-Aufnahme benötigt. Wenn `assets/benchmark-english.wav` bereits vorhanden ist, wird diese weiterhin automatisch verwendet; sie ist nicht in jedem Paket enthalten. Alternativ `data/companion-studio/asr-benchmark.json` anlegen und dort den Dateipfad konfigurieren, zum Beispiel:
+Benchmarks laufen lokal und nur, wenn kein Call oder Preview aktiv ist. Für ASR kannst du eine lokale Aufnahme bis 120 Sekunden verwenden. **Choose test audio** und der ASR-Benchmark unterstützen dieselben Formate wie **Add reference audio**. Kiku wandelt die Aufnahme bei Bedarf vor der Messung in eine temporäre Mono-WAV-Datei mit 16 kHz und 16 Bit um. Wenn `assets/benchmark-english.wav` bereits vorhanden ist, wird diese weiterhin automatisch verwendet; sie ist nicht in jedem Paket enthalten. Alternativ `data/companion-studio/asr-benchmark.json` anlegen und dort den Dateipfad konfigurieren, zum Beispiel:
 
 ```json
-{ "wavPath": "C:/Users/Example/Music/asr-test.wav" }
+{ "wavPath": "C:/Users/Example/Music/asr-test.flac" }
 ```
 
-Ein relativer Pfad beginnt im Kiku-Projektordner. Die App lädt keine Testaufnahme aus dem Internet. Für vergleichbare ASR-Messungen dieselbe Aufnahme verwenden. Die Audiodauer wird aus den WAV-Daten gelesen; ungültige oder abgeschnittene Dateien werden vor dem Benchmark mit einer Fehlermeldung abgelehnt. Qwen-TTS nutzt die ausgewählte eigene Referenz. RTF ist Laufzeit / Dauer des erzeugten bzw. erkannten Audios; ein Wert unter 1 bedeutet schneller als Echtzeit. Eine einzelne Messung garantiert keine Call-Latenz. Kaltstart, freier VRAM und andere Programme beeinflussen die Ergebnisse erheblich.
+Ein relativer Pfad beginnt im Kiku-Projektordner. Die App lädt keine Testaufnahme aus dem Internet. Für vergleichbare ASR-Messungen dieselbe Aufnahme verwenden. Die Audiodauer ergibt sich aus den dekodierten Daten. Bei einem Fehler bricht Kiku den Import ab. Qwen-TTS nutzt die ausgewählte eigene Referenz. RTF ist Laufzeit / Dauer des erzeugten bzw. erkannten Audios; ein Wert unter 1 bedeutet schneller als Echtzeit. Eine einzelne Messung garantiert keine Call-Latenz. Kaltstart, freier VRAM und andere Programme beeinflussen die Ergebnisse erheblich.
 
 Falls die isolierte Qwen-Python-Umgebung erneut eingerichtet werden muss: `powershell -ExecutionPolicy Bypass -File setup/install-qwen-tts.ps1`. Diese verwendet Python 3.12 und verändert die vorhandenen Piper-/ONNX-Umgebungen nicht.

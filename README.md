@@ -58,13 +58,13 @@ Update to v0.16.1 or later and restart `KIKU-CONTROL.cmd` after your call. You c
 <details>
 <summary>Kiku joins but stays silent</summary>
 
-Check **Speak** in the channel and wait for the first model load. To isolate the voice pipeline, run **Test Center → Voice speed test** with a short uncompressed WAV. The [voice test](control/docs/TEST_STUDIO.md) reports timings without playing audio.
+Check **Speak** in the channel and wait for the first model load. To isolate the voice pipeline, run **Test Center → Voice speed test** with a short recording such as an MP3 or FLAC. The [voice test](control/docs/TEST_STUDIO.md) reports timings without playing audio.
 
 </details>
 
 ## Kiku Nerve
 
-Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or choose **Reference audio** to import an authorized 1–30 second recording. Kiku converts a local copy of WAV, MP3, FLAC, M4A, AAC, Ogg, Opus, AIFF and audio-only MP4 or WebM files. [Voice requirements](control/docs/TTS.md) · [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades)
+Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or choose **Reference audio** to import an authorized 1–30 second recording. Both audio pickers detect the format and convert a local copy for the selected model. Examples include WAV, MP3, FLAC, M4A, Opus, WMA and audio-only WebM. [Voice requirements](control/docs/TTS.md) · [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades)
 
 **During a Discord call**, open **Loaded models** to unload a worker and free memory. Choose **Resume models** for paused Cascade stages or load a compatible replacement in **Models**. Switching interrupts the current reply and keeps the call connected. [See the controls](docs/STUDIO.md#change-models-during-a-call).
 
@@ -142,7 +142,7 @@ To review the bot’s access, choose a server in **Discord → Moderation → Ru
 
 ## Benchmarks
 
-The WAV test measures each stage. Local Opus replay measures the delay from the end of speech to the first audible frame. [Compare results on your hardware](docs/BENCHMARKS.md#compare-on-your-system).
+The voice speed test measures each stage. Local Opus replay measures the delay from the end of speech to the first audible frame. [Compare results on your hardware](docs/BENCHMARKS.md#compare-on-your-system).
 
 ## Community
 

@@ -53,6 +53,8 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.29.1** · After your call, close Studio and the bot. Rebuild as in step 3 to update both audio pickers. Saved references and the `wavPath` setting still work.
+
 **Upgrading to v0.29.0** · Rebuild Studio as in step 3 after closing the application. Existing setups require no migration. [Kiku Lab](../control/docs/MODELS.md#kiku-lab) appears only on Windows accounts with a local preview catalog. It does not replace the live model selection.
 
 **Upgrading to v0.28.0** · Finish your call and close Studio and the bot. Update the source and build once as in step 3. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` to add **Kiku Studio** to Start. Future stable releases appear in the [Studio updates dialog](../control/docs/UI.md#studio-updates).
@@ -145,7 +147,7 @@ PyTorch setup.
 With CPU **Parakeet v3**, the continuation profile can join consecutive pieces
 of speech across a short pause. The **Cohere Transcribe 2 Nano** profile runs on
 CPU for German and uses Parakeet as its fallback. Both profiles are opt-in for
-solo calls. The Test Center WAV test uses the recognizer selected in **Models**.
+solo calls. The Test Center uses the recognizer selected for the speed test.
 [Parakeet continuation setup](../control/docs/ASR-SIDECHANNEL.md#experimental-continuation-profile) · [Cohere Nano setup](../control/docs/ASR-SIDECHANNEL.md#experimental-cohere-nano-profile)
 
 With Cohere Nano and local **Qwen3.5 4B Q6_K**, the optional dialogue draft
@@ -175,7 +177,7 @@ Salesforce uses an 80 GB GPU.
 </details>
 
 For an offline Cascade check, open **Test Center → Voice speed test** and choose
-a local voice and an uncompressed WAV. [Test Center guide](../control/docs/TEST_STUDIO.md)
+a local voice. Use **Choose test audio** to select a recording up to 120 seconds. [Test Center guide](../control/docs/TEST_STUDIO.md)
 
 <details>
 <summary>First Discord call checklist</summary>
@@ -212,11 +214,11 @@ from native Nemotron. [When playback resumes](../control/docs/PIPELINES.md#short
 In **Voices**, use the built-in Voice Design, save a new description or
 select **Reference audio** and import an authorized 1–30 second clip up to 20 MiB.
 Both modes use the same VoxCPM2 download. FFmpeg and FFprobe create and verify
-a local mono WAV copy. The original stays unchanged. Use a single audio track
+a local 16 kHz mono WAV copy for VoxCPM2. The original stays unchanged. Use a single audio track
 without video. [Formats and per-model requirements](../control/docs/TTS.md).
 This preview uses synthetic workspace data.
 
-[![VoxCPM2 reference audio importer showing supported formats while Voice Design remains active](media/kiku-reference-audio.png)](media/kiku-reference-audio.png)
+[![VoxCPM2 reference audio importer showing automatic conversion while Voice Design remains active](media/kiku-reference-audio.png)](media/kiku-reference-audio.png)
 
 <details>
 <summary>Design a voice from a description instead</summary>
@@ -602,7 +604,7 @@ cancel. Buttons and menus pick up your interface tint.
 **Test Center → Voice speed test** uses the same menus for speech recognition,
 conversation and voice. This preview uses demo models.
 
-[![Test Center showing the conversation menu with Qwen3.5 4B selected and 2B highlighted](media/kiku-test-center.png)](media/kiku-test-center.png)
+[![Test Center with Choose test audio below the three model selectors](media/kiku-test-center.png)](media/kiku-test-center.png)
 
 <details>
 <summary>Model library</summary>
@@ -656,7 +658,7 @@ to keyword search while the embedding worker starts.
 
 | Method | What it measures |
 | --- | --- |
-| Test Center WAV | Stage timings from a completed recording through recognition, dialogue and synthesis |
+| Voice speed test | Stage timings from a completed recording through recognition, dialogue and synthesis |
 | Local Opus replay | Time from the end of replayed speech to the first audible decoded frame at a local UDP receiver |
 
 The report records hardware, model settings, sample sizes and answer checks.

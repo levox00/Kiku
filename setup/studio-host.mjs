@@ -506,8 +506,8 @@ const globalCallStatus=()=>controlCallStatus(live,previewConnection);
 testStudio=new TestStudio({
   isBusy:()=>active||live.busy||closing||manager.switching||directModelOperations>0||modelJobs.status().running||!!unloadController?.status().running,
   reserve:()=>{active=true;},release:()=>{active=false;},
-  prepare:async({asrId,dialogId,ttsId},{wavPath})=>{
-    asrModels.testWav(wavPath);
+  withAudio:(wavPath,run)=>asrModels.withTestAudio(wavPath,run),
+  prepare:async({asrId,dialogId,ttsId})=>{
     const asr=ASR_MODELS.find(m=>m.id===asrId),dialog=TEXT_MODELS.find(m=>m.id===dialogId&&m.role==='dialog');
     const asrExe=asr?.backend==='transcribe.cpp'?asrHub.reduxExe:speechExe;
     if(asr?.backend==='nemotron-stream'){

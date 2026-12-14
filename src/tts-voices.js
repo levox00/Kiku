@@ -241,7 +241,10 @@ export class TtsVoices {
     const tmp = await mkdtemp(join(this.dir, 'import-'));
     try {
       const converted = join(tmp, 'reference.wav');
-      const {duration} = await prepareLocalReference(source, converted, this);
+      // Reference input differs from playback. VoxCPM2 encodes at 16 kHz
+      // and MOSS Nano at 48 kHz. Qwen Base, ZipVoice and Chatterbox use 24 kHz.
+      const rate = model === VOXCPM2.voiceId ? 16000 : model === 'moss' ? 48000 : 24000;
+      const {duration} = await prepareLocalReference(source, converted, this, rate);
       if (model === 'chatterbox-turbo' && duration <= 5) throw new Error('Chatterbox Turbo needs a reference recording longer than 5 seconds.');
       // Another selection or import can finish while the decoder is running.
       const previous = this.state;

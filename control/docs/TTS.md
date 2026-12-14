@@ -18,18 +18,23 @@ Nemotron and the conversation model to CPU before starting the call.
 
 Select a compatible model in **Voices**, enter an optional preset name and
 choose **Add reference audio**. Use a single speaker with permission. The file
-may contain one audio track and no video. Supported formats are WAV, MP3,
-FLAC, M4A, AAC, Ogg (.ogg and .oga), Opus, AIFF (.aif and .aiff), MP4 and WebM.
+must have a single audio track without video. Kiku detects the contents with
+FFprobe. The file picker accepts any extension, including no extension at all.
+Supported examples include WAV, MP3, FLAC, AAC, ALAC, M4A, Ogg, Opus, AIFF,
+WMA, CAF, AU, WavPack, MKA, MP2, AC-3 and audio-only MP4 or WebM. Decoding
+depends on the installed FFmpeg build. Playlists, URLs, protected streams and
+raw samples without format information cannot be imported.
 
-| Model | Length | Transcript |
-|---|---|---|
-| VoxCPM2, MOSS TTS Nano | 1–30 seconds | Optional |
-| Qwen3-TTS Base, ZipVoice | 1–30 seconds | Enter the exact words before importing |
-| Chatterbox Turbo | Over 5 seconds, up to 30 seconds | Optional |
+| Model | Mono PCM input | Length | Transcript |
+|---|---|---|---|
+| VoxCPM2 | 16 kHz | 1–30 seconds | Optional |
+| MOSS TTS Nano | 48 kHz | 1–30 seconds | Optional |
+| Qwen3-TTS Base, ZipVoice | 24 kHz | 1–30 seconds | Enter the exact words before importing |
+| Chatterbox Turbo | 24 kHz | Over 5 seconds, up to 30 seconds | Optional |
 
-Kiku accepts local recordings up to 20 MB. FFprobe checks the audio track and
-FFmpeg converts a local copy to mono 16-bit PCM WAV at the original sample
-rate. The model's worker handles any resampling. Kiku checks the decoded
+Choose the model before importing. Kiku accepts local recordings up to 20 MB.
+FFmpeg converts a local copy to 16-bit PCM WAV for the selected reference
+encoder. Playback can use a different sample rate. Kiku checks the decoded
 length, keeps the source file unchanged and never sends it to a speech API.
 Conversions and transcripts are saved under
 `data/companion-studio/tts-references` and `tts-voices.json`.
@@ -38,6 +43,11 @@ Choose a saved recording to switch voices for the next sentence.
 Discord's separate **Upload voice** dialog accepts the same file types for
 speech-to-speech profiles. It requires permission and a 3–180 second clip.
 Kiku converts this recording to 24 kHz mono before checking its quality.
+
+In an isolated CPU check, ZipVoice and MOSS both generated speech from the
+same synthetic stereo MP3 imported into their separate reference libraries.
+A simulated Discord attachment also passed through the installed Haru
+preprocessor, producing a 24 kHz mono reference without a live upload.
 
 [Isolated import tests](../../test/reference-audio.test.js) use real FFmpeg
 and FFprobe with synthetic recordings. The Discord test simulates the upload

@@ -8,7 +8,14 @@ Open **Test Center → Voice speed test** or choose **Voice speed test** in the 
 
 Use the **Speech recognition**, **Conversation** and **Voice** dropdowns to choose compatible installed models. A check mark shows the selection for the test. A menu is disabled when it has no eligible models or a test is running.
 
-The local test studio runs the chosen speech recognizer against a WAV recording,
+Select **Choose test audio** and pick one local recording up to 120 seconds.
+The same [audio formats](TTS.md#reference-recordings) work for tests and
+voice references. Tests have their own duration limit. The file can have
+any extension. A compatible 16 kHz mono 16-bit PCM WAV is used directly.
+Kiku converts other recordings to that format before starting the timer
+and removes the temporary file when the test succeeds or fails.
+
+The local test studio runs the chosen speech recognizer against the recording,
 passes its actual transcript to the selected conversation model, and sends that
 model's actual response to the selected voice. It consumes the generated PCM to
 measure first output and total generation; it does not play or save the audio.
@@ -16,13 +23,14 @@ measure first output and total generation; it does not play or save the audio.
 For an offline test, select a local voice. To include [online speech](../../docs/STUDIO.md#speech-apis),
 activate an API in **Voices** first. The **Voice** dropdown then includes that
 provider. The generated reply goes to the provider when the test reaches the
-voice stage. Charges may apply. The test WAV stays local.
+voice stage. Charges may apply. The recording stays local.
 
 This **sequential test** includes network time for online speech. It excludes
 microphone capture, Discord transport, Brain retrieval, personality context and
 the sentence-streaming overlap of a live conversation. It cannot determine
 recognition or answer quality. Use the same short recording when comparing
-models. The recognizer uses speech.cpp on CPU with four threads. The local
+models. Recognition uses the selected backend, including native Nemotron,
+speech.cpp or Parakeet Redux. The local
 dialog model and TTS voice become the active choices for subsequent calls.
 
 The timer starts just before ASR on the completed recording. `firstAudioSec`
@@ -34,12 +42,17 @@ can differ between cold and warm runs. No single result guarantees call latency.
 Tests are blocked during a call, preview or competing model operation, and
 calls, unloads and model jobs are blocked until the test finishes.
 
-`GET /api/test-studio` returns status, phase, the configured/default WAV path
+`GET /api/test-studio` returns status, phase, the configured/default audio path
 and whether the path exists. `POST /api/test-studio` requires the local bearer
-token and `{ "asrId", "dialogId", "ttsId", "wavPath" }`. The WAV path is
-optional; an empty path uses the configured default. A one-off path does not
-change the saved benchmark configuration. Input must be a readable RIFF/WAV of
-at most 120 seconds using 16/24/32-bit PCM or 32-bit floating-point samples.
+token and `{ "asrId", "dialogId", "ttsId", "wavPath" }`. The optional
+`wavPath` field keeps its original name for compatibility. An empty path
+uses the configured default. A one-off selection leaves the saved benchmark
+configuration unchanged. ASR benchmarks in **Models** also accept these
+formats through `asr-benchmark.json`.
+
+A local CPU check used 6.33 seconds of synthetic Piper speech encoded
+as a stereo MP3 at 44.1 kHz. Native Nemotron, Nemotron via speech.cpp and Parakeet Redux
+transcribed the same words after conversion. No Discord call was involved.
 
 Phases are `preparing`, `listening`, `thinking`, `speaking`, `done` and
 `error`. The result contains `inputAudioSec`, `asrSec`, `dialogSec`,

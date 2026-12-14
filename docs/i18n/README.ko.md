@@ -47,7 +47,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>채널에 들어온 Kiku가 말하지 않을 때</summary>
 
-채널의 **Speak** 권한을 확인하고 모델이 모두 로드될 때까지 기다리세요. **Test Center → Voice speed test**에서 짧은 비압축 WAV를 사용해 보세요. [오프라인 테스트](../../control/docs/TEST_STUDIO.md)는 소리를 재생하지 않고 처리 시간만 표시합니다.
+채널의 **Speak** 권한을 확인하고 모델이 모두 로드될 때까지 기다리세요. **Test Center → Voice speed test**에서 MP3나 FLAC 같은 짧은 녹음 파일을 사용해 보세요. [오프라인 테스트](../../control/docs/TEST_STUDIO.md)는 소리를 재생하지 않고 처리 시간만 표시합니다.
 
 </details>
 
@@ -87,7 +87,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 ## 성능 측정
 
-WAV 테스트는 단계별 소요 시간을 측정합니다. 로컬 Opus 재생은 발화가 끝난 시점부터 첫 오디오 프레임이 들릴 때까지의 지연을 측정합니다. [내 PC에서 비교](../../docs/BENCHMARKS.md#compare-on-your-system).
+음성 테스트는 단계별 소요 시간을 측정합니다. 로컬 Opus 재생은 발화가 끝난 시점부터 첫 오디오 프레임이 들릴 때까지의 지연을 측정합니다. [내 PC에서 비교](../../docs/BENCHMARKS.md#compare-on-your-system).
 
 ## 커뮤니티
 

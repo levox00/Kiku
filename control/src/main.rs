@@ -288,7 +288,7 @@ struct State {
     model_group_limits: HashMap<String, usize>,
     model_group_info: Option<String>,
     test_choices: HashMap<String, String>,
-    test_wav_path: String,
+    test_audio_path: String,
     test_status: serde_json::Value,
     live_timing: serde_json::Value,
     test_notice: String,
@@ -417,7 +417,7 @@ impl Default for State {
             model_group_limits: HashMap::new(),
             model_group_info: None,
             test_choices: HashMap::new(),
-            test_wav_path: String::new(),
+            test_audio_path: String::new(),
             test_status: serde_json::Value::Null,
             live_timing: serde_json::Value::Null,
             test_notice: String::new(),
@@ -1020,6 +1020,30 @@ fn poll_voice_save(st: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
+const AUDIO_FILE_HINT: &str = "Choose one audio track without video. Kiku detects the format and converts a local copy for the model.";
+
+// No extension filter. The host checks the contents, including recordings without a suffix.
+fn audio_file_button(
+    s: &State, key: &str, title: &'static str, enabled: bool,
+    on_pick: impl Fn(&mut State, Result<String, String>) + Clone + 'static,
+) -> El {
+    let button = row().h(33.0).px(12.0).gap(8.0).radius(8.0).center_y().fill(raised()).border(1.0, line())
+        .role("button").label(title)
+        .child(icon(&ICON_VOICE,16.0).color(muted()))
+        .child(text(title).font(type_::LABEL).color(if enabled { ink() } else { dim() }));
+    if !enabled { return button; }
+    controls::button(s, key, button.focusable(true).press_on_return().on_press_tx(move |_: &mut State, tx: &mut Tx| {
+        let options = rune::FileDialogOptions { title: title.into(), ..Default::default() }.add_to_recent(false);
+        let picked = on_pick.clone();
+        tx.open_file(options, move |st: &mut State, result, _| match result {
+            Ok(Some(path)) => picked(st, path.into_os_string().into_string()
+                .map_err(|_| "Choose a recording with a valid Unicode file name.".into())),
+            Ok(None) => {},
+            Err(e) => picked(st, Err(e.to_string())),
+        });
+    }))
+}
+
 fn tts_card(s: &State) -> El {
     let mut body = col().w_full().gap(10.0)
         .child(text(if s.joined { "Switching a Cascade model stops the current reply. The call stays connected." } else { "Changes apply to the next sentence" }).font(type_::LABEL).color(muted()).w_full());
@@ -1128,7 +1152,7 @@ fn tts_card(s: &State) -> El {
                 let recording_hint = if edit_model == "chatterbox-turbo" { "Over 5 seconds, up to 30 seconds · 20 MB max" } else { "1–30 seconds · 20 MB max" };
                 body = body.child(text(format!("{name} · voice presets")).font(type_::BODY).color(ink()))
                     .child(text(recording_hint).font(type_::LABEL).color(muted()).w_full().max_lines(2))
-                    .child(text("WAV, MP3, FLAC, M4A, AAC, Ogg, Opus, AIFF, MP4 or WebM. Audio only. Kiku converts a local copy.").font(type_::LABEL).color(muted()).w_full().max_lines(5))
+                    .child(text(AUDIO_FILE_HINT).font(type_::LABEL).color(muted()).w_full().max_lines(5))
                     .child(text(if needs_transcript { "Enter the exact words spoken in the recording." } else { "No transcript is needed for this model." }).font(type_::LABEL).color(dim()))
                     .child(text("Preset name").font(type_::LABEL).color(muted()))
                     .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
@@ -1139,19 +1163,11 @@ fn tts_card(s: &State) -> El {
                         .child(text_input(&s.tts_transcript,type_::BODY).key("tts-transcript").label("Exact words in the recording").color(ink()).w_full().single_line().on_edit(|st: &mut State| &mut st.tts_transcript)));
                 }
                 let target = edit_model.to_string();
-                body = body.child(controls::button(s,"tts-add-reference",el().h(30.0).px(12.0).self_start().radius(8.0).center().fill(raised()).border(1.0,line())
-                    .on_press_tx(move |_: &mut State, tx: &mut Tx| {
-                        let target = target.clone();
-                        let options = rune::FileDialogOptions { title:"Add reference audio".into(), ..Default::default() }
-                            .filter("Reference audio", &["wav", "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "aif", "aiff", "mp4", "webm"])
-                            .add_to_recent(false);
-                        tx.open_file(options, move |st: &mut State, result, _| match result {
-                            Ok(Some(path)) => {
-                                update_tts(st, serde_json::json!({"action":"import","model":target,"path":path.to_string_lossy(),"name":st.tts_preset_name.text,"text":st.tts_transcript.text}));
-                            },
-                            Ok(None) => {}, Err(e) => st.tts_notice = e.to_string(),
-                        });
-                    }).child(text("Add reference audio").font(type_::LABEL).color(ink()))));
+                body = body.child(audio_file_button(s, "tts-add-reference", "Add reference audio", s.tts_save.is_none(),
+                    move |st, result| match result {
+                        Ok(path) => update_tts(st, serde_json::json!({"action":"import","model":target,"path":path,"name":st.tts_preset_name.text,"text":st.tts_transcript.text})),
+                        Err(e) => st.tts_notice = e,
+                    }).self_start());
                 if let Some(refs) = s.tts_view["references"].as_array() {
                     body = body.child(text("Saved reference voices").font(type_::BODY).color(ink()));
                     if !refs.iter().any(|r| r["model"].as_str().unwrap_or("").is_empty() || r["model"].as_str() == Some(edit_model)) {
@@ -2729,22 +2745,22 @@ fn test_stat(label: &'static str, value: String) -> El {
 fn test_studio_card(s: &State) -> El {
     let running = s.test_status["running"].as_bool() == Some(true);
     let mut body = col().w_full().gap(10.0)
-        .child(text("Test a local WAV file. Timing includes speech recognition startup and excludes Discord, recording, voice detection and streaming overlap.").font(type_::LABEL).color(muted()).w_full().max_lines(5))
+        .child(text("Test up to 120 seconds of speech. Timing includes speech recognition startup and excludes Discord, recording, voice detection and streaming overlap.").font(type_::LABEL).color(muted()).w_full().max_lines(5))
         .child(text("The chosen conversation model and voice become active.").font(type_::LABEL).color(muted()).w_full().max_lines(3));
     body = body.child(row().w_full().gap(12.0).flex_wrap()
         .child(dropdown::select(s, Field::Recognition))
         .child(dropdown::select(s, Field::Conversation))
         .child(dropdown::select(s, Field::Voice)));
-    let wav_label = if s.test_wav_path.is_empty() { "Choose test WAV".to_string() } else { format!("Test WAV: {}", model_filename(&s.test_wav_path).unwrap_or_default()) };
-    let mut wav = row().h(33.0).max_w(260.0).px(12.0).gap(8.0).radius(8.0).center_y().fill(raised()).border(1.0, line())
-        .child(icon(&ICON_VOICE,16.0).color(muted()))
-        .child(text(wav_label).font(type_::LABEL).color(ink()).min_w(0.0).max_lines(1).truncate());
-    if !running { wav = controls::button(s,"test-wav",wav.on_press_tx(|_: &mut State, tx: &mut Tx| {
-        let opts = rune::FileDialogOptions { title:"Choose speech test WAV".into(), ..Default::default() }.filter("WAV audio", &["wav"]).add_to_recent(false);
-        tx.open_file(opts, |st: &mut State, result, _| match result { Ok(Some(path)) => { st.test_wav_path = path.to_string_lossy().to_string(); st.test_notice.clear(); }, Ok(None) => {}, Err(e) => st.test_notice = e.to_string() });
-    })); }
-    body = body.child(row().w_full().center_y().gap(12.0).flex_wrap().child(wav)
-        .child(text(if s.test_wav_path.is_empty() && s.test_status["defaultWavExists"].as_bool() == Some(true) { "Configured local test WAV is available" } else if s.test_wav_path.is_empty() { "Choose a WAV to test spoken input" } else { "Local file only" }).font(type_::LABEL).color(dim())));
+    let audio_status = model_filename(&s.test_audio_path).unwrap_or_else(|| {
+        if s.test_status["defaultWavExists"] == true { "Using configured test audio" } else { "No recording selected" }.into()
+    });
+    let choose = audio_file_button(s, "test-wav", "Choose test audio", !running, |st, result| match result {
+        Ok(path) => { st.test_audio_path = path; st.test_notice.clear(); },
+        Err(e) => st.test_notice = e,
+    });
+    body = body.child(text(AUDIO_FILE_HINT).font(type_::LABEL).color(muted()).w_full().max_lines(5))
+        .child(row().w_full().center_y().gap(12.0).flex_wrap().child(choose)
+            .child(text(audio_status).font(type_::LABEL).color(dim()).min_w(0.0).max_lines(1).truncate()));
     let ids = (test_selected(s, 0), test_selected(s, 1), test_selected(s, 3));
     if ids.2.is_none() && let Some(local) = fish_voice::selected_test(s) {
         let id = local.trim_start_matches("tts-");
@@ -2762,7 +2778,8 @@ fn test_studio_card(s: &State) -> El {
         let (asr, dialog, tts) = (asr.id.clone(), dialog.id.clone(), tts.id.clone());
         body = body.child(model_action_button(s, "test-run", if running { "Testing…" } else { "Test full voice flow" }, enabled, move |st: &mut State| {
             let mut req = serde_json::json!({"asrId":asr,"dialogId":dialog,"ttsId":tts});
-            if !st.test_wav_path.is_empty() { req["wavPath"] = serde_json::json!(st.test_wav_path); }
+            // The bridge keeps its original field name for compatibility.
+            if !st.test_audio_path.is_empty() { req["wavPath"] = serde_json::json!(st.test_audio_path); }
             match bridge::post("/api/test-studio", &req) { Ok(v) => { st.test_status = v; st.test_notice.clear(); }, Err(e) => st.test_notice = e }
         }).self_start());
     }
@@ -4168,6 +4185,52 @@ mod status_tests {
         rt.update(|st, _| st.test_center_view = TestCenterView::LoadedModels); rt.frame(0.1);
         assert!(rt.presented("loaded-models-card").is_some());
         assert!(rt.presented("voice-speed-card").is_none());
+    }
+
+    #[test]
+    fn audio_pickers_allow_any_suffix_and_preserve_selection_on_cancel() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            let card = if s.tab == Tab::Voices { tts_card(s) } else { test_studio_card(s) };
+            col().w_full().child(card)
+        }
+        for width in [340.0, 900.0] {
+            for (key, title) in [("tts-add-reference", "Add reference audio"), ("test-wav", "Choose test audio")] {
+                let mut s = State::default();
+                if key == "tts-add-reference" {
+                    seed_vox(&mut s);
+                    s.tts_reference_editor = Some(true);
+                } else {
+                    seed_test_center(&mut s);
+                }
+                s.animations = width > 400.0;
+                let mut rt = rune::Runtime::new(s, scene, (width, 1200.0), rune::Env::new(true, 1.0));
+                rt.frame(0.0);
+                let open = |rt: &mut rune::Runtime<State>, time| {
+                    let [x, y, w, h] = rt.presented(key).expect(key).0;
+                    assert!(x >= 0.0 && x + w <= width + 1.0, "{key} at {width}");
+                    rt.pointer_down(x + w * 0.5, y + h * 0.5);
+                    rt.pointer_up(x + w * 0.5, y + h * 0.5);
+                    rt.frame(time);
+                    let (_, options) = rt.file_dialog().expect(key);
+                    assert_eq!(options.title, title);
+                    assert!(options.filters.is_empty());
+                    assert!(!options.add_to_recent);
+                };
+                open(&mut rt, 0.2);
+                if key == "test-wav" {
+                    for (i, path) in [r"C:\Kiku demo\Stimme.Über.WMA", r"C:\Kiku demo\音声"].iter().enumerate() {
+                        rt.resolve_file_dialog(Some((*path).into())).unwrap();
+                        rt.frame(0.4 + i as f64);
+                        assert_eq!(rt.state.test_audio_path, *path);
+                        open(&mut rt, 0.6 + i as f64);
+                    }
+                }
+                let previous = rt.state.test_audio_path.clone();
+                rt.resolve_file_dialog(None).unwrap();
+                assert_eq!(rt.state.test_audio_path, previous);
+                assert!(rt.state.tts_save.is_none());
+            }
+        }
     }
 
     #[test]

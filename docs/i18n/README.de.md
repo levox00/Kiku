@@ -51,7 +51,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 <details>
 <summary>Kiku tritt bei, bleibt aber stumm</summary>
 
-Prüfe **Speak** im Kanal und warte, bis die Modelle geladen sind. Teste dann unter **Test Center → Voice speed test** eine kurze unkomprimierte WAV-Datei. Der [Offline-Test](../../control/docs/TEST_STUDIO.md) zeigt die Laufzeiten an. Dabei ist keine Tonausgabe vorgesehen.
+Prüfe **Speak** im Kanal und warte, bis die Modelle geladen sind. Teste dann unter **Test Center → Voice speed test** eine kurze Aufnahme, etwa im MP3- oder FLAC-Format. Der [Offline-Test](../../control/docs/TEST_STUDIO.md) zeigt die Laufzeiten an. Dabei ist keine Tonausgabe vorgesehen.
 
 </details>
 
@@ -99,7 +99,7 @@ Wähle unter **Discord → Moderation → Rules** einen Server, um die Rechte de
 
 ## Leistungsmessung
 
-Der WAV-Test misst die Dauer der einzelnen Schritte. Die lokale Opus-Wiedergabe misst die Zeit vom Ende der Spracheingabe bis zum ersten hörbaren Audioblock. [Auf deinem PC vergleichen](../../docs/BENCHMARKS.md#compare-on-your-system).
+Der Sprachtest misst die Dauer der einzelnen Schritte. Die lokale Opus-Wiedergabe misst die Zeit vom Ende der Spracheingabe bis zum ersten hörbaren Audioblock. [Auf deinem PC vergleichen](../../docs/BENCHMARKS.md#compare-on-your-system).
 
 ## Community
 
