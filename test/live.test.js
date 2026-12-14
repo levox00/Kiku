@@ -531,8 +531,8 @@ test('cascade privacy notice distinguishes transcription from optional memory', 
   const notices = [];
   await f.calls.handle({ ...f.i, editReply: async (v) => notices.push(v2text(v)) });
   assert.match(notices[0], /transcribed locally for replies/);
-  assert.match(notices[0], /memory is saved only when automatic memory is enabled/);
-  assert.match(notices[0], /no audio recording is saved/);
+  assert.match(notices[0], /Brain saves eligible transcripts by default.*\/callstatus memory:false/);
+  assert.match(notices[0], /no audio recording is saved/i);
   await f.calls.handle({ ...f.i, commandName: 'leave' });
 });
 

@@ -59,6 +59,8 @@ Bei **Conversation** und **Brain building** speichert Kiku **Share if verified**
 
 ## Gesprächsdiagnose
 
+In Discord ist Brain für neue Teilnehmer und bisher unkonfigurierte Gäste automatisch aktiv. Kiku speichert geeignete Transkripte je Sprecher und Server. Informiere alle vor dem Gespräch. `/callstatus memory:false` stoppt die Speicherung für die eigene Person. `/callstatus memory:true` aktiviert sie wieder. Bestehende Sperren bleiben wirksam. Die separate Gesprächsdiagnose behält ihre eigene Einstellung.
+
 Bei **Local microphone** gilt die unter **Settings → Connection → Target user** gespeicherte Discord-ID ab dem nächsten Anruf für alle Stimmen am Mikrofon. Ohne ID bleibt das Profil lokal. Die Speicherfreigabe eines Serverprofils lässt sich persönlich über `/callstatus` prüfen und mit `/callstatus memory:true` oder `memory:false` ändern. Für private Profile gibt es **Local microphone memory**. Bestehende Einträge werden nicht verschoben.
 
 Unter **Settings → Debug** kannst du für Discord-Gespräche mit Cascade die erkannten Sätze, Antworttexte und den Beginn der Wiedergabe lokal protokollieren. Die Funktion ist standardmäßig aus. Gäste entscheiden mit `/callstatus debug:true` und `/callstatus debug:false` selbst über ihre Teilnahme. Rohaufnahmen werden nicht gespeichert. [Details zur Aufbewahrung](docs/STUDIO.md#channel-debugging)

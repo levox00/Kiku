@@ -47,6 +47,7 @@ import { searchMembers } from '../src/members.js';
 import { discordAvatars } from './discord-avatars.mjs';
 import { projectGraph } from '../src/brain-graph.js';
 import { callMemory } from '../src/call-memory.js';
+import { callMemoryOn } from '../src/store.js';
 import { startLocal, localIdentity, LOCAL_SERVER, LOCAL_SPEAKER } from '../src/local-call.js';
 import { localVoiceModels, studioRoster } from '../src/models/studio-roster.js';
 import { BrainClient } from '../src/brain-client.js';
@@ -393,7 +394,7 @@ const ensureCascadeModels=async({name,signal})=>{
     const isCurrent=()=>{
       if(!session||signal.aborted||session.closed||session.group||live?.lease?.current!==session)return false;
       const listeners=cascade.audienceList();
-      return listeners.length===1 && listeners[0].id===session.owner && studio.store.prefs(scope).autoMemory;
+      return listeners.length===1 && listeners[0].id===session.owner && callMemoryOn(studio.store.prefs(scope));
     };
     void embedding.warm().then(async()=>{
       if(embedding.runtime==='onnx'&&isCurrent()){

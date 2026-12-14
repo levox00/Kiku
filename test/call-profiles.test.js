@@ -5,7 +5,8 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
-import {Store} from '../src/store.js';
+import {Store,callMemoryOn} from '../src/store.js';
+import {callMemory} from '../src/call-memory.js';
 import {LiveCalls} from '../src/live.js';
 import {AsrHub} from '../src/asr.js';
 import {Opus, WasmOpus} from '../src/opus.js';
@@ -129,6 +130,62 @@ test('queue counts show only the authenticated desktop scope and distinguish sta
   assert.deepEqual(await route(request(path)),{ok:true,waiting:3,blocked:true});
   await assert.rejects(route(request(path,false)));
   await assert.rejects(route(request(path+'?scope='+selected)));
+});
+
+test('automatic Brain covers a new caller, legacy guest and late arrival without enrolling the roster',async t=>{
+  const f=await fixture(t);
+  const old=scope(guest);
+  // A v0.44 guest accrued session time without opening Settings.
+  f.store.db.prepare('INSERT INTO prefs VALUES (?,?)').run(old,JSON.stringify({
+    mode:'manual',autoMemory:false,confirmMemory:true,stable:{},adaptive:{},lastVoiceAt:123,
+  }));
+  const grants=[],saved=[];
+  const memory=callMemory({current:()=>f.live,store:f.store,client:{
+    grant:async x=>{
+      f.store.db.prepare('INSERT OR REPLACE INTO people VALUES (?,?,1)').run(x.scope,x.userId);
+      grants.push(x.scope);
+    },
+    ingestCallSegment:async x=>saved.push(x.scope),
+  }});
+  f.live.asr={enabled:true};
+  f.live.onConsent=memory.onConsent;
+  f.live.listenEveryone=()=>true;
+  const session=await f.start();
+  f.add(late);
+  f.live.syncProfiles();
+  const send=id=>memory.ingest({scope:scope(id),speaker:id,session:'discord:demo',text:'I speak French.',atMs:1000});
+  for(const id of [owner,guest,late,bot])await send(id);
+  assert.deepEqual(grants,[scope(owner),old,scope(late)]);
+  assert.deepEqual(saved,grants);
+  assert.equal(f.store.prefs(old).autoMemory,false); // no new text capture
+  assert.ok(callMemoryOn(f.store.prefs(old)));
+  f.store.setPrefs(old,{autoMemory:false});
+  await memory.changed({domain:'autoMemory',scope:old,guildId:server,userId:guest});
+  f.live.detachMic(session,guest);
+  f.live.syncProfiles();
+  await send(guest);
+  await send(owner);
+  assert.deepEqual(saved,[...grants,scope(owner)]);
+  assert.equal(grants.length,3);
+  assert.equal(callMemoryOn(f.store.prefs(old)),false);
+  assert.equal(callMemoryOn(f.store.prefs(other+':'+guest)),true);
+});
+
+test('call memory preserves older configured profiles, revocations and explicit choices',async t=>{
+  const f=await fixture(t);
+  const put=f.store.db.prepare('INSERT INTO prefs VALUES (?,?)');
+  put.run(scope(owner),JSON.stringify({autoMemory:false,initialized:true,lastVoiceAt:1,mode:'manual'}));
+  put.run(scope(guest),JSON.stringify({autoMemory:false,lastVoiceAt:1,mode:'manual'}));
+  f.store.db.prepare('INSERT INTO people VALUES (?,?,0)').run(scope(guest),guest);
+  for(const id of [owner,guest])assert.equal(callMemoryOn(f.store.prefs(scope(id))),false);
+  const profile=scope(late);
+  f.store.bootstrap(profile);
+  assert.equal(callMemoryOn(f.store.prefs(profile)),true);
+  f.store.setPrefs(profile,{autoMemory:false});
+  f.store.recordSession(profile,40);
+  assert.equal(callMemoryOn(f.store.prefs(profile)),false);
+  assert.equal(callMemoryOn(f.store.prefs('@bot')),false);
+  assert.equal(callMemoryOn(f.store.prefs('00000000000000000:00000000000000001')),false);
 });
 
 test('Studio everyone mode taps present and arriving humans separately, respects leave and filters',async t=>{

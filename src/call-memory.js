@@ -1,5 +1,7 @@
-// A consent request belongs to a specific microphone subscription. Neither
-// joining the channel nor creating a roster entry can enable transcript storage.
+import { callMemoryOn } from './store.js';
+
+// Grants belong to active microphone subscriptions only. A roster entry
+// never grants access, and each server member can disable their own memory.
 export function callMemory({ current, store, client, now = Date.now, liveProcessing = false, batchMs = 15000, ready = async()=>true }) {
   const grants = new WeakMap();
 
@@ -14,7 +16,7 @@ export function callMemory({ current, store, client, now = Date.now, liveProcess
   function allowed(scope, userId, mic) {
     const live = current();
     return mic && microphone(scope, userId) === mic && live.asr.enabled &&
-      live.canListen(userId) && store.prefs(scope).autoMemory === true &&
+      live.canListen(userId) && callMemoryOn(store.prefs(scope)) &&
       !store.profileRevoked(scope, userId);
   }
 
@@ -23,8 +25,12 @@ export function callMemory({ current, store, client, now = Date.now, liveProcess
     const mic = microphone(scope, userId);
     if (!mic) return false;
     grants.delete(mic);
-    if (!store.prefs(scope).autoMemory) return true;
+    const prefs=store.prefs(scope);
+    if (!callMemoryOn(prefs)) return true;
     if (!allowed(scope, userId, mic)) return false;
+    // Grant creates a people row. Preserve the resolved default before that
+    // row would make a legacy guest look like a prior Brain user.
+    if (prefs.callMemory && !prefs.autoMemory) store.pinCallDefault(scope);
     // On a mid-call opt-in, exclude speech that began before the change.
     const since = changed ? now() : 0;
     const pending = client.grant({ scope, userId, name: mic.name });

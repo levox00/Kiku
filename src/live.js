@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { ensure, scope, UserError } from './store.js';
+import { callMemoryOn, ensure, scope, UserError } from './store.js';
 import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames, trackParticipation } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
 import { NEMOTRON_BACKEND } from './nemotron.js';
@@ -12,7 +12,7 @@ export const liveCommands=[
   {name:'join',description:'Talk to Kiku. Your microphone is processed live; no audio recording is saved.'},
   {name:'leave',description:'Stop your participation or disconnect Kiku if you started the call'},
   {name:'callstatus',description:'Show the status of the live voice conversation',options:[
-    {type:5,name:'memory',description:'Let the host save my future transcripts for Brain on this server until I turn it off'},
+    {type:5,name:'memory',description:'Save my future call transcripts for Brain on this server (on by default, false to stop)'},
     {type:5,name:'debug',description:'Allow or stop local text logs of my speech and Kiku replies for this connection (7 days)'}
   ]},
 ];
@@ -296,16 +296,16 @@ export class LiveCalls {
     const c={i,guild:i.guildId,user:i.user.id,s:scope(i.guildId,i.user.id)};
     const revoked=store.profileRevoked?.(c.s,c.user);
     let update='';
-    if(typeof requested==='boolean' && store.prefs(c.s).autoMemory!==requested){
+    if(typeof requested==='boolean' && callMemoryOn(store.prefs(c.s))!==requested){
       ensure(!requested||!revoked,'Your Brain profile is revoked. Memory stays off.');
       store.setPrefs(c.s,{autoMemory:requested});
       // Reuse Memory Studio's per-microphone consent boundary, even during a call.
       update=await this.studio.changed(c,'autoMemory');
     }
     if(revoked)return 'Off. Your Brain profile is revoked.';
-    const enabled=store.prefs(c.s).autoMemory===true;
+    const enabled=callMemoryOn(store.prefs(c.s));
     return [enabled?'On for you on this server.':'Off for you on this server. Listening alone does not save Brain memories.',
-      'Use /callstatus memory:true to let the host store your future transcripts for Brain or memory:false to stop. This setting persists across calls.',update].filter(Boolean).join(' ');
+      'Brain saves eligible transcripts by default. Use /callstatus memory:false to stop or memory:true to resume on this server.',update].filter(Boolean).join(' ');
   }
   async handle(i){
     if(!isLiveCommand(i))return false;
@@ -339,7 +339,7 @@ export class LiveCalls {
           ...(logging?[{name:'Local text debugging',value:(debug.allowed(session,i.user.id)?'On for you. ':'Off for you. ')+
             'The host can review your transcript and Kiku’s replies for 7 days. Use /callstatus debug:true or debug:false.'}]:[]),
           {name:'Pipeline',value:x.pipeline==='cascade'?'3-layer cascade (ASR -> brain -> TTS)':'Semi-full-duplex (Haru speech model)'},
-          {name:'Microphone',value:this.cascadeActive||this.asr?.enabled?'Transcribed locally; conversation memory is saved only when enabled. No audio recording is saved.':'Processed live; no recording or transcript is saved'},
+          {name:'Microphone',value:this.cascadeActive||this.asr?.enabled?'Transcribed locally. Brain memory is on by default. No audio recording is saved.':'Processed live; no recording or transcript is saved'},
           ...(notice?[{name:'Voice moderation',value:notice}]:[]),
         ]}),flags:IS_COMPONENTS_V2});
       }
@@ -412,8 +412,8 @@ export class LiveCalls {
   // Only claim a transcript is processed when the ASR side channel or the
   // cascade is on. Nothing here promises audio is not recorded unless it is true.
   privacyNotice(){
-    if(this.cascadeActive)return 'Your microphone is processed live and transcribed locally for replies. Conversation memory is saved only when automatic memory is enabled; no audio recording is saved. Use /leave to stop.';
-    return this.asr?.enabled?'Your microphone is processed live and transcribed locally. Conversation memory is saved only when automatic memory is enabled; no audio recording is saved.':'Your microphone is processed live; no recording or transcript is saved.';
+    if(this.cascadeActive || this.asr?.enabled)return 'Your microphone is transcribed locally for replies. Brain saves eligible transcripts by default for each participant. Use /callstatus memory:false to stop saving yours or /leave to stop listening. No audio recording is saved.';
+    return 'Your microphone is processed live. No recording or transcript is saved.';
   }
   attachMic(s,user,automatic=false){
     if(s.mics.has(user))return;

@@ -44,6 +44,8 @@ function clean(kind,input,partial=false){
 export function scope(guild,user){ensure(/^\d{1,20}$/.test(guild??'') && /^\d{1,20}$/.test(user??''),'Open Studio in a server.');return `${guild}:${user}`;}
 // Discord IDs must stay strings. Bot profiles and other custom scopes never
 // participate in the account-wide friendship lookup.
+// Voice defaults must not start collecting messages in unrelated text flows.
+export const callMemoryOn = prefs => (prefs.callMemory ?? prefs.autoMemory) === true;
 const accountOf = s => /^\d{1,20}:(\d{1,20})$/.exec(s)?.[1];
 const changesBond = patch => Object.hasOwn(patch,'bond') || Object.hasOwn(patch,'banter');
 
@@ -145,13 +147,28 @@ export class Store {
   prefs(s){
     const user=accountOf(s);
     const row=this.db.prepare('SELECT body FROM prefs WHERE scope=?').get(s);
-    const p={character:null,voice:null,mode:'manual',stable:{},adaptive:{},adaptiveMeta:{},autoMemory:false,confirmMemory:true,memoryLimit:8,memoryChars:900,mood:null,bond:normalizeBond(),...(row?parse(row.body):{})};
+    const saved=row?parse(row.body):{};
+    const p={character:null,voice:null,mode:'manual',stable:{},adaptive:{},adaptiveMeta:{},autoMemory:false,confirmMemory:true,memoryLimit:8,memoryChars:900,mood:null,bond:normalizeBond(),...saved};
+    if (/^[1-9]\d{16,19}:[1-9]\d{16,19}$/.test(s) && !Object.hasOwn(saved,'callMemory')) {
+      // Old guest session accounting serialized the old false default along
+      // with lastVoiceAt. A configured profile or evidence of prior Brain use
+      // makes that old value ambiguous, so keep it off in those cases.
+      const legacyGuest = saved.autoMemory===false && !saved.initialized && saved.lastVoiceAt>0 &&
+        !saved.character && !saved.voice && !saved.mood && saved.mode==='manual' &&
+        !Object.keys(saved.stable??{}).length && !Object.keys(saved.adaptive??{}).length &&
+        !(this.hasBrainPeople() && this.db.prepare('SELECT 1 FROM people WHERE scope=? AND user_id=?').get(s,user));
+      p.callMemory = !Object.hasOwn(saved,'autoMemory') || saved.autoMemory===true || legacyGuest;
+    }
     if(user){
       const account=this.db.prepare('SELECT bond,banter FROM account_bonds WHERE user_id=?').get(user);
       if(account)p.bond=parse(account.bond);
       p.banter=account?.banter!==0;
     }
     return p;
+  }
+  pinCallDefault(s){
+    this.db.prepare(`UPDATE prefs SET body=json_set(body,'$.callMemory',json('true'))
+      WHERE scope=? AND json_type(body,'$.callMemory') IS NULL AND json_type(body,'$.autoMemory')='false'`).run(s);
   }
   setPrefs(s,patch){
     if(accountOf(s) && changesBond(patch))return this.tx(()=>this.#writePrefs(s,patch));
@@ -160,6 +177,7 @@ export class Store {
   #writePrefs(s,patch,previous=this.prefs(s)){
     const user=accountOf(s);
     const p={...previous,...patch};
+    if(Object.hasOwn(patch,'autoMemory') && !Object.hasOwn(patch,'callMemory'))p.callMemory=patch.autoMemory===true;
     if(patch.autoMemory===false)this.purgeCandidates(s);
     const local={...p};
     if(user){
@@ -489,9 +507,9 @@ export class Store {
   import(s,k,doc){ensure(doc?.schema===1 && doc.kind===k,'Invalid export format.');ensure(k==='character'||k==='memory','Voice imports require an authorized reference upload.');return this.create(s,k,doc.data);}
   importMemories(s,doc){ensure(doc?.schema===1&&doc.kind==='memories'&&Array.isArray(doc.data)&&doc.data.length<=1000,'Invalid memory export.');return this.tx(()=>doc.data.map(x=>this.create(s,'memory',x)));}
   exportMemories(s){return {schema:1,kind:'memories',data:this.list(s,'memory',{limit:1000}).map(r=>memoryPatch(r))};}
-  exportPersonal(s){const p=this.prefs(s),rows=this.list(s,'memory',{limit:1000});return {schema:1,kind:'personalBackup',data:{characters:this.list(s,'character',{limit:100}).map(r=>({key:r.id,data:clean('character',r)})),activeCharacter:p.character,memories:rows.map(r=>memoryPatch(r)),personality:{mode:p.mode,stable:p.stable,adaptive:p.adaptive,adaptiveMeta:p.adaptiveMeta??{},mood:p.mood??null,bond:p.bond??null,memoryLimit:p.memoryLimit??8,memoryChars:p.memoryChars??900},privacy:{autoMemory:p.autoMemory,confirmMemory:p.confirmMemory}}};}
+  exportPersonal(s){const p=this.prefs(s),rows=this.list(s,'memory',{limit:1000});return {schema:1,kind:'personalBackup',data:{characters:this.list(s,'character',{limit:100}).map(r=>({key:r.id,data:clean('character',r)})),activeCharacter:p.character,memories:rows.map(r=>memoryPatch(r)),personality:{mode:p.mode,stable:p.stable,adaptive:p.adaptive,adaptiveMeta:p.adaptiveMeta??{},mood:p.mood??null,bond:p.bond??null,memoryLimit:p.memoryLimit??8,memoryChars:p.memoryChars??900},privacy:{autoMemory:p.autoMemory,callMemory:callMemoryOn(p),confirmMemory:p.confirmMemory}}};}
   // Backups are user-editable. Keep the locally earned bond and banter
   // preference even when a backup includes these fields.
-  importPersonal(s,doc){ensure(doc?.schema===1&&doc.kind==='personalBackup'&&doc.data&&typeof doc.data==='object','Invalid personal backup.');const d=doc.data;ensure(Array.isArray(d.characters)&&d.characters.length<=100&&Array.isArray(d.memories)&&d.memories.length<=1000,'Invalid backup limits.');ensure(['manual','adaptive','hybrid'].includes(d.personality?.mode)&&typeof d.privacy?.autoMemory==='boolean'&&typeof d.privacy?.confirmMemory==='boolean','Invalid backup settings.');const stable=clean('personality',d.personality.stable,true),adaptive=clean('personality',d.personality.adaptive,true);const mood=d.personality.mood&&typeof d.personality.mood==='object'?{label:text(d.personality.mood.label??'',40),note:text(d.personality.mood.note??'',200),energy:Math.round(Number(d.personality.mood.energy??50)),warmth:Math.round(Number(d.personality.mood.warmth??50)),updated:now()}:null;return this.tx(()=>{const ids=new Map();for(const item of d.characters){ensure(typeof item.key==='string'&&!ids.has(item.key),'Invalid character identifier.');ids.set(item.key,this.create(s,'character',item.data).id);}for(const item of d.memories)this.create(s,'memory',item);this.setPrefs(s,{stable,adaptive,mode:d.personality.mode,autoMemory:d.privacy.autoMemory,confirmMemory:d.privacy.confirmMemory,...(d.personality.adaptiveMeta&&typeof d.personality.adaptiveMeta==='object'?{adaptiveMeta:d.personality.adaptiveMeta}:{}),...(mood?{mood}:{}),...(['number'].includes(typeof d.personality.memoryLimit)?{memoryLimit:Math.max(1,Math.min(20,d.personality.memoryLimit))}:{}),...(['number'].includes(typeof d.personality.memoryChars)?{memoryChars:Math.max(200,Math.min(1600,d.personality.memoryChars))}:{}),...(ids.has(d.activeCharacter)?{character:ids.get(d.activeCharacter)}:{})});return {characters:d.characters.length,memories:d.memories.length};});}
+  importPersonal(s,doc){ensure(doc?.schema===1&&doc.kind==='personalBackup'&&doc.data&&typeof doc.data==='object','Invalid personal backup.');const d=doc.data;ensure(Array.isArray(d.characters)&&d.characters.length<=100&&Array.isArray(d.memories)&&d.memories.length<=1000,'Invalid backup limits.');ensure(['manual','adaptive','hybrid'].includes(d.personality?.mode)&&typeof d.privacy?.autoMemory==='boolean'&&typeof d.privacy?.confirmMemory==='boolean','Invalid backup settings.');const stable=clean('personality',d.personality.stable,true),adaptive=clean('personality',d.personality.adaptive,true);const mood=d.personality.mood&&typeof d.personality.mood==='object'?{label:text(d.personality.mood.label??'',40),note:text(d.personality.mood.note??'',200),energy:Math.round(Number(d.personality.mood.energy??50)),warmth:Math.round(Number(d.personality.mood.warmth??50)),updated:now()}:null;return this.tx(()=>{const ids=new Map();for(const item of d.characters){ensure(typeof item.key==='string'&&!ids.has(item.key),'Invalid character identifier.');ids.set(item.key,this.create(s,'character',item.data).id);}for(const item of d.memories)this.create(s,'memory',item);this.setPrefs(s,{stable,adaptive,mode:d.personality.mode,autoMemory:d.privacy.autoMemory,callMemory:d.privacy.autoMemory || d.privacy.callMemory===true,confirmMemory:d.privacy.confirmMemory,...(d.personality.adaptiveMeta&&typeof d.personality.adaptiveMeta==='object'?{adaptiveMeta:d.personality.adaptiveMeta}:{}),...(mood?{mood}:{}),...(['number'].includes(typeof d.personality.memoryLimit)?{memoryLimit:Math.max(1,Math.min(20,d.personality.memoryLimit))}:{}),...(['number'].includes(typeof d.personality.memoryChars)?{memoryChars:Math.max(200,Math.min(1600,d.personality.memoryChars))}:{}),...(ids.has(d.activeCharacter)?{character:ids.get(d.activeCharacter)}:{})});return {characters:d.characters.length,memories:d.memories.length};});}
   snapshot(s){const p=this.prefs(s);return {preferences:p,character:p.character?this.get(s,'character',p.character):null,voice:p.voice?this.get(s,'voice',p.voice):null,memories:this.list(s,'memory',{limit:1000})};}
 }

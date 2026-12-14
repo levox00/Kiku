@@ -54,9 +54,9 @@ The Windows build enumerated real input devices. The host and audio tests used s
 
 ### Settings → Connection → Discord bot
 
-![Connection settings with the Discord bot online, Start with Studio enabled and Edit setup and Stop bot controls](../../docs/media/kiku-discord-connection.png)
+![Demo Connection settings showing Listen to everyone and the Brain opt-out command](../../docs/media/kiku-discord-connection.png)
 
-In group calls, **Listen to everyone** automatically connects eligible microphones. Tell everyone first. Guests can opt out with `/leave` or rejoin with `/join`. Turn it off to use the listening list and manual guest joins. Choose Parakeet for multiple microphones. Each speaker manages **Auto memory** in `/memory studio`. The [group call profile guide](../../docs/STUDIO.md#group-call-profiles) explains what appears in Brain.
+In group calls, **Listen to everyone** automatically connects eligible microphones. Tell everyone first. Guests can opt out with `/leave` or rejoin with `/join`. Turn it off to use the listening list and manual guest joins. Choose Parakeet for multiple microphones. Brain stores eligible transcripts by default for new Discord participants and previously unconfigured guests. Check `/callstatus` or use `/callstatus memory:false` to stop saving yours on this server. The [group call profile guide](../../docs/STUDIO.md#group-call-profiles) explains what appears in Brain.
 
 - **Start with Studio** defaults to on. Switching it off also disables the startup prompt. Use **Start bot** for a single session. Changing this preference leaves the current session alone.
 - **Edit setup** leaves the saved token hidden. Keep the field blank to reuse it. While connected, **Save for next start** applies the changes on the next launch.

@@ -3242,7 +3242,7 @@ fn listening_card(s: &State) -> El {
                 .child(text("Automatically hear eligible group members. Turn off for listed speakers using /join.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
             .child(switch(s, "listen-all", s.listen_all, "Listen to everyone", toggle_listen_all)));
     if s.listen_all {
-        body = body.child(text("Tell everyone before starting. Guests can opt out with /leave. Memory stays per person.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
+        body = body.child(text("Tell everyone first. Brain saves transcripts by default. /callstatus memory:false stops saving. /leave stops listening.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
     } else {
         let mut list = col().w_full().gap(5.0);
         if s.listen_ids.is_empty() {
