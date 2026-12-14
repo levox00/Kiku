@@ -36,8 +36,8 @@ export class LiveLease {
   release(s){if(this.current===s)this.current=null;}
 }
 export class LiveCalls {
-  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,onConsent=null,onProfilesChanged=null,notifyBrain=null,log=console.log}){
-    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,onConsent,onProfilesChanged,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
+  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,listenEveryone=()=>false,onConsent=null,onProfilesChanged=null,notifyBrain=null,log=console.log}){
+    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,listenEveryone,onConsent,onProfilesChanged,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
     this.onVoiceState=(old,next)=>{const s=this.lease.current;if(!s||s.closed||next.guild.id!==s.guildId)return;
       if(next.id===s.owner&&(next.channelId!==s.channelId||next.serverMute)){this.stop(s,'Caller left or was server-muted.');return;}
       if(next.id===this.client.user.id){
@@ -55,8 +55,16 @@ export class LiveCalls {
       }
       if(old.channelId!==next.channelId&&(old.channelId===s.channelId||next.channelId===s.channelId))this.cascade?.audienceChanged?.();
       if(!s.group&&next.id!==s.owner&&next.channelId===s.channelId){
-        this.stop(s,'Another participant joined a private call. '+(this.callerOnlyAsr?NEMOTRON_CALL_NOTICE:'Start /join again for a group call.'));
-        return;
+        if(!this.listenEveryone() || s.pipeline!=='cascade' || this.callerOnlyAsr || s.setupPending || s.modelPaused){
+          this.stop(s,'Another participant joined a private call. '+(this.callerOnlyAsr?NEMOTRON_CALL_NOTICE:'Start /join again for a group call.'));
+          return;
+        }
+        // Never carry private turn state or buffered private audio into a group.
+        s.group=true;
+        s.output?.clear();
+        this.asr?.detach?.(s.owner);
+        this.cascade.beginSession({sessionId:'discord:'+s.guildId+':'+s.startedAt+':group',
+          guildId:s.guildId,ownerId:s.owner,group:true,participants:[]});
       }
       if(s.mics.has(next.id)&&(next.channelId!==s.channelId||next.serverMute))this.detachMic(s,next.id);
       if(s.group&&next.channelId===s.channelId&&!next.serverMute&&
@@ -65,10 +73,14 @@ export class LiveCalls {
     this.client.on('voiceStateUpdate',this.onVoiceState);
   }
   get busy(){return !!this.lease.current;}
-  // Membership may initialize a name only. It never subscribes a microphone,
-  // changes preferences or grants permission to ingest speech.
+  // The host explicitly enables automatic guest audio for Listen to everyone.
+  // Memory still follows the separate per-person preference and revocations.
   syncProfiles(s=this.lease.current,channel,arrival){
-    if(!s||s!==this.lease.current||s.closed||s.setupPending)return;
+    if(!s||s.local||s!==this.lease.current||s.closed||s.setupPending)return;
+    const auto=s.group && this.listenEveryone() && !this.callerOnlyAsr;
+    for(const [id,mic] of s.mics){
+      if(mic.automatic && (!auto || !this.canListen(id) || s.profileOptOut.has(id)))this.detachMic(s,id);
+    }
     const ch=channel??this.client.guilds?.cache?.get(s.guildId)?.channels?.cache?.get(s.channelId);
     if(ch?.id!==s.channelId||ch.guildId!==s.guildId)return;
     const members=ch.members;
@@ -82,6 +94,10 @@ export class LiveCalls {
         const mic=s.mics.get(id);
         if(!this.canListen(id)){
           if(mic)mic.profileActive=false;
+          continue;
+        }
+        if(!mic && auto && id!==s.owner && s.connection?.receiver && !this.studio.store.profileRevoked?.(s.guildId+':'+id,id)){
+          this.attachMic(s,id,true);
           continue;
         }
         if(mic&&!mic.profileActive)this.activateMicProfile(s,id,mic,true);
@@ -101,8 +117,7 @@ export class LiveCalls {
     const {name}=mic;
     try{this.studio.store.notePerson(scope,{userId:user,name,transcript:null});this.onProfilesChanged?.(s.guildId);}
     catch{this.log('[Live] Could not record the participant.');}
-    // Only the explicit /join path can reach this hook. The host checks
-    // personal memory settings before issuing any service consent grant.
+    // The host checks personal memory settings before any service consent grant.
     try{this.onConsent?.({guildId:s.guildId,userId:user,name,...(resumed?{resumed:true}:{})});}catch{}
     mic.profileActive=true;
   }
@@ -118,6 +133,15 @@ export class LiveCalls {
         return this.cascade.onTranscript(segment);
       }
       return;
+    }
+    if(session && !session.local && segment.userId){
+      const mic=session.mics.get(segment.userId);
+      const member=this.client.guilds?.cache?.get(session.guildId)?.members?.cache?.get(segment.userId);
+      const name=member?.displayName || member?.user?.globalName || member?.user?.username || mic?.name || segment.name;
+      if(name){
+        if(mic)mic.name=name;
+        segment={...segment,name};
+      }
     }
     if((this.moderation||this.integrations) && session && segment.text && segment.streamId){
       const {userId,streamId,text}=segment;
@@ -293,6 +317,7 @@ export class LiveCalls {
       }
     }
     if(current){
+      if(current.mics.get(i.user.id)?.automatic)current.mics.get(i.user.id).automatic=false;
       if(current.owner===i.user.id||current.mics.has(i.user.id))return current.setupPending?'Kiku is connecting.':'You are already talking to Kiku. Use /leave to stop.';
       ensure(current.group&&!current.setupPending,'Kiku is connecting or in a private call. Try /join again shortly.');
       ensure(!current.swapping,'Wait for the model change to finish, then use /join again.');
@@ -305,7 +330,8 @@ export class LiveCalls {
       return 'Kiku can hear you now. Use /leave to stop sharing your microphone.'+moderation;
     }
     const group=!soloChannel(ch,i.user.id,this.client.user.id);
-    const groupNotice=()=>this.callerOnlyAsr?' '+NEMOTRON_CALL_NOTICE:' Other participants can use /join to let Kiku hear them.';
+    const groupNotice=()=>this.callerOnlyAsr?' '+NEMOTRON_CALL_NOTICE:this.listenEveryone()?
+      ' Kiku listens to eligible channel members automatically. Tell everyone before starting. Guests can use /leave to opt out.':' Other participants can use /join to let Kiku hear them.';
     await notify('Connecting Kiku. '+this.privacyNotice()+moderation+(group?' Everyone in the call can hear Kiku.'+groupNotice():''));
     const again=this.channelFor(i);
     ensure(again?.id===ch.id&&again.members.has(i.user.id)&&(group||soloChannel(again,i.user.id,this.client.user.id)),'Your voice channel changed. Use /join again.');
@@ -331,7 +357,7 @@ export class LiveCalls {
     if(this.cascadeActive)return 'Your microphone is processed live and transcribed locally for replies. Conversation memory is saved only when automatic memory is enabled; no audio recording is saved. Use /leave to stop.';
     return this.asr?.enabled?'Your microphone is processed live and transcribed locally. Conversation memory is saved only when automatic memory is enabled; no audio recording is saved.':'Your microphone is processed live; no recording or transcript is saved.';
   }
-  attachMic(s,user){
+  attachMic(s,user,automatic=false){
     if(s.mics.has(user))return;
     // Recheck synchronously after a guest's asynchronous privacy notice.
     ensure(user===s.owner||!this.callerOnlyAsr,NEMOTRON_CALL_NOTICE);
@@ -342,6 +368,7 @@ export class LiveCalls {
     // The per-user audio stream is now active. The person is recorded with transcript null first; a finalized ASR transcript updates the same person row by Discord id.
     const member=this.client.guilds?.cache?.get(s.guildId)?.members?.cache?.get(user),account=this.client.users?.cache?.get(user),name=member?.displayName||account?.globalName||account?.username||'';
     m.name=name;
+    m.automatic=automatic;
     s.profileOptOut?.delete(user);
     try{this.activateMicProfile(s,user,m);}catch{this.log('[Live] Participant profile unavailable.');}
     const failed=()=>{if(s.closed||s.mics.get(user)!==m)return;if(user===s.owner)this.stop(s,'Discord microphone stream failed.');else this.detachMic(s,user);};
@@ -365,7 +392,7 @@ export class LiveCalls {
         // A duplex call can enable its ASR side channel after guests have
         // already joined. Preserve their live audio without giving a guest
         // the native worker just because their next packet arrived first.
-        try{if(user===s.owner||!this.callerOnlyAsr)this.asr?.tap?.(user,pcm,name,capture);}catch{}
+        try{if(user===s.owner||!this.callerOnlyAsr)this.asr?.tap?.(user,pcm,m.name,capture);}catch{}
         m.input.push(pcm);
       }catch{if(++m.errors>20)failed();}
     });
@@ -470,7 +497,15 @@ export class LiveCalls {
     finally{
       s.lastAudible=Date.now();s.setupPending=false;s.setupAbort=null;
       if(s.closed)this.lease.release(s);
-      else this.syncProfiles(s,ch);
+      else {
+        this.syncProfiles(s,ch);
+        // Retry a dropped guest subscription on their next Discord speech event.
+        s.onSpeaking=id=>{
+          if(s.group && !s.mics.has(id) && this.listenEveryone() && !s.profileOptOut.has(id))
+            this.syncProfiles(s,undefined,id);
+        };
+        s.connection?.receiver?.speaking?.on?.('start',s.onSpeaking);
+      }
     }
   }
   async openBridge(s,args){
@@ -639,6 +674,7 @@ export class LiveCalls {
   stop(s,reason){
     if(s.stopPromise)return s.stopPromise;
     s.closed=true;s.state='Disconnecting';
+    if(s.onSpeaking)s.connection?.receiver?.speaking?.off?.('start',s.onSpeaking);
     s.audioPipe?.close();
     this.cascade?.avatar?.reset();
     s.setupAbort?.abort();

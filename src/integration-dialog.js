@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { spokenReply } from './spoken-reply.js';
 import { resamplePcm16 } from './cascade.js';
 
 // Integration turns never enter Cascade's personal conversation or Brain queue.
@@ -21,7 +22,7 @@ export class IntegrationDialog {
       request.throwIfAborted();
       if (typeof answer !== 'string' || !answer.trim())
         throw new Error('No dialogue output.');
-      const text = answer.replace(/<think>[\s\S]*?<\/think>/gi,'').replace(/[\p{Bidi_Control}]/gu,'').trim();
+      const text = spokenReply(answer,true).replace(/[\p{Bidi_Control}]/gu,'').trim();
       if (!text || /<\/?think\b/iu.test(text)) throw new Error('No dialogue output.');
       return text;
     } finally { this.busy = false; }

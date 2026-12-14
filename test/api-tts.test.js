@@ -97,6 +97,28 @@ test('empty catalogs and silent or missing PCM report actionable errors without 
   assert.equal(voices.view().speechError,null);
 });
 
+test('OpenRouter only pairs catalog voices with their own PCM model and keeps the key out of discovery',async t=>{
+  const {voices,config}=fixture(t,async (url,opts)=>{
+    if(url.endsWith('/models')){
+      assert.deepEqual(opts.headers,{});
+      const model=(id,voice,format)=>({id,output_modalities:[{type:'speech',supported_parameters:{
+        response_format:{values:[format]},voice:{values:[voice]}}}]});
+      return Response.json({data:[model('demo/a','en-US:Demo.1','pcm'),model('demo/b','second','pcm'),model('demo/c','third','mp3')]});
+    }
+    assert.equal(url,'https://openrouter.ai/api/v1/audio/speech');
+    assert.equal(opts.headers.authorization,'Bearer router-secret');
+    assert.deepEqual(JSON.parse(opts.body),{model:'demo/a',voice:'en-US:Demo.1',input:'Ready.',response_format:'pcm'});
+    return response();
+  },{KIKU_OPENROUTER_API_KEY:'router-secret'});
+  const c=await voices.speechCatalog('api-openrouter');
+  assert.deepEqual(c.models,['demo/a','demo/b']);
+  assert.throws(()=>voices.selectApi('api-openrouter',{model:'demo/a',voice:'second'}),/select one/);
+  voices.selectApi('api-openrouter',{model:'demo/a',voice:'en-US:Demo.1'});
+  const reopened=new TtsVoices(config);
+  assert.doesNotMatch(JSON.stringify(reopened.view()),/router-secret/);
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(reopened.synthesize('Ready.'))),pcm);
+});
+
 test('host receives only configured speech secrets, unrelated worker and custom bot environments do not', t=>{
   const {root} = fixture(t);
   const env = {...keys,PATH:'runtime',KIKU_UNKNOWN:'ignore'};
@@ -242,7 +264,7 @@ test('Cascade holds local drafts and sends only the spoken reply to the API afte
   const {voices}=fixture(t,async(url,request)=>{calls.push(JSON.parse(request.body));return response();});
   voices.selectApi('api-fish',{...fish,model:'s2-pro'});
   const cascade=new Cascade({
-    dialog:{fetchImpl:async()=>new Response('data: {"choices":[{"delta":{"content":"Your bicycle is purple."}}]}\n\n',
+    dialog:{fetchImpl:async()=>new Response('data: {"choices":[{"delta":{"content":"<think>Hidden sentence.</think>Your bicycle is purple."}}]}\n\n',
       {headers:{'content-type':'text/event-stream'}})},
     tts:voices,play:async pcm=>played.push(pcm),
     audience:()=>[{id:'20',name:'Alex'}],scopeFor:id=>'10:'+id,language:()=>'en',

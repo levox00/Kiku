@@ -24,6 +24,15 @@ const providers = [
       };
     },
   },
+  {
+    id:'api-openrouter', label:'OpenRouter', key:'KIKU_OPENROUTER_API_KEY',
+    models:['google/gemini-2.5-flash-tts'],
+    request({model,voice},key,text) {
+      return {url:'https://openrouter.ai/api/v1/audio/speech',
+        headers:{authorization:'Bearer '+key},
+        body:{model,voice,input:text,response_format:'pcm'}};
+    },
+  },
 ];
 
 export const speechKeyNames = Object.freeze(Object.fromEntries(providers.map(p => [p.id, p.key])));
@@ -99,6 +108,7 @@ export class SpeechApis {
   }
   models(p) {
     const fetched = this.#catalog.get(p.id,this.#keys[p.key])?.models ?? [];
+    if(p.id==='api-openrouter' && fetched.length)return fetched;
     return [...new Set([...fetched,...p.models])];
   }
   constructor(keys, fetchImpl = globalThis.fetch, dataDir) {
@@ -110,6 +120,12 @@ export class SpeechApis {
     const p = providers.find(p => p.id === id);
     const voice = typeof settings?.voice === 'string' ? settings.voice.trim() : '';
     if (!p || !this.models(p).includes(settings?.model)) throw new Error('Choose a supported speech API model.');
+    if(id==='api-openrouter'){
+      const catalog=this.#catalog.get(id);
+      if(!catalog?.voices.some(v=>v.model===settings.model && v.id===voice) || Object.values(this.#keys).includes(voice))
+        throw new Error('Fetch OpenRouter voices and select one for this model.');
+      return {model:settings.model,voice};
+    }
     if (!/^[a-zA-Z0-9_-]{1,40}$/.test(voice) || /^sk[_-]/i.test(voice) || Object.values(this.#keys).includes(voice))
       throw new Error('Enter a provider voice ID. Enter keys in Settings → API keys.');
     return {model:settings.model, voice};
@@ -125,10 +141,11 @@ export class SpeechApis {
     return providers.map(p => {
       let saved;
       try { saved = this.profile(p.id, profiles?.[p.id]); } catch { /* no valid voice yet */ }
+      const selected=saved?.model ?? this.models(p).find(id=>p.models.includes(id)) ?? this.models(p)[0];
       return {
         id:p.id, label:p.label+' API', reference:false, languages:apiVoiceLanguages,
-        detail:(saved?.model ?? p.models[0])+' · Online · English and German',
-        api:{revision:this.#revision.get(p.id) ?? 0,models:this.models(p),model:saved?.model ?? p.models[0],voice:saved?.voice ?? '',
+        detail:selected+(p.id==='api-openrouter'?' · Online · Languages vary by voice':' · Online · English and German'),
+        api:{revision:this.#revision.get(p.id) ?? 0,models:this.models(p),model:selected,voice:saved?.voice ?? '',
           keyName:p.key,configured:!!this.#keys[p.key]},
       };
     });
@@ -137,7 +154,7 @@ export class SpeechApis {
     if (!isApiVoice(id)) throw new Error('Unknown speech provider.');
     const key = speechKeyNames[id];
     if (this.#keys[key] !== value) {
-      this.#catalog.forget(id);
+      if(id!=='api-openrouter')this.#catalog.forget(id);
       this.#revision.set(id,(this.#revision.get(id) ?? 0)+1);
     }
     if (value) this.#keys[key] = value;
@@ -165,6 +182,11 @@ export class SpeechApis {
       });
       request.throwIfAborted();
       if (!response.ok) throw new SpeechError('HTTP '+response.status+'. '+providerError(response.status));
+      if(id==='api-openrouter'){
+        const rate=response.headers.get('x-audio-sample-rate') ??
+          response.headers.get('content-type')?.match(/\brate=(\d+)/i)?.[1];
+        if(rate && Number(rate)!==24000)throw new SpeechError('Choose a voice with 24 kHz PCM output.');
+      }
       for await (const frame of pcmFrames(response, request)) {
         if (frame.some(byte=>byte!==0)) clearTimeout(timer);
         yield frame;

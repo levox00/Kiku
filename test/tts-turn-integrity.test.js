@@ -53,7 +53,7 @@ function fixture(t,{reply,fetchImpl=()=>assert.fail('Unexpected API request')}={
   };
   const v=new TtsVoices({root,dataDir:root,python:'local',piperPython:'piper-python',
     piperExe:'piper-cli',qwenPython:'qwen',chatterPython:'chatter',voxPython:'vox',
-    apiKeys:{KIKU_FISH_API_KEY:'synthetic-fish',KIKU_ELEVENLABS_API_KEY:'synthetic-eleven'},
+    apiKeys:{KIKU_FISH_API_KEY:'synthetic-fish',KIKU_ELEVENLABS_API_KEY:'synthetic-eleven',KIKU_OPENROUTER_API_KEY:'synthetic-router'},
     fetchImpl,spawnImpl});
   t.after(()=>{v.stopWorker();rmSync(root,{recursive:true,force:true});});
   v.available=()=>true;
@@ -109,11 +109,14 @@ test('every local voice routes the current sentence and rejects packets from a p
 test('each speech API model and voice gets fresh input, including a return to the first sentence',async t=>{
   const requests=[];
   const {v,launches}=fixture(t,{fetchImpl:async(url,request)=>{
+    if(url.endsWith('/audio/speech/models'))return Response.json({data:[{id:'demo/tts',output_modalities:[
+      {type:'speech',supported_parameters:{response_format:{values:['pcm']},voice:{values:['demo-0','demo-1']}}}]}]});
     requests.push({url,headers:request.headers,body:JSON.parse(request.body)});
     return new Response(Buffer.alloc(1920,requests.length),{headers:{'content-type':'audio/pcm'}});
   }});
+  await v.speechCatalog('api-openrouter');
   const providers=v.view().models.filter(m=>m.api);
-  assert.deepEqual(providers.map(p=>p.id).sort(),['api-elevenlabs','api-fish']);
+  assert.deepEqual(providers.map(p=>p.id).sort(),['api-elevenlabs','api-fish','api-openrouter']);
   for(const {id,api} of providers){
     for(const model of api.models){
       for(const [i,text] of lines.entries()){
@@ -123,8 +126,11 @@ test('each speech API model and voice gets fresh input, including a return to th
         const audio=await collect(v,text,{language:'en'});
         assert.equal(requests.length,expected);
         const {url,headers,body}=requests.at(-1);
-        assert.equal(body.text,text);
-        if(id==='api-fish'){
+        assert.equal(body.text??body.input,text);
+        if(id==='api-openrouter'){
+          assert.equal(body.model,model);
+          assert.equal(body.voice,voice);
+        }else if(id==='api-fish'){
           assert.equal(headers.model,model);
           assert.equal(body.reference_id,voice);
         }else{

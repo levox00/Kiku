@@ -224,7 +224,7 @@ test('speech key CLI preserves Discord settings and never returns a credential',
   const f = fixture(t,prefix+'export KIKU_FISH_API_KEY="old'+suffix);
   const provider = 'api-fish';
   const inspect = saved => ({ok:true,providers:{
-    [provider]:{saved,managed:false},'api-elevenlabs':{saved:true,managed:false},
+    [provider]:{saved,managed:false},'api-elevenlabs':{saved:true,managed:false},'api-openrouter':{saved:false,managed:false},
   }});
   assert.deepEqual(f.cli('{"action":"api-keys"}'),inspect(true));
   assert.deepEqual(f.cli(JSON.stringify({action:'save-api-key',provider,value:'sample_+/-='})),inspect(true));

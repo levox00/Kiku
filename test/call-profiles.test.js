@@ -39,7 +39,7 @@ async function fixture(t){
     VoiceConnectionStatus:{Ready:'ready',Disconnected:'disconnected',Destroyed:'destroyed'},
     createAudioPlayer:()=>player,createAudioResource:()=>({}),AudioPlayerStatus:{Idle:'idle'},StreamType:{Opus:0},
   };
-  class Opus{static Application={VOIP:0};setBitrate(){}delete(){}}
+  class Opus{static Application={VOIP:0};setBitrate(){}delete(){}decode(bytes){return bytes;}}
   const listen={all:true,ids:new Set()};
   const live=new LiveCalls({
     client,voice,OpusScript:Opus,channelFor:()=>channel,studio:{store,sessionInputs:async()=>({})},
@@ -50,6 +50,56 @@ async function fixture(t){
   return {store,joinAs,add,live,listen,client,guild,consents,changes,
     start:()=>live.start(joinAs(owner),{group:true}),people:id=>store.list(scope(id),'person')};
 }
+
+test('Studio everyone mode taps present and arriving humans separately, respects leave and filters',async t=>{
+  const f=await fixture(t);
+  const seen=[];
+  f.live.listenEveryone=()=>f.listen.all;
+  const s=await f.start();
+  f.live.asr={enabled:true,tap:(id,bytes)=>seen.push([id,bytes[0]])};
+  assert.deepEqual([...s.mics.keys()],[owner,guest]);
+  const m=f.add(late);
+  const update=old=>f.client.emit('voiceStateUpdate',old,{guild:f.guild,id:late,channelId,serverMute:m.voice.serverMute});
+  update({channelId:null});
+  f.live.syncProfiles();
+  assert.deepEqual([...s.mics.keys()],[owner,guest,late]);
+  for(const [id,value] of [[owner,1],[guest,2],[late,3]])
+    s.mics.get(id).subscription.emit('data',Buffer.alloc(3840,value));
+  assert.deepEqual(seen,[[owner,1],[guest,2],[late,3]]);
+  assert.equal(f.store.prefs(scope(guest)).autoMemory,false);
+  assert.equal(f.people(guest).length,1);
+  await f.live.leave(f.joinAs(guest));
+  f.live.syncProfiles();
+  assert.ok(!s.mics.has(guest));
+  m.voice.serverMute=true;update({channelId});
+  assert.ok(!s.mics.has(late));
+  m.voice.serverMute=false;update({channelId,serverMute:true});
+  assert.ok(s.mics.has(late));
+  f.listen.all=false;
+  f.live.syncProfiles();
+  assert.deepEqual([...s.mics.keys()],[owner]);
+  f.listen.all=true;
+  f.live.syncProfiles();
+  assert.deepEqual([...s.mics.keys()],[owner,late]);
+  await f.live.join(f.joinAs(guest),async()=>{});
+  assert.ok(s.mics.has(guest));
+});
+
+test('first guest upgrades solo Cascade safely and only multi-speaker ASR subscribes guests',async t=>{
+  const f=await fixture(t);
+  f.live.listenEveryone=()=>true;
+  f.guild.members.cache.delete(guest);
+  const events=[];
+  f.live.cascade={enabled:true,audienceChanged:()=>events.push('reset'),beginSession:v=>events.push(v.group)};
+  const s=await f.live.start(f.joinAs(owner));
+  f.add(guest);
+  f.client.emit('voiceStateUpdate',{channelId:null},{guild:f.guild,id:guest,channelId});
+  assert.deepEqual(events,[false,'reset',true]);
+  assert.ok(s.group && s.mics.has(guest));
+  f.live.asr={enabled:true,backend:'nemotron-stream'};
+  f.live.syncProfiles();
+  assert.deepEqual([...s.mics.keys()],[owner]);
+});
 
 test('group startup initializes an empty personal profile per allowed human without subscribing guests',async t=>{
   const f=await fixture(t);

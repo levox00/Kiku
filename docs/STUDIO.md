@@ -301,18 +301,23 @@ In isolated local tests, Drama 3 and S2-Pro each passed **0 of 28** short text c
 
 ### Speech APIs
 
-Cascade can stream speech from either provider without loading a local TTS model. The default stays local. Speech recognition, dialogue and Brain keep their existing settings. Duplex uses its own audio model.
+Cascade can stream speech from these providers without loading a local TTS model. The default stays local. Speech recognition, dialogue and Brain keep their existing settings. Duplex uses its own audio model.
 
 | Provider | Private setting in `.env` | Model choices | Voice ID |
 |---|---|---|---|
 | [Fish Audio](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech) | `KIKU_FISH_API_KEY` | S2 Pro, Drama 3, S2.1 Pro, S3 Pro, S3 Pro Free | `reference_id` |
 | [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/stream) | `KIKU_ELEVENLABS_API_KEY` | Available TTS models plus built-in Flash v2.5, Multilingual v2 and Turbo v2.5 | `voice_id` |
+| [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/tts) | `KIKU_OPENROUTER_API_KEY` | Speech models with named voices and PCM output | `voice` |
 
-1. Open **Settings → API keys**. Paste your key under Fish Audio or ElevenLabs and choose **Save key**. Studio writes the key to the local `.env` file in plain text. Keep this file private. **Saved** indicates presence only. Saving does not contact the provider.
-2. Open **Voices** and select the provider. The first visit with a key retrieves its library. **Fetch** refreshes it. Choose a speech model, then search by name, group or ID and click a voice you have permission to use. The **Provider voice ID** field fills automatically. You can also paste an ID.
+1. Open **Settings → API keys**. Paste your key under Fish Audio, ElevenLabs or OpenRouter and choose **Save key**. Studio writes the key to the local `.env` file in plain text. Keep this file private. **Saved** indicates presence only. Saving does not contact the provider.
+2. Open **Voices** and select the provider. The first visit with a key retrieves its library. **Fetch** refreshes it. Choose a speech model, then search by name, group or ID and click a voice you have permission to use. The **Provider voice ID** field fills automatically. Fish Audio and ElevenLabs also accept manual IDs.
 3. Choose **Use API voice** to activate it. To switch back, choose **Choose local voice**, then **Use** on a local voice. Applying a local setup in **Compare setups** also replaces the API selection.
 
 Fish Audio lists [your voices and the public catalog](https://docs.fish.audio/api-reference/endpoint/model/list-models) up to its visibility limit. The speech models in the table are built in. ElevenLabs supplies [available voices](https://elevenlabs.io/docs/api-reference/voices/search) and [speech models](https://elevenlabs.io/docs/api-reference/models/list). Catalog access requires read permissions. Fetching sends no speech text and generates no audio. Kiku stores names, IDs, groups, model choices and a key fingerprint locally under `data/companion-studio`. Keep that folder private.
+
+OpenRouter lists its public [speech models](https://openrouter.ai/api/v1/audio/speech/models) without sending your key. Choose a model before picking a voice. Switching models clears the draft voice. The key is required to synthesize speech. Kiku requests 24 kHz mono PCM playback and rejects other declared sample rates. Reference-only and prompt-only models are excluded.
+
+Cascade removes marked reasoning before speech. For API voices, it checks the complete generated reply before sending its text. This can increase the delay to first audio. Free-form commentary without a recognizable marker can still be spoken.
 
 A failed refresh keeps the last usable list. Check the popup for connection, permissions or quota errors. During playback Kiku also reports empty, silent or invalid streams and timeouts. **Dismiss** closes the message. Check the selected model and voice before trying again.
 
@@ -324,9 +329,9 @@ The provider receives spoken reply text, the model and the voice ID. This includ
 
 For a fresh install without the default model bundle, set `$env:KIKU_INSTALL_NERVE = "0"` in PowerShell before running `.\INSTALL.cmd`. Install the speech recognition and conversation models you want separately.
 
-The preview uses synthetic data. Verification covered a live Fish Audio catalog fetch and simulated speech streams for both providers. ElevenLabs discovery used simulated responses. Audio quality was not evaluated.
+The preview uses synthetic data. Verification covered live Fish Audio and OpenRouter catalog fetches and simulated speech streams for all three providers. ElevenLabs discovery used simulated responses. Audio quality was not evaluated.
 
-[![Voices with the optional Fish Audio and ElevenLabs controls, a searchable voice library and a sample voice ID](media/kiku-voice-api.png)](media/kiku-voice-api.png)
+[![Voices with the optional Fish Audio, ElevenLabs and OpenRouter controls, a searchable voice library and a sample voice ID](media/kiku-voice-api.png)](media/kiku-voice-api.png)
 
 <details>
 <summary>Add Nerve to an existing installation</summary>
@@ -443,11 +448,13 @@ the decorative motion. Kiku saves both preferences locally.
 
 ### Group call profiles
 
-In **Settings → Connection**, **Listen to everyone** allows Kiku to create a local profile for each eligible person in a group call. Switch it off to limit new profiles to the listening list. Kiku checks the channel at connection, on later joins and when the list changes. It skips bots and people muted by the server. An empty profile contains a name and a Discord identifier for that server. Rejoining uses the same profile.
+In **Settings → Connection**, **Listen to everyone** automatically connects eligible microphones and creates a local profile for each person in a Discord group call. Tell participants about transcription and any online services before starting. Switch it off to stop automatic guest subscriptions and use the listening list. Kiku checks the channel at connection, on later joins and when the list changes. It skips bots and people muted by the server. An empty profile contains a name and a Discord identifier for that server. Rejoining uses the same profile.
 
-1. For several microphones, select **Parakeet** under **Models → Speech recognition**. Native Nemotron currently supports the caller's microphone only. If someone joins a private call, start a new group call with `/join`.
-2. Each additional speaker uses `/join` in Discord to share their own microphone. Use `/leave` to stop sharing.
+1. For several microphones, select **Parakeet** under **Models → Speech recognition**. Native Nemotron currently supports the caller's microphone only. Parakeet supports up to eight active recognition streams by default. When someone joins an active solo Cascade call with everyone enabled, Kiku clears private context before continuing as a group.
+2. Guests can opt out with `/leave` for the rest of the session, including after rejoining the channel. Explicit `/join` resumes sharing. In list mode eligible guests use `/join`.
 3. Each speaker can turn on **Auto memory** in `/memory studio`. It starts off. In Cascade, changing this setting during a call applies to that speaker's active microphone. Kiku skips earlier speech when the speaker opts in. Turning it off stops new automatic capture. It leaves existing memories in place.
+
+During Discord calls Kiku supplies the current display name and participant names to the dialogue model. A short in-memory window keeps recent interrupted or unanswered remarks available alongside completed exchanges. It clears on a change of audience or at call end. Memories pending review remain outside normal retrieval.
 
 The default desktop **Brain** overview can show other allowed profiles on the same server by name. Their private memories stay in their own Brain. Changing the listening list controls which additional names appear. Explicitly scoped or audience-filtered views keep their existing access rules.
 

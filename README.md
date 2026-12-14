@@ -88,7 +88,7 @@ Native Nemotron listens to one speaker in English or German. For several microph
 
 </details>
 
-To free up GPU memory for other tasks, save a [Fish Audio or ElevenLabs](docs/STUDIO.md#speech-apis) key in **Settings → API keys**, then open the provider in **Voices**. Choose a speech model and click a voice to fill its ID. **Fetch** refreshes the saved library. **Use API voice** activates the selection. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
+To free up GPU memory for other tasks, save a [Fish Audio, ElevenLabs or OpenRouter](docs/STUDIO.md#speech-apis) key in **Settings → API keys**, then open the provider in **Voices**. Choose a speech model and click a voice to fill its ID. **Fetch** refreshes the saved library. **Use API voice** activates the selection. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
 
 Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to compare up to three local setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.
 
@@ -100,7 +100,7 @@ In a private Nerve call, Kiku can [continue after a short “mhm”](control/doc
 
 **Cascade** transcribes speech, generates a reply and reads it aloud. **Duplex** handles audio directly, for example with Haru-4B Q6_K (5.61 GB). [Compare voice options](VOICE-MODELS.md).
 
-In group calls, **Listen to everyone** creates an empty profile for each eligible participant. For multiple microphones, choose Parakeet. Each speaker shares their microphone with `/join` and can enable **Auto memory** in `/memory studio`. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
+With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Use Parakeet for multiple speakers. Guests can opt out with `/leave` and return with `/join`. **Auto memory** remains a separate choice for each person in `/memory studio`. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
 
 In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 

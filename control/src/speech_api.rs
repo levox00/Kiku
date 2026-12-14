@@ -7,6 +7,7 @@ pub(super) struct VoiceForm {
     model: String,
     voice: TextEdit,
     search: TextEdit,
+    model_page: usize,
     page: usize,
     query: String,
     fetch: Option<Fetch>,
@@ -25,6 +26,7 @@ impl VoiceForm {
             model: String::new(),
             voice: TextEdit::new(""),
             search: TextEdit::new(""),
+            model_page: 0,
             page: 0,
             query: String::new(),
             fetch: None,
@@ -52,6 +54,11 @@ impl VoiceForm {
         }
         self.provider = provider.to_string();
         self.model = api["model"].as_str().unwrap_or_default().into();
+        self.model_page = api["models"]
+            .as_array()
+            .and_then(|a| a.iter().position(|v| v == &self.model))
+            .unwrap_or(0)
+            / 6;
         self.voice = TextEdit::new(api["voice"].as_str().unwrap_or_default());
     }
 }
@@ -147,7 +154,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.tab == Tab::Voices
         && !s.tts_choose
         && !f.attempted
-        && f.configured
+        && (f.configured || f.provider == "api-openrouter")
         && (s.tts_edit_model == f.provider
             || (s.tts_edit_model.is_empty() && s.tts_view["model"] == f.provider))
     {
@@ -201,6 +208,7 @@ fn picker(s: &State) -> El {
     let query = f.search.text.trim().to_lowercase();
     let options: Vec<_> = rows
         .iter()
+        .filter(|v| f.provider != "api-openrouter" || v["model"] == f.model)
         .filter(|v| {
             query.is_empty()
                 || ["name", "group", "id"].iter().any(|k| {
@@ -243,7 +251,7 @@ fn picker(s: &State) -> El {
                 s,
                 "tts-api-fetch",
                 label,
-                f.configured && !fetching,
+                (f.configured || f.provider == "api-openrouter") && !fetching,
                 |st| request(st, true),
             )),
     );
@@ -396,10 +404,53 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
         "Add a key to use this provider."
     };
     let mut models = row().w_full().flex_wrap().center_y().gap(8.0);
-    for model in api["models"]
+    let choices = api["models"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let pages = choices.len().div_ceil(6).max(1);
+    let page = form.model_page.min(pages - 1);
+    let mut group = col().w_full().gap(6.);
+    if pages > 1 {
+        group = group
+            .child(
+                text(format!("Selected · {}", form.model))
+                    .font(type_::LABEL)
+                    .color(ink())
+                    .w_full()
+                    .max_lines(2),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(6.)
+                    .center_y()
+                    .child(model_action_button(
+                        s,
+                        "model-prev",
+                        "Previous",
+                        page > 0,
+                        move |st| st.api_voice.model_page = page.saturating_sub(1),
+                    ))
+                    .child(
+                        text(format!("{} / {}", page + 1, pages))
+                            .font(type_::LABEL)
+                            .color(muted()),
+                    )
+                    .child(model_action_button(
+                        s,
+                        "model-next",
+                        "Next",
+                        page + 1 < pages,
+                        move |st| st.api_voice.model_page = page + 1,
+                    )),
+            );
+    }
+    for model in choices
+        .iter()
+        .skip(6 * page)
+        .take(6)
         .filter_map(|m| m.as_str())
     {
         let current = model == form.model;
@@ -417,6 +468,11 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |st: &mut State| {
+                    if st.api_voice.provider == "api-openrouter" && st.api_voice.model != choice {
+                        st.api_voice.voice = TextEdit::new("");
+                        st.api_voice.search = TextEdit::new("");
+                        st.api_voice.page = 0;
+                    }
                     st.api_voice.model = choice.clone();
                     st.tts_notice.clear();
                 })
@@ -429,18 +485,26 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
     }
     let chosen = form.catalog["voices"]
         .as_array()
-        .and_then(|voices| voices.iter().find(|v| v["id"] == form.voice.text.trim()))
+        .and_then(|voices| {
+            voices.iter().find(|v| {
+                v["id"] == form.voice.text.trim()
+                    && (form.provider != "api-openrouter" || v["model"] == form.model)
+            })
+        })
         .and_then(|v| v["name"].as_str());
     let field = chosen
         .map(|name| format!("Provider voice ID · {name}"))
         .unwrap_or_else(|| "Provider voice ID".into());
-    let ready = configured && !form.voice.text.trim().is_empty() && row_data["id"] == form.provider;
+    let ready = configured
+        && (form.provider != "api-openrouter" || chosen.is_some())
+        && !form.voice.text.trim().is_empty()
+        && row_data["id"] == form.provider;
     col().w_full().gap(10.0)
         .child(row().w_full().flex_wrap().center_y().gap(10.0)
             .child(text(key_status).font(type_::LABEL).color(muted()))
             .child(navigation::link(s,"tts-api-keys",Destination::Settings(SettingsSection::ApiKeys))))
         .child(text("Speech model").font(type_::LABEL).color(muted()))
-        .child(models)
+        .child(group.child(models))
         .child(picker(s))
         .child(text(field).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate())
         .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()

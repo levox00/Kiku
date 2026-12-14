@@ -3101,10 +3101,10 @@ fn listening_card(s: &State) -> El {
         .child(row().w_full().center().flex_wrap()
             .child(col().gap(2.0).grow(1.0).min_w(0.0)
                 .child(text("Listen to everyone").font(type_::BODY).color(ink()).w_full().max_lines(1).truncate())
-                .child(text("Each speaker shares their mic with /join. Turn off to limit access to the list below.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
+                .child(text("Automatically hear eligible group members. Turn off for listed speakers using /join.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate()))
             .child(switch(s, "listen-all", s.listen_all, "Listen to everyone", toggle_listen_all)));
     if s.listen_all {
-        body = body.child(text("Group calls are open to everyone. Automatic memory is set per person.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
+        body = body.child(text("Tell everyone before starting. Guests can opt out with /leave. Memory stays per person.").font(type_::LABEL).color(dim()).w_full().max_lines(3).truncate());
     } else {
         let mut list = col().w_full().gap(5.0);
         if s.listen_ids.is_empty() {
@@ -3918,6 +3918,9 @@ fn seed_voice_api(s: &mut State) {
                 "detail":"s2-pro · Online · English and German",
                 "api":{"models":["s2-pro","drama-3","s2.1-pro","s3-pro","s3-pro-free"],
                     "model":"s2-pro","voice":"demo-studio","keyName":"KIKU_FISH_API_KEY","configured":true}},
+            {"id":"api-openrouter","label":"OpenRouter API","available":false,
+                "detail":"Online · Languages vary by voice",
+                "api":{"models":["google/gemini-2.5-flash-tts"],"model":"google/gemini-2.5-flash-tts","voice":"","keyName":"KIKU_OPENROUTER_API_KEY","configured":false}},
             {"id":"api-elevenlabs","label":"ElevenLabs API","available":false,
                 "detail":"eleven_flash_v2_5 · Online · English and German",
                 "api":{"models":["eleven_flash_v2_5","eleven_multilingual_v2","eleven_turbo_v2_5"],
@@ -4303,7 +4306,7 @@ mod status_tests {
             s.animations = false;
             let mut rt = rune::Runtime::new(s, scene, (width,1050.0), rune::Env::new(true,1.0));
             rt.frame(0.0);
-            for name in ["tts-api-search","tts-api-fetch","tts-api-pick-demo-river","tts-api-notice","tts-api-voice","tts-api-use","tts-api-model-drama-3","tts-edit-api-elevenlabs"] {
+            for name in ["tts-edit-api-openrouter","tts-api-search","tts-api-fetch","tts-api-pick-demo-river","tts-api-notice","tts-api-voice","tts-api-use","tts-api-model-drama-3","tts-edit-api-elevenlabs"] {
                 let [x,_,w,_] = rt.presented(name).expect(name).0;
                 assert!(x >= 0.0 && x+w <= width + 1.0,"{name} extends outside {width}");
             }

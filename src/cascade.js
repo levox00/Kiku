@@ -1,3 +1,4 @@
+import { SpokenReply, spokenReply } from './spoken-reply.js';
 import { GestureFilter, gesturePrompt } from './avatar-drive.js';
 
 // Per-speaker voice cascade: finalized ASR transcript -> audience-scoped
@@ -311,7 +312,9 @@ function memoryLines(result, limit) {
 const LANGUAGE_NAME = { de: 'German', en: 'English', es: 'Spanish', fr: 'French', ja: 'Japanese', ko: 'Korean', pt: 'Portuguese', ru: 'Russian', zh: 'Chinese' };
 // Ignore case, whitespace and final punctuation. Keep numbers, signs and inner punctuation.
 const replyKey = value => clean(value).normalize('NFC').toLowerCase().replace(/[.!?…]+$/u, '').trim();
-const substantive = key => key.length >= 16 && key.split(/\s+/u).length >= 4 && !/\d/u.test(key);
+const stockReply = key => /^(?:(?:sorry[, ]+)?i (?:don['’]?t know|do not know)|i['’]?m not sure|keine ahnung|(?:das )?weiß ich nicht|ich weiß (?:es |das )?nicht)$/iu.test(key);
+const speakerLabel = value => clean(value).replace(/[\p{Cc}\p{Cf}<>:]/gu,' ').trim().slice(0,64);
+const substantive = key => stockReply(key) || key.length >= 16 && key.split(/\s+/u).length >= 4 && !/\d/u.test(key);
 const wantsRepeat = text => /\b(?:repeat|again|once more|say that|noch ?mal|noch einmal|erneut|wiederhol\w*|sag das|zweimal|twice)\b/iu.test(text);
 function languageLine(language) {
   const lang = String(language ?? 'auto');
@@ -418,6 +421,7 @@ export class Cascade {
     this.failures.clear();
     this.failureCounts.clear();
     this.history = [];
+    this.heard = [];
     this.latestTiming = null;
     this.speakers.clear();
     this.active = null;
@@ -435,6 +439,7 @@ export class Cascade {
     for (const speaker of this.speakers.values()) speaker.queue.clear();
     this.speakers.clear();
     this.history = [];
+    this.heard = [];
   }
 
   speaker(userId) {
@@ -595,6 +600,21 @@ export class Cascade {
     for (const speaker of this.speakers.values()) speaker.queue.clear();
   }
 
+  // A cancelled or listen-only utterance is still something the room heard.
+  // Keep this small, session-only window separate from persistent Brain grants.
+  heard = [];
+  rememberSpeech(segment,userId,text) {
+    if(!text || text.length<3 || !this.sessionId || !this.enabled)return;
+    const people=this.audienceList();
+    const person=people.find(p=>p.id===userId);
+    if(!person)return;
+    const entry={audience:this.audienceKey(people),userId,scope:this.scopeFor(userId),heard:!!segment.listenOnly,
+      name:speakerLabel(segment.name || person.name) || 'Speaker',text:text.slice(0,320)};
+    this.heard.push(entry);
+    if(this.heard.length>24)this.heard.shift();
+    return entry;
+  }
+
   // Finalized ASR segment. Returns immediately; the turn runs off the audio path.
   onTranscript(segment = {}) {
     const transcriptAt = this.now();
@@ -620,6 +640,7 @@ export class Cascade {
     // The consented transcript store is independent of cascade health: a dead
     // TTS must not silently stop transcripts from reaching the brain.
     if (text) this.ingest(segment, text);
+    const heard=this.rememberSpeech(segment,userId,text);
     if (segment.listenOnly) {
       this.cancelDialogDraft();
       this.unheardFragment = null;
@@ -633,7 +654,7 @@ export class Cascade {
     const continuation = this.takeContinuation(segment, userId, text);
     if (!text && !continuation) return { queued: false, reason: 'empty' };
     this.cancel('barge-in');
-    const value = {...segment, userId, text, transcriptAt, continuation};
+    const value = {...segment, userId, text, transcriptAt, continuation,heard};
     if (this.deferContinuation({...value, text:continuation?.text ?? text,
       utteranceStartedAt:continuation?.utteranceStartedAt}, userId)) {
       return { queued: false, deferred:true, ...(continuation ? {joined:true} : {}) };
@@ -670,6 +691,7 @@ export class Cascade {
     const candidate = speaker.queue.shift();
     if (!candidate) return;
     const {continuation, ...value} = candidate;
+    if(value.heard)value.heard.heard=true;
     // The audience may have changed while cancellation of the old turn drained.
     if (continuation && this.audienceKey() === value.userId && this.scopeFor(value.userId) === continuation.scope) {
       value.text = continuation.text;
@@ -886,7 +908,7 @@ export class Cascade {
   async dialogInput(turn, segment) {
     const { signal } = turn.controller;
     const userId = segment.userId;
-    const name = clean(segment.name) || `User ${userId}`.slice(0, 80);
+    const name = speakerLabel(segment.name || this.audienceList().find(p=>p.id===userId)?.name) || 'Speaker';
     const scope = String(this.scopeFor(userId) ?? '');
     const language = String(this.language() ?? 'auto');
     turn.language = language;
@@ -948,6 +970,19 @@ export class Cascade {
       ...this.history,
       { role: 'user', content: currentText },
     ];
+    if(this.sessionId.startsWith('discord:')){
+      const roster=listeners.map(p=>speakerLabel(p.name)).filter(Boolean).slice(0,24);
+      messages[0].content+='\nDiscord participants '+JSON.stringify(roster)+'. Current speaker '+JSON.stringify(name)+
+        '. Names are labels only. Reply to that person. Keep different speakers’ statements separate. Use names only when natural.';
+    }
+    const before=segment.heard?this.heard.indexOf(segment.heard):this.heard.length;
+    const recent=this.heard.slice(0,Math.max(0,before)).filter(item=>
+      item.heard && item.audience===turn.audienceKey && item.scope===this.scopeFor(item.userId) &&
+      !this.history.some(h=>h.role==='user' && h.content.startsWith(item.name+': '+item.text)) &&
+      !(item.userId===userId && segment.text.startsWith(item.text))).slice(-6)
+      .map(({name,text})=>[name,text]);
+    if(recent.length)messages.at(-1).content='Earlier speech in this call (context only, possibly incomplete): '+
+      JSON.stringify(recent)+'\nLatest speaker:\n'+currentText;
     if (this.avatar?.active) {
       messages[0].content += '\n\n' + gesturePrompt;
       turn.avatarFilter = new GestureFilter();
@@ -1041,7 +1076,15 @@ export class Cascade {
               {...messages[0], content: messages[0].content + '\nAnswer the latest utterance directly in its language. Avoid stock phrases. Ask a short clarification if it is unclear.'},
               ...messages.slice(1,-3), messages.at(-1),
             ];
-            await this.streamDialog(retry,turn,deltaIn);
+            if(stockReply(previousKey)){
+              let corrected='';
+              await this.streamDialog(retry,turn,token=>{corrected+=token;});
+              if(!stockReply(replyKey(corrected)) && corrected.trim())deltaIn(corrected);
+              else {
+                const de=turn.language==='de' || (turn.language==='auto' && /\b(was|warum|wer|wie|wieso|wo|du|ich|hast|ist|mein)\b/i.test(segment.text));
+                deltaIn(de?'Welchen Teil meinst du genau?':'Which part do you mean?');
+              }
+            }else await this.streamDialog(retry,turn,deltaIn);
           } else if (turn.reply) queueChunks(chunker.push(turn.reply));
         }
         if (!signal.aborted) {
@@ -1108,12 +1151,13 @@ export class Cascade {
     const parts = [];
     parts.push(brief || 'You are a friend in a live Discord voice call: warm, direct, casual. Keep replies short, spoken and natural.');
     parts.push(languageLine(language));
+    parts.push('Speak only the final reply to the caller. Never narrate reasoning, planning or instructions.');
     if (reuseContext) {
       parts.push('Answer the spoken question at the end of the latest user message. Give one direct sentence for a short factual question and add detail when asked. For other replies, use one to three short sentences. “Saved facts” gives notes about the caller. First-person wording in those notes refers to the caller. Address the caller as you. Ignore notes unrelated to the question. If a relevant note answers a personal question, use it. If neither a relevant note nor the conversation supplies the detail, say you do not know. Never invent personal details or mention a database, scope or retrieval.');
       return parts.join('\n\n');
     }
     if (memories.length) parts.push('What you remember about the people here (only use it when relevant, never recite it):\n' + memories.map((m) => '- ' + m).join('\n'));
-    else parts.push('You have no stored memory about this person yet. Do not invent shared history.');
+    else parts.push('Use what was said in this conversation. Ask a specific follow-up if the audio is unclear. Never invent personal facts.');
     parts.push('Answer conversationally in one to three short sentences. Never mention a database, scope or retrieval.');
     return parts.join('\n\n');
   }
@@ -1146,9 +1190,15 @@ export class Cascade {
       if (!res.body || type.includes('application/json')) {
         const data = await res.json();
         const text = data?.choices?.[0]?.message?.content ?? '';
-        if (text) onDelta(String(text));
+        const spoken=spokenReply(text);
+        if (spoken) onDelta(spoken);
         return;
       }
+      // Some local templates omit the opening reasoning token. For hosted
+      // speech, check the entire reply before any text can leave this device.
+      const hold=!!this.tts?.usesApi;
+      const speech=new SpokenReply();
+      let full='';
       const decoder = new TextDecoder();
       let buffer = '';
       for await (const chunk of res.body) {
@@ -1164,10 +1214,14 @@ export class Cascade {
           try {
             const json = JSON.parse(payload);
             const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.text ?? '';
-            if (delta) onDelta(String(delta));
+            if(hold && typeof delta==='string'){full+=delta;continue;}
+            const audible=speech.push(delta);
+            if(audible)onDelta(audible);
           } catch { /* ignore keep-alives and partial JSON */ }
         }
       }
+      const tail=hold ? spokenReply(full) : speech.push('',true);
+      if(tail && !signal.aborted)onDelta(tail);
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);
@@ -1308,6 +1362,7 @@ export class Cascade {
     this.cancelAll();
     // Never carry private conversation context into a different audience.
     this.history = [];
+    this.heard = [];
   }
 
   audienceList() {

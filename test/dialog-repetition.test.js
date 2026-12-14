@@ -54,6 +54,30 @@ test('each managed dialog model retries an identical reply before audio with the
   }
 });
 
+test('short repeated uncertainty gets a single retry, including Heretic',async()=>{
+  for(const phrase of ["I don't know.",'Keine Ahnung.']){
+    const f=fixture([[phrase],[phrase],['Do you mean the yellow one?']],'dialog-qwen35-heretic');
+    await f.send(first);await f.send(follow);
+    assert.deepEqual(f.spoken,[phrase,'Do you mean the yellow one?']);
+    assert.equal(f.requests.length,3);
+  }
+});
+
+test('Discord speaker names and unaddressed remarks survive the next turn but never a changed audience',async()=>{
+  const f=fixture([['Mira said green.'],['Who do you mean?']]);
+  f.c.audience=()=>[{id:'a',name:'Sam'},{id:'b',name:'Mira'}];
+  f.c.beginSession({sessionId:'discord:test',group:true,ownerId:'a'});
+  f.c.onTranscript({userId:'b',text:'My bike is green.',listenOnly:true});
+  await f.send('Who said green?');
+  const prompt=f.requests[0].messages;
+  assert.match(prompt[0].content,/Current speaker "Sam"/);
+  assert.match(prompt.at(-1).content,/Mira.*bike is green/);
+  f.c.audienceChanged();
+  f.c.audience=()=>[{id:'a',name:'Sam'}];
+  await f.send('What was the color?');
+  assert.doesNotMatch(JSON.stringify(f.requests[1].messages),/Mira|bike is green/);
+});
+
 test('one adjacent duplicate is removed from speech and future history',async()=>{
   const f=fixture([['The water looks very blue. ', 'The water looks very blue! ', 'I like it.']]);
   await f.send('What do you see?');

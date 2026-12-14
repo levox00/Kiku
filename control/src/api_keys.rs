@@ -3,12 +3,16 @@ use serde_json::Value;
 use std::{collections::BTreeMap, thread, time::Duration};
 use zeroize::Zeroizing;
 
-const PROVIDERS: [(&str, &str); 2] = [("api-fish", "Fish Audio"), ("api-elevenlabs", "ElevenLabs")];
+const PROVIDERS: [(&str, &str); 3] = [
+    ("api-fish", "Fish Audio"),
+    ("api-elevenlabs", "ElevenLabs"),
+    ("api-openrouter", "OpenRouter"),
+];
 
 type Job = thread::JoinHandle<Result<(Value, Option<Value>), String>>;
 
 pub(super) struct Keys {
-    drafts: [TextEdit; 2],
+    drafts: [TextEdit; 3],
     status: Value,
     confirm: Option<usize>,
     job: Option<Job>,
@@ -22,7 +26,7 @@ fn empty() -> TextEdit {
 impl Default for Keys {
     fn default() -> Self {
         Self {
-            drafts: [empty(), empty()],
+            drafts: [empty(), empty(), empty()],
             status: Value::Null,
             confirm: None,
             job: None,
@@ -35,13 +39,12 @@ pub(super) fn preview(s: &mut State) {
     seed_voice_api(s);
     s.tab = Tab::Settings;
     s.settings_section = SettingsSection::ApiKeys;
-    s.api_keys.status =
-        serde_json::json!({"api-fish":{"saved":true},"api-elevenlabs":{"saved":false}});
+    s.api_keys.status = serde_json::json!({"api-fish":{"saved":true},"api-elevenlabs":{"saved":false},"api-openrouter":{"saved":false}});
 }
 
 pub(super) fn navigate(s: &mut State, visible: bool) {
     if !visible {
-        s.api_keys.drafts = [empty(), empty()];
+        s.api_keys.drafts = [empty(), empty(), empty()];
         s.api_keys.confirm = None;
     } else if !s.brain_ui.dev && s.api_keys.job.is_none() {
         s.api_keys.status = Value::Null;
@@ -139,6 +142,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                 }
                 Some(_) => "Local file updated. Restart the host before using this provider.",
             };
+            speech_api::sync(s);
         }
         Err(code) => {
             keys.message = match code.as_str() {
@@ -192,11 +196,7 @@ fn provider(s: &State, i: usize) -> El {
     if managed || status.is_null() {
         return panel;
     }
-    let input = if i == 0 {
-        "fish-api-key"
-    } else {
-        "eleven-api-key"
-    };
+    let input = ["fish-api-key", "eleven-api-key", "openrouter-api-key"][i];
     let mut actions = row().w_full().center_y().flex_wrap().gap(8.);
     if keys.confirm == Some(i) {
         panel = panel.child(
@@ -254,7 +254,7 @@ fn provider(s: &State, i: usize) -> El {
         );
         actions = actions.child(action(
             s,
-            if i == 0 { "save-fish" } else { "save-eleven" },
+            ["save-fish", "save-eleven", "save-openrouter"][i],
             if saved { "Replace key" } else { "Save key" },
             !busy && !keys.drafts[i].text.trim().is_empty(),
             true,
@@ -263,11 +263,7 @@ fn provider(s: &State, i: usize) -> El {
         if saved {
             actions = actions.child(action(
                 s,
-                if i == 0 {
-                    "remove-fish"
-                } else {
-                    "remove-eleven"
-                },
+                ["remove-fish", "remove-eleven", "remove-openrouter"][i],
                 "Remove",
                 !busy,
                 false,
@@ -298,6 +294,7 @@ pub(super) fn settings(s: &State) -> El {
     }
     body.child(provider(s, 0))
         .child(provider(s, 1))
+        .child(provider(s, 2))
         .child(navigation::link(s, "api-keys-voices", Destination::Voices(false)).self_start())
 }
 
@@ -325,6 +322,8 @@ mod tests {
                 "settings-version",
                 "fish-api-key",
                 "eleven-api-key",
+                "openrouter-api-key",
+                "save-openrouter",
                 "save-fish",
                 "remove-fish",
                 "save-eleven",

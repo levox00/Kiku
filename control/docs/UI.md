@@ -52,7 +52,7 @@ The Windows build enumerated real input devices. The host and audio tests used s
 
 ![Connection settings with the Discord bot online, Start with Studio enabled and Edit setup and Stop bot controls](../../docs/media/kiku-discord-connection.png)
 
-In group calls, **Listen to everyone** creates a local profile for each eligible participant. Turn it off to use the listening list. Choose Parakeet for multiple microphones. Each speaker shares their microphone with `/join` and manages **Auto memory** in `/memory studio`. The [group call profile guide](../../docs/STUDIO.md#group-call-profiles) explains what appears in Brain.
+In group calls, **Listen to everyone** automatically connects eligible microphones. Tell everyone first. Guests can opt out with `/leave` or rejoin with `/join`. Turn it off to use the listening list and manual guest joins. Choose Parakeet for multiple microphones. Each speaker manages **Auto memory** in `/memory studio`. The [group call profile guide](../../docs/STUDIO.md#group-call-profiles) explains what appears in Brain.
 
 - **Start with Studio** defaults to on. Switching it off also disables the startup prompt. Use **Start bot** for a single session. Changing this preference leaves the current session alone.
 - **Edit setup** leaves the saved token hidden. Keep the field blank to reuse it. While connected, **Save for next start** applies the changes on the next launch.
@@ -182,7 +182,7 @@ Both rules support the four voice actions. Warning, timeout, kick and ban are ex
 | Kick from server | Kick Members | Removes the speaker from the server. They can come back with an invite. |
 | Ban from server | Ban Members | Bans the speaker until unbanned in Discord. Kiku preserves message history. |
 
-Kiku skips bots, the server owner, configured operators, administrators, members with moderation or management permissions and members whose highest role equals or outranks Kiku's. Moving, disconnecting or server-muting the person who started the call ends Kiku's session. A guest who is moved, disconnected or server-muted must return and use `/join` again after the restriction is cleared.
+Kiku skips bots, the server owner, configured operators, administrators, members with moderation or management permissions and members whose highest role equals or outranks Kiku's. Moving, disconnecting or server-muting the person who started the call ends Kiku's session. Eligible guests reconnect automatically in everyone mode once back and unmuted, unless they used `/leave`.
 
 ### Friendship and banter
 
@@ -252,9 +252,9 @@ For local Drama 3, **SSD offloading** offers a [second drive](../../docs/STUDIO.
 
 The version under **Kiku Studio** in the top bar and beside **Settings** comes from the same package version as **Settings → Runtime**. In compact windows it appears under the logo.
 
-Open **Settings → API keys** to save, replace or remove Fish Audio and ElevenLabs keys. Studio masks new input and clears unsaved keys when you leave. The fields never display stored values. The bundled host reads changes from the private local `.env` file.
+Open **Settings → API keys** to save, replace or remove Fish Audio, ElevenLabs and OpenRouter keys. Studio masks new input and clears unsaved keys when you leave. The fields never display stored values. The bundled host reads changes from the private local `.env` file.
 
-In **Voices**, use **Choose local voice**, **Fish Audio API** or **ElevenLabs API**. The voice library loads on first use with a saved key. **Fetch** updates the list. Search and click a voice to fill the ID. Editing leaves the current voice active until **Use API voice**. A dismissible popup reports fetch and speech errors, including during calls. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
+In **Voices**, use **Choose local voice**, **Fish Audio API**, **ElevenLabs API** or **OpenRouter API**. The voice library loads on first use with a saved key. **Fetch** updates the list. Search and click a voice to fill the ID. Editing leaves the current voice active until **Use API voice**. A dismissible popup reports fetch and speech errors, including during calls. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
 
 In **Models → Compare setups**, select a profile and use **Filters** to keep one stage, require voice features or limit results to installed models. The same microphone, speech bubble and speaker identify each stage. **Use next call** saves all three choices. Duplex offers **Load model** instead. [Read the selection guide](MODELS.md#compare-setups).
 

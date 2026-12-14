@@ -55,6 +55,7 @@ import { Cascade } from '../src/cascade.js';
 import { AvatarDrive } from '../src/avatar-drive.js';
 import { TtsVoices } from '../src/tts-voices.js';
 import { reloadSpeechKey } from './studio-discord.mjs';
+import { spokenReply } from '../src/spoken-reply.js';
 import { speechApiKeys } from '../src/models/api-tts.js';
 import { brainBridgeHandlers } from './brain-bridge.mjs';
 import { characterOptions } from '../src/haru.js';
@@ -68,6 +69,7 @@ delete process.env.DISCORD_TOKEN;
 let apiKeys = speechApiKeys({});
 delete process.env.KIKU_FISH_API_KEY;
 delete process.env.KIKU_ELEVENLABS_API_KEY;
+delete process.env.KIKU_OPENROUTER_API_KEY;
 if((!localOnly&&(!token||!guildId))||!dataDir){
   studioMarker(studioSession,!token?'token':'guild');
   console.error('Run START.cmd instead of starting the host directly.');process.exit(1);
@@ -436,7 +438,7 @@ const ensureSharedBrain=()=>{
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
 const onProfilesChanged=g=>brainEvents.refreshProfiles(g);
-live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,onProfilesChanged,canListen:userId=>live?.lease?.current?.local ? userId===LOCAL_SPEAKER : power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:voiceMemory.onConsent});
+live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,onProfilesChanged,listenEveryone:()=>power.listenAll,canListen:userId=>live?.lease?.current?.local ? userId===LOCAL_SPEAKER : power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:voiceMemory.onConsent});
 function trackIntegration(work) {
   const running=Promise.resolve(work).catch(()=>console.warn('[Discord] Integration request failed.'));
   inflight.add(running);
@@ -544,7 +546,7 @@ testStudio=new TestStudio({
   reply:async transcript=>{
     const res=await fetch('http://127.0.0.1:8081/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'local',messages:[{role:'system',content:'Respond briefly and naturally to the speaker.'},{role:'user',content:transcript}],max_tokens:120,temperature:0.7,stream:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(120000)});
     if(!res.ok)throw new Error(`Conversation model returned HTTP ${res.status}.`);
-    return String((await res.json())?.choices?.[0]?.message?.content??'').trim();
+    return spokenReply((await res.json())?.choices?.[0]?.message?.content);
   },
   synthesize:(text,options)=>ttsVoices.synthesize(text,options),sampleRate:ttsVoices.sampleRate,
 });
