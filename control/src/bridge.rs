@@ -196,6 +196,17 @@ pub fn post(path: &str, body: &serde_json::Value) -> Result<serde_json::Value, S
     request("POST", path, Some(&body.to_string()), Some(&token))
 }
 
+/// Cold model startup can take a while. Called only on the persona worker.
+pub(super) fn improve_persona(text: &str) -> Result<serde_json::Value, String> {
+    let base = endpoint();
+    let host = base.trim_start_matches("http://").trim_end_matches('/');
+    let local = host.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback())
+        || host.strip_prefix("localhost:").is_some_and(|port| port.parse::<u16>().is_ok());
+    if !local { return Err("Connect Studio to a local bridge to improve this prompt.".into()); }
+    let body = serde_json::json!({"text": text}).to_string();
+    request_at(&base, "POST", "/api/personality/improve", Some(&body), Some(&token()?), Duration::from_secs(225))
+}
+
 /// Local import may need two 15 s probes and a 30 s conversion. Run on a worker.
 pub(super) fn save_voice(body: &serde_json::Value) -> Result<serde_json::Value, String> {
     let seconds = if body["action"] == "catalog" { 100 } else if body["action"] == "voice-preview" { 18 } else if body["action"] == "import" { 70 } else if matches!(body["action"].as_str(),Some("lab" | "model" | "api")) { 320 } else { 12 };

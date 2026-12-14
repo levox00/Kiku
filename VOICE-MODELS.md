@@ -57,6 +57,12 @@ Unter **Voices → SSD offloading** fragt Kiku bei einer geeigneten zweiten SSD 
 
 Bei **Conversation** und **Brain building** speichert Kiku **Share if verified** getrennt pro lokaler Fish-Stimme. Die getesteten Checkpoints bestanden die [Textprüfungen](docs/STUDIO.md#fish-text-compatibility) nicht. Die eingestellten Textmodelle bleiben für beide Rollen zuständig. Für S2-Pro gilt weiterhin RAM-Offloading.
 
+## Persönlichkeit
+
+Unter **Personality → Character → Persona prompt** kannst du Stichpunkte direkt mit **Save personality** speichern. **Improve with local AI** erstellt bei Leerlauf einen Vorschlag. **Use suggestion** übernimmt ihn zum Bearbeiten, **Discard** verwirft ihn. Erst beim Speichern ändert sich das Profil.
+
+Für die Überarbeitung verwendet Kiku ein geladenes lokales Gesprächsmodell oder lädt vorübergehend ein installiertes Modell auf der CPU. Fehlt ein Modell, zeigt Kiku einen Hinweis auf **Models → Conversation**. Die manuelle Eingabe bleibt verfügbar. Der gespeicherte Text gilt als Standard für Mikrofon und Discord. Eigene Vorgaben im Profil einer Person haben Vorrang.
+
 ## Gesprächsdiagnose
 
 In Discord ist Brain für neue Teilnehmer und bisher unkonfigurierte Gäste automatisch aktiv. Kiku speichert geeignete Transkripte je Sprecher und Server. Informiere alle vor dem Gespräch. `/callstatus memory:false` stoppt die Speicherung für die eigene Person. `/callstatus memory:true` aktiviert sie wieder. Bestehende Sperren bleiben wirksam. Die separate Gesprächsdiagnose behält ihre eigene Einstellung.

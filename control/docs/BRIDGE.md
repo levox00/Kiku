@@ -81,7 +81,8 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | POST | `/api/call/join` | Join the authorized voice channel | [x] |
 | POST | `/api/call/leave` | Leave or stop listening | [x] |
 | GET | `/api/memory/stats` | Memory counts, bond, mood, personality summary | [ ] |
-| POST | `/api/personality` | Edit stable/learned layers, preset, mood | [ ] |
+| GET, POST | `/api/personality` | Read personality or update mode, stable traits and mood | [x] |
+| POST | `/api/personality/improve` | Authenticated local rewrite of `{text}` while idle. Returns `{ok,text,model}` or `{ok:false,code,error}` without saving | [x] |
 | GET | `/api/log` | Tail of `data/run.log` (bounded, no secrets) | [x] |
 | POST | `/api/bot/restart` | Restart the host (explicit confirmation) | [ ] |
 

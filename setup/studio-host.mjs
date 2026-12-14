@@ -14,6 +14,7 @@ import { DiscordIntegrations } from '../src/integrations.js';
 import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { improvePersona } from '../src/persona-editor.js';
 import { startControlBridge } from './control-bridge.mjs';
 import { DramaStorage } from './drama3-storage.mjs';
 import { connectStudioBot, takeStudioSession, studioLifecycle, startupStatus, studioMarker } from './studio-session.mjs';
@@ -328,7 +329,7 @@ const cascade=new Cascade({
     return [...channel.members.entries()].filter(([id,m])=>id!==client.user.id&&!m.user?.bot&&/^\d{17,20}$/.test(String(id))).map(([id,m])=>({id,name:m.displayName||''}));
   },
   personality:async({scope,userId,language,utterance,group})=>{
-    const p=studio.store.prefs(scope);
+    const p=studio.store.voicePrefs(scope);
     let character=null;try{if(p.character)character=studio.store.get(scope,'character',p.character);}catch{}
     const server=live?.lease?.current?.guildId;
     const local=server===LOCAL_SERVER;
@@ -781,6 +782,14 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   '/api/personality':async({method,url,body})=>{
     if(method==='POST')return {ok:true,...applyPersonality(studio.store,body??{},body?.scope??url.searchParams.get('scope')??undefined)};
     return {ok:true,...personalityView(studio.store,url.searchParams.get('scope')??undefined)};
+  },
+  '/api/personality/improve':async({method,body,auth})=>{
+    ensureLocalRequest(method,auth);
+    if(closing || live.busy || active || previewConnection || controlJoin.pending || manager.switching ||
+       changes.busy || directModelOperations || modelJobs.status().running || testStudio.status().running ||
+       residentModels.status().running || unloadController.status().running)
+      return {ok:false,code:'busy',error:'Finish the current call or model operation before improving the prompt.'};
+    return directModelOperation(()=>improvePersona(textModels,body?.text));
   },
   '/api/personality/revert':async({method,body})=>{
     if(method!=='POST')throw new Error('Use POST.');

@@ -511,5 +511,13 @@ export class Store {
   // Backups are user-editable. Keep the locally earned bond and banter
   // preference even when a backup includes these fields.
   importPersonal(s,doc){ensure(doc?.schema===1&&doc.kind==='personalBackup'&&doc.data&&typeof doc.data==='object','Invalid personal backup.');const d=doc.data;ensure(Array.isArray(d.characters)&&d.characters.length<=100&&Array.isArray(d.memories)&&d.memories.length<=1000,'Invalid backup limits.');ensure(['manual','adaptive','hybrid'].includes(d.personality?.mode)&&typeof d.privacy?.autoMemory==='boolean'&&typeof d.privacy?.confirmMemory==='boolean','Invalid backup settings.');const stable=clean('personality',d.personality.stable,true),adaptive=clean('personality',d.personality.adaptive,true);const mood=d.personality.mood&&typeof d.personality.mood==='object'?{label:text(d.personality.mood.label??'',40),note:text(d.personality.mood.note??'',200),energy:Math.round(Number(d.personality.mood.energy??50)),warmth:Math.round(Number(d.personality.mood.warmth??50)),updated:now()}:null;return this.tx(()=>{const ids=new Map();for(const item of d.characters){ensure(typeof item.key==='string'&&!ids.has(item.key),'Invalid character identifier.');ids.set(item.key,this.create(s,'character',item.data).id);}for(const item of d.memories)this.create(s,'memory',item);this.setPrefs(s,{stable,adaptive,mode:d.personality.mode,autoMemory:d.privacy.autoMemory,callMemory:d.privacy.autoMemory || d.privacy.callMemory===true,confirmMemory:d.privacy.confirmMemory,...(d.personality.adaptiveMeta&&typeof d.personality.adaptiveMeta==='object'?{adaptiveMeta:d.personality.adaptiveMeta}:{}),...(mood?{mood}:{}),...(['number'].includes(typeof d.personality.memoryLimit)?{memoryLimit:Math.max(1,Math.min(20,d.personality.memoryLimit))}:{}),...(['number'].includes(typeof d.personality.memoryChars)?{memoryChars:Math.max(200,Math.min(1600,d.personality.memoryChars))}:{}),...(ids.has(d.activeCharacter)?{character:ids.get(d.activeCharacter)}:{})});return {characters:d.characters.length,memories:d.memories.length};});}
-  snapshot(s){const p=this.prefs(s);return {preferences:p,character:p.character?this.get(s,'character',p.character):null,voice:p.voice?this.get(s,'voice',p.voice):null,memories:this.list(s,'memory',{limit:1000})};}
+  // Apply the Studio prompt at call time only. Never copy it into a user's
+  // saved preferences or import the bot's mood, history or learned traits.
+  voicePrefs(s){
+    const p=this.prefs(s);
+    if(s==='@bot'||p.stable?.traits)return p;
+    const traits=this.prefs('@bot').stable?.traits;
+    return traits?{...p,stable:{...p.stable,traits}}:p;
+  }
+  snapshot(s){const p=this.voicePrefs(s);return {preferences:p,character:p.character?this.get(s,'character',p.character):null,voice:p.voice?this.get(s,'voice',p.voice):null,memories:this.list(s,'memory',{limit:1000})};}
 }

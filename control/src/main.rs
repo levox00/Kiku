@@ -19,6 +19,7 @@ mod dashboard;
 mod local_audio;
 mod local_call;
 mod local_memory;
+mod persona;
 mod kiku_lab;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
@@ -206,6 +207,8 @@ const STABLE_FIELDS: [&str; 11] = [
 struct PersonalityForm {
     loaded: bool,
     dirty: bool,
+    saved_fields: serde_json::Value,
+    rewrite: persona::Rewrite,
     mode: String,
     preset: String,
     presets: Vec<(String, String, Option<serde_json::Value>)>,
@@ -226,6 +229,8 @@ impl Default for PersonalityForm {
         Self {
             loaded: false,
             dirty: false,
+            saved_fields: serde_json::Value::Null,
+            rewrite: persona::Rewrite::default(),
             mode: "manual".into(),
             preset: String::new(),
             presets: Vec::new(),
@@ -1472,6 +1477,8 @@ fn save_identity_name(st: &mut State) {
 }
 
 fn refresh_personality(st: &mut State) {
+    // The poll rebuild must never clobber what the user is typing.
+    if st.personality.changed() { return; }
     let v = match bridge::get("/api/personality") {
         Ok(v) => v,
         Err(e) => {
@@ -1481,11 +1488,10 @@ fn refresh_personality(st: &mut State) {
             return;
         }
     };
-    let form = &mut st.personality;
-    // The poll rebuild must never clobber what the user is typing.
-    if form.dirty && form.loaded {
-        return;
-    }
+    load_personality(&mut st.personality, &v);
+}
+
+fn load_personality(form: &mut PersonalityForm, v: &serde_json::Value) {
     if let Some(mode) = v["mode"].as_str() {
         form.mode = mode.to_string();
     }
@@ -1503,8 +1509,10 @@ fn refresh_personality(st: &mut State) {
         _ => Vec::new(),
     };
     let stable = &v["stable"];
+    form.saved_fields = stable.clone();
     for (key, edit) in form.fields.iter_mut() {
-        *edit = TextEdit::new(&value_text(&stable[*key]));
+        let value = value_text(&stable[*key]);
+        if edit.text != value { *edit = TextEdit::new(&value); }
     }
     let mood = &v["mood"];
     form.mood_label = mood["label"].as_str().or_else(|| mood.as_str()).unwrap_or("").to_string();
@@ -1533,30 +1541,17 @@ fn refresh_personality(st: &mut State) {
         Some(HistoryRow { id, label, at })
     }).collect()).unwrap_or_default();
     form.loaded = true;
+    form.dirty = false;
     form.error.clear();
 }
 
 fn save_personality(st: &mut State) {
-    let mut stable = serde_json::Map::new();
-    for (key, edit) in &st.personality.fields {
-        stable.insert((*key).to_string(), serde_json::json!(&edit.text));
-    }
-    let body = serde_json::json!({
-        "mode": &st.personality.mode,
-        "stable": serde_json::Value::Object(stable),
-        "mood": {
-            "label": &st.personality.mood_label,
-            "note": &st.personality.mood_note,
-            "energy": st.personality.mood_energy,
-            "warmth": st.personality.mood_warmth,
-        },
-    });
+    if st.brain_ui.dev || !st.personality.changed() { return; }
+    let body = st.personality.patch();
     match bridge::post("/api/personality", &body) {
-        Ok(_) => {
-            st.personality.dirty = false;
+        Ok(v) => {
+            load_personality(&mut st.personality, &v);
             st.personality.notice = "Saved.".to_string();
-            st.personality.error.clear();
-            refresh_personality(st);
         }
         Err(e) => {
             st.personality.error = e;
@@ -1567,11 +1562,9 @@ fn save_personality(st: &mut State) {
 
 fn revert_personality(st: &mut State, id: &str) {
     match bridge::post("/api/personality/revert", &serde_json::json!({ "id": id })) {
-        Ok(_) => {
-            st.personality.dirty = false;
+        Ok(v) => {
+            load_personality(&mut st.personality, &v);
             st.personality.notice = "Reverted.".to_string();
-            st.personality.error.clear();
-            refresh_personality(st);
         }
         Err(e) => st.personality.error = e,
     }
@@ -1596,6 +1589,7 @@ fn set_personality_mode(st: &mut State, mode: &str) {
 }
 
 fn adjust_mood(st: &mut State, field: &str, delta: i64) {
+    if st.personality.mood_label.is_empty() { st.personality.mood_label = "Neutral".into(); }
     let value = if field == "energy" { &mut st.personality.mood_energy } else { &mut st.personality.mood_warmth };
     *value = (*value as i64 + delta).clamp(0, 100) as u32;
     st.personality.dirty = true;
@@ -3486,7 +3480,7 @@ fn personality_page(s: &State, compact: bool) -> El {
         .child(presets);
     let per_row = if compact { 1 } else { 2 };
     let mut grid = col().w_full().gap(12.0);
-    let mut start = 0;
+    let mut start = 1; // The first field (traits) has its own prompt editor.
     while start < form.fields.len() {
         let mut r = row().w_full().gap(14.0);
         for i in start..(start + per_row).min(form.fields.len()) {
@@ -3538,25 +3532,15 @@ fn personality_page(s: &State, compact: bool) -> El {
                     .child(text("Revert").font(type_::LABEL).color(ink())))));
         }
     }
-    let notice = if !form.notice.is_empty() { form.notice.clone() } else if !form.error.is_empty() { form.error.clone() } else if form.loaded { "Up to date".to_string() } else { "Not loaded".to_string() };
-    let mut save = row().w_full().center().gap(12.0)
-        .child(text(notice).font(type_::LABEL).color(if form.error.is_empty() { muted() } else { ink() }))
-        .child(el().grow(1.0));
-    if form.dirty {
-        save = save.child(accent_button(s, el().key("save-persona").h(30.0).px(14.0).radius(8.0).center()
-            .on_press(save_personality)
-            .child(text("Save").font(type_::LABEL).color(base())), false, "save-persona"));
-    } else {
-        save = save.child(text("No unsaved changes").font(type_::LABEL).color(dim()));
-    }
     col().w_full().gap(18.0)
+        .child(persona::editor(s))
         .child(card(s, "DEFAULT IDENTITY", identity))
         .child(card(s, "CORE", core))
         .child(card(s, "TRAITS · STABLE LAYER", grid))
         .child(card(s, "MOOD & BOND", mood))
         .child(card(s, "LEARNED · ADAPTIVE LAYER", learned))
         .child(card(s, "HISTORY", history))
-        .child(save)
+        .child(persona::save_row(s, "save-persona-footer"))
 }
 
 fn page_transition(reduced: bool) -> Transition {
@@ -3684,7 +3668,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug"|"persona-preview") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
@@ -3756,6 +3740,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return changed | brain_ui::tick(s, now, tx, s.tab == Tab::Brain);
     }
     changed |= poll_voice_save(s, tx);
+    changed |= persona::poll(s, tx);
     changed |= speech_api::poll(s,tx);
     changed |= waifu::poll(s, tx);
     changed |= drain_brain(s);
@@ -4158,6 +4143,7 @@ fn main() {
             ("kiku-lab-voice", |s| kiku_lab::preview(s,true)),
             ("test-center", |s| s.tab = Tab::TestCenter),
             ("personality", |s| s.tab = Tab::Personality),
+            ("persona-preview", persona::preview),
             ("logs", |s| s.tab = Tab::Logs),
             ("brain-panel", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Controls); }),
             ("brain-filter", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Filter); }),

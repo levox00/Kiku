@@ -560,6 +560,20 @@ video. Right-clicking a name in the inspector opens the picker directly.
 
 [![Hovering over Alex in the inspector highlights linked memories on the lavender Brain graph](media/kiku-inspector.png)](media/kiku-inspector.png)
 
+### Persona prompt
+
+Open **Personality → Character** and type a few notes under **Persona prompt**. For example, try “friendly, a little sarcastic, short replies, no jokes when things get serious.” The counter uses the existing 350-unit traits limit. Some emoji take two units.
+
+- Select **Save personality** to keep your own wording. This works without a downloaded model.
+- For a second draft, select **Improve with local AI** while no call or model job is running. Compare the suggestion with your original. **Use suggestion** puts it into the editor for further changes. **Discard** keeps the original. Only **Save personality** updates the saved profile.
+- If no local model is installed, download one in **Models → Conversation**. The editor reuses the running Kiku Conversation model or temporarily loads the selected installed model on CPU. If the selection is unavailable, it uses the smallest installed Conversation model. The suggestion names the model. The editor sends only the draft and rewriting instructions to the local worker. It never uses an external provider.
+
+The prompt uses the existing stable traits field. It supplies the default for local microphone and Discord voice sessions. A speaker's explicit traits take precedence. Clear the prompt and save to remove the default, or use **History → Revert** to restore an earlier personality.
+
+[![Persona prompt with the original notes, a sample suggestion and the options to use or discard it](media/kiku-personality.png)](media/kiku-personality.png)
+
+The screenshot uses synthetic examples. Local generation was tested with German and English notes on Qwen3.5 4B Q6_K. Profile persistence and voice prompt assembly were checked with an isolated database, without a live call.
+
 ### Server profile
 
 In **Personality → Server profile**, choose a connected Discord server. The page shows the current **Discord name** and **Conversation name** separately.
@@ -577,8 +591,6 @@ The switch starts off. Turning it off restores the usual conversation identity a
 
 <details>
 <summary>Character settings</summary>
-
-[![Personality with the character settings and separate Server profile tab](media/kiku-personality.png)](media/kiku-personality.png)
 
 </details>
 

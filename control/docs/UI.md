@@ -113,6 +113,10 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 
 Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-in recaps, roles and confirmation buttons, gaming, soundboard and events. Configure optional social details in **Companion → Relationships**. Choose a server on each page. **Save** applies to the selected page, and **Refresh** keeps other drafts. A changed revision requires you to review the draft before reloading.
 
+### Persona prompt
+
+**Personality → Character** starts with a [plain-text prompt](../../docs/STUDIO.md#persona-prompt). **Improve with local AI** shows a separate suggestion. **Use suggestion** changes the editor, **Discard** dismisses the suggestion and **Save personality** writes the profile. A missing model warning points to **Models → Conversation**. Manual editing stays available. A late reply cannot replace a changed draft.
+
 ### Server profile
 
 Open **Personality → Server profile** and choose a Discord server. The two names above the editor show the current Discord name and the name Kiku uses in conversations. Set the default name under **Character**.
