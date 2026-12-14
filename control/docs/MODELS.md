@@ -88,6 +88,16 @@ Open **Models** from Overview or the Workspace group in the sidebar. In Cascade,
 
 Use **Loaded models** in the library to inspect running workers and available unload actions in Test Center. Use **Models** there to return to the library.
 
+## Qwen3.5 4B Abliterated
+
+Open **Models → Conversation → All models → Qwen3.5 4B** and select **Abliterated · Q6_K**. The download arrow installs the 3.46 GB GGUF in its own directory. Select **Use** to activate it. The standard Q6_K, standard Q8_0 and Heretic Q8_0 files and settings remain available. Selecting a chip only changes the card.
+
+[Huihui](https://huggingface.co/huihui-ai/Huihui-Qwen3.5-4B-abliterated) modified the Qwen3.5 4B weights. [mradermacher](https://huggingface.co/mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF) published the [Q6_K file](https://huggingface.co/mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF/blob/9d3aebb998fcf084086a3d1c60c31035fcfbf8e1/Huihui-Qwen3.5-4B-abliterated.Q6_K.gguf) under Apache 2.0. Kiku pins the revision and checks SHA-256. This is a community model with modified refusal behavior. The full GPU estimate of 4.5 GiB is a planning value. Actual allocation depends on context and offload settings.
+
+This edition requires manual selection and uses the ordinary llama.cpp Conversation path. The experimental multi-token prediction settings for standard Q6_K do not apply. See the [isolated conversation comparison](../../docs/CONVERSATION-RATING.md) for scores and limitations.
+
+![Qwen3.5 4B with the Abliterated Q6_K option selected, showing the file source, GPU estimate and rating in a demo workspace](../../docs/media/qwen35-editions.png)
+
 ## Conversation ratings
 
 **Models → Conversation → ↓ Kiku rating** orders the current filter by overall score. Choose a skill to rank by its score out of nine. Ties use the overall score, then the model label and ID. A tested zero appears above **Unrated**. Studio matches each review to the catalog ID and GGUF checksum. Other quantizations keep their own results.

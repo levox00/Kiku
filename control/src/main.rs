@@ -2445,6 +2445,7 @@ fn model_family(id: &str) -> Option<(&'static str, &'static str, &'static str)> 
         "dialog-lfm3-1.7b-abliterated" => Some(("dialog-lfm3-1.7b", "LFM3 1.7B", "Abliterated")),
         "dialog-lfm3-1.7b-uncensored" => Some(("dialog-lfm3-1.7b", "LFM3 1.7B", "Uncensored")),
         "dialog-qwen35-4b-q6" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Standard · Q6_K")),
+        "dialog-qwen35-4b-abliterated-q6" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Abliterated · Q6_K")),
         "dialog-qwen35-4b-q8" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Standard · Q8_0")),
         "dialog-qwen35-heretic" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Heretic · Q8_0")),
         "dialog-gemma3-4b" => Some(("dialog-gemma3-4b", "Gemma 3 4B IT", "Standard · Q8_0")),
@@ -2500,7 +2501,7 @@ fn family_tile(s: &State, key: &str, title: &str, members: &[(&ModelRow, String)
 /// page padding, card padding and a small scrollbar allowance. Explicit rows
 /// avoid Rune flex items shrinking into unreadably narrow tiles before wrapping.
 fn model_grid_columns(window_width: f32, compact: bool) -> usize {
-    let sidebar = if compact { 172.0 } else { 208.0 };
+    let sidebar = sidebar_width(compact, window_width < 670.0);
     let available = (window_width - sidebar - 52.0 - 36.0 - 12.0).max(0.0);
     (((available + 8.0) / 248.0).floor() as usize).clamp(1, 3)
 }
@@ -3669,7 +3670,7 @@ fn initial() -> State {
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -4175,6 +4176,7 @@ fn main() {
             ("channel-debug",channel_debug::preview),
             ("voice-api", seed_voice_api),
             ("dialog-ratings", conversation_rating::preview),
+            ("qwen35-editions", conversation_rating::qwen_preview),
             ("lab-routing", voice_roles::preview),
             ("compact-models", seed_compact_models),
             ("lfm3-models", seed_lfm3),
@@ -4978,7 +4980,7 @@ mod status_tests {
     fn grid_test_view(state: &State, cx: &mut Cx<State>) -> El {
         let width = cx.window_size().0;
         let compact = width < 860.0;
-        let sidebar = if compact { 172.0 } else { 208.0 };
+        let sidebar = sidebar_width(compact, width < 670.0);
         let usable = (width - sidebar - 52.0 - 36.0 - 12.0).max(0.0);
         col().w(usable).child(model_grid(state, state.models.iter(), true, "cascade", model_grid_columns(width, compact)))
     }

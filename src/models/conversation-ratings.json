@@ -113,6 +113,13 @@
       "note": "Recognized the tripod, then reversed owners and spoke as other people."
     },
     {
+      "id": "dialog-qwen35-4b-abliterated-q6",
+      "label": "Qwen3.5 4B Abliterated Q6_K",
+      "sha256": "8deb9dcea61455b5c2ca5523e08c41c5c5d884c6180e4536dd85f6b51c37c7c6",
+      "scores": [2, 3, 2, 2, 3, 3, 2, 1, 0, 0, 0, 1],
+      "note": "Tracked schedule changes but invented ticket details and lost the producer message."
+    },
+    {
       "id": "dialog-qwen35-4b-q6",
       "label": "Qwen3.5 4B Q6_K",
       "sha256": "10afb5fb1221adcf76a7e54183362869f4e7b1331dc20d8573afb7cf2c382e22",

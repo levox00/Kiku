@@ -36,6 +36,27 @@ test('every dialog and brain bundle starts its selected file and reports the lau
   }
 });
 
+test('Qwen3.5 Abliterated Q6_K is a separate opt-in chat file without standard Q6 MTP flags', async t=>{
+  const {service,calls}=fixture(t);
+  const model=service.spec('dialog-qwen35-4b-abliterated-q6');
+  assert.equal(model.repo,'mradermacher/Huihui-Qwen3.5-4B-abliterated-GGUF');
+  assert.equal(model.revision,'9d3aebb998fcf084086a3d1c60c31035fcfbf8e1');
+  assert.deepEqual(model.files,[{name:'Huihui-Qwen3.5-4B-abliterated.Q6_K.gguf',size:3464056128,
+    sha256:'8deb9dcea61455b5c2ca5523e08c41c5c5d884c6180e4536dd85f6b51c37c7c6'}]);
+  assert.equal(model.quantization,'Q6_K');
+  assert.equal(model.role,'dialog');
+  assert.equal(model.manualSelection,true);
+  for (const id of ['dialog-qwen35-4b-q6','dialog-qwen35-heretic']) {
+    assert.notEqual(service.path(model),service.path(service.spec(id)));
+    assert.notEqual(model.files[0].sha256,service.spec(id).files[0].sha256);
+  }
+  service.dialogOptions={multiTokenPrediction:true,gpuLayers:26};
+  await service.load(model.id);
+  assert.equal(calls[0][calls[0].indexOf('-m')+1],service.path(model));
+  assert.ok(!calls[0].includes('--spec-type'));
+  await service.unload('dialog');
+});
+
 test('brain server uses CPU and unloads only its own child',async t=>{
   const {service,calls}=fixture(t);const id='brain-qwen35-2b-q6';
   const r=await service.load(id);assert.equal(r.loaded,true);

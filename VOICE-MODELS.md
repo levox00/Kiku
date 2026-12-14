@@ -71,6 +71,10 @@ Für **Cascade** kannst du Fish Audio, ElevenLabs oder OpenRouter wählen. Die S
 
 Der Anbieter erhält den zu sprechenden Text mit allen darin enthaltenen Erinnerungen. Das gilt auch für gesprochene Hinweise und Testantworten. Dabei können Kosten entstehen. Die TTS-Anbindung lädt keine Mikrofonaufnahmen oder lokalen Referenzdateien hoch. [Modelle und Konfiguration](docs/STUDIO.md#speech-apis)
 
+## Qwen3.5 4B Abliterated
+
+Unter **Models → Conversation → All models → Qwen3.5 4B** gibt es **Abliterated · Q6_K** als eigenen Download mit 3,46 GB. [Die Community-Variante von Huihui und mradermacher](control/docs/MODELS.md#qwen35-4b-abliterated) hat eine eigene Bewertung. Erst **Use** wechselt das Dialogmodell. Standard Q6_K und Heretic Q8_0 bleiben erhalten.
+
 ## Dialogmodelle vergleichen
 
 Unter **Models → Conversation → ↓ Kiku rating** kannst du einzelne Varianten nach Gesamtwertung oder nach Sprecherzuordnung, Korrekturen, Fakten und Dialogführung sortieren. Pro Variante wurden zwölf Antworten in vier englischen Gruppengesprächen bewertet. **Unrated** kennzeichnet ungetestete Varianten. Die Bewertung bezieht sich auf den Antworttext. Stimmqualität, Geschwindigkeit und Brain fließen nicht in die Wertung ein. [Ablauf und Ergebnisse](docs/CONVERSATION-RATING.md)

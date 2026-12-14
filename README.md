@@ -137,6 +137,8 @@ Studio preview with simulated installation status and scores from isolated local
 
 </details>
 
+**Qwen3.5 4B** includes a separate [Abliterated · Q6_K edition](control/docs/MODELS.md#qwen35-4b-abliterated) from the community. Click its chip to inspect the file, then choose **Use** after installing it.
+
 ### Small conversation models
 
 Open **Models → Conversation → 1–3B** to compare LFM3, MiniCPM5, Ministral 3 and Granite 4.2. Each family offers an original release and a separate abliterated download. Ministral also offers an Unsloth conversion. [See the model cards and file sizes](control/docs/MODELS.md#small-conversation-models).

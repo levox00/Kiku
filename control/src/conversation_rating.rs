@@ -232,6 +232,52 @@ pub(super) fn preview(s: &mut State) {
     }
 }
 
+pub(super) fn qwen_preview(s: &mut State) {
+    seed_workspace(s);
+    s.tab = Tab::Models;
+    s.duplex = false;
+    s.models.clear();
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("../../src/models/conversation-ratings.json")).unwrap();
+    let edition = "dialog-qwen35-4b-abliterated-q6";
+    for (id, quant, installed) in [
+        ("dialog-qwen35-4b-q6", "Q6_K", true),
+        ("dialog-qwen35-4b-q8", "Q8_0", false),
+        (edition, "Q6_K", true),
+        ("dialog-qwen35-heretic", "Q8_0", true),
+    ] {
+        let (_, title, variant) = model_family(id).unwrap();
+        let mut resources = serde_json::json!({});
+        if id == edition {
+            resources = serde_json::json!({"source":"mradermacher","downloadBytes":3464056128u64,"fullGpuMiB":4608});
+        }
+        if let Some(review) = data["ratings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+        {
+            resources["conversationReview"] = review.clone();
+        }
+        s.models.push(ModelRow {
+            id: id.into(),
+            label: format!("{title} · {variant}"),
+            role: "dialog".into(),
+            component: true,
+            detail: format!("llama.cpp · {quant}"),
+            installed,
+            support: "experimental".into(),
+            runtime_ready: Some(true),
+            active: id == "dialog-qwen35-heretic",
+            pipelines: vec!["cascade".into()],
+            resources,
+            ..Default::default()
+        });
+    }
+    s.model_choices
+        .insert("dialog-qwen35-4b".into(), edition.into());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +288,32 @@ mod tests {
             role: "dialog".into(),
             resources: serde_json::json!({"conversationReview":{"note":"Review","scores":scores}}),
             ..Default::default()
+        }
+    }
+    #[test]
+    fn abliterated_q6_targets_its_own_download_and_use_actions() {
+        for width in [420., 1180.] {
+            let mut s = State::default();
+            qwen_preview(&mut s);
+            let id = "dialog-qwen35-4b-abliterated-q6";
+            assert_eq!(model_family(id).unwrap().2, "Abliterated · Q6_K");
+            let mut rt = rune::Runtime::new(s, view, (width, 1400.), rune::Env::new(true, 1.0));
+            rt.frame(0.);
+            assert!(rt.presented(&format!("model-use-{id}")).is_some());
+            rt.update(|st, _| st.models.iter_mut().find(|m| m.id == id).unwrap().installed = false);
+            rt.frame(0.5);
+            assert!(rt.presented(&format!("model-download-{id}")).is_some());
+            rt.click("variant-dialog-qwen35-4b-q6");
+            rt.frame(1.);
+            assert!(rt.presented("model-use-dialog-qwen35-4b-q6").is_some());
+            rt.click(&format!("variant-{id}"));
+            rt.frame(1.5);
+            assert!(rt.presented(&format!("model-download-{id}")).is_some());
+            assert!(rt
+                .state
+                .models
+                .iter()
+                .any(|m| m.id == "dialog-qwen35-heretic" && m.active));
         }
     }
     #[test]
