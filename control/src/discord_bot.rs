@@ -930,6 +930,10 @@ mod tests {
             root.join("src/models/api-tts.js"),
             include_str!("../../src/models/api-tts.js"),
         ).unwrap();
+        fs::write(
+            root.join("src/models/speech-catalog.js"),
+            include_str!("../../src/models/speech-catalog.js"),
+        ).unwrap();
         fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
         fs::write(setup.join("studio-discord.mjs"), concat!(r#"
           globalThis.fetch = async (url, opts) => {

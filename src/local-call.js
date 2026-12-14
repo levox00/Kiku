@@ -13,8 +13,8 @@ const failed='Local audio stopped. Check microphone access, the selected input a
 
 // The audio worker uses pipes only. Each packet is a ready byte, a microphone
 // block (20 ms of 24 kHz mono s16le), or a request from the playback clock.
-export function audioPipe({device,signal,onMic,onPull,onFailure,spawnImpl=spawn}) {
-  const child=spawnImpl(resolve('control/target/debug/kiku-studio.exe'),['--local-audio',device],
+export function audioPipe({device,output='default',signal,onMic,onPull,onFailure,spawnImpl=spawn}) {
+  const child=spawnImpl(resolve('control/target/debug/kiku-studio.exe'),['--local-audio',device,...(output==='default'?[]:[output])],
     {windowsHide:true,stdio:['pipe','pipe','ignore'],env:safeChildEnv()});
   return new Promise((accept,reject)=>{
     let pending=Buffer.alloc(0), ready=false, closed=false, lastInput=Date.now(), lastPull=lastInput;
@@ -75,7 +75,9 @@ export function audioPipe({device,signal,onMic,onPull,onFailure,spawnImpl=spawn}
   });
 }
 
-export async function startLocal(live,{device,pid,open=audioPipe,report=()=>{},exists=processExists}) {
+export async function startLocal(live,{device,output='default',pid,open=audioPipe,report=()=>{},exists=processExists}) {
+  ensure(typeof output==='string' && output.length<=512 &&
+    (output==='default'||/^wasapi:[^\p{Cc}]+$/iu.test(output)),'Choose an available playback device.');
   ensure(typeof device==='string' && device.length<=512 &&
     (device==='default'||/^wasapi:[^\p{Cc}]+$/iu.test(device)),'Choose an available microphone.');
   ensure(Number.isSafeInteger(pid) && pid>0 && pid<=2147483647 && exists(pid),'Open Studio to start the microphone.');
@@ -97,7 +99,7 @@ export async function startLocal(live,{device,pid,open=audioPipe,report=()=>{},e
     ensure(current() && exists(pid),'Local call cancelled.');
     s.output=new PcmQueue({maxFrames:40,prebuffer:2});
     s.state='Opening microphone';
-    s.audioPipe=await open({device,signal,onFailure:fail,
+    s.audioPipe=await open({device,output,signal,onFailure:fail,
       onMic:pcm=>{
         if(!current()||s.setupPending||s.modelPaused)return;
         const capture={utcMs:Date.now(),monotonicMs:performance.now()};
@@ -111,6 +113,8 @@ export async function startLocal(live,{device,pid,open=audioPipe,report=()=>{},e
       },
       onPull:()=>{
         const frame=s.output.takeFrame();
+        s.outputLevel=Math.max((s.outputLevel??0)*.95,Math.min(1,(frame.rms??0)*3));
+        if(frame.rms>0) s.lastOutput=Date.now();
         live.cascade.avatar?.sample(frame.rms??0);
         return frame.frame;
       }});

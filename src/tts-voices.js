@@ -41,7 +41,7 @@ export class TtsVoices {
   constructor({ root, dataDir, python, qwenPython = '', voxPython = '', chatterPython = '', piperPython = '', ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', piperExe, spawnImpl = spawn, probeImpl, apiKeys = {}, fetchImpl }) {
     this.drama = dramaRuntime(root, dataDir);
     this.s2pro = dramaRuntime(root, dataDir, S2PRO);
-    this.#apis = new SpeechApis(apiKeys, fetchImpl);
+    this.#apis = new SpeechApis(apiKeys, fetchImpl, dataDir);
     Object.assign(this, { root, dataDir, python, qwenPython, voxPython, chatterPython, piperPython, ffmpeg, ffprobe, piperExe, spawnImpl, probeImpl });
     this.voxPython ||= join(root, '.venv-voxcpm2', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
     this.dir = join(dataDir, 'tts-references');
@@ -171,6 +171,10 @@ export class TtsVoices {
     const path = this.modelPath(id);
     return !!this.piperExe && existsSync(this.piperExe) && (piper ? piper.files.every(f=>{try{return statSync(join(this.root,'models',piper.dir,f.name)).size===f.size;}catch{return false;}}) : existsSync(path) && existsSync(path + '.json'));
   }
+  speechCatalog(id, force=false) {
+    return this.#apis.catalog(id,force);
+  }
+
   configurationIssue(model = this.state.model) {
     if (model === LAB) {
       try { labVoice(this.state.lab, this.voxPython); return ''; }
@@ -197,7 +201,7 @@ export class TtsVoices {
     const extra = active ? [{ id:LAB, vramEstimateMb:info?.vramEstimateMb ?? null, languages:['en','de'], reference:false,
       label:info?.label ?? 'Kiku Lab (unavailable)',
       detail:'Experimental CUDA voice · Change preset in Kiku Lab' }] : [];
-    return { lab, model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
+    return { speechError:this.#apis.error, lab, model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
       voxMode:this.state.voxMode ?? 'design',
       fishSettings:this.fishSettings(),
       models: [...extra, ...this.#apis.views(this.state.apiVoices),
@@ -385,7 +389,10 @@ export class TtsVoices {
     // changes the sample rate half way through an utterance.
     const model = this.state.model;
     const issue = this.configurationIssue(model);
-    if (issue) throw new Error(issue);
+    if (issue) {
+      if (isApiVoice(model)) this.#apis.notify(model,issue);
+      throw new Error(issue);
+    }
     const supported = isApiVoice(model) ? apiVoiceLanguages : this.view().models.find(item => item.id === model)?.languages ?? [];
     if (language !== 'auto' && !supported.includes(language)) throw new Error('The selected voice does not support the chosen language. Choose a compatible voice or use Auto.');
     if (isApiVoice(model)) {
@@ -510,6 +517,9 @@ export class TtsVoices {
       const failed = e => finish(e);
       const cancel = () => finish(new Error('Voice worker stopped.'));
       const abort = () => {
+        // The outer iterator already drops cancelled playback. Drain this
+        // request in the serial queue instead of reloading a warm GPU worker.
+        if (lab && !this.labVerified?.length && this.workerDevice==='cuda') return;
         if (lab && this.labVerified?.length) {
           // A cancelled turn must never tear down the other shared roles.
           try { proc.stdin.write(JSON.stringify({op:'cancel',id})+'\n'); } catch {}

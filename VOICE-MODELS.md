@@ -59,8 +59,8 @@ Bei **Conversation** und **Brain building** speichert Kiku **Share if verified**
 
 Für **Cascade** kannst du Fish Audio oder ElevenLabs wählen. Die Stimme braucht dann weder einen lokalen TTS-Download noch eigene GPU-Kapazität. Die Spracherkennung und das Dialogmodell laufen weiterhin mit deinen bisherigen Einstellungen.
 
-1. Öffne **Settings → API keys**, füge deinen Schlüssel bei Fish Audio oder ElevenLabs ein und wähle **Save key**. Studio speichert ihn lokal im Klartext in der `.env`. **Saved** bestätigt nur das Speichern. Der Anbieter prüft den Schlüssel erst bei einer Sprachanfrage.
-2. Öffne **Voices** und wähle **Fish Audio API** oder **ElevenLabs API**. Wähle das Modell und gib die ID einer Stimme ein, die du verwenden darfst. Für Fish Audio ist das die `reference_id`, für ElevenLabs die `voice_id`.
+1. Öffne **Settings → API keys**, füge deinen Schlüssel bei Fish Audio oder ElevenLabs ein und wähle **Save key**. Studio speichert ihn lokal im Klartext in der `.env`. **Saved** bestätigt nur das Speichern. Der Anbieter prüft den Schlüssel beim Abruf der Liste oder bei einer Sprachanfrage.
+2. Öffne **Voices** und wähle **Fish Audio API** oder **ElevenLabs API**. Kiku lädt beim ersten Öffnen die Stimmen und speichert die Liste lokal. **Fetch** aktualisiert sie. Wähle das Sprachmodell und klicke auf eine Stimme, die du verwenden darfst. Kiku trägt die ID ein. Bei Fehlern oder leerer Audioausgabe erscheint ein Hinweis. Für Fish Audio ist das die `reference_id`, für ElevenLabs die `voice_id`.
 3. **Use API voice** aktiviert die Auswahl. Unter **Test Center → Voice speed test** lässt sich die Laufzeit messen. Über **Choose local voice → Use** wechselst du zurück. Auch **Use next call** im lokalen Modellvergleich ersetzt die aktive API-Stimme.
 
 Der Anbieter erhält den zu sprechenden Text mit allen darin enthaltenen Erinnerungen. Das gilt auch für gesprochene Hinweise und Testantworten. Dabei können Kosten entstehen. Die TTS-Anbindung lädt keine Mikrofonaufnahmen oder lokalen Referenzdateien hoch. [Modelle und Konfiguration](docs/STUDIO.md#speech-apis)
@@ -75,7 +75,7 @@ Ab v0.28.0 öffnest du **Kiku Studio** über das Windows-Startmenü. Die App pr�
 
 Falls der Bot in v0.15.0 oder v0.16.0 beim Laden der lokalen Stimmen mit `existingTts is not defined` abbricht, beende laufende Calls und schließe Studio. Aktualisiere auf mindestens v0.16.1 und starte `KIKU-CONTROL.cmd` erneut. Token und Stimmen bleiben erhalten.
 
-Ab v0.26.0 ist **Call → Local microphone** ohne Bot-Token vorausgewählt. Starte `KIKU-CONTROL.cmd` und wähle beim ersten Mal **Use microphone**. Wähle das Mikrofon aus und klicke auf **Start conversation**. **Leave call** schließt den Eingang. Kiku nutzt Cascade, ein eigenes Gesprächsprofil und den Windows-Standardausgang. Nutze Kopfhörer gegen Echo. Externe Dialog- und Sprachdienste bleiben aktiv, falls du sie konfiguriert hast.
+Ab v0.26.0 ist **Call → Local microphone** ohne Bot-Token vorausgewählt. Starte `KIKU-CONTROL.cmd` und wähle beim ersten Mal **Use microphone**. Wähle das Mikrofon und unter **Playback device** das Ausgabegerät aus. Klicke auf **Start conversation**. **Leave call** schließt den Eingang. Kiku nutzt Cascade und ein eigenes Gesprächsprofil. Die beiden Pegel zeigen Eingang und Ausgabe getrennt an. Nutze Kopfhörer gegen Echo. Externe Dialog- und Sprachdienste bleiben aktiv, falls du sie konfiguriert hast.
 
 Mit gespeichertem Token kann Studio den Discord-Bot automatisch starten. Unter **Settings → Connection → Discord bot** kannst du das Token ändern und **Start with Studio** ausschalten. Bei genau einem Server erkennt Kiku die Server-ID automatisch. Die lokale `.env` enthält das Token im Klartext und muss privat bleiben.
 

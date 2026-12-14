@@ -107,6 +107,22 @@ test('Cascade replaces Lab references mid-call, drains old audio and reuses a wa
   v.stopWorker();
 });
 
+test('interrupting a warm Lab voice drops stale playback without a cold reload', async t=>{
+  const {create,children,requests}=lab(t);
+  const v=create();
+  v.selectLab(selection);
+  await v.warmLab();
+  const controller=new AbortController();
+  const job=v.synthesize('First.',{signal:controller.signal}).next();
+  await new Promise(resolve=>setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(job,/aborted/);
+  assert.equal((await Array.fromAsync(v.synthesize('Next.'))).length,1);
+  assert.equal(children.length,1);
+  assert.deepEqual(requests.map(r=>r.text),['Ready.','First.','Next.']);
+  v.stopWorker();
+});
+
 test('Lab cancellation discards pending PCM and releases the worker', async t=>{
   const {create,children}=lab(t);
   const v=create();

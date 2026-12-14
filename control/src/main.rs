@@ -1019,7 +1019,7 @@ fn poll_voice_save(st: &mut State, tx: &mut Tx) -> bool {
             refresh_models(st);
             if let Some(id) = chosen { set_recommend_anchor(st, &id); }
         }
-        Err(e) => { st.tts_notice = e.clone(); st.model_action_notice = e; },
+        Err(e) => { if body["action"]=="api" { st.api_voice.alert=e.clone(); } st.tts_notice = e.clone(); st.model_action_notice = e; },
     }
     true
 }
@@ -3529,6 +3529,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(model_info_tooltip(s))
         .child(navigation::tooltip(s,width < 670.0));
     let root = moderation::overlay(s, dropdown::overlay(s, root, idle), width, height);
+    let root = speech_api::overlay(s,root,width);
     let root = updates::overlay(s, root, width, height);
     discord_setup::overlay(s, root, width, height)
 }
@@ -3611,6 +3612,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
         return changed | brain_ui::tick(s, now, tx, s.tab == Tab::Brain);
     }
     changed |= poll_voice_save(s, tx);
+    changed |= speech_api::poll(s,tx);
     changed |= waifu::poll(s, tx);
     changed |= drain_brain(s);
     if s.offline {
@@ -3666,7 +3668,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
         1 => refresh_power(s),
-        2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices | Tab::Models | Tab::Overview) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
+        2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if s.joined || matches!(s.tab, Tab::Call | Tab::TestCenter | Tab::Settings | Tab::Voices | Tab::Models | Tab::Overview) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }
     brain_ui::refresh(s);
@@ -3924,6 +3926,7 @@ fn seed_voice_api(s: &mut State) {
         ]
     });
     speech_api::sync(s);
+    speech_api::preview(s);
 }
 
 // HARU_WINDOW=800x480 lets a resize be checked headlessly.
@@ -3939,7 +3942,7 @@ fn window_size() -> (f32, f32) {
 fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
-        Some("--local-audio") => return local_audio::worker(&args.next().unwrap_or_default()),
+        Some("--local-audio") => return local_audio::worker(&args.next().unwrap_or_default(),&args.next().unwrap_or_else(||"default".into())),
         Some("--list-local-inputs") => {
             println!("{}", serde_json::json!(local_audio::inputs()));
             return;
@@ -4300,12 +4303,18 @@ mod status_tests {
             s.animations = false;
             let mut rt = rune::Runtime::new(s, scene, (width,1050.0), rune::Env::new(true,1.0));
             rt.frame(0.0);
-            for name in ["tts-api-notice","tts-api-voice","tts-api-use","tts-api-model-drama-3","tts-edit-api-elevenlabs"] {
+            for name in ["tts-api-search","tts-api-fetch","tts-api-pick-demo-river","tts-api-notice","tts-api-voice","tts-api-use","tts-api-model-drama-3","tts-edit-api-elevenlabs"] {
                 let [x,_,w,_] = rt.presented(name).expect(name).0;
                 assert!(x >= 0.0 && x+w <= width + 1.0,"{name} extends outside {width}");
             }
             assert!(rt.presented("tts-add-reference").is_none());
             assert!(rt.presented("tts-download-api-fish").is_none());
+            if width>800. {
+                rt.click("tts-api-pick-demo-river");
+                rt.frame(0.05);
+                assert!(speech_api::draft_matches(&rt.state,"demo-river"));
+                assert_eq!(rt.state.tts_view["models"][0]["api"]["voice"],"demo-studio");
+            }
             let [x,y,w,h] = rt.presented("tts-edit-api-elevenlabs").unwrap().0;
             rt.pointer_down(x+w/2.0,y+h/2.0);
             rt.pointer_up(x+w/2.0,y+h/2.0);

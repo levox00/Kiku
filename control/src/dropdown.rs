@@ -15,6 +15,7 @@ const LAYERS: [u64; 4] = [99, 12, 22, 26];
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub(super) enum Field {
     Microphone,
+    Playback,
     Moderation(moderation::Choice),
     Integration(integrations::Choice),
     Backend,
@@ -42,6 +43,7 @@ impl Field {
             Self::Moderation(choice) => choice.key(),
             Self::Backend => "dialog-backend",
             Self::Microphone => "local-microphone",
+            Self::Playback => "local-playback",
             Self::Layers => "dialog-gpu-offload",
             Self::Recognition => "test-asr",
             Self::Conversation => "test-dialog",
@@ -55,6 +57,7 @@ impl Field {
             Self::Moderation(choice) => choice.label(),
             Self::Backend => "Dialog model backend",
             Self::Microphone => "Microphone",
+            Self::Playback => "Playback device",
             Self::Layers => "GPU offload",
             Self::Recognition => "Speech recognition",
             Self::Conversation => "Conversation",
@@ -88,12 +91,13 @@ impl Field {
             Self::Layers => &ICON_MODELS,
             Self::Recognition | Self::Microphone => &ICON_MIC,
             Self::Conversation => &navigation::MESSAGE,
-            Self::Voice => &ICON_VOICE,
+            Self::Voice | Self::Playback => &ICON_VOICE,
         }
     }
 
     fn items(self, s: &State) -> Vec<Item> {
         match self {
+            Self::Playback => s.local.outputs.iter().map(|(id,title)|Item{id:id.clone(),title:title.clone(),detail:String::new()}).collect(),
             Self::Microphone => s.local.inputs.iter().map(|(id,title)|Item{id:id.clone(),title:title.clone(),detail:String::new()}).collect(),
             Self::Integration(choice) => choice
                 .items(s)
@@ -162,6 +166,7 @@ impl Field {
             Self::Integration(choice) => choice.selection(s),
             Self::Moderation(choice) => choice.selection(s),
             Self::Backend => s.dialog_backend.clone(),
+            Self::Playback => s.local.output.clone(),
             Self::Microphone => s.local.device.clone(),
             Self::Layers => s.dialog_gpu_layers.to_string(),
             _ => test_selected(s, self.model_role().unwrap())
@@ -173,6 +178,7 @@ impl Field {
     fn available(self, s: &State) -> bool {
         match self {
             Self::Integration(choice) => !choice.items(s).is_empty(),
+            Self::Playback => s.tab==Tab::Call && s.local.selected && !s.joined && !s.local.outputs.is_empty(),
             Self::Microphone => s.tab==Tab::Call && s.local.selected && !s.joined && !s.local.inputs.is_empty(),
             Self::Moderation(choice) => s.tab == Tab::Moderation && !s.integrations.safety && !choice.items(s).is_empty(),
             Self::Backend | Self::Layers => {
@@ -229,6 +235,7 @@ fn choose(s: &mut State, id: &str, tx: &mut Tx, keyboard: bool) {
     match field {
         Field::Integration(choice) => choice.choose(s, id),
         Field::Microphone => local_call::select(s,id),
+        Field::Playback => local_call::select_output(s,id),
         Field::Moderation(choice) => choice.choose(s, id),
         Field::Backend => {
             if let Some((backend, _, _)) = BACKENDS.into_iter().find(|(name, _, _)| *name == id) {
@@ -328,7 +335,7 @@ pub(super) fn select(s: &State, field: Field) -> El {
     let choose_voice = field == Field::Voice && id.is_empty() && !items.is_empty();
     let current = items.into_iter().find(|item| item.id == id);
     let title = current.map(|i| i.title).unwrap_or_else(|| {
-        if field==Field::Microphone {
+        if field==Field::Playback { "Playback device unavailable".into() } else if field==Field::Microphone {
             "Microphone unavailable".into()
         } else if matches!(field, Field::Integration(_)) {
             if field.available(s) { "Choose an option".into() } else { "No options available".into() }

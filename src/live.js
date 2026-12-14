@@ -113,8 +113,10 @@ export class LiveCalls {
     if(segment.userId===LOCAL_SPEAKER && !session?.local)return;
     if(session?.local){
       if(!session.closed && !session.setupPending && !session.modelPaused && segment.userId===session.owner &&
-          segment.streamId && this.asr.speakers.get(session.owner)?.streamId===segment.streamId)
+          segment.streamId && this.asr.speakers.get(session.owner)?.streamId===segment.streamId) {
+        if(segment.text?.trim()) session.lastTranscript=Date.now();
         return this.cascade.onTranscript(segment);
+      }
       return;
     }
     if((this.moderation||this.integrations) && session && segment.text && segment.streamId){
@@ -211,7 +213,14 @@ export class LiveCalls {
     if(!s)return base;
     if(s.local){
       if(guildId)return base;
-      return {...base,local:true,level:s.level,inCall:!s.closed,ready:!s.closed&&!s.setupPending,
+      const failures=this.cascade.failureCounts;
+      const audioStatus=s.modelPaused?'Switching models…':
+        Date.now()-s.lastOutput<500?'Sending audio to playback device':
+        failures?.get('tts')?'Voice failed. Check Voices and the selected preset or API key.':
+        failures?.get('dialog')?'Reply failed. Check the Conversation model.':
+        s.lastTranscript>(s.lastOutput??0)?'Speech recognized · No reply audio yet':
+        s.lastOutput?'Reply sent · Listening': 'Listening · Waiting for speech recognition';
+      return {...base,local:true,level:s.level,outputLevel:s.outputLevel??0,audioStatus,inCall:!s.closed,ready:!s.closed&&!s.setupPending,
         voiceChannel:'Local microphone',participants:[{id:s.owner,name:'You'}],state:s.state,
         startedAt:s.startedAt,conversation:s.state,canJoin:false,pipeline:'cascade'};
     }

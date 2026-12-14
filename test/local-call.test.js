@@ -65,6 +65,16 @@ test('host starts without login, serves the desktop and protects microphone acce
       return listen.call(this,0,'127.0.0.1',cb);
     };
     Client.prototype.login=()=>process.exit(2);
+    const realFetch=globalThis.fetch;
+    let lookups=0;
+    globalThis.fetch=async (url,opts)=>{
+      if(String(url).startsWith('http://127.0.0.1:'))return realFetch(url,opts);
+      assert.match(url,/^https:\\/\\/api\\.fish\\.audio\\/model[?]/);
+      assert.equal(opts.headers.authorization,'Bearer fixture-token');
+      assert.equal(opts.body,undefined);
+      lookups++;
+      return Response.json({items:[{_id:'one',title:'Demo'}]});
+    };
     await import(${JSON.stringify(host.href)});
     if(!server.listening)await once(server,'listening');
     const base='http://127.0.0.1:'+server.address().port+'/api/';
@@ -87,6 +97,14 @@ test('host starts without login, serves the desktop and protects microphone acce
     live.asr.prewarmCohere=()=>{};
     live.asr.tap=()=>{captured=true;};
     const post=async(path,payload)=>(await fetch(base+path,{method:'POST',headers,body:JSON.stringify(payload)})).json();
+    const catalogBody={action:'catalog',id:'api-fish'};
+    assert.equal((await fetch(base+'tts',{method:'POST',body:JSON.stringify(catalogBody)})).status,401);
+    const previous=(await get('tts')).model;
+    const library=await post('tts',catalogBody);
+    assert.deepEqual(library.catalog.voices,[{id:'one',name:'Demo',group:'Mine'}]);
+    assert.ok(!JSON.stringify(library).includes('fixture-token'));
+    assert.equal((await get('tts')).model,previous);
+    assert.equal(lookups,2);
     const started=await post('call/local',{device:'default',pid:process.pid});
     assert.ok(started.call.local && started.pending);
     for(let n=0;n<20&&!live.lease.current?.audioPipe;n++)await new Promise(r=>setTimeout(r,10));
@@ -102,7 +120,7 @@ test('host starts without login, serves the desktop and protects microphone acce
   `;
   const r=spawnSync(process.execPath,['--input-type=module','-e',source],{encoding:'utf8',timeout:30000,windowsHide:true,
     env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:dir,TMP:dir,HOME:dir,
-         KIKU_LOCAL_HOST:'1',KIKU_STUDIO_SESSION:'a'.repeat(32),HARU_DATA_DIR:dir,CUDA_VISIBLE_DEVICES:'-1'}});
+         KIKU_LOCAL_HOST:'1',KIKU_FISH_API_KEY:'fixture-token',KIKU_STUDIO_SESSION:'a'.repeat(32),HARU_DATA_DIR:dir,CUDA_VISIBLE_DEVICES:'-1'}});
   assert.ifError(r.error);
   assert.equal(r.status,0,r.stderr.slice(-1400));
   assert.match(r.stdout,/Local host verified/);
@@ -142,7 +160,8 @@ const opts={device:'default',pid:process.pid};
 test('one-person call isolates Discord and clocks synthetic mic and Cascade playback',async t=>{
   const {live,events}=fixture(t);
   let audio;
-  const s=await startLocal(live,{...opts,open:async args=>{audio=args;return {close(){events.push('closed');}};}});
+  await assert.rejects(startLocal(live,{...opts,output:'--other'}),/playback/);
+  const s=await startLocal(live,{...opts,output:'wasapi:headset',open:async args=>{audio=args;return {close(){events.push('closed');}};}});
   assert.equal(live.status('','').ready,true);
   assert.equal(live.status('123','').inCall,false);
   assert.equal(live.staleSession({}),false);
@@ -155,7 +174,11 @@ test('one-person call isolates Discord and clocks synthetic mic and Cascade play
   live.onTranscript({...segment,streamId:'old'});
   live.onTranscript(segment);
   await live.playCascade(Buffer.concat([pcm,pcm,pcm]));
+  assert.equal(audio.output,'wasapi:headset');
+  assert.match(live.status('','').audioStatus,/recognized/);
   assert.deepEqual(audio.onPull(),pcm);
+  assert.ok(live.status('','').outputLevel>0);
+  assert.match(live.status('','').audioStatus,/playback/);
   await live.stop(s,'done');
   audio.onMic(pcm);
   live.onTranscript(segment);

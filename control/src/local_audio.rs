@@ -10,13 +10,28 @@ const SAMPLES: usize = 480;
 type Block = [u8; SAMPLES * 2];
 
 pub fn inputs() -> Vec<(String, String)> {
+    devices(true)
+}
+pub fn outputs() -> Vec<(String, String)> {
+    devices(false)
+}
+
+fn devices(input: bool) -> Vec<(String, String)> {
     let host = cpal::default_host();
     let mut list = Vec::new();
-    if let Some(device) = host.default_input_device() {
+    if let Some(device) = if input {
+        host.default_input_device()
+    } else {
+        host.default_output_device()
+    } {
         let name = label(&device);
         list.push(("default".into(), format!("System default · {name}")));
     }
-    if let Ok(devices) = host.input_devices() {
+    if let Ok(devices) = if input {
+        host.input_devices()
+    } else {
+        host.output_devices()
+    } {
         for device in devices {
             if let Ok(id) = device.id() {
                 list.push((id.to_string(), label(&device)));
@@ -29,7 +44,7 @@ pub fn inputs() -> Vec<(String, String)> {
 fn label(d: &Device) -> String {
     d.description()
         .map(|v| v.name().to_owned())
-        .unwrap_or_else(|_| "Microphone".into())
+        .unwrap_or_else(|_| "Audio device".into())
 }
 
 enum Packet {
@@ -160,7 +175,7 @@ fn output<T: SizedSample + FromSample<f32>>(
     )
 }
 
-fn run(id: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn run(id: &str, out: &str) -> Result<(), Box<dyn std::error::Error>> {
     let host = cpal::default_host();
     let mic = if id == "default" {
         host.default_input_device()
@@ -169,7 +184,13 @@ fn run(id: &str) -> Result<(), Box<dyn std::error::Error>> {
             .find(|d| d.id().is_ok_and(|v| v.to_string() == id))
     }
     .ok_or("input")?;
-    let sink = host.default_output_device().ok_or("output")?;
+    let sink = if out == "default" {
+        host.default_output_device()
+    } else {
+        host.output_devices()?
+            .find(|d| d.id().is_ok_and(|v| v.to_string() == out))
+    }
+    .ok_or("output")?;
     let ic = mic.default_input_config()?;
     let oc = sink.default_output_config()?;
     let (tx, rx) = mpsc::sync_channel(16);
@@ -216,13 +237,13 @@ fn run(id: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-pub fn worker(id: &str) {
+pub fn worker(id: &str, out: &str) {
     // A shell invocation without the host's input pipe must not open the mic.
     let mut start = [0; 4];
     if std::io::stdin().read_exact(&mut start).is_err() || &start != b"KIKU" {
         std::process::exit(2);
     }
-    if run(id).is_err() {
+    if run(id, out).is_err() {
         std::process::exit(3);
     }
 }

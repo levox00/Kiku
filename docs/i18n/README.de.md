@@ -39,7 +39,7 @@ cd Kiku
 cargo build --locked --manifest-path control/Cargo.toml
 ~~~
 
-**Ohne Discord** startest du `KIKU-CONTROL.cmd` und wählst beim ersten Start **Use microphone**. Unter **Call → Local microphone** wählst du dein Mikrofon aus. **Start conversation** öffnet es, **Leave call** schließt es. Kiku antwortet über das Windows-Standardgerät.
+**Ohne Discord** startest du `KIKU-CONTROL.cmd` und wählst beim ersten Start **Use microphone**. Unter **Call → Local microphone** wählst du dein Mikrofon aus. **Start conversation** öffnet es, **Leave call** schließt es. Unter **Playback device** wählst du den Windows-Standard oder ein bestimmtes Ausgabegerät.
 
 **Mit Discord**
 

@@ -415,7 +415,13 @@ const ensureCascadeModels=async({name,signal})=>{
       }
     }
     if (ttsVoices.state.model === 'kiku-lab') {
-      if (!await ttsVoices.warmLab(signal) && !signal.aborted) {
+      const ready=await ttsVoices.warmLab(signal).catch(error=>{
+        if(signal.aborted)return false;
+        const memory=/needs \d+ MiB free VRAM and \d+ MiB free RAM/i.exec(error.message);
+        throw new UserError(memory ? 'Kiku Lab '+memory[0]+'. Free memory or choose a smaller preset.' :
+          'Kiku Lab could not start. Check free RAM, VRAM and the selected reference in Voices.');
+      });
+      if (!ready && !signal.aborted) {
         throw new UserError('Check the Kiku Lab voice or choose another voice in Live voices.');
       }
     } else if (!await ttsVoices.warmVoxCPM2(signal) && !signal.aborted) {
@@ -601,6 +607,8 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   '/api/integrations':request=>integrations.control(request),
   '/api/tts':async({method,body,auth})=>{
     if(!auth)throw new Error('Unauthorized.');
+    if(method==='POST' && body?.action==='catalog')
+      return {ok:true,catalog:await ttsVoices.speechCatalog(body.id,body.force===true)};
     if(method==='POST' && body?.action==='reload-key'){
       if(typeof body.id!=='string')throw new Error('Unknown speech provider.');
       reloadSpeechKey(ttsVoices,body.id);
@@ -725,7 +733,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       throw new UserError('Finish the current call or model operation first.');
     const report=error=>{controlJoin={pending:false,error,message:''};};
     controlJoin={pending:true,error:'',message:'Preparing local conversation…'};
-    void startLocal(live,{device:body?.device,pid:body?.pid,report}).then(session=>{
+    void startLocal(live,{device:body?.device,output:body?.output,pid:body?.pid,report}).then(session=>{
       if(controlJoin.pending)controlJoin={pending:false,error:'',message:session?'Microphone connected.':''};
     }).catch(error=>report(error instanceof UserError ? error.message : 'Local call failed. Check Models, Voices and microphone access.'));
     return {ok:true,pending:true,call:globalCallStatus()};

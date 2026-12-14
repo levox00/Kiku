@@ -16,6 +16,7 @@ struct Entry {
     detail: String,
     voice: bool,
     calls: bool,
+    shared: Vec<String>,
     ready: bool,
     budget: bool,
     presets: Vec<(String, String)>,
@@ -114,6 +115,9 @@ fn catalog(doc: &Value, runner: bool) -> Vec<Entry> {
             id: id.to_owned(),
             name: label.to_owned(),
             voice: kind == "voice",
+            shared: ["dialog","brain"].into_iter().filter(|role| row["calls"]==true &&
+                row["sharedRoles"].as_array().is_some_and(|roles| roles.iter().any(|r| r==role)))
+                .map(str::to_string).collect(),
             calls: kind == "voice" && row["calls"] == true,
             budget: row["budget"] != false,
             imports: kind == "voice"
@@ -822,6 +826,17 @@ fn tile(s: &State, e: &Entry) -> El {
                 .w_full()
                 .max_lines(2),
         );
+    let active = s.tts_view["model"]=="kiku-lab" && s.tts_view["lab"]["model"]==e.id;
+    let roles=|role:&str| if active {
+        s.tts_view["sharedLabRoles"].as_array().is_some_and(|list|list.iter().any(|r|r==role))
+    } else {e.shared.iter().any(|r|r==role)};
+    let label=if !e.voice {"Conversation only"} else {match (roles("dialog"),roles("brain")){
+        (true,true)=>"Voice + Conversation + Brain",
+        (true,false)=>"Voice + Conversation",
+        (false,true)=>"Voice + Brain",
+        _=>"Voice only · Separate Conversation model",
+    }};
+    body=body.child(note(format!("Backbone · {label}")));
     if e.ready || e.stats.is_object() {
         body = body.child(stats(e, &e.stats)).child(note(origin(&e.stats)))
     } else {

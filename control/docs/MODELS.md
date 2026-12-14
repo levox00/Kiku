@@ -6,6 +6,8 @@ An interactive Windows installation with a trusted local preview runner shows **
 
 Open **Voices → Kiku Lab** to choose a voice. **Models → Kiku Lab** also includes conversation models and an **Archive** for incomplete builds. The family tabs show the number of entries. Both views open the same **Voice presets** editor and remember the preset and GPU budget for each model. **Live voices** returns to the regular voice picker. A lab preview leaves the active voice unchanged. The Echo Studio shortcut opens Echo Tiny, which has its own presets.
 
+The **Backbone** line lists the roles a build can share. On the active Lab voice it shows the roles currently routed through the worker. **Voice only** means Kiku still needs a Conversation model. A shared role requires a compatible build and a successful runtime check.
+
 ![Three Echo model cards comparing disk, memory, first token, first audio and RTF in a demonstration catalog](../../docs/media/kiku-lab.png)
 
 ### Use a Lab voice in calls

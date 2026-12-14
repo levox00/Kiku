@@ -18,7 +18,11 @@ pub(super) struct Local {
     pub remembered: bool,
     pub inputs: Devices,
     pub device: String,
-    scan: Option<JoinHandle<Devices>>,
+    pub outputs: Devices,
+    pub output: String,
+    output_level: f32,
+    audio_status: String,
+    scan: Option<JoinHandle<(Devices, Devices)>>,
     scanned: bool,
     level: f32,
 }
@@ -32,6 +36,10 @@ impl Default for Local {
             remembered: false,
             inputs: vec![],
             device: "default".into(),
+            outputs: vec![],
+            output: "default".into(),
+            output_level: 0.,
+            audio_status: String::new(),
             scan: None,
             scanned: false,
             level: 0.,
@@ -46,6 +54,7 @@ impl Local {
             .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
         {
             self.remembered = v["skipSetup"] == true;
+            self.output = v["output"].as_str().unwrap_or("default").into();
             self.device = v["device"].as_str().unwrap_or("default").into();
         }
     }
@@ -54,7 +63,7 @@ impl Local {
         if cfg!(test) {
             return;
         }
-        let data = serde_json::json!({"device": self.device, "skipSetup":self.remembered});
+        let data = serde_json::json!({"device": self.device, "output": self.output, "skipSetup":self.remembered});
         let _ = std::fs::create_dir_all("data/companion-studio")
             .and_then(|_| std::fs::write(PREFS, data.to_string()));
     }
@@ -65,18 +74,26 @@ impl Local {
             self.selected = self.active;
         }
         self.ready = self.active && call["ready"] == true;
+        self.output_level = call["outputLevel"]
+            .as_f64()
+            .unwrap_or_default()
+            .clamp(0., 1.) as f32;
+        self.audio_status = call["audioStatus"].as_str().unwrap_or_default().into();
         self.level = call["level"].as_f64().unwrap_or_default().clamp(0., 1.) as f32;
     }
 
     fn refresh(&mut self) {
         if self.scan.is_none() {
             self.scanned = true;
-            self.scan = Some(std::thread::spawn(local_audio::inputs));
+            self.scan = Some(std::thread::spawn(|| {
+                (local_audio::inputs(), local_audio::outputs())
+            }));
         }
     }
 
     fn has_device(&self) -> bool {
         self.inputs.iter().any(|(id, _)| id == &self.device)
+            && self.outputs.iter().any(|(id, _)| id == &self.output)
     }
 }
 
@@ -89,7 +106,8 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     }
     if let Some(scan) = &s.local.scan {
         if scan.is_finished() {
-            s.local.inputs = s.local.scan.take().unwrap().join().unwrap_or_default();
+            (s.local.inputs, s.local.outputs) =
+                s.local.scan.take().unwrap().join().unwrap_or_default();
             return true;
         }
         tx.wake_after(std::time::Duration::from_millis(100));
@@ -100,6 +118,15 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
 pub(super) fn select(s: &mut State, device: &str) {
     if !s.joined && s.local.inputs.iter().any(|(id, _)| id == device) {
         s.local.device = device.into();
+        if !s.brain_ui.dev {
+            s.local.save();
+        }
+    }
+}
+
+pub(super) fn select_output(s: &mut State, id: &str) {
+    if !s.joined && s.local.outputs.iter().any(|(d, _)| d == id) {
+        s.local.output = id.into();
         if !s.brain_ui.dev {
             s.local.save();
         }
@@ -135,10 +162,11 @@ pub(super) fn start(s: &mut State) {
     }
     if !s.local.has_device() || s.local.scan.is_some() {
         Destination::Page(Tab::Call).visit(s);
-        s.notices = vec!["Select an available microphone before starting.".into()];
+        s.notices =
+            vec!["Choose an available microphone and playback device before starting.".into()];
         return;
     }
-    let body = serde_json::json!({"device":s.local.device, "pid":std::process::id()});
+    let body = serde_json::json!({"device":s.local.device, "output":s.local.output, "pid":std::process::id()});
     match bridge::post("/api/call/local", &body) {
         Ok(v) => {
             apply_call(s, &v["call"]);
@@ -252,26 +280,39 @@ pub(super) fn page(s: &State, mut page: El) -> El {
         .w_full()
         .gap(12.)
         .child(header)
-        .child(dropdown::select(s, dropdown::Field::Microphone));
+        .child(dropdown::select(s, dropdown::Field::Microphone))
+        .child(dropdown::select(s, dropdown::Field::Playback));
     if s.local.ready {
-        let mut meter = row()
-            .w_full()
-            .gap(4.)
-            .center_y()
-            .child(text("Input level").font(type_::LABEL).color(muted()));
-        for i in 0..24 {
-            meter = meter.child(el().grow(1.).h(7.).radius(3.).fill(
-                if (i as f32) < 24. * s.local.level.sqrt() {
-                    s.tint.accent()
-                } else {
-                    rim()
-                },
-            ));
+        for (label, level) in [
+            ("Input level", s.local.level),
+            ("Output level", s.local.output_level),
+        ] {
+            let mut meter = row()
+                .w_full()
+                .gap(4.)
+                .center_y()
+                .child(text(label).font(type_::LABEL).color(muted()));
+            for i in 0..24 {
+                meter = meter.child(el().grow(1.).h(7.).radius(3.).fill(
+                    if (i as f32) < 24. * level.sqrt() {
+                        s.tint.accent()
+                    } else {
+                        rim()
+                    },
+                ));
+            }
+            audio = audio.child(meter);
         }
-        audio = audio.child(meter);
+        audio = audio.child(
+            text(s.local.audio_status.clone())
+                .font(type_::BODY)
+                .color(ink())
+                .w_full()
+                .max_lines(4),
+        );
     } else if s.local.scan.is_none() && !s.local.has_device() {
         audio = audio.child(
-            text("Input unavailable. Connect a microphone, refresh and select a device.")
+            text("Check both devices. Connect your microphone and speakers, then refresh.")
                 .font(type_::BODY)
                 .color(ink())
                 .w_full()
@@ -279,7 +320,7 @@ pub(super) fn page(s: &State, mut page: El) -> El {
         );
     }
     audio = audio.child(
-        text("Kiku plays through the Windows default output. Use headphones to prevent echo.")
+        text("Choose both devices before starting. Use headphones to prevent echo.")
             .font(type_::BODY)
             .color(muted())
             .w_full()
@@ -299,6 +340,7 @@ pub(super) fn preview(s: &mut State) {
     s.tab = Tab::Call;
     s.joined = false;
     s.local.selected = true;
+    s.local.outputs = vec![("default".into(), "System default · Headphones".into())];
     s.local.inputs = vec![
         ("default".into(), "System default · USB microphone".into()),
         ("wasapi:demo".into(), "Headset microphone".into()),

@@ -1,5 +1,7 @@
 // Provider credentials and destinations stay in the host. The private desktop
 // bridge only needs model choices, voice IDs and whether each key is present.
+import { SpeechCatalog } from './speech-catalog.js';
+
 const providers = [
   {
     id:'api-fish', label:'Fish Audio', key:'KIKU_FISH_API_KEY',
@@ -53,12 +55,15 @@ async function* pcmFrames(response, signal) {
   const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   if (!response.body || !['application/octet-stream','audio/pcm','audio/x-pcm','audio/raw','audio/l16'].includes(mime))
     throw new SpeechError('The provider did not return PCM audio.');
-  let total = 0, pending = Buffer.alloc(0);
+  let audible = false, total = 0, pending = Buffer.alloc(0);
   for await (const chunk of response.body) {
     signal.throwIfAborted();
     total += chunk.byteLength;
     if (total > 24000 * 2 * 120) throw new SpeechError('Speech output exceeded two minutes.');
     let data = pending.length ? Buffer.concat([pending,chunk]) : Buffer.from(chunk);
+    if (!audible) audible = chunk.some(byte => byte !== 0);
+    if (data.length === total && /^\s*\{\s*"/.test(data.toString('latin1',0,32)))
+      throw new SpeechError('The provider returned an error instead of PCM audio.');
     if (data.length === total && total >= 4 && /^(RIFF|OggS|ID3|fLaC)/.test(data.toString('latin1',0,4)))
       throw new SpeechError('The provider returned an unsupported audio format.');
     while (data.length >= 960) {
@@ -70,6 +75,7 @@ async function* pcmFrames(response, signal) {
   }
   signal.throwIfAborted();
   if (!total || total % 2) throw new SpeechError('The provider returned empty or incomplete audio.');
+  if (!audible) throw new SpeechError('Only silence received. Try another voice or model.');
   if (pending.length) yield pending;
 }
 
@@ -77,14 +83,33 @@ export class SpeechApis {
   #keys;
   #fetch;
   #active = new Set();
-  constructor(keys, fetchImpl = globalThis.fetch) {
+  #catalog;
+  #revision = new Map();
+  #error = null;
+  get error() { return this.#error; }
+  notify(id, message) {
+    const now = Date.now();
+    if (message !== this.#error?.message || now - this.#error.at > 15000)
+      this.#error = {id, message, at:now};
+  }
+  catalog(id,force) {
+    const p = providers.find(p => p.id === id);
+    if (!p) throw new Error('Unknown speech provider.');
+    return this.#catalog.list(p,this.#keys[p.key],force);
+  }
+  models(p) {
+    const fetched = this.#catalog.get(p.id,this.#keys[p.key])?.models ?? [];
+    return [...new Set([...fetched,...p.models])];
+  }
+  constructor(keys, fetchImpl = globalThis.fetch, dataDir) {
+    this.#catalog = new SpeechCatalog(dataDir,fetchImpl);
     this.#keys = speechApiKeys(keys, {});
     this.#fetch = fetchImpl;
   }
   profile(id, settings) {
     const p = providers.find(p => p.id === id);
     const voice = typeof settings?.voice === 'string' ? settings.voice.trim() : '';
-    if (!p?.models.includes(settings?.model)) throw new Error('Choose a supported speech API model.');
+    if (!p || !this.models(p).includes(settings?.model)) throw new Error('Choose a supported speech API model.');
     if (!/^[a-zA-Z0-9_-]{1,40}$/.test(voice) || /^sk[_-]/i.test(voice) || Object.values(this.#keys).includes(voice))
       throw new Error('Enter a provider voice ID. Enter keys in Settings → API keys.');
     return {model:settings.model, voice};
@@ -103,7 +128,7 @@ export class SpeechApis {
       return {
         id:p.id, label:p.label+' API', reference:false, languages:apiVoiceLanguages,
         detail:(saved?.model ?? p.models[0])+' · Online · English and German',
-        api:{models:p.models.slice(),model:saved?.model ?? p.models[0],voice:saved?.voice ?? '',
+        api:{revision:this.#revision.get(p.id) ?? 0,models:this.models(p),model:saved?.model ?? p.models[0],voice:saved?.voice ?? '',
           keyName:p.key,configured:!!this.#keys[p.key]},
       };
     });
@@ -111,6 +136,10 @@ export class SpeechApis {
   replaceKey(id, value) {
     if (!isApiVoice(id)) throw new Error('Unknown speech provider.');
     const key = speechKeyNames[id];
+    if (this.#keys[key] !== value) {
+      this.#catalog.forget(id);
+      this.#revision.set(id,(this.#revision.get(id) ?? 0)+1);
+    }
     if (value) this.#keys[key] = value;
     else delete this.#keys[key];
   }
@@ -125,7 +154,9 @@ export class SpeechApis {
     const {url,headers,body} = provider.request(this.profile(id,settings), this.#keys[provider.key], text);
     const controller = new AbortController();
     const timeout = AbortSignal.timeout(60000);
-    const request = AbortSignal.any([controller.signal, timeout, ...(signal ? [signal] : [])]);
+    const startup = new AbortController();
+    const timer = setTimeout(()=>startup.abort(),15000);
+    const request = AbortSignal.any([controller.signal, startup.signal, timeout, ...(signal ? [signal] : [])]);
     this.#active.add(controller);
     try {
       const response = await this.#fetch(url, {
@@ -134,14 +165,20 @@ export class SpeechApis {
       });
       request.throwIfAborted();
       if (!response.ok) throw new SpeechError('HTTP '+response.status+'. '+providerError(response.status));
-      yield* pcmFrames(response, request);
+      for await (const frame of pcmFrames(response, request)) {
+        if (frame.some(byte=>byte!==0)) clearTimeout(timer);
+        yield frame;
+      }
+      this.#error = null;
     } catch (error) {
       if (signal?.aborted || controller.signal.aborted) return;
       // Fetch errors and provider error bodies may echo the text, URL or key.
-      const message = timeout.aborted ? 'Speech timed out.' :
+      const message = timeout.aborted || startup.signal.aborted ? 'Speech timed out. Check your connection or try another model.' :
         error instanceof SpeechError ? error.message : 'Speech connection failed.';
+      this.notify(id,provider.label+' · '+message);
       throw new Error(provider.label+' · '+message);
     } finally {
+      clearTimeout(timer);
       controller.abort();
       this.#active.delete(controller);
     }

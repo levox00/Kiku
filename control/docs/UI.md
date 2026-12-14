@@ -42,7 +42,7 @@ After [installation and build](../../README.md#getting-started), open `KIKU-CONT
 
 ### Local microphone
 
-Choose **Use microphone** or press **Esc** to clear your draft and skip bot setup on future launches. Open **Workspace → Call** or click the mode button in the title bar. Pick a Windows microphone and choose **Start conversation**. Studio remembers your input. Use **Leave call** to stop capture before switching modes. See the [local call guide](../../docs/STUDIO.md#local-microphone) for provider and output settings.
+Choose **Use microphone** or press **Esc** to clear your draft and skip bot setup on future launches. Open **Workspace → Call** or click the mode button in the title bar. Choose a microphone and playback device, then select **Start conversation**. Studio remembers both. During the call, check the input and output levels and the recognition status. Use **Leave call** to stop capture before switching modes. See the [local call guide](../../docs/STUDIO.md#local-microphone) for provider and output settings.
 
 ![Local microphone mode with System default selected and capture off](../../docs/media/kiku-local-call.png)
 
@@ -254,7 +254,7 @@ The version under **Kiku Studio** in the top bar and beside **Settings** comes f
 
 Open **Settings → API keys** to save, replace or remove Fish Audio and ElevenLabs keys. Studio masks new input and clears unsaved keys when you leave. The fields never display stored values. The bundled host reads changes from the private local `.env` file.
 
-In **Voices**, use **Choose local voice**, **Fish Audio API** or **ElevenLabs API**. Editing provider settings leaves the current voice active until **Use API voice**. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
+In **Voices**, use **Choose local voice**, **Fish Audio API** or **ElevenLabs API**. The voice library loads on first use with a saved key. **Fetch** updates the list. Search and click a voice to fill the ID. Editing leaves the current voice active until **Use API voice**. A dismissible popup reports fetch and speech errors, including during calls. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
 
 In **Models → Compare setups**, select a profile and use **Filters** to keep one stage, require voice features or limit results to installed models. The same microphone, speech bubble and speaker identify each stage. **Use next call** saves all three choices. Duplex offers **Load model** instead. [Read the selection guide](MODELS.md#compare-setups).
 

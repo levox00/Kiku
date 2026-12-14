@@ -33,6 +33,70 @@ function fixture(t, fetchImpl=async()=>response(), apiKeys=keys) {
   return {voices:new TtsVoices(config),root,config};
 }
 
+test('Fish fetch combines own and public voices, persists a private cache and preserves it on HTTP failure', async t=>{
+  const urls=[];
+  const {voices,config,root}=fixture(t,async (url,opts)=>{
+    assert.equal(opts.headers.authorization,'Bearer fish-secret');
+    assert.equal(opts.body,undefined);
+    urls.push(url);
+    if(urls.length>3)return new Response('private reply',{status:403});
+    return Response.json({items:[{_id:'voice'+urls.length,title:'Demo',state:'trained'},
+      {_id:'voice1',title:'duplicate'},{_id:'sk-secret',title:'invalid'}],has_more:urls.length===2,window_limited:true});
+  });
+  const result=await voices.speechCatalog('api-fish');
+  assert.match(urls[0],/self=true/);
+  assert.match(urls[2],/page_number=2/);
+  assert.deepEqual(result.voices.map(v=>v.group),['Mine','Public','Public']);
+  assert.equal(result.limited,true);
+  assert.doesNotMatch(readFileSync(join(root,'voices-api-fish.json'),'utf8'),/secret|Bearer/);
+  const reopened=new TtsVoices(config);
+  assert.deepEqual(await reopened.speechCatalog('api-fish'),result);
+  assert.equal(urls.length,3);
+  const retry=await reopened.speechCatalog('api-fish',true);
+  assert.match(retry.error,/403/);
+  assert.doesNotMatch(retry.error,/private/);
+  assert.deepEqual(retry.voices,result.voices);
+  reopened.replaceApiKey('api-fish','');
+  assert.equal((await reopened.speechCatalog('api-fish')).voices,undefined);
+});
+
+test('ElevenLabs discovers TTS engines and paged voice buttons without activating or generating audio',async t=>{
+  const {voices,config}=fixture(t,async (url,opts)=>{
+    assert.equal(opts.headers['xi-api-key'],'eleven-secret');
+    assert.equal(opts.body,undefined);
+    if(url.endsWith('/v1/models'))return Response.json([{model_id:'eleven_v3',can_do_text_to_speech:true},{model_id:'asr'}]);
+    if(url.endsWith('next_page_token=a%2Bb'))return Response.json({voices:[{voice_id:'b',name:'Second'}]});
+    return Response.json({voices:[{voice_id:'a',name:'First'}],has_more:true,next_page_token:'a+b'});
+  });
+  const before=voices.state.model;
+  const result=await voices.speechCatalog('api-elevenlabs');
+  assert.equal(voices.state.model,before);
+  assert.deepEqual(result.models,['eleven_v3']);
+  assert.equal(result.voices.length,2);
+  const profile={model:result.models[0],voice:result.voices[1].id};
+  voices.selectApi('api-elevenlabs',profile);
+  const reopened=new TtsVoices(config);
+  assert.deepEqual(reopened.state.apiVoices['api-elevenlabs'],profile);
+  assert.equal(reopened.configurationIssue(),'');
+});
+
+test('empty catalogs and silent or missing PCM report actionable errors without echoing requests',async t=>{
+  let count=0;
+  const {voices}=fixture(t,async url=>url.includes('/model?')?Response.json({items:[]}):
+    response([Buffer.alloc(960),Buffer.alloc(0),Buffer.from('{"error":"private text"}'),pcm][count++]));
+  assert.match((await voices.speechCatalog('api-fish')).error,/No voices/);
+  voices.selectApi('api-fish',fish);
+  for(const pattern of [/silence/,/empty/,/instead of PCM/]){
+    await assert.rejects(Array.fromAsync(voices.synthesize('private text')),pattern);
+    const alert=voices.view().speechError;
+    assert.equal(alert.id,'api-fish');
+    assert.match(alert.message,pattern);
+    assert.doesNotMatch(alert.message,/private|secret/);
+  }
+  await Array.fromAsync(voices.synthesize('ok'));
+  assert.equal(voices.view().speechError,null);
+});
+
 test('host receives only configured speech secrets, unrelated worker and custom bot environments do not', t=>{
   const {root} = fixture(t);
   const env = {...keys,PATH:'runtime',KIKU_UNKNOWN:'ignore'};

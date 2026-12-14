@@ -306,11 +306,15 @@ Cascade can stream speech from either provider without loading a local TTS model
 | Provider | Private setting in `.env` | Model choices | Voice ID |
 |---|---|---|---|
 | [Fish Audio](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech) | `KIKU_FISH_API_KEY` | S2 Pro, Drama 3, S2.1 Pro, S3 Pro, S3 Pro Free | `reference_id` |
-| [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/stream) | `KIKU_ELEVENLABS_API_KEY` | Flash v2.5, Multilingual v2, Turbo v2.5 | `voice_id` |
+| [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/stream) | `KIKU_ELEVENLABS_API_KEY` | Available TTS models plus built-in Flash v2.5, Multilingual v2 and Turbo v2.5 | `voice_id` |
 
 1. Open **Settings → API keys**. Paste your key under Fish Audio or ElevenLabs and choose **Save key**. Studio writes the key to the local `.env` file in plain text. Keep this file private. **Saved** indicates presence only. Saving does not contact the provider.
-2. Open **Voices**, choose a provider and speech model, then enter a voice ID you have permission to use. The **API keys** shortcut takes you back to the masked fields.
+2. Open **Voices** and select the provider. The first visit with a key retrieves its library. **Fetch** refreshes it. Choose a speech model, then search by name, group or ID and click a voice you have permission to use. The **Provider voice ID** field fills automatically. You can also paste an ID.
 3. Choose **Use API voice** to activate it. To switch back, choose **Choose local voice**, then **Use** on a local voice. Applying a local setup in **Compare setups** also replaces the API selection.
+
+Fish Audio lists [your voices and the public catalog](https://docs.fish.audio/api-reference/endpoint/model/list-models) up to its visibility limit. The speech models in the table are built in. ElevenLabs supplies [available voices](https://elevenlabs.io/docs/api-reference/voices/search) and [speech models](https://elevenlabs.io/docs/api-reference/models/list). Catalog access requires read permissions. Fetching sends no speech text and generates no audio. Kiku stores names, IDs, groups, model choices and a key fingerprint locally under `data/companion-studio`. Keep that folder private.
+
+A failed refresh keeps the last usable list. Check the popup for connection, permissions or quota errors. During playback Kiku also reports empty, silent or invalid streams and timeouts. **Dismiss** closes the message. Check the selected model and voice before trying again.
 
 Use **Replace key** or **Remove** to change a saved key. The bundled host reloads it for the next request. If the host is offline, it reads the file on startup. A system environment variable takes precedence and is read-only here. Removing the key leaves the selected voice in place. Choose a local voice before removing an active provider's key to keep speech available.
 
@@ -320,9 +324,9 @@ The provider receives spoken reply text, the model and the voice ID. This includ
 
 For a fresh install without the default model bundle, set `$env:KIKU_INSTALL_NERVE = "0"` in PowerShell before running `.\INSTALL.cmd`. Install the speech recognition and conversation models you want separately.
 
-The Windows preview uses synthetic data. Automated tests exercised both providers with simulated HTTP streams. Live accounts and provider audio quality remain unverified.
+The preview uses synthetic data. Verification covered a live Fish Audio catalog fetch and simulated speech streams for both providers. ElevenLabs discovery used simulated responses. Audio quality was not evaluated.
 
-[![Voices with the optional Fish Audio and ElevenLabs controls, model choices and a sample voice ID](media/kiku-voice-api.png)](media/kiku-voice-api.png)
+[![Voices with the optional Fish Audio and ElevenLabs controls, a searchable voice library and a sample voice ID](media/kiku-voice-api.png)](media/kiku-voice-api.png)
 
 <details>
 <summary>Add Nerve to an existing installation</summary>
@@ -360,8 +364,8 @@ updates the list. Drag the wave in the banner to move it and release to let it s
 After updating to v0.26.0, rebuild the desktop as in step 3 and restart Studio and its host after your call. No model or token migration is required.
 
 1. Open **Workspace → Call → Local microphone**. Without a saved token this is the default. **Use microphone** or **Esc** dismisses the initial bot setup. If **Prepare voice** appears, use it to start the local service.
-2. Choose **System default** or a specific Windows input. **Refresh** detects a newly plugged-in device. If a saved input disappears, pick another one. Windows must allow desktop apps to use the microphone.
-3. Choose **Start conversation**. Wait for **Listening**, then check the input level as you speak. Replies use the Windows default output. Headphones help prevent echo.
+2. Choose **System default** or a specific Windows endpoint for both **Microphone** and **Playback device**. Studio remembers both. **Refresh** detects a newly plugged-in device. If a saved device disappears, pick another one. Windows must allow desktop apps to use the microphone.
+3. Choose **Start conversation**. Wait for **Listening**, then check the input level as you speak. The status shows when Kiku recognizes speech. **Output level** shows audio sent to the device. If the meter moves and you hear nothing, check the selected device and Windows volume mixer. Headphones help prevent echo.
 4. The mode button in the title bar returns to **Call**. Use **Leave call** before changing devices or modes. Closing the window that started a local call ends it.
 
 The local call uses Cascade and a separate personal profile. It does not join a Discord channel or route speech to Discord actions. A connected bot can stay online. Configured external dialogue and speech providers can still receive data. For on-device inference, select local models for all three stages.
