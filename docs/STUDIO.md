@@ -458,6 +458,28 @@ During Discord calls Kiku supplies the current display name and participant name
 
 The default desktop **Brain** overview can show other allowed profiles on the same server by name. Their private memories stay in their own Brain. Changing the listening list controls which additional names appear. Explicitly scoped or audience-filtered views keep their existing access rules.
 
+### Channel debugging
+
+Open **Settings → Debug** before a Discord Cascade call. **Log Discord voice conversations** is off by default. Inform participants before using it. Local microphone calls, Discord text chat and native duplex calls are outside this feature.
+
+1. Enable logging. If you are the sole configured operator, **Include my operator account on every call** remembers your own preference for that server and account. Only select this for your own account.
+2. Each other participant can use `/callstatus debug:true` to include their contributions. Use `/callstatus debug:false` to stop. Guest choices expire when their microphone disconnects. Listening permissions and Brain memory are separate.
+3. **Show recent** displays up to 25 recent events, newest first. Hiding them does not stop logging. After a restart the viewer reads the latest file. Match events by session and turn number.
+
+![Settings showing a synthetic conversation trace with one input and a playback start](media/kiku-channel-debug.png)
+
+| Event | Meaning |
+|---|---|
+| input | Final recognized text, speaker name and model selection |
+| listen-only / integration | The turn was routed away from normal dialogue |
+| reply | A spoken text segment was sent for synthesis |
+| playback-start | The output queue began that segment. This cannot confirm anyone heard the complete sentence. |
+| generated / interrupted / failed / no-reply | Turn outcome, with timing and Brain hit counts where available |
+
+The files are plain-text JSON Lines under `data/companion-studio/channel-debug/`. Keep them private. Inputs and replies may contain personal details and references to other people. The logger does not store raw audio, model prompts or separate reasoning fields. Recognizable credentials are masked on a best-effort basis. Review the text before sharing. Kiku does not upload traces or reuse them as Brain memories.
+
+The host removes trace files older than seven days at startup and periodically while running. Stopping logging leaves existing files intact. **Clear traces → Delete all traces** removes these files without modifying Brain.
+
 ### Memory folders
 
 **Branches** gives each person an area around Kiku. Folders and individual memories expand outwards into that area. When labels compete for space, zoom in or select a node. Use **Graph controls → Layout** to switch views. Pinned nodes keep their position and may still overlap.

@@ -101,7 +101,9 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 | Appearance | Idle animations, Auto call view and interface tint |
 | Connection | Target user, Discord bot setup and startup, bridge information, refresh and listening permissions |
 | Voice | Active voice, full-duplex memory transcription and voice presets |
+| API keys | Private credentials for speech providers |
 | Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
+| Debug | [Discord voice traces](../../docs/STUDIO.md#channel-debugging), speaker participation, recent events and deletion |
 
 ## Discord features
 

@@ -11,7 +11,9 @@ const NEMOTRON_CALL_NOTICE = 'Native Nemotron supports only the caller’s micro
 export const liveCommands=[
   {name:'join',description:'Talk to Kiku. Your microphone is processed live; no audio recording is saved.'},
   {name:'leave',description:'Stop your participation or disconnect Kiku if you started the call'},
-  {name:'callstatus',description:'Show the status of the live voice conversation'},
+  {name:'callstatus',description:'Show the status of the live voice conversation',options:[
+    {type:5,name:'debug',description:'Allow or stop local text logs of my speech and Kiku replies for this connection (7 days)'}
+  ]},
 ];
 const liveNames=new Set(liveCommands.map(x=>x.name));
 export function isLiveCommand(i){return i.isChatInputCommand?.()&&liveNames.has(i.commandName);}
@@ -36,8 +38,8 @@ export class LiveLease {
   release(s){if(this.current===s)this.current=null;}
 }
 export class LiveCalls {
-  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,listenEveryone=()=>false,onConsent=null,onProfilesChanged=null,notifyBrain=null,log=console.log}){
-    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,listenEveryone,onConsent,onProfilesChanged,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
+  constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,listenEveryone=()=>false,channelDebug=null,onConsent=null,onProfilesChanged=null,notifyBrain=null,log=console.log}){
+    Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,listenEveryone,channelDebug,onConsent,onProfilesChanged,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
     this.onVoiceState=(old,next)=>{const s=this.lease.current;if(!s||s.closed||next.guild.id!==s.guildId)return;
       if(next.id===s.owner&&(next.channelId!==s.channelId||next.serverMute)){this.stop(s,'Caller left or was server-muted.');return;}
       if(next.id===this.client.user.id){
@@ -143,6 +145,12 @@ export class LiveCalls {
         segment={...segment,name};
       }
     }
+    if(this.channelDebug && session && !session.local && !session.closed && !session.setupPending &&
+        segment.streamId && this.asr?.enabled && this.canListen(segment.userId) &&
+        this.asr.speakers?.get(segment.userId)?.streamId===segment.streamId){
+      const trace=this.channelDebug.begin(session,segment);
+      if(trace)segment={...segment,trace};
+    }
     if((this.moderation||this.integrations) && session && segment.text && segment.streamId){
       const {userId,streamId,text}=segment;
       const mic=session.mics.get(userId);
@@ -153,6 +161,7 @@ export class LiveCalls {
       this.moderation?.onFinal(final)
         .catch(()=>this.log('[Moderation] Rule check failed.'));
       if(this.integrations?.onFinal(final)){
+        segment.trace?.('integration');
         if(this.cascade?.listeningPause)this.cascade.cancel('Discord action');
         this.cascade?.cancelDialogDraft?.();
         return {queued:false,integration:true};
@@ -277,10 +286,20 @@ export class LiveCalls {
       else if(i.commandName==='leave')await notify(await this.leave(i));
       else{
         const x=this.status(i.guildId,i.user.id);
+        const session=this.lease.current;
+        const debug=this.channelDebug;
+        const requested=i.options?.getBoolean?.('debug');
+        if(typeof requested==='boolean'){
+          ensure(session?.guildId===i.guildId && session.channelId===i.member?.voice?.channelId &&
+            debug?.consent(session,i.user.id,requested),'Join a Cascade call with channel debugging enabled first.');
+        }
+        const logging=session?.guildId===i.guildId && debug?.enabled && session.pipeline==='cascade';
         const notice=this.moderationNotice(i.guildId);
         await i.editReply({...render({title:'Live call',description:x.voiceChannel,fields:[
           {name:'Conversation',value:x.conversation},{name:'In call',value:x.inCall?'Yes':'No'},
           {name:'Can join',value:x.canJoin?'Yes':'No'},
+          ...(logging?[{name:'Local text debugging',value:(debug.allowed(session,i.user.id)?'On for you. ':'Off for you. ')+
+            'The host can review your transcript and Kiku’s replies for 7 days. Use /callstatus debug:true or debug:false.'}]:[]),
           {name:'Pipeline',value:x.pipeline==='cascade'?'3-layer cascade (ASR -> brain -> TTS)':'Semi-full-duplex (Haru speech model)'},
           {name:'Microphone',value:this.cascadeActive||this.asr?.enabled?'Transcribed locally; conversation memory is saved only when enabled. No audio recording is saved.':'Processed live; no recording or transcript is saved'},
           ...(notice?[{name:'Voice moderation',value:notice}]:[]),
@@ -304,7 +323,8 @@ export class LiveCalls {
     ensure(!this.closing&&!i.user.bot,'Kiku is unavailable.');
     const ch=this.channelFor(i);ensure(ch?.members?.has(i.user.id),'Join a voice channel where Kiku can connect and speak.');
     const notice=this.moderationNotice(i.guildId);
-    const moderation=' Your friendship score grows with active call time across servers using this Kiku. Use /personality bond to reset it or disable banter everywhere.'+(notice?' '+notice:'');
+    const debugNotice=this.channelDebug?.enabled?' Local text debugging is available. See /callstatus to check or change your setting.':'';
+    const moderation=debugNotice+' Your friendship score grows with active call time across servers using this Kiku. Use /personality bond to reset it or disable banter everywhere.'+(notice?' '+notice:'');
     if(this.staleSession(i)){await this.stop(this.lease.current,'Stale live session cleaned up.');}
     let current=this.lease.current;
     if(current){

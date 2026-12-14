@@ -19,6 +19,7 @@ mod kiku_lab;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
 mod api_keys;
+mod channel_debug;
 mod speech_api;
 mod fish_voice;
 use fish_voice::{DRAMA_MODEL, DRAMA_VOICE, S2_MODEL, S2_VOICE};
@@ -62,6 +63,7 @@ enum SettingsSection {
     Voice,
     ApiKeys,
     Runtime,
+    Debug,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -259,6 +261,7 @@ struct State {
     voice_name: String,
     tts_view: serde_json::Value,
     api_keys: api_keys::Keys,
+    channel_debug:channel_debug::DebugView,
     api_voice: speech_api::VoiceForm,
     tts_transcript: TextEdit,
     tts_preset_name: TextEdit,
@@ -389,6 +392,7 @@ impl Default for State {
             voice_name: String::new(),
             tts_view: serde_json::Value::Null,
             api_keys: api_keys::Keys::default(),
+            channel_debug:channel_debug::DebugView::default(),
             api_voice: speech_api::VoiceForm::new(),
             tts_transcript: TextEdit::new(""),
             tts_preset_name: TextEdit::new(""),
@@ -3162,13 +3166,14 @@ fn listening_card(s: &State) -> El {
 }
 fn settings_page(s: &State, reduced: bool) -> El {
     use SettingsSection::*;
-    let sections = [Appearance, Connection, Voice, ApiKeys, Runtime].map(Destination::Settings);
+    let sections = [Appearance, Connection, Voice, ApiKeys, Runtime, Debug].map(Destination::Settings);
     let body = match s.settings_section {
         Appearance => appearance_settings(s, reduced),
         Connection => connection_settings(s),
         Voice => voice_settings(s),
         ApiKeys => api_keys::settings(s),
         Runtime => runtime_settings(s),
+        Debug => channel_debug::settings(s),
     };
     navigation::section_page(s,&sections,body,reduced)
 }
@@ -3540,7 +3545,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && scene == "api-keys" { return true; }
+        if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
@@ -3667,7 +3672,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.poll_step = (s.poll_step + 1) % 4;
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
-        1 => refresh_power(s),
+        1 => {refresh_power(s); if s.tab==Tab::Settings && s.settings_section==SettingsSection::Debug {channel_debug::refresh(s);}},
         2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if s.joined || matches!(s.tab, Tab::Call | Tab::TestCenter | Tab::Settings | Tab::Voices | Tab::Models | Tab::Overview) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }
@@ -3997,6 +4002,7 @@ fn main() {
             ("advisor-filters", |s| { recommendations::seed(s); s.advisor.filters = true; }),
             ("voice-design", seed_vox),
             ("api-keys", api_keys::preview),
+            ("channel-debug",channel_debug::preview),
             ("voice-api", seed_voice_api),
             ("voice-drama", seed_voice_drama),
             ("voice-fish-settings", seed_fish_settings),

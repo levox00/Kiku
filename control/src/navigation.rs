@@ -110,6 +110,7 @@ impl Destination {
             Settings(SettingsSection::Voice) => "Voice",
             Settings(SettingsSection::ApiKeys) => "API keys",
             Settings(SettingsSection::Runtime) => "Runtime",
+            Settings(SettingsSection::Debug) => "Debug",
             Tests(TestCenterView::VoiceTest) => "Voice speed test",
             Tests(TestCenterView::LoadedModels) => "Loaded models",
         }
@@ -129,6 +130,7 @@ impl Destination {
             Settings(SettingsSection::Voice) => &ICON_VOICE,
             Settings(SettingsSection::ApiKeys) => &integrations::SAFETY,
             Settings(SettingsSection::Runtime) => &controls::CPU,
+            Settings(SettingsSection::Debug) => &ICON_LOGS,
             Tests(TestCenterView::VoiceTest) => &ICON_TEST_CENTER,
             Tests(TestCenterView::LoadedModels) => &SERVERS,
         }
@@ -141,6 +143,7 @@ impl Destination {
         s.history.hint = None;
         s.tab = self.tab();
         api_keys::navigate(s, self == Settings(SettingsSection::ApiKeys));
+        channel_debug::navigate(s,self==Settings(SettingsSection::Debug));
         match self {
             Voices(lab) => s.lab.show_tab(true,lab),
             Models(lab) => s.lab.show_tab(false,lab),

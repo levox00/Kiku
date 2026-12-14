@@ -55,6 +55,7 @@ import { Cascade } from '../src/cascade.js';
 import { AvatarDrive } from '../src/avatar-drive.js';
 import { TtsVoices } from '../src/tts-voices.js';
 import { reloadSpeechKey } from './studio-discord.mjs';
+import { ChannelDebug } from '../src/channel-debug.js';
 import { spokenReply } from '../src/spoken-reply.js';
 import { speechApiKeys } from '../src/models/api-tts.js';
 import { brainBridgeHandlers } from './brain-bridge.mjs';
@@ -438,7 +439,13 @@ const ensureSharedBrain=()=>{
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
 const onProfilesChanged=g=>brainEvents.refreshProfiles(g);
-live=new LiveCalls({client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,onProfilesChanged,listenEveryone:()=>power.listenAll,canListen:userId=>live?.lease?.current?.local ? userId===LOCAL_SPEAKER : power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:voiceMemory.onConsent});
+const channelDebug=new ChannelDebug(dataDir,{
+  guild:localOnly?'':guildId,operator:!localOnly && operators.size===1?[...operators][0]:'',
+  models:()=>({asr:asrHub.model,dialog:textModels.running.get('dialog')?.id??'external',
+    voice:ttsVoices.state.model,engine:ttsVoices.state.apiVoices?.[ttsVoices.state.model]?.model})
+});
+setInterval(()=>{try{channelDebug.prune();}catch{channelDebug.error='Check the debug directory permissions.';}},3600000).unref();
+live=new LiveCalls({channelDebug,client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,onProfilesChanged,listenEveryone:()=>power.listenAll,canListen:userId=>live?.lease?.current?.local ? userId===LOCAL_SPEAKER : power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:voiceMemory.onConsent});
 function trackIntegration(work) {
   const running=Promise.resolve(work).catch(()=>console.warn('[Discord] Integration request failed.'));
   inflight.add(running);
@@ -692,6 +699,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     }
     return {ok:true,mode:power.languageMode,perModel:power.modelLanguages};
   },
+  '/api/channel-debug':async request=>channelDebug.handle(live.lease.current,request),
   '/api/listen':async({method,body})=>{
     if(method==='POST'){
       const patch={};

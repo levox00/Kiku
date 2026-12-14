@@ -642,12 +642,14 @@ export class Cascade {
     if (text) this.ingest(segment, text);
     const heard=this.rememberSpeech(segment,userId,text);
     if (segment.listenOnly) {
+      segment.trace?.('listen-only');
       this.cancelDialogDraft();
       this.unheardFragment = null;
       return { queued:false, reason:'listening' };
     }
     if (!this.enabled) {
       this.unheardFragment = null;
+      segment.trace?.('disabled');
       return { queued: false, reason: 'disabled' };
     }
     this.rememberUnheardFragment(userId);
@@ -706,6 +708,14 @@ export class Cascade {
     const run = this.runTurn(turn, value)
       .catch((e) => this.noteFailure('turn', e))
       .finally(() => {
+        if(value.trace){
+          const t=turn.timing;
+          const elapsed=at=>Number.isFinite(at)?Math.max(0,Math.round(at-t.transcriptAt)):undefined;
+          value.trace(turn.controller.signal.aborted?'interrupted':turn.failed?'failed':turn.reply?'generated':'no-reply','',{
+            brainLookupMs:t.brainLookupMs,brainHits:t.brainHits,firstTokenMs:elapsed(t.firstTokenAt),
+            firstAudioMs:elapsed(t.firstTtsAt),firstPlayoutMs:elapsed(t.firstPlayoutAt),
+            repeatRetry:t.repeatRetry,duplicatesSkipped:t.duplicatesSkipped});
+        }
         this.running.delete(run);
         if (this.active === turn) this.active = null;
         this.pump();
@@ -742,6 +752,7 @@ export class Cascade {
   }
 
   noteFailure(kind, error) {
+    this.active?.segment?.trace?.('error-'+kind);
     const message = clean(error?.message ?? error).slice(0, 160);
     if (kind === 'dialog' || kind === 'tts') {
       if (this.active) { this.active.failed = true; this.active.timing.phase = 'failed'; }
@@ -932,6 +943,7 @@ export class Cascade {
           this.retrievalTimeoutMs, signal,
         );
         memories = memoryLines(result, this.retrievalLimit);
+        if(turn.timing)turn.timing.brainHits=memories.length;
         if ((savedClock||savedFacts) && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
         if (signal.aborted) return;
@@ -1287,8 +1299,9 @@ export class Cascade {
     const playback = (async () => {
       try {
         for (;;) {
-          const pcm = await audio.take();
-          if (pcm === null || signal.aborted || this.dead) break;
+          const packet = await audio.take();
+          if (packet === null || signal.aborted || this.dead) break;
+          const {pcm,part}=packet;
           if (!this.sameAudience(turn)) { this.cancel('audience changed'); break; }
           if (!this.play) continue;
           if (!turn.playoutMarkerRegistered && playNotBefore) {
@@ -1313,6 +1326,13 @@ export class Cascade {
               this.avatar?.perform(turn.avatarFilter?.gesture);
             };
           }
+          if(part && segment.trace){
+            const first=onFirstPlayout;
+            onFirstPlayout=()=>{
+              first?.();
+              if(!signal.aborted)segment.trace('playback-start',part,{firstPlayoutMs:Math.round(this.now()-transcriptAt)});
+            };
+          }
           await this.play(pcm, { speaker: segment.userId, name: segment.name ?? '', signal, onFirstPlayout });
         }
       } catch (e) {
@@ -1323,6 +1343,8 @@ export class Cascade {
       if (signal.aborted || this.dead || audio.closed) break;
       if (!this.tts?.synthesize) { this.noteFailure('tts', new Error('No TTS configured.')); break; }
       try {
+        segment.trace?.('reply',text);
+        let part=text;
         turn.timing.firstTtsStartedAt ??= this.now();
         for await (const pcm of this.sentenceAudio(turn, text, {
           signal, language:turn.language, firstSentence:turn.timing.firstTtsAt === null, clausePart,
@@ -1332,7 +1354,10 @@ export class Cascade {
           if (!pcm?.length || !this.play) continue;
           if (turn.timing.firstTtsAt === null) turn.timing.firstTtsAt = this.now();
           const frame = resamplePcm16(Buffer.from(pcm), this.tts.sampleRate ?? this.outputRate, this.outputRate);
-          if (frame.length && !(await audio.put(frame))) break;
+          if(frame.length){
+            if(!await audio.put({pcm:frame,part}))break;
+            part=null;
+          }
         }
         if (!signal.aborted && !audio.closed) this.failureCounts.delete('tts');
       } catch (e) {

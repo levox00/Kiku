@@ -55,6 +55,10 @@ Unter **Voices → SSD offloading** fragt Kiku bei einer geeigneten zweiten SSD 
 
 Bei **Conversation** und **Brain building** speichert Kiku **Share if verified** getrennt pro lokaler Fish-Stimme. Die getesteten Checkpoints bestanden die [Textprüfungen](docs/STUDIO.md#fish-text-compatibility) nicht. Die eingestellten Textmodelle bleiben für beide Rollen zuständig. Für S2-Pro gilt weiterhin RAM-Offloading.
 
+## Gesprächsdiagnose
+
+Unter **Settings → Debug** kannst du für Discord-Gespräche mit Cascade die erkannten Sätze, Antworttexte und den Beginn der Wiedergabe lokal protokollieren. Die Funktion ist standardmäßig aus. Gäste entscheiden mit `/callstatus debug:true` und `/callstatus debug:false` selbst über ihre Teilnahme. Rohaufnahmen werden nicht gespeichert. [Details zur Aufbewahrung](docs/STUDIO.md#channel-debugging)
+
 ## Sprachsynthese über eine API
 
 Für **Cascade** kannst du Fish Audio, ElevenLabs oder OpenRouter wählen. Die Stimme braucht dann weder einen lokalen TTS-Download noch eigene GPU-Kapazität. Die Spracherkennung und das Dialogmodell laufen weiterhin mit deinen bisherigen Einstellungen.

@@ -102,6 +102,8 @@ In a private Nerve call, Kiku can [continue after a short “mhm”](control/doc
 
 With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Use Parakeet for multiple speakers. Guests can opt out with `/leave` and return with `/join`. **Auto memory** remains a separate choice for each person in `/memory studio`. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
 
+To investigate missed or repeated replies, open **Settings → Debug**. [Channel debugging](docs/STUDIO.md#channel-debugging) is off by default. It records local text and playback events for participating speakers in Discord Cascade calls.
+
 In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 
 <details>
