@@ -88,7 +88,7 @@ Native Nemotron listens to one speaker in English or German. For several microph
 
 </details>
 
-To free up GPU memory for other tasks, save a [Fish Audio, ElevenLabs or OpenRouter](docs/STUDIO.md#speech-apis) key in **Settings → API keys**, then open the provider in **Voices**. Choose a speech model and click a voice to fill its ID. In **OpenRouter API**, use **Fetch models** to refresh the public catalog, search by provider and compare estimated costs per minute with **Lowest cost** or **Highest cost**. Fish Audio and ElevenLabs use **Fetch**. **Use API voice** activates the selection. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
+To free up GPU memory for other tasks, save a [Fish Audio, ElevenLabs or OpenRouter](docs/STUDIO.md#speech-apis) key in **Settings → API keys**, then open the provider in **Voices**. Choose a speech model and click a voice to fill its ID. **OpenRouter API** refreshes its catalog on opening. Use **Free only** for zero-priced models, **Fetch models** to refresh, or **Lowest cost** and **Highest cost** to compare estimates. Under Fish Audio and ElevenLabs, **Preview** plays an existing provider sample when available. **Use API voice** activates the selection. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
 
 Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to compare up to three local setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.
 

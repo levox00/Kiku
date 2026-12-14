@@ -171,6 +171,9 @@ export class TtsVoices {
     const path = this.modelPath(id);
     return !!this.piperExe && existsSync(this.piperExe) && (piper ? piper.files.every(f=>{try{return statSync(join(this.root,'models',piper.dir,f.name)).size===f.size;}catch{return false;}}) : existsSync(path) && existsSync(path + '.json'));
   }
+  speechPreview(id, voice) {
+    return this.#apis.preview(id,voice,this.ffmpeg);
+  }
   speechCatalog(id, force=false) {
     return this.#apis.catalog(id,force);
   }

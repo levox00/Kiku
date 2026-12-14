@@ -30,7 +30,7 @@ const providers = [
     request({model,voice},key,text) {
       return {url:'https://openrouter.ai/api/v1/audio/speech',
         headers:{authorization:'Bearer '+key},
-        body:{model,voice,input:text,response_format:'pcm'}};
+        body:{model,...(voice?{voice}:{}),input:text,response_format:'pcm'}};
     },
   },
 ];
@@ -101,6 +101,9 @@ export class SpeechApis {
     if (message !== this.#error?.message || now - this.#error.at > 15000)
       this.#error = {id, message, at:now};
   }
+  preview(id,voice,ffmpeg) {
+    return this.#catalog.preview(id,this.#keys[speechKeyNames[id]],voice,ffmpeg);
+  }
   catalog(id,force) {
     const p = providers.find(p => p.id === id);
     if (!p) throw new Error('Unknown speech provider.');
@@ -122,6 +125,12 @@ export class SpeechApis {
     if (!p || !this.models(p).includes(settings?.model)) throw new Error('Choose a supported speech API model.');
     if(id==='api-openrouter'){
       const catalog=this.#catalog.get(id);
+      if(catalog?.unavailable?.[settings.model] || settings.model.endsWith(':batch'))throw new Error('This model is unavailable for live speech.');
+      if(catalog?.defaults?.includes(settings.model)){
+        if(!voice || (settings.model.startsWith('fish-audio/') && /^[a-f0-9]{32}$/i.test(voice) && !Object.values(this.#keys).includes(voice)))
+          return {model:settings.model,voice};
+        throw new Error('Clear the voice field to use the provider default, or select a valid Fish Audio voice ID.');
+      }
       if(!catalog?.voices.some(v=>v.model===settings.model && v.id===voice) || Object.values(this.#keys).includes(voice))
         throw new Error('Fetch OpenRouter voices and select one for this model.');
       return {model:settings.model,voice};

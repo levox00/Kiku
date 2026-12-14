@@ -934,6 +934,14 @@ mod tests {
             root.join("src/models/speech-catalog.js"),
             include_str!("../../src/models/speech-catalog.js"),
         ).unwrap();
+        fs::write(
+            root.join("src/models/voice-preview.js"),
+            include_str!("../../src/models/voice-preview.js"),
+        ).unwrap();
+        fs::write(
+            root.join("src/safe-child-env.js"),
+            include_str!("../../src/safe-child-env.js"),
+        ).unwrap();
         fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
         fs::write(setup.join("studio-discord.mjs"), concat!(r#"
           globalThis.fetch = async (url, opts) => {

@@ -1,4 +1,5 @@
 use super::*;
+mod sample;
 
 // Credentials stay with the host. This form only edits a model and a public
 // provider voice ID. Switching providers always restores that provider's form.
@@ -11,6 +12,8 @@ pub(super) struct VoiceForm {
     model_search: TextEdit,
     model_query: String,
     order: ModelOrder,
+    free_only: bool,
+    sample: Option<sample::Sample>,
     page: usize,
     query: String,
     fetch: Option<Fetch>,
@@ -33,6 +36,8 @@ impl VoiceForm {
             model_search: TextEdit::new(""),
             model_query: String::new(),
             order: ModelOrder::Name,
+            free_only: false,
+            sample: None,
             page: 0,
             query: String::new(),
             fetch: None,
@@ -51,6 +56,8 @@ impl VoiceForm {
             || self.configured != (api["configured"] == true)
         {
             self.fetch = None;
+            self.sample = None;
+            self.free_only = false;
             self.attempted = false;
             self.configured = api["configured"] == true;
             self.revision = api["revision"].clone();
@@ -79,6 +86,7 @@ pub(super) fn edit(st: &mut State, provider: &str) {
         return;
     };
     st.api_voice.load(provider, &row["api"]);
+    if provider == "api-openrouter" { st.api_voice.attempted = false; }
     st.tts_edit_model = provider.to_string();
     st.tts_choose = false;
     st.tts_notice.clear();
@@ -134,6 +142,19 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     if s.brain_ui.dev {
         return false;
     }
+    if let Some(sample) = &s.api_voice.sample {
+        if s.joined || s.tab != Tab::Voices || s.tts_choose {
+            s.api_voice.sample = None;
+            return true;
+        }
+        if sample.finished() {
+            if let Err(message) = s.api_voice.sample.take().unwrap().finish() {
+                s.api_voice.alert = message;
+            }
+            return true;
+        }
+        tx.wake_after(std::time::Duration::from_millis(80));
+    }
     if let Some(job) = &s.api_voice.fetch {
         if !job.is_finished() {
             tx.wake_after(std::time::Duration::from_millis(100));
@@ -175,7 +196,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         && (s.tts_edit_model == f.provider
             || (s.tts_edit_model.is_empty() && s.tts_view["model"] == f.provider))
     {
-        request(s, false);
+        request(s, f.provider == "api-openrouter");
         tx.wake_after(std::time::Duration::from_millis(100));
         return true;
     }
@@ -305,6 +326,9 @@ fn picker(s: &State) -> El {
         let group = v["group"].as_str().unwrap_or_default();
         let chosen = f.voice.text.trim() == id;
         let key = format!("tts-api-pick-{id}");
+        let preview = v["preview"] == true;
+        let sample_id = id.clone();
+        let playing = f.sample.as_ref().is_some_and(|p| p.id == id);
         let choice = col()
             .w(136.)
             .h(46.)
@@ -338,9 +362,28 @@ fn picker(s: &State) -> El {
                 .font(type_::LABEL)
                 .color(if chosen { base() } else { muted() }),
             );
-        buttons = buttons.child(controls::tab(s, &key, chosen, choice));
+        let select = controls::tab(s, &key, chosen, choice);
+        if preview {
+            let play = model_action_button(s, &format!("tts-preview-{sample_id}"),
+                if playing { "Stop" } else { "Preview" }, !s.joined && !fetching, move |st| {
+                    let f = &mut st.api_voice;
+                    f.sample = None;
+                    if !playing && !st.brain_ui.dev && !st.joined {
+                        f.alert.clear();
+                        f.sample = Some(sample::Sample::start(f.provider.clone(), sample_id.clone()));
+                    }
+                });
+            buttons = buttons.child(col().w(136.).gap(4.).child(select).child(play));
+        } else {
+            buttons = buttons.child(select);
+        }
     }
     list = list.child(buttons);
+    if options.iter().any(|v| v["preview"] == true) {
+        let detail = if s.joined { "Leave the call to preview voices." }
+            else { "Preview plays up to 8 seconds of an existing sample on this device." };
+        list = list.child(text(detail).font(type_::LABEL).color(muted()).w_full().max_lines(4));
+    }
     if pages > 1 {
         let prev = query.clone();
         list = list.child(
@@ -435,6 +478,43 @@ mod tests {
     }
 
     #[test]
+    fn free_filter_and_sample_controls_preserve_the_active_voice() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            col().w_full().child(tts_card(s))
+        }
+        for width in [340., 900.] {
+            let mut s = State::default();
+            seed_voice_api(&mut s);
+            s.animations = false;
+            let mut rt = rune::Runtime::new(s, scene, (width, 1750.), rune::Env::new(true, 1.));
+            rt.frame(0.);
+            let [x, _, w, _] = rt.presented("tts-preview-demo-river").unwrap().0;
+            assert!(x>=0. && x+w<=width+1.);
+            assert!(rt.presented("tts-preview-demo-sky").is_none());
+            rt.click("tts-preview-demo-river");
+            rt.frame(0.1);
+            assert!(draft_matches(&rt.state, "demo-studio"));
+            rt.update(|st,_| {
+                preview_router(st);
+                let free = "fish-audio/s3-pro:free";
+                st.api_voice.catalog["models"].as_array_mut().unwrap().push(free.into());
+                st.api_voice.catalog["prices"][free] = serde_json::json!({"unit":"free","minute":0});
+                st.api_voice.catalog["defaults"] = serde_json::json!([free]);
+            });
+            rt.frame(0.2);
+            rt.click("tts-only-free");
+            rt.frame(0.3);
+            assert_eq!(model_options(&rt.state.api_voice,&Value::Null),vec!["fish-audio/s3-pro:free"]);
+            rt.click("tts-api-model-fish-audio/s3-pro:free");
+            rt.frame(0.4);
+            assert_eq!(rt.state.api_voice.model,"fish-audio/s3-pro:free");
+            assert!(rt.state.api_voice.voice.text.is_empty());
+            assert!(rt.presented("tts-api-voice").is_some());
+            assert_eq!(rt.state.tts_view["model"],"api-fish");
+        }
+    }
+
+    #[test]
     fn speech_error_appears_during_call_and_stays_dismissed() {
         let mut s = State::default();
         seed_voice_api(&mut s);
@@ -455,8 +535,8 @@ mod tests {
 
 pub(super) fn preview(s: &mut State) {
     s.api_voice.catalog = serde_json::json!({"voices":[
-        {"id":"demo-studio","name":"Studio","group":"Mine"},
-        {"id":"demo-river","name":"River","group":"Public"},
+        {"id":"demo-studio","name":"Studio","group":"Mine","preview":true},
+        {"id":"demo-river","name":"River","group":"Public","preview":true},
         {"id":"demo-sky","name":"Sky","group":"Public"}
     ]});
 }
@@ -490,6 +570,7 @@ fn price_labels(price: &Value) -> (String, String) {
             "${:.4} / second",
             price["output"].as_f64().unwrap_or_default()
         ),
+        Some("bytes") => format!("{} / 1M UTF-8 bytes", per_million("input")),
         Some("free") => "Free".into(),
         _ => "Price unavailable".into(),
     };
@@ -513,6 +594,7 @@ fn model_options<'a>(f: &'a VoiceForm, api: &'a Value) -> Vec<&'a str> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .filter(|m| !router || !f.free_only || f.catalog["prices"][*m]["unit"]=="free")
         .filter(|m| !router || query.is_empty() || m.to_ascii_lowercase().contains(&query))
         .collect();
     if router {
@@ -573,6 +655,12 @@ fn router_filters(s: &State, count: usize) -> El {
                 ),
         ));
     }
+    sort = sort.child(controls::tab(s, "tts-only-free", f.free_only,
+        el().h(28.).px(10.).radius(7.).center().role("button").label("Free only")
+            .focusable(true).press_on_return().on_press(|st:&mut State| {
+                st.api_voice.free_only = !st.api_voice.free_only;
+                st.api_voice.model_page = 0;
+            }).child(text("Free only").font(type_::LABEL).color(if f.free_only {base()} else {ink()}))));
     let status = if f.catalog["pricesStale"] == true || f.catalog["error"].is_string() {
         "Saved prices · Refresh unavailable"
     } else {
@@ -588,7 +676,7 @@ fn router_filters(s: &State, count: usize) -> El {
             .placeholder("Search by model or provider",dim()).color(ink()).w_full().single_line()
             .on_edit(|st:&mut State|&mut st.api_voice.model_search)))
         .child(sort)
-        .child(text(format!("{status} · 900 characters, 225 input and 1,500 output tokens or 60 seconds. Actual cost varies."))
+        .child(text(format!("{status} · 900 characters or bytes, 225 input and 1,500 output tokens or 60 seconds. Actual cost varies."))
           .font(type_::LABEL).color(muted()).w_full().max_lines(6))
 }
 
@@ -697,7 +785,9 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
         };
         let mut label = choice.clone();
         if router {
-            let (rate, estimate) = price_labels(&form.catalog["prices"][model]);
+            let (rate, estimate) = if let Some(reason) = form.catalog["unavailable"][model].as_str() {
+                (reason.to_owned(), "—".into())
+            } else { price_labels(&form.catalog["prices"][model]) };
             label = format!("{model}, {rate}, {estimate} estimated per minute");
             button = button
                 .child(
@@ -757,23 +847,45 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
             })
         })
         .and_then(|v| v["name"].as_str());
-    let field = chosen
-        .map(|name| format!("Provider voice ID · {name}"))
-        .unwrap_or_else(|| "Provider voice ID".into());
-    let ready = configured
-        && (form.provider != "api-openrouter" || chosen.is_some())
-        && !form.voice.text.trim().is_empty()
-        && row_data["id"] == form.provider;
-    col().w_full().gap(10.0)
+    let blocked = form.catalog["unavailable"][&form.model].as_str();
+    let default_voice = router && form.catalog["defaults"].as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id == &form.model));
+    let fish_id = default_voice && form.model.starts_with("fish-audio/");
+    let field = if fish_id {
+        "Fish Audio voice ID · Optional".to_string()
+    } else {
+        chosen.map(|name| format!("Provider voice ID · {name}")).unwrap_or_else(|| "Provider voice ID".into())
+    };
+    let id = form.voice.text.trim();
+    let valid = if default_voice {
+        id.is_empty() || (fish_id && id.len()==32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+    } else {
+        (!router || chosen.is_some()) && !id.is_empty()
+    };
+    let ready = configured && blocked.is_none() && valid && row_data["id"] == form.provider;
+    let mut body = col().w_full().gap(10.0)
         .child(row().w_full().flex_wrap().center_y().gap(10.0)
             .child(text(key_status).font(type_::LABEL).color(muted()))
             .child(navigation::link(s,"tts-api-keys",Destination::Settings(SettingsSection::ApiKeys))))
-        .child(group.child(models))
-        .child(picker(s))
-        .child(text(field).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate())
-        .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
-            .child(text_input(&form.voice,type_::BODY).key("tts-api-voice").label("Provider voice ID").color(ink())
-                .w_full().single_line().on_edit(|st: &mut State| &mut st.api_voice.voice)))
+        .child(group.child(models));
+    if let Some(reason) = blocked {
+        body = body.child(text(reason.to_owned()).font(type_::LABEL).color(muted()).w_full().max_lines(3));
+    } else {
+        if default_voice {
+            let note = if fish_id { "Leave blank for the provider default, or enter a 32-character Fish Audio voice ID." }
+                else { "Provider default · This model has no named voice presets." };
+            body = body.child(text(note).font(type_::LABEL).color(muted()).w_full().max_lines(4));
+        } else {
+            body = body.child(picker(s));
+        }
+        if !default_voice || fish_id {
+            body = body.child(text(field).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate())
+                .child(el().w_full().h(34.0).px(10.0).radius(8.0).fill(panel()).border(1.0,line()).center_y()
+                    .child(text_input(&form.voice,type_::BODY).key("tts-api-voice").label("Provider voice ID").color(ink())
+                        .w_full().single_line().on_edit(|st: &mut State| &mut st.api_voice.voice)));
+        }
+    }
+    body
         .child(text(format!("{name} receives spoken reply text from Cascade calls and voice tests. Replies may include memories. Charges may apply."))
             .key("tts-api-notice").font(type_::LABEL).color(muted()).w_full().max_lines(8))
         .child(model_action_button(s,"tts-api-use","Use API voice",ready, |st: &mut State| {

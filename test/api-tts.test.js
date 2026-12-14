@@ -102,6 +102,7 @@ test('OpenRouter joins anonymous price data by exact compatible ID and survives 
   const ids=[chars,tokens,seconds,'demo/free','demo/missing','demo/unknown','demo/invalid'];
   let calls=0,offline=false;
   const {voices,config,root}=fixture(t,async (url,opts)=>{
+    if(url.startsWith('https://openrouter.ai/models?'))return new Response('',{status:503});
     calls++;
     assert.deepEqual(opts.headers,{});
     if(url.endsWith('/audio/speech/models'))return Response.json({data:ids.map(id=>({id,output_modalities:[
@@ -140,6 +141,68 @@ test('OpenRouter joins anonymous price data by exact compatible ID and survives 
   offline=false;
   assert.deepEqual((await new TtsVoices(config).speechCatalog(provider)).prices,list.prices);
   assert.equal(calls,6);
+});
+
+test('OpenRouter merges free IDs, implicit voices and display-only batch siblings without paid substitution',async t=>{
+  const id='api-openrouter', free='fish-audio/s3-pro:free', second='fish-audio/s2.1-pro-free:free';
+  const base='google/gemini-3.8-flash-tts', batch=base+':batch';
+  const {voices,config}=fixture(t,async(url,opts)=>{
+    if(opts.method==='POST'){
+      assert.equal(url,'https://openrouter.ai/api/v1/audio/speech');
+      assert.deepEqual(JSON.parse(opts.body),{model:free,input:'Ready.',response_format:'pcm'});
+      return response();
+    }
+    assert.equal(opts.headers.authorization,undefined);
+    if(url.endsWith('/audio/speech/models'))return Response.json({data:[{id:base,output_modalities:[
+      {type:'speech',supported_parameters:{response_format:{values:['pcm']},voice:{values:['River']}}}
+    ]}]});
+    if(url.startsWith('https://openrouter.ai/models?'))return new Response('[Example](https://openrouter.ai/'+batch+')',{headers:{'content-type':'text/markdown'}});
+    return Response.json({data:[free,second,'demo/a:free','bad/id?key'].map(id=>({
+      id,architecture:{output_modalities:['speech']},pricing:{prompt:'0',completion:'0'},
+      supported_voices:id==='demo/a:free'?['Alex']:null,
+    }))});
+  },{KIKU_OPENROUTER_API_KEY:'router-secret'});
+  const c=await voices.speechCatalog(id,true);
+  assert.deepEqual(c.models,[base,batch,free,second,'demo/a:free'].sort());
+  assert.equal(c.prices[free].unit,'free');
+  assert.match(c.unavailable[batch],/Batch only/);
+  assert.throws(()=>voices.selectApi(id,{model:batch,voice:'River'}),/unavailable/);
+  assert.throws(()=>voices.selectApi(id,{model:free,voice:'River'}),/Fish Audio/);
+  voices.selectApi(id,{model:second,voice:'a'.repeat(32)});
+  voices.selectApi(id,{model:free,voice:''});
+  const reopened=new TtsVoices(config);
+  assert.equal(reopened.configurationIssue(),'');
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(reopened.synthesize('Ready.'))),pcm);
+});
+
+test('provider samples stay separate from TTS, reject untrusted URLs and never send API keys to media hosts',async t=>{
+  const sample='https://platform.r2.fish.audio/task/example.mp3?private=123';
+  const items=[{_id:'one',title:'Demo',samples:[{audio:sample}]},
+    {_id:'bad',title:'Bad URL',samples:[{audio:'https://platform.r2.fish.audio.example.org/task/id.mp3'}]}];
+  let downloads=0;
+  const {voices,config,root}=fixture(t,async(url,opts)=>{
+    assert.equal(opts.method,undefined);
+    if(url.startsWith('https://api.fish.audio/model?'))return Response.json({items});
+    if(url==='https://api.fish.audio/model/one')return Response.json(items[0]);
+    if(url.endsWith('/v1/models'))return Response.json([]);
+    if(url.includes('/v2/voices'))return Response.json({voices:[{voice_id:'two',name:'Demo',
+      preview_url:'https://storage.googleapis.com/eleven-public-prod/voices/two/demo.mp3'}]});
+    assert.deepEqual(opts.headers,{});
+    assert.equal(opts.redirect,'error');
+    downloads++;
+    return new Response('private response',{status:404});
+  });
+  const fish=await voices.speechCatalog('api-fish');
+  const eleven=await voices.speechCatalog('api-elevenlabs');
+  assert.equal(eleven.voices[0].preview,true);
+  assert.equal(fish.voices[0].preview,true);
+  assert.equal(fish.voices[1].preview,undefined);
+  assert.doesNotMatch(readFileSync(join(root,'voices-api-fish.json'),'utf8'),/private|https:/);
+  await assert.rejects(voices.speechPreview('api-fish','bad'),/No preview/);
+  await assert.rejects(voices.speechPreview('api-fish','one'),/preview unavailable/);
+  await assert.rejects(new TtsVoices(config).speechPreview('api-fish','one'),/preview unavailable/);
+  await assert.rejects(voices.speechPreview('api-elevenlabs','two'),/preview unavailable/);
+  assert.equal(downloads,3);
 });
 
 test('OpenRouter only pairs catalog voices with their own PCM model and keeps the key out of discovery',async t=>{

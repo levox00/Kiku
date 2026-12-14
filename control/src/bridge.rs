@@ -198,7 +198,7 @@ pub fn post(path: &str, body: &serde_json::Value) -> Result<serde_json::Value, S
 
 /// Local import may need two 15 s probes and a 30 s conversion. Run on a worker.
 pub(super) fn save_voice(body: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let seconds = if body["action"] == "catalog" { 100 } else if body["action"] == "import" { 70 } else if matches!(body["action"].as_str(),Some("lab" | "model" | "api")) { 320 } else { 12 };
+    let seconds = if body["action"] == "catalog" { 100 } else if body["action"] == "voice-preview" { 18 } else if body["action"] == "import" { 70 } else if matches!(body["action"].as_str(),Some("lab" | "model" | "api")) { 320 } else { 12 };
     request_at(&endpoint(), "POST", "/api/tts", Some(&body.to_string()), Some(&token()?), Duration::from_secs(seconds))
 }
 

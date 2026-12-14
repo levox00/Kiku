@@ -650,6 +650,10 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   '/api/integrations':request=>integrations.control(request),
   '/api/tts':async({method,body,auth})=>{
     if(!auth)throw new Error('Unauthorized.');
+    if(method==='POST' && body?.action==='voice-preview'){
+      if(closing || live.busy)throw new UserError('Leave the call before playing a sample.');
+      return {ok:true,pcm:await ttsVoices.speechPreview(body.id,body.voice)};
+    }
     if(method==='POST' && body?.action==='catalog')
       return {ok:true,catalog:await ttsVoices.speechCatalog(body.id,body.force===true)};
     if(method==='POST' && body?.action==='reload-key'){
