@@ -59,8 +59,8 @@ START AND CHOOSE MODELS
    Use next call saves all three Cascade choices without loading models.
    Voices offers Voice Design and Reference audio with the same VoxCPM2 model.
    Add reference audio and Choose test audio both convert recordings locally.
-   For online speech, add KIKU_FISH_API_KEY or KIKU_ELEVENLABS_API_KEY
-   to .env and restart the bot. In Voices, select the provider, choose
+   For online speech, open Settings > API keys and save your Fish Audio
+   or ElevenLabs key. In Voices, select the provider, choose
    a model, enter your voice ID and select Use API voice. The provider
    receives the spoken text and may bill you. See docs/STUDIO.md.
    See README.md for upgrade instructions.

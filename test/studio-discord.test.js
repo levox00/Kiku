@@ -217,3 +217,37 @@ test('concurrent edits, existing locks and invalid files are never clobbered', a
   assert.deepEqual(await broken.run({action:'auto',autoStart:false}), error('config-error'));
   assert.deepEqual(readFileSync(broken.path), Buffer.from([255,254,0,1]));
 });
+
+test('speech key CLI preserves Discord settings and never returns a credential', t => {
+  const prefix = '\uFEFFDISCORD_TOKEN="'+token+'"\r\n# comment\r\n';
+  const suffix = '" # keep\r\nKIKU_ELEVENLABS_API_KEY=other\r\n';
+  const f = fixture(t,prefix+'export KIKU_FISH_API_KEY="old'+suffix);
+  const provider = 'api-fish';
+  const inspect = saved => ({ok:true,providers:{
+    [provider]:{saved,managed:false},'api-elevenlabs':{saved:true,managed:false},
+  }});
+  assert.deepEqual(f.cli('{"action":"api-keys"}'),inspect(true));
+  assert.deepEqual(f.cli(JSON.stringify({action:'save-api-key',provider,value:'sample_+/-='})),inspect(true));
+  assert.equal(f.read(),prefix+'export KIKU_FISH_API_KEY="sample_+/-='+suffix);
+  assert.deepEqual(f.cli(JSON.stringify({action:'remove-api-key',provider})),inspect(false));
+  assert.equal(f.read(),prefix+'export KIKU_FISH_API_KEY="'+suffix);
+});
+
+test('speech keys reject unexpected fields, invalid values, managed keys and concurrent writes',async t=>{
+  const original = 'DISCORD_TOKEN='+token;
+  const f = fixture(t,original);
+  const write = {action:'save-api-key',provider:'api-elevenlabs',value:'fixture'};
+  const run = (request,environment={}) => studioDiscord(request,{root:f.root,environment});
+  for (const value of ['',42,'new\nDISCORD_TOKEN=other','abc#def','a'.repeat(2049)])
+    assert.deepEqual(await run({...write,value}),error('invalid-key'));
+  for (const provider of ['__proto__','DISCORD_TOKEN','api-fake',['api-fish']])
+    assert.deepEqual(await run({...write,provider}),error('invalid-request'));
+  assert.deepEqual(await run({...write,path:'custom'}),error('invalid-request'));
+  assert.deepEqual(await run({...write,action:'remove-api-key'}),error('invalid-request'));
+  const external = {KIKU_ELEVENLABS_API_KEY:'managed-value'};
+  assert.deepEqual((await run({action:'api-keys'},external)).providers[write.provider],{saved:false,managed:true});
+  assert.deepEqual(await run(write,external),error('managed-key'));
+  writeFileSync(f.path+'.kiku.tmp','busy');
+  assert.deepEqual(await run(write),error('config-changed'));
+  assert.equal(f.read(),original);
+});

@@ -98,6 +98,7 @@ impl Destination {
             Settings(SettingsSection::Appearance) => "Appearance",
             Settings(SettingsSection::Connection) => "Connection",
             Settings(SettingsSection::Voice) => "Voice",
+            Settings(SettingsSection::ApiKeys) => "API keys",
             Settings(SettingsSection::Runtime) => "Runtime",
             Tests(TestCenterView::VoiceTest) => "Voice speed test",
             Tests(TestCenterView::LoadedModels) => "Loaded models",
@@ -114,6 +115,7 @@ impl Destination {
             Settings(SettingsSection::Appearance) => &PALETTE,
             Settings(SettingsSection::Connection) => &ICON_DUPLEX,
             Settings(SettingsSection::Voice) => &ICON_VOICE,
+            Settings(SettingsSection::ApiKeys) => &integrations::SAFETY,
             Settings(SettingsSection::Runtime) => &controls::CPU,
             Tests(TestCenterView::VoiceTest) => &ICON_TEST_CENTER,
             Tests(TestCenterView::LoadedModels) => &SERVERS,
@@ -126,6 +128,7 @@ impl Destination {
         s.model_group_info = None;
         s.history.hint = None;
         s.tab = self.tab();
+        api_keys::navigate(s, self == Settings(SettingsSection::ApiKeys));
         match self {
             Settings(section) => s.settings_section = section,
             Tests(view) => s.test_center_view = view,
@@ -395,18 +398,16 @@ pub(super) fn link(s: &State, key: &str, dest: Destination) -> El {
 }
 
 pub(super) fn title(tab: Tab, subtitle: &str) -> El {
-    let mut stack = col().w_full().gap(4.0).child(
-        row()
-            .w_full()
-            .gap(10.0)
-            .center_y()
-            .child(icon(tab_icon(tab), 24.0).color(ink()))
-            .child(
-                text(tab.label())
-                    .font(TextStyle::new(24.0, 650.0))
-                    .color(ink()),
-            ),
-    );
+    let mut heading = row().w_full().gap(10.0).center_y()
+        .child(icon(tab_icon(tab), 24.0).color(ink()))
+        .child(text(tab.label()).font(TextStyle::new(24.0, 650.0)).color(ink()));
+    if tab == Tab::Settings {
+        heading = heading.child(
+            row().px(9.0).h(24.0).center().radius(7.0).fill(raised()).border(1.0, line())
+                .child(text(updates::current()).key("settings-version").font(type_::LABEL).color(muted())),
+        );
+    }
+    let mut stack = col().w_full().gap(4.0).child(heading);
     if !subtitle.is_empty() {
         stack = stack.child(
             text(subtitle.to_owned())

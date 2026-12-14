@@ -125,7 +125,7 @@ fn portal(s: &State) -> El {
         .child(row().w_full().child(link))
 }
 
-fn input_frame(s: &State, key: &str) -> El {
+pub(super) fn input_frame(s: &State, key: &str) -> El {
     row()
         .w_full()
         .h(42.0)

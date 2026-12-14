@@ -250,6 +250,10 @@ For local Drama 3, **SSD offloading** offers a [second drive](../../docs/STUDIO.
 
 ![Optional cache and separate text preferences in Voices with sample data](../../docs/media/kiku-fish-settings.png)
 
+The version under **Kiku Studio** in the top bar and beside **Settings** comes from the same package version as **Settings → Runtime**. In compact windows it appears under the logo.
+
+Open **Settings → API keys** to save, replace or remove Fish Audio and ElevenLabs keys. Studio masks new input and clears unsaved keys when you leave. The fields never display stored values. The bundled host reads changes from the private local `.env` file.
+
 In **Voices**, use **Choose local voice**, **Fish Audio API** or **ElevenLabs API**. Editing provider settings leaves the current voice active until **Use API voice**. The notice in **Test Center** identifies the provider receiving the generated reply. [Speech API setup](../../docs/STUDIO.md#speech-apis)
 
 In **Models → Compare setups**, select a profile and use **Filters** to keep one stage, require voice features or limit results to installed models. The same microphone, speech bubble and speaker identify each stage. **Use next call** saves all three choices. Duplex offers **Load model** instead. [Read the selection guide](MODELS.md#compare-setups).
@@ -330,6 +334,7 @@ $env:HARU_WINDOW = "1280x720"
 .\control\target\debug\kiku-studio.exe --scene appearance --scale 1 --snap control/target/appearance.png
 $env:HARU_WINDOW = "1180x830"
 .\control\target\debug\kiku-studio.exe --scene voice-api --scale 1 --snap control/target/voice-api.png
+.\control\target\debug\kiku-studio.exe --scene api-keys --scale 1 --snap control/target/api-keys.png
 $env:HARU_WINDOW = "1180x850"
 $env:KIKU_INTEGRATION_PAGE = "profile"
 .\control\target\debug\kiku-studio.exe --scene integrations --scale 1 --snap control/target/server-profile.png

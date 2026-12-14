@@ -308,9 +308,13 @@ Cascade can stream speech from either provider without loading a local TTS model
 | [Fish Audio](https://docs.fish.audio/api-reference/endpoint/openapi-v1/text-to-speech) | `KIKU_FISH_API_KEY` | S2 Pro, Drama 3, S2.1 Pro, S3 Pro, S3 Pro Free | `reference_id` |
 | [ElevenLabs](https://elevenlabs.io/docs/api-reference/text-to-speech/stream) | `KIKU_ELEVENLABS_API_KEY` | Flash v2.5, Multilingual v2, Turbo v2.5 | `voice_id` |
 
-1. Add your provider's key to the private `.env` in the Kiku folder. The file stores credentials in plain text. Restart the bundled bot. **Key configured** means a key is present. Kiku makes no connection check.
-2. In **Voices**, open the provider, choose a speech model and enter a voice ID you have permission to use. The key belongs only in `.env`.
+1. Open **Settings → API keys**. Paste your key under Fish Audio or ElevenLabs and choose **Save key**. Studio writes the key to the local `.env` file in plain text. Keep this file private. **Saved** indicates presence only. Saving does not contact the provider.
+2. Open **Voices**, choose a provider and speech model, then enter a voice ID you have permission to use. The **API keys** shortcut takes you back to the masked fields.
 3. Choose **Use API voice** to activate it. To switch back, choose **Choose local voice**, then **Use** on a local voice. Applying a local setup in **Compare setups** also replaces the API selection.
+
+Use **Replace key** or **Remove** to change a saved key. The bundled host reloads it for the next request. If the host is offline, it reads the file on startup. A system environment variable takes precedence and is read-only here. Removing the key leaves the selected voice in place. Choose a local voice before removing an active provider's key to keep speech available.
+
+[![Settings showing the Studio version, a saved Fish Audio key and an empty ElevenLabs field with synthetic data](media/kiku-api-keys.png)](media/kiku-api-keys.png)
 
 The provider receives spoken reply text, the model and the voice ID. This includes any memories in replies, spoken integration messages and generated replies in **Test Center**. Provider terms, data retention and fees apply. Let participants know before using an online voice. Kiku sends no microphone audio, local reference files or speculative replies through these TTS requests. Interruption cancels the stream but cannot undo a request already sent. Errors leave the selected provider in place.
 

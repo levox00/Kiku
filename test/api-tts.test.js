@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {studioDiscord, reloadSpeechKey} from '../setup/studio-discord.mjs';
 import {loadConfig, safeEnv} from '../setup/config.mjs';
 import {safeChildEnv} from '../src/safe-child-env.js';
 import {Cascade} from '../src/cascade.js';
@@ -212,4 +213,35 @@ test('Test Center labels online timing and sends only the response',async t=>{
   assert.equal(studio.status().result.outputAudioSec,0.05);
   assert.deepEqual(calls,[{text:'Test reply.',model_id:eleven.model}]);
   assert.doesNotMatch(JSON.stringify(studio.status()),/secret|private input|Test reply/);
+});
+
+test('local key changes apply to the next speech request without selecting or contacting a provider',async t=>{
+  const headers=[];
+  const {root,voices}=fixture(t,async (_,options)=>{headers.push(options.headers);return response();},{});
+  writeFileSync(join(root,'.env.example'),'# sample\nDISCORD_TOKEN=placeholder\n');
+  const apply=async(provider,value)=>{
+    const request=value ? {action:'save-api-key',provider,value} : {action:'remove-api-key',provider};
+    const result=await studioDiscord(request,{root,environment:{}});
+    assert.equal(result.ok,true);
+    assert.equal(result.providers[provider].saved,!!value);
+    reloadSpeechKey(voices,provider,root);
+    assert.doesNotMatch(JSON.stringify(voices.view()),/sample-key/);
+  };
+  const initial=voices.state.model;
+  await apply('api-fish','sample-key-1');
+  await apply('api-elevenlabs','sample-key-2');
+  assert.equal(voices.state.model,initial);
+  assert.equal(headers.length,0);
+  assert.match(readFileSync(join(root,'.env'),'utf8'),/DISCORD_TOKEN=placeholder/);
+  voices.selectApi('api-fish',fish);
+  await apply('api-fish','sample-key-3');
+  await Array.fromAsync(voices.synthesize('Simulated'));
+  assert.equal(headers[0].authorization,'Bearer sample-key-3');
+  await apply('api-fish');
+  await assert.rejects(Array.fromAsync(voices.synthesize('Simulated')),/API keys/);
+  voices.selectApi('api-elevenlabs',eleven);
+  await Array.fromAsync(voices.synthesize('Simulated'));
+  assert.equal(headers[1]['xi-api-key'],'sample-key-2');
+  assert.equal(headers.length,2);
+  assert.throws(()=>reloadSpeechKey(voices,'DISCORD_TOKEN',root),/invalid-request/);
 });

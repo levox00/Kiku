@@ -59,7 +59,7 @@ Bei **Conversation** und **Brain building** speichert Kiku **Share if verified**
 
 Für **Cascade** kannst du Fish Audio oder ElevenLabs wählen. Die Stimme braucht dann weder einen lokalen TTS-Download noch eigene GPU-Kapazität. Die Spracherkennung und das Dialogmodell laufen weiterhin mit deinen bisherigen Einstellungen.
 
-1. Trage in der privaten `.env` im Kiku-Ordner entweder `KIKU_FISH_API_KEY` oder `KIKU_ELEVENLABS_API_KEY` ein und starte den Bot neu. Die Datei enthält Zugangsdaten im Klartext.
+1. Öffne **Settings → API keys**, füge deinen Schlüssel bei Fish Audio oder ElevenLabs ein und wähle **Save key**. Studio speichert ihn lokal im Klartext in der `.env`. **Saved** bestätigt nur das Speichern. Der Anbieter prüft den Schlüssel erst bei einer Sprachanfrage.
 2. Öffne **Voices** und wähle **Fish Audio API** oder **ElevenLabs API**. Wähle das Modell und gib die ID einer Stimme ein, die du verwenden darfst. Für Fish Audio ist das die `reference_id`, für ElevenLabs die `voice_id`.
 3. **Use API voice** aktiviert die Auswahl. Unter **Test Center → Voice speed test** lässt sich die Laufzeit messen. Über **Choose local voice → Use** wechselst du zurück. Auch **Use next call** im lokalen Modellvergleich ersetzt die aktive API-Stimme.
 

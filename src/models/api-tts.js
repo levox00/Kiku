@@ -24,6 +24,8 @@ const providers = [
   },
 ];
 
+export const speechKeyNames = Object.freeze(Object.fromEntries(providers.map(p => [p.id, p.key])));
+
 export function speechApiKeys(config, env = process.env) {
   const keys = {};
   for (const {key} of providers) {
@@ -84,13 +86,13 @@ export class SpeechApis {
     const voice = typeof settings?.voice === 'string' ? settings.voice.trim() : '';
     if (!p?.models.includes(settings?.model)) throw new Error('Choose a supported speech API model.');
     if (!/^[a-zA-Z0-9_-]{1,40}$/.test(voice) || /^sk[_-]/i.test(voice) || Object.values(this.#keys).includes(voice))
-      throw new Error('Enter a provider voice ID. Keep API keys in .env.');
+      throw new Error('Enter a provider voice ID. Enter keys in Settings → API keys.');
     return {model:settings.model, voice};
   }
   issue(id, settings) {
     const p = providers.find(p => p.id === id);
     if (!p) return 'Unknown speech API.';
-    if (!this.#keys[p.key]) return 'Set '+p.key+' in .env and restart the bot.';
+    if (!this.#keys[p.key]) return 'Add your key in Settings → API keys ('+p.key+').';
     try { this.profile(id, settings); } catch (error) { return error.message; }
     return '';
   }
@@ -105,6 +107,12 @@ export class SpeechApis {
           keyName:p.key,configured:!!this.#keys[p.key]},
       };
     });
+  }
+  replaceKey(id, value) {
+    if (!isApiVoice(id)) throw new Error('Unknown speech provider.');
+    const key = speechKeyNames[id];
+    if (value) this.#keys[key] = value;
+    else delete this.#keys[key];
   }
   abort() {
     for (const controller of this.#active) controller.abort();

@@ -1,4 +1,5 @@
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { speechKeyNames } from '../src/models/api-tts.js';
 import { EOL } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,9 +123,36 @@ async function verify(token, guildId, fetchImpl) {
   return guilds[0].id;
 }
 
-const fields = {inspect:[], resolve:[], auto:['autoStart'], save:['autoStart','token','guildId']};
+// The host reloads one local credential. Never take a key or filename from
+// the HTTP bridge, or include parsed dotenv data in a desktop response.
+export function reloadSpeechKey(voices, id, root = process.cwd()) {
+  if (!Object.hasOwn(speechKeyNames, id)) fail('invalid-request');
+  const env = parse(read(resolve(root, '.env')) ?? '');
+  voices.replaceApiKey(id, env[speechKeyNames[id]]?.trim() || '');
+}
 
-export async function studioDiscord(request, {root = process.cwd(), fetchImpl = globalThis.fetch} = {}) {
+function apiKeys(request, path, original, environment) {
+  const {action, provider, value} = request;
+  if (action !== 'api-keys') {
+    if (typeof provider !== 'string' || !Object.hasOwn(speechKeyNames, provider)) return invalid;
+    const name = speechKeyNames[provider];
+    if (environment[name] !== undefined) fail('managed-key');
+    if (action === 'save-api-key' &&
+        (typeof value !== 'string' || !/^[a-zA-Z0-9._~+\/=-]{1,2048}$/.test(value))) fail('invalid-key');
+    const template = original ?? read(path + '.example') ?? '';
+    const next = update(template, {[name]:action === 'remove-api-key' ? '' : value});
+    if (next !== original) commit(path, original, next);
+    else if (read(path) !== original) fail('config-changed');
+    original = next;
+  }
+  const env = parse(original ?? '');
+  return {ok:true, providers:Object.fromEntries(Object.entries(speechKeyNames).map(([id,name]) =>
+    [id, {managed:environment[name] !== undefined, saved:!!env[name]?.trim()}]))};
+}
+
+const fields = {'api-keys':[], 'save-api-key':['provider','value'], 'remove-api-key':['provider'], inspect:[], resolve:[], auto:['autoStart'], save:['autoStart','token','guildId']};
+
+export async function studioDiscord(request, {root = process.cwd(), fetchImpl = globalThis.fetch, environment = process.env} = {}) {
   try {
     const action = request?.action;
     if (typeof action !== 'string' || !Object.hasOwn(fields, action) ||
@@ -133,6 +161,9 @@ export async function studioDiscord(request, {root = process.cwd(), fetchImpl = 
         (action === 'save' && (typeof request.token !== 'string' || (request.guildId !== undefined && typeof request.guildId !== 'string')))) return invalid;
     const path = resolve(root, '.env');
     const original = read(path);
+    if (['api-keys','save-api-key','remove-api-key'].includes(action)) {
+      return apiKeys(request, path, original, environment);
+    }
     const status = inspect(root, original);
     if (action === 'inspect' || (action === 'resolve' && (!status.autoStart || status.guildId))) return status;
     const changes = {};

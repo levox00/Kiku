@@ -53,6 +53,7 @@ import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrie
 import { Cascade } from '../src/cascade.js';
 import { AvatarDrive } from '../src/avatar-drive.js';
 import { TtsVoices } from '../src/tts-voices.js';
+import { reloadSpeechKey } from './studio-discord.mjs';
 import { speechApiKeys } from '../src/models/api-tts.js';
 import { brainBridgeHandlers } from './brain-bridge.mjs';
 import { characterOptions } from '../src/haru.js';
@@ -63,7 +64,7 @@ const localOnly=process.env.KIKU_LOCAL_HOST==='1';
 const guildId=localOnly?LOCAL_SERVER:discordGuild;
 // The Studio does not need the token in FFmpeg/Python child processes.
 delete process.env.DISCORD_TOKEN;
-const apiKeys = speechApiKeys({});
+let apiKeys = speechApiKeys({});
 delete process.env.KIKU_FISH_API_KEY;
 delete process.env.KIKU_ELEVENLABS_API_KEY;
 if((!localOnly&&(!token||!guildId))||!dataDir){
@@ -274,6 +275,7 @@ let brainVoiceQueue=Promise.resolve();
 const notifyBrain=state=>{brainVoiceQueue=brainVoiceQueue.catch(()=>{}).then(()=>brainClient.voiceState(state)).catch(()=>{console.log('[Brain] Voice state update unavailable.');});};
 const piperExe=process.env.HARU_PIPER_EXE||resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'piper.exe':'piper');
 const ttsVoices=new TtsVoices({apiKeys,root:process.cwd(),dataDir,piperExe,ffmpeg,ffprobe,piperPython:resolve(process.cwd(),'.venv',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),python:resolve(process.cwd(),'.venv-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),qwenPython:resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python'),chatterPython:resolve(process.cwd(),'.venv-chatterbox',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
+apiKeys = undefined; // Only the active provider store retains the credentials.
 const embeddingPython=resolve(process.cwd(),'.venv-embedding',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python');
 const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSync(embeddingPython)
   ? embeddingPython
@@ -589,7 +591,11 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   '/api/integrations':request=>integrations.control(request),
   '/api/tts':async({method,body,auth})=>{
     if(!auth)throw new Error('Unauthorized.');
-    if(method==='POST'){
+    if(method==='POST' && body?.action==='reload-key'){
+      if(typeof body.id!=='string')throw new Error('Unknown speech provider.');
+      reloadSpeechKey(ttsVoices,body.id);
+      if(ttsVoices.state.model===body.id)cascade.resetFailure('tts');
+    }else if(method==='POST'){
       if(closing||changes.busy||directModelOperations||modelJobs.status().running||unloadController.status().running||testStudio.status().running||residentModels.status().running)throw new Error('Wait until the current voice or model operation finishes.');
       const updateVoice=async()=>{
         if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));

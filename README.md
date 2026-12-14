@@ -88,7 +88,7 @@ Native Nemotron listens to one speaker in English or German. For several microph
 
 </details>
 
-To free up GPU memory for other tasks, choose [Fish Audio or ElevenLabs](docs/STUDIO.md#speech-apis) in **Voices**. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
+To free up GPU memory for other tasks, save a [Fish Audio or ElevenLabs](docs/STUDIO.md#speech-apis) key in **Settings → API keys**, then choose the provider in **Voices**. These optional APIs receive the text Kiku reads aloud, including any memories in a reply. Provider charges may apply.
 
 Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to compare up to three local setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.
 

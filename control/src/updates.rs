@@ -26,9 +26,12 @@ pub(super) struct Updates {
     input: Option<ChildStdin>,
 }
 
-fn current() -> String {
-    let package: Value = serde_json::from_str(include_str!("../../package.json")).unwrap();
-    format!("v{}", package["version"].as_str().unwrap())
+pub(super) fn current() -> &'static str {
+    static VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let package: Value = serde_json::from_str(include_str!("../../package.json")).unwrap();
+        format!("v{}", package["version"].as_str().unwrap())
+    });
+    VERSION.as_str()
 }
 
 pub(super) fn init(s: &mut State) {

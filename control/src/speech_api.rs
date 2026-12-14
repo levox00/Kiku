@@ -46,12 +46,7 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
     let configured = api["configured"] == true;
     let form = &s.api_voice;
     let name = row_data["label"].as_str().unwrap_or("Speech API");
-    let setting = api["keyName"].as_str().unwrap_or_default();
-    let key_status = if configured {
-        "Key configured in .env".to_owned()
-    } else {
-        format!("Set {setting} in .env and restart the bot.")
-    };
+    let key_status = if configured { "API key configured" } else { "Add a key to use this provider." };
     let mut models = row().w_full().flex_wrap().center_y().gap(8.0);
     for model in api["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
         let current = model == form.model;
@@ -64,7 +59,9 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
     }
     let ready = configured && !form.voice.text.trim().is_empty() && row_data["id"] == form.provider;
     col().w_full().gap(10.0)
-        .child(text(key_status).font(type_::LABEL).color(muted()).w_full().max_lines(5))
+        .child(row().w_full().flex_wrap().center_y().gap(10.0)
+            .child(text(key_status).font(type_::LABEL).color(muted()))
+            .child(navigation::link(s,"tts-api-keys",Destination::Settings(SettingsSection::ApiKeys))))
         .child(text("Speech model").font(type_::LABEL).color(muted()))
         .child(models)
         .child(text("Provider voice ID").font(type_::LABEL).color(muted()))

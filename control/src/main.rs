@@ -18,6 +18,7 @@ mod local_call;
 mod kiku_lab;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
+mod api_keys;
 mod speech_api;
 mod fish_voice;
 use fish_voice::{DRAMA_MODEL, DRAMA_VOICE, S2_MODEL, S2_VOICE};
@@ -59,6 +60,7 @@ enum SettingsSection {
     Appearance,
     Connection,
     Voice,
+    ApiKeys,
     Runtime,
 }
 
@@ -256,6 +258,7 @@ struct State {
     voice_configured: bool,
     voice_name: String,
     tts_view: serde_json::Value,
+    api_keys: api_keys::Keys,
     api_voice: speech_api::VoiceForm,
     tts_transcript: TextEdit,
     tts_preset_name: TextEdit,
@@ -385,6 +388,7 @@ impl Default for State {
             voice_configured: false,
             voice_name: String::new(),
             tts_view: serde_json::Value::Null,
+            api_keys: api_keys::Keys::default(),
             api_voice: speech_api::VoiceForm::new(),
             tts_transcript: TextEdit::new(""),
             tts_preset_name: TextEdit::new(""),
@@ -1758,10 +1762,19 @@ fn status_strip(s: &State, width: f32) -> El {
         .border_gradient(1.0, rim(), rim_low())
         .child(panel_surface(s, 0.0, "status-surface"))
         .child({
-            let mut brand=row().center().gap(8.0).child(icon(&ICON_KIKU,32.0).color(s.tint.accent()));
-            if width >= 540.0 {brand=brand.child(text("Kiku").font(rune::TextStyle::new(19.0,680.0)).color(ink()));}
-            if !compact {brand=brand.child(text("Studio").font(rune::TextStyle::new(19.0,420.0)).color(muted()));}
-            brand
+            let version = text(updates::current()).key("studio-version")
+                .font(rune::TextStyle::new(11.0, 550.0)).color(muted());
+            let logo = icon(&ICON_KIKU, if width < 540.0 { 24.0 } else { 32.0 }).color(s.tint.accent());
+            if width < 540.0 {
+                col().center().gap(2.0).child(logo).child(version)
+            } else {
+                let mut name = row().center_y().gap(6.0)
+                    .child(text("Kiku").font(rune::TextStyle::new(19.0,680.0)).color(ink()));
+                if !compact {
+                    name = name.child(text("Studio").font(rune::TextStyle::new(19.0,420.0)).color(muted()));
+                }
+                row().center().gap(8.0).child(logo).child(col().gap(1.0).child(name).child(version))
+            }
         })
         .child(navigation::history_buttons(s))
         .child(el().grow(1.0).min_w(0.0))
@@ -3147,11 +3160,12 @@ fn listening_card(s: &State) -> El {
 }
 fn settings_page(s: &State, reduced: bool) -> El {
     use SettingsSection::*;
-    let sections = [Appearance, Connection, Voice, Runtime].map(Destination::Settings);
+    let sections = [Appearance, Connection, Voice, ApiKeys, Runtime].map(Destination::Settings);
     let body = match s.settings_section {
         Appearance => appearance_settings(s, reduced),
         Connection => connection_settings(s),
         Voice => voice_settings(s),
+        ApiKeys => api_keys::settings(s),
         Runtime => runtime_settings(s),
     };
     navigation::section_page(s,&sections,body,reduced)
@@ -3525,6 +3539,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
+        if arg == "--scene" && scene == "api-keys" { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
@@ -3583,6 +3598,7 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx) | local_call::poll(s,tx)
         | moderation::poll_permissions(s, tx) | recommendations::poll(s, tx)
         | integrations::poll_profile(s, tx) | updates::poll(s,tx) | kiku_lab::poll(s,tx);
+    let changed = changed | api_keys::poll(s, tx);
     // Check after both the viewer and the bot. Either one can end the preview.
     waifu::call_view::sync(s, tx) || changed
 }
@@ -3974,6 +3990,7 @@ fn main() {
             ("model-advisor", recommendations::seed),
             ("advisor-filters", |s| { recommendations::seed(s); s.advisor.filters = true; }),
             ("voice-design", seed_vox),
+            ("api-keys", api_keys::preview),
             ("voice-api", seed_voice_api),
             ("voice-drama", seed_voice_drama),
             ("voice-fish-settings", seed_fish_settings),

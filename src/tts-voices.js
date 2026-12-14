@@ -192,6 +192,10 @@ export class TtsVoices {
       references: this.state.references.map(({id,name,text,model}) => ({id,name,text,model:model || ''})), promptPresets:this.state.promptPresets, activePrompts:this.state.activePrompts };
   }
   save() { mkdirSync(this.dataDir, {recursive:true}); writeFileSync(this.file, JSON.stringify(this.state,null,2)); }
+  replaceApiKey(id, value) {
+    this.#apis.replaceKey(id, value);
+  }
+
   selectApi(id, settings) {
     const profile = this.#apis.profile(id, settings);
     const issue = this.#apis.issue(id, profile);

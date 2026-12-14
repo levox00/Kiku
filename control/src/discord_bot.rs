@@ -173,7 +173,7 @@ pub(super) fn node_command(root: &Path) -> Result<Command, String> {
     Ok(hidden(node, root))
 }
 
-fn configure(root: &Path, bytes: Zeroizing<Vec<u8>>) -> Response {
+pub(super) fn configure(root: &Path, bytes: Zeroizing<Vec<u8>>) -> Response {
     let mut child = node_command(root)?
         .arg(root.join("setup/studio-discord.mjs"))
         .stdin(Stdio::piped())
@@ -925,6 +925,12 @@ mod tests {
         .unwrap();
         // Exercise the real stdin protocol with network access replaced before
         // the CLI evaluates. No actual config, token, GPU or host is involved.
+        fs::create_dir_all(root.join("src/models")).unwrap();
+        fs::write(
+            root.join("src/models/api-tts.js"),
+            include_str!("../../src/models/api-tts.js"),
+        ).unwrap();
+        fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
         fs::write(setup.join("studio-discord.mjs"), concat!(r#"
           globalThis.fetch = async (url, opts) => {
             if (opts.headers.Authorization !== 'Bot test.fixture.local' || process.argv.length !== 2) throw Error();
@@ -950,6 +956,9 @@ mod tests {
         finish(&mut bot);
         assert!(bot.has_token && bot.token.text.is_empty() && bot.guild == "10000000000000001");
         check_launch(&mut bot);
+        let response = configure(&root, Zeroizing::new(br#"{"action":"api-keys"}"#.to_vec())).unwrap();
+        assert_eq!(response["providers"]["api-fish"]["saved"], false);
+        assert!(!response.to_string().contains("test.fixture.local"));
         let mut next = Bot {
             root: Some(root.clone()),
             ..Bot::default()
