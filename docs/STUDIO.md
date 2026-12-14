@@ -436,6 +436,10 @@ When a managed local dialogue model repeats its last substantial answer to a dif
 
 [![Connected Cascade call with VoxCPM2 paused, two workers loaded and Resume models available](media/kiku-call-models.png)](media/kiku-call-models.png)
 
+### Small conversation models
+
+The **1–3B** filter under **Models → Conversation** groups twelve options into four cards. Select a variant to check its publisher, size and installation status. Click the arrow to download that file, then choose **Use** to activate it. The [download guide](../control/docs/MODELS.md#small-conversation-models) links each source.
+
 ### LFM3 1.7B
 
 Go to **Models → Conversation → All models**. The [LFM3 card](../control/docs/MODELS.md#lfm3-17b-for-conversation) offers **Original**, **Abliterated** and **Uncensored**. Each choice updates the source, size and download or **Use** action. Select **Use** to activate the installed edition.

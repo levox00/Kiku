@@ -1,19 +1,21 @@
 import moeFamilies from './moe.json' with {type:'json'};
 import lfm3 from './lfm3.json' with {type:'json'};
+import compactFamilies from './compact.json' with {type:'json'};
 
 const textModel=(id,label,role,repo,revision,name,size,sha256,vramEstimateMb)=>({id,label,short:label,role,component:true,backend:'llama.cpp',repo,revision,dir:`text/${id}`,files:[{name,size,sha256}],quantization:name.match(/Q(?:4_K_M|6_K|8_0)/)?.[0]??'',license:repo.includes('gemma-3')?'Gemma':'Apache-2.0',languages:['en','de'],pipelines:['cascade'],vramEstimateMb,capabilities:{text:true},support:{status:'experimental',reason:'Local llama.cpp server; model-specific compatibility, speed and VRAM must be tested.'}});
 // One independent directory per edition. Some publishers use identical filenames.
-const dialogEditions=[...moeFamilies,lfm3].flatMap(({family,title,license,experts,variants})=>
-  variants.map(({edition,quantization,repo,revision,name,size,sha256})=>{
-    const id=family+'-'+edition.toLowerCase();
+const dialogEditions=[...moeFamilies,lfm3,...compactFamilies].flatMap(({family,title,license,experts,variants})=>
+  variants.map(({edition,quantization,repo,revision,name,size,sha256,id:existingId,vramEstimateMb,manualSelection=true})=>{
+    // Keep saved selections and installed paths for the original Ministral Q8.
+    const id=existingId ?? family+'-'+edition.toLowerCase();
     const label=[title,edition,quantization].join(' · ');
     // Full offload planning estimate, rounded up with room for context and runtime.
     // Active expert count affects compute, not the size of the resident weights.
-    const fullGpuMiB=Math.ceil(size/(256*1024**2))*256+2048;
+    const fullGpuMiB=vramEstimateMb ?? Math.ceil(size/(256*1024**2))*256+2048;
     const autoCpu=size>12*1024**3;
     return {
       ...textModel(id,label,'dialog',repo,revision,name,size,sha256,fullGpuMiB),
-      quantization,license,manualSelection:true,
+      quantization,license,manualSelection,
       ...(autoCpu?{preferredBackend:'cpu'}:{}),
       resources:{family,edition,experts,downloadBytes:size,source:repo.split('/')[0],fullGpuMiB,autoCpu},
     };
@@ -47,7 +49,6 @@ export const TEXT_MODELS=[
  textModel('dialog-qwen35-9b-q4','Qwen3.5 9B Q4_K_M','dialog','unsloth/Qwen3.5-9B-GGUF','3885219b6810b007914f3a7950a8d1b469d598a5','Qwen3.5-9B-Q4_K_M.gguf',5680522464,'03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8',7168),
  textModel('dialog-qwen3-4b-instruct','Qwen3 4B Instruct 2507 Q6_K','dialog','unsloth/Qwen3-4B-Instruct-2507-GGUF','a06e946bb6b655725eafa393f4a9745d460374c9','Qwen3-4B-Instruct-2507-Q6_K.gguf',3306261600,'cd7b21b38b3e71400587c184b6a9b04d3beb4d13fdae6464d4075dee4f1bc5ad',4608),
  textModel('dialog-gemma3-4b','Gemma 3 4B IT Q8_0','dialog','ggml-org/gemma-3-4b-it-GGUF','d0976223747697cb51e056d85c532013931fe52e','gemma-3-4b-it-Q8_0.gguf',4130226336,'97b06383df48336e7d2f9b56b6ce545e0fa476407a62c0bd081b53447a58e644',5632),
- textModel('dialog-ministral3-3b','Ministral 3 3B Instruct Q8_0','dialog','mistralai/Ministral-3-3B-Instruct-2512-GGUF','eb599d408350ea2bb60452cb86be7c7b2fc28227','Ministral-3-3B-Instruct-2512-Q8_0.gguf',3652204704,'8c2b72eb5861304fcfd5e82f1eddd6efa4115737f4239fd216a028a8852413ef',5120),
  textModel('dialog-qwen35-heretic','Qwen3.5 4B Heretic Q8_0','dialog','saidutta69/Qwen3.5-4B-heretic','fa5f2b7770ad98297f1cd15ff194150ba90182f7','Qwen3.5-4B-heretic-Q8_0.gguf',4482402816,'9f1fdecc13ec7b7d226ab542ec4dfa04cb82ece35bdce415721c0e171984a3a8',5632),
  ...dialogEditions,
  textModel('brain-qwen3-1.7b','Qwen3 1.7B Q8_0','brain','Qwen/Qwen3-1.7B-GGUF','90862c4b9d2787eaed51d12237eafdfe7c5f6077','Qwen3-1.7B-Q8_0.gguf',1834426016,'061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a',0),

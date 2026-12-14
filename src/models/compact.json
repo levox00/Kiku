@@ -1,0 +1,107 @@
+[
+  {
+    "family": "dialog-minicpm5-2b",
+    "title": "MiniCPM5 2B",
+    "license": "Apache-2.0",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "Q4_K_M",
+        "repo": "openbmb/MiniCPM5-2B-GGUF",
+        "revision": "8ad02b786ab81e33d465e1c80562640c55ab2877",
+        "name": "MiniCPM5-2B-Q4_K_M.gguf",
+        "size": 1561318368,
+        "sha256": "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "Q4_K_M",
+        "repo": "Abiray/MiniCPM5-2B-heretic-abliterated-GGUF",
+        "revision": "c153cc60bed0471d7d26feb02f999a887851a81b",
+        "name": "MiniCPM5-2B-heretic-abliterated-Q4_K_M.gguf",
+        "size": 1561320352,
+        "sha256": "2a035020ac0a9c8b2cdd738180da957ffc87e8527b275ae542a2b9945927980b"
+      },
+      {
+        "edition": "Heretic",
+        "quantization": "Q4_K_M",
+        "repo": "saidutta69/MiniCPM5-2B-heretic",
+        "revision": "fa1d11ea8c18392874f2801603a9a282ba31ab12",
+        "name": "MiniCPM5-2B-heretic-Q4_K_M.gguf",
+        "size": 1561318112,
+        "sha256": "54db1ccd73f771e9f13b6cf5a9994fc7e780898d6d2ca6f0e1715641f67697b4"
+      }
+    ]
+  },
+  {
+    "family": "dialog-ministral3-3b",
+    "title": "Ministral 3 3B Instruct",
+    "license": "Apache-2.0",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "Q4_K_M",
+        "repo": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
+        "revision": "eb599d408350ea2bb60452cb86be7c7b2fc28227",
+        "name": "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+        "size": 2147023008,
+        "sha256": "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8"
+      },
+      {
+        "edition": "Unsloth",
+        "quantization": "Q4_K_M",
+        "repo": "unsloth/Ministral-3-3B-Instruct-2512-GGUF",
+        "revision": "7564922f37fa5bbb62b87f09a55c12f1f91d7a6a",
+        "name": "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+        "size": 2146497824,
+        "sha256": "fd46fc371ff0509bfa8657ac956b7de8534d7d9baaa4947975c0648c3aa397f4"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "i1-Q4_K_M",
+        "repo": "mradermacher/Ministral-3-3B-Instruct-2512-BF16-3MPER0RR-abliterated-i1-GGUF",
+        "revision": "4ccb377f6af1de36cc143f5a61bd60418a341ba9",
+        "name": "Ministral-3-3B-Instruct-2512-BF16-3MPER0RR-abliterated.i1-Q4_K_M.gguf",
+        "size": 2146498976,
+        "sha256": "63ab0a116950163b54f5e552d461beb373237b80726dadc43d0c1f5e6a2addf1"
+      },
+      {
+        "id": "dialog-ministral3-3b",
+        "edition": "Original Q8",
+        "quantization": "Q8_0",
+        "repo": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
+        "revision": "eb599d408350ea2bb60452cb86be7c7b2fc28227",
+        "name": "Ministral-3-3B-Instruct-2512-Q8_0.gguf",
+        "size": 3652204704,
+        "sha256": "8c2b72eb5861304fcfd5e82f1eddd6efa4115737f4239fd216a028a8852413ef",
+        "vramEstimateMb": 5120,
+        "manualSelection": false
+      }
+    ]
+  },
+  {
+    "family": "dialog-granite42-3b",
+    "title": "Granite 4.2 3B",
+    "license": "Apache-2.0",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "Q4_K_M",
+        "repo": "ibm-granite/granite-4.2-3b-GGUF",
+        "revision": "c40945d71cd90f249a56985e8155551a9188dc30",
+        "name": "granite-4.2-3b-Q4_K_M.gguf",
+        "size": 2244011552,
+        "sha256": "e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "i1-Q4_K_M",
+        "repo": "mradermacher/granite-4.2-3b-abliterated-i1-GGUF",
+        "revision": "b9e85b59e0d52bdc9608acd4b6381d7ae771f353",
+        "name": "granite-4.2-3b-abliterated.i1-Q4_K_M.gguf",
+        "size": 2244013088,
+        "sha256": "9b2bc89bbc3753d102e6bb7b0180b4bb21c0e9c487ed7e1311ec75790b8dfcaf"
+      }
+    ]
+  }
+]

@@ -237,6 +237,9 @@ impl Default for PersonalityForm {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialogFilter { All, Compact, Moe }
+
 struct State {
     updates: updates::Updates,
     discord: discord_bot::Bot,
@@ -291,7 +294,7 @@ struct State {
     advisor: recommendations::Advisor,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
-    model_moe_only: bool,
+    dialog_filter: DialogFilter,
     model_group_limits: HashMap<String, usize>,
     model_group_info: Option<String>,
     test_choices: HashMap<String, String>,
@@ -423,7 +426,7 @@ impl Default for State {
             advisor: recommendations::Advisor::default(),
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
-            model_moe_only: false,
+            dialog_filter: DialogFilter::All,
             model_group_limits: HashMap::new(),
             model_group_info: None,
             test_choices: HashMap::new(),
@@ -2401,6 +2404,15 @@ fn model_family(id: &str) -> Option<(&'static str, &'static str, &'static str)> 
         return Some((family, title, label));
     }
     match id {
+        "dialog-minicpm5-2b-original" => Some(("dialog-minicpm5-2b", "MiniCPM5 2B", "Original")),
+        "dialog-minicpm5-2b-abliterated" => Some(("dialog-minicpm5-2b", "MiniCPM5 2B", "Abliterated")),
+        "dialog-minicpm5-2b-heretic" => Some(("dialog-minicpm5-2b", "MiniCPM5 2B", "Heretic")),
+        "dialog-ministral3-3b-original" => Some(("dialog-ministral3-3b", "Ministral 3 3B Instruct", "Original")),
+        "dialog-ministral3-3b-unsloth" => Some(("dialog-ministral3-3b", "Ministral 3 3B Instruct", "Unsloth")),
+        "dialog-ministral3-3b-abliterated" => Some(("dialog-ministral3-3b", "Ministral 3 3B Instruct", "Abliterated")),
+        "dialog-ministral3-3b" => Some(("dialog-ministral3-3b", "Ministral 3 3B Instruct", "Original Q8")),
+        "dialog-granite42-3b-original" => Some(("dialog-granite42-3b", "Granite 4.2 3B", "Original")),
+        "dialog-granite42-3b-abliterated" => Some(("dialog-granite42-3b", "Granite 4.2 3B", "Abliterated")),
         "dialog-lfm3-1.7b-original" => Some(("dialog-lfm3-1.7b", "LFM3 1.7B", "Original")),
         "dialog-lfm3-1.7b-abliterated" => Some(("dialog-lfm3-1.7b", "LFM3 1.7B", "Abliterated")),
         "dialog-lfm3-1.7b-uncensored" => Some(("dialog-lfm3-1.7b", "LFM3 1.7B", "Uncensored")),
@@ -2426,6 +2438,10 @@ fn model_family(id: &str) -> Option<(&'static str, &'static str, &'static str)> 
     }
 }
 
+fn compact_dialog_family(key: &str) -> bool {
+    matches!(key, "dialog-lfm3-1.7b" | "dialog-minicpm5-2b" | "dialog-ministral3-3b" | "dialog-granite42-3b")
+}
+
 /// Resolve a stale selection to an actual member without inventing a model.
 fn chosen_model<'a>(s: &State, family: &str, members: &[(&'a ModelRow, String)]) -> &'a ModelRow {
     let chosen = s.model_choices.get(family).and_then(|id| members.iter().find(|(m, _)| &m.id == id));
@@ -2441,11 +2457,12 @@ fn family_tile(s: &State, key: &str, title: &str, members: &[(&ModelRow, String)
     if members.len() > 1 {
         for (model, label) in members {
             let active = model.id == selected.id;
+            let chip = if model.id == "dialog-ministral3-3b-original" { "Original Q4" } else { label.as_str() };
             let family_id = key.to_string();
             let model_id = model.id.clone();
             chips = chips.child(controls::compact(s, &format!("variant-{model_id}"), active, el().h(24.0).px(7.0).radius(6.0).center()
                 .on_press(move |st: &mut State| { st.model_choices.insert(family_id.clone(), model_id.clone()); })
-                .child(text(label.clone()).font(micro_tok()).color(if active { base() } else { muted() }))));
+                .child(text(chip.to_string()).font(micro_tok()).color(if active { base() } else { muted() }))));
         }
     }
     model_tile(s, selected, title, chips, cascade, pipeline)
@@ -2474,9 +2491,9 @@ fn model_grid<'a>(s: &State, models: impl IntoIterator<Item = &'a ModelRow>, cas
         }
     }
     for (key, _, members) in &mut groups {
-        if key.starts_with("dialog-moe-") || key == "dialog-lfm3-1.7b" {
+        if key.starts_with("dialog-moe-") || compact_dialog_family(key) {
             members.sort_by_key(|(_, label)| match label.as_str() {
-                "Original" => 0, "Unsloth" => 1, "Abliterated" => 2, _ => 3,
+                "Original" => 0, "Original Q8" => 1, "Unsloth" => 2, "Abliterated" => 3, _ => 4,
             });
         }
     }
@@ -2508,14 +2525,25 @@ fn model_group_description(title: &str) -> &'static str {
 }
 
 fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models: &[&ModelRow], cascade: bool, pipeline: &str, columns: usize) -> El {
+    let compact = |m: &ModelRow| model_family(&m.id).is_some_and(|(key, _, _)| compact_dialog_family(key));
+    let has_compact = title == "Conversation" && models.iter().any(|m| compact(m));
     let has_moe = title == "Conversation" && models.iter().any(|m| m.id.starts_with("dialog-moe-"));
+    let filter = match s.dialog_filter {
+        DialogFilter::Compact if has_compact => DialogFilter::Compact,
+        DialogFilter::Moe if has_moe => DialogFilter::Moe,
+        _ => DialogFilter::All,
+    };
     let mut families: Vec<String> = Vec::new();
     // Keep active and installed choices visible, even as the catalog grows.
     let mut sorted = models.to_vec();
-    if has_moe && s.model_moe_only { sorted.retain(|m| m.id.starts_with("dialog-moe-")); }
+    match filter {
+        DialogFilter::Compact => sorted.retain(|m| compact(m)),
+        DialogFilter::Moe => sorted.retain(|m| m.id.starts_with("dialog-moe-")),
+        DialogFilter::All => {}
+    }
     let installed = sorted.iter().filter(|m| m.installed && !m.id.starts_with("tts-api-")).count();
     sorted.sort_by_key(|m| {
-        let bytes = if has_moe && s.model_moe_only { m.resources["downloadBytes"].as_u64() } else { None };
+        let bytes = if filter != DialogFilter::All { m.resources["downloadBytes"].as_u64() } else { None };
         (!m.active, !m.installed, bytes)
     });
     for model in &sorted {
@@ -2553,12 +2581,17 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
             .child(pressable(info_button))
             .child(el().grow(1.0))
             .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())));
-    if has_moe {
+    if has_compact || has_moe {
         let mut filters = row().w_full().gap(6.0).flex_wrap();
-        for (key, label, only) in [("dialog-all", "All models", false), ("dialog-moe", "Mixture of Experts", true)] {
-            let active = s.model_moe_only == only;
+        for (key, label, option, visible) in [
+            ("dialog-all", "All models", DialogFilter::All, true),
+            ("dialog-compact", "1–3B", DialogFilter::Compact, has_compact),
+            ("dialog-moe", "Mixture of Experts", DialogFilter::Moe, has_moe),
+        ] {
+            if !visible { continue; }
+            let active = filter == option;
             filters = filters.child(controls::tab(s, key, active, el().h(28.0).px(10.0).radius(7.0).center()
-                .label(label).on_press(move |st: &mut State| st.model_moe_only = only)
+                .label(label).on_press(move |st: &mut State| st.dialog_filter = option)
                 .child(text(label).font(type_::LABEL).color(if active { base() } else { ink() }))));
         }
         group = group.child(filters);
@@ -3606,7 +3639,7 @@ fn initial() -> State {
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -3889,7 +3922,7 @@ fn seed_moe(s: &mut State) {
     seed_workspace(s);
     s.tab = Tab::Models;
     s.duplex = false;
-    s.model_moe_only = true;
+    s.dialog_filter = DialogFilter::Moe;
     s.models.clear();
     let catalog: serde_json::Value = serde_json::from_str(include_str!("../../src/models/moe.json")).unwrap();
     for group in catalog.as_array().unwrap() { seed_dialog_family(s, group); }
@@ -3897,13 +3930,20 @@ fn seed_moe(s: &mut State) {
 
 fn seed_lfm3(s: &mut State) {
     seed_moe(s);
-    s.model_moe_only = false;
+    s.dialog_filter = DialogFilter::All;
     s.models.retain(|m| m.id.starts_with("dialog-moe-lfm-8b"));
     let family: serde_json::Value = serde_json::from_str(include_str!("../../src/models/lfm3.json")).unwrap();
     seed_dialog_family(s, &family);
     for model in &mut s.models {
         model.installed = model.id.starts_with("dialog-lfm3-");
     }
+}
+
+fn seed_compact_models(s: &mut State) {
+    seed_lfm3(s);
+    s.dialog_filter = DialogFilter::Compact;
+    let catalog: serde_json::Value = serde_json::from_str(include_str!("../../src/models/compact.json")).unwrap();
+    for family in catalog.as_array().unwrap() { seed_dialog_family(s, family); }
 }
 
 fn seed_dialog_family(s: &mut State, group: &serde_json::Value) {
@@ -3914,12 +3954,12 @@ fn seed_dialog_family(s: &mut State, group: &serde_json::Value) {
         let bytes = item["size"].as_u64().unwrap();
         let source = item["repo"].as_str().unwrap().split('/').next().unwrap();
         s.models.push(ModelRow {
-            id:format!("{family}-{}", edition.to_lowercase()),
+            id:item["id"].as_str().map(str::to_owned).unwrap_or_else(|| format!("{family}-{}", edition.to_lowercase())),
             label:format!("{} · {edition} · {quant}", group["title"].as_str().unwrap()),
             detail:format!("llama.cpp · {quant}"), component:true, role:"dialog".into(),
             support:"experimental".into(), runtime_ready:Some(true), pipelines:vec!["cascade".into()],
             resources:serde_json::json!({"source":source, "downloadBytes":bytes, "experts":group["experts"],
-                "fullGpuMiB":bytes.div_ceil(256 << 20)*256+2048, "autoCpu":bytes>(12_u64 << 30)}),
+                "fullGpuMiB":item["vramEstimateMb"].as_u64().unwrap_or(bytes.div_ceil(256 << 20)*256+2048), "autoCpu":bytes>(12_u64 << 30)}),
             ..Default::default()
         });
     }
@@ -4104,6 +4144,7 @@ fn main() {
             ("api-keys", api_keys::preview),
             ("channel-debug",channel_debug::preview),
             ("voice-api", seed_voice_api),
+            ("compact-models", seed_compact_models),
             ("lfm3-models", seed_lfm3),
             ("moe-models", |s| {
                 seed_moe(s);
@@ -4400,6 +4441,40 @@ mod status_tests {
         rt.pointer_up(x+w/2.0,y+h/2.0);
         rt.frame(time);
         rt.frame(time+0.5);
+    }
+
+    #[test]
+    fn compact_dialog_cards_expose_only_listed_choices_and_keep_legacy_q8() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            let refs: Vec<_> = s.models.iter().collect();
+            col().size(850.0,1300.0).child(model_group(s,"Conversation","Text model",&ICON_MODELS,&refs,true,"cascade",2))
+        }
+        let mut s = State::default();
+        seed_compact_models(&mut s);
+        let mut ids = Vec::new();
+        for m in &s.models {
+            let (family, title, edition) = model_family(&m.id).unwrap();
+            if !compact_dialog_family(family) { continue; }
+            assert!(m.label.starts_with(&format!("{title} · {edition} · ")));
+            ids.push(m.id.clone());
+        }
+        assert_eq!(ids.len(), 12);
+        s.models.reverse();
+        let mut rt = rune::Runtime::new(s,scene,(850.0,1300.0),rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("variant-dialog-moe-lfm-8b-original").is_none());
+        assert!(rt.presented("variant-dialog-minicpm5-2b-unsloth").is_none());
+        for (index, id) in ids.iter().enumerate() {
+            press_edition(&mut rt, &format!("variant-{id}"), index as f64 + 1.0);
+            let action = if id.starts_with("dialog-lfm3-") { "use" } else { "download" };
+            assert!(rt.presented(&format!("model-{action}-{id}")).is_some(), "{id}");
+        }
+        press_edition(&mut rt, "variant-dialog-ministral3-3b-abliterated", 13.0);
+        press_edition(&mut rt, "dialog-moe", 14.0);
+        assert!(rt.presented("variant-dialog-moe-lfm-8b-original").is_some());
+        assert!(rt.presented("variant-dialog-ministral3-3b").is_none());
+        press_edition(&mut rt, "dialog-compact", 15.0);
+        assert!(rt.presented("model-download-dialog-ministral3-3b-abliterated").is_some());
     }
 
     #[test]

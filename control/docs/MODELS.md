@@ -82,6 +82,23 @@ Open **Models** from Overview or the Tools group in the sidebar to browse the li
 
 Use **Loaded models** in the library to inspect running workers and available unload actions in Test Center. Use **Models** there to return to the library.
 
+## Small conversation models
+
+Choose **Models → Conversation → 1–3B** for the four small model families. Pick an edition on its card, use the download arrow and choose **Use** after installation. The arrow applies to the selected edition only. The existing Ministral Q8 keeps its installation directory and saved ID. Switching filters does not switch the active model.
+
+| Model | Downloads and pinned sources |
+| --- | --- |
+| LFM3 1.7B | [Original, Abliterated and Uncensored](#lfm3-17b-for-conversation) |
+| MiniCPM5 2B | [Original · openbmb · 1.56 GB](https://huggingface.co/openbmb/MiniCPM5-2B-GGUF/tree/8ad02b786ab81e33d465e1c80562640c55ab2877) · [Abliterated · Abiray · 1.56 GB](https://huggingface.co/Abiray/MiniCPM5-2B-heretic-abliterated-GGUF/tree/c153cc60bed0471d7d26feb02f999a887851a81b) · [Heretic · saidutta69 · 1.56 GB](https://huggingface.co/saidutta69/MiniCPM5-2B-heretic/tree/fa1d11ea8c18392874f2801603a9a282ba31ab12) |
+| Ministral 3 3B Instruct | [Original Q4 · mistralai · 2.15 GB](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/tree/eb599d408350ea2bb60452cb86be7c7b2fc28227) · [Unsloth · unsloth · 2.15 GB](https://huggingface.co/unsloth/Ministral-3-3B-Instruct-2512-GGUF/tree/7564922f37fa5bbb62b87f09a55c12f1f91d7a6a) · [Abliterated · mradermacher · 2.15 GB](https://huggingface.co/mradermacher/Ministral-3-3B-Instruct-2512-BF16-3MPER0RR-abliterated-i1-GGUF/tree/4ccb377f6af1de36cc143f5a61bd60418a341ba9) · [Original Q8 · mistralai · 3.65 GB](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/tree/eb599d408350ea2bb60452cb86be7c7b2fc28227) |
+| Granite 4.2 3B | [Original · ibm-granite · 2.24 GB](https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/tree/c40945d71cd90f249a56985e8155551a9188dc30) · [Abliterated · mradermacher · 2.24 GB](https://huggingface.co/mradermacher/granite-4.2-3b-abliterated-i1-GGUF/tree/b9e85b59e0d52bdc9608acd4b6381d7ae771f353) |
+
+New files use Q4_K_M or importance-matrix i1-Q4_K_M. The Unsloth option is the Ministral Instruct conversion. The two MiniCPM5 community files have different publishers and checksums. Granite 4.2 3B and Granite 4.0 H Tiny are separate families. Community model names do not guarantee a particular answer or tool behavior.
+
+The card estimates GPU memory from the full file size and runtime overhead. Other workers need additional memory. Kiku verifies file sizes and SHA-256 digests on download. The links and digests were checked against Hugging Face metadata. UI tests select all twelve editions, and worker startup tests use simulated processes. The eight new downloads have not been benchmarked as a group.
+
+![Studio showing four small Conversation families and their independent download options in a demo workspace](../../docs/media/kiku-small.png)
+
 ## LFM3 1.7B for Conversation
 
 In **Models → Conversation → All models**, open the **LFM3 1.7B** card. Select an edition, click the download arrow and choose **Use** after installation. Each edition has its own file, checksum and installation status. Browsing these choices keeps the active conversation model unchanged. The **Mixture of Experts** filter hides LFM3.

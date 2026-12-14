@@ -124,6 +124,10 @@ To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model
 
 </details>
 
+### Small conversation models
+
+Open **Models → Conversation → 1–3B** to compare LFM3, MiniCPM5, Ministral 3 and Granite 4.2. Each family offers an original release and a separate abliterated download. Ministral also offers an Unsloth conversion. [See the model cards and file sizes](control/docs/MODELS.md#small-conversation-models).
+
 ### LFM3 for local conversations
 
 Find **LFM3 1.7B** under **Models → Conversation → All models**. Choose the LiquidAI original or a community edition from Vortecks or AtomicChat. [Compare the three downloads](control/docs/MODELS.md#lfm3-17b-for-conversation).
