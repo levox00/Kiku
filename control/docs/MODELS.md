@@ -4,9 +4,23 @@
 
 An interactive Windows installation with a trusted local preview runner shows **Models → Kiku Lab**. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Nothing in the lab changes a production model, starts a download or sends a message to Discord.
 
-![Kiku Lab showing experimental conversation models, a persona prompt and adapter strength with synthetic example settings](../../docs/media/kiku-lab.png)
+Open **Voices → Kiku Lab** to see just the builds with selectable presets. **Models → Kiku Lab** also includes fixed voices, conversation models and an **Archive** for incomplete builds. The family tabs show the number of entries. Both views open the same **Voice presets** editor and remember the preset and GPU budget for each model. **Live voices** returns to the regular voice picker. A lab preview leaves the active voice unchanged. The Echo Studio shortcut opens Echo Tiny, which has its own presets.
+
+![Three Echo model cards comparing disk, memory, first token, first audio and RTF in a demonstration catalog](../../docs/media/kiku-lab.png)
 
 **Conversation** supports a manual prompt, adaptive style or a hybrid of both, plus adapter strength. Adaptive mode ignores the saved manual prompt until you switch back. **Voice** uses a reference preset and a GPU budget. Generate a short sample, then use **Play sample** to listen. Cold starts can take a minute. End any call and use **Unload** if other models occupy the required memory. The runner must enforce its own resource and call checks.
+
+<details>
+<summary>Voice preset editor and benchmark definitions</summary>
+
+![Voice preset editor with six synthetic voices, the selected 6 GiB budget and profile measurements](../../docs/media/kiku-lab-voice.png)
+
+- **Package** counts the variant's own weights. **With base** includes required shared weights once, in decimal GB. A shared runtime profile needs no additional checkpoint. These numbers exclude caches and temporary files.
+- **VRAM** shows the range of peak worker reservations. **RAM** shows the range of sampled worker memory in GiB. System usage, additional programs and the free memory needed to start a worker may be higher. Logical reads can include cache hits.
+- **TTFT** measures the first text token for conversation or the first generated audio code for synthesis. **First audio** measures the first PCM block before playback. **RTF** divides generation time by audio duration. Values below 1 indicate faster than real time.
+- Cards show medians across the recorded runs on the named device, excluding model loading. **n** counts observations. The editor uses measurements for the selected budget when available. **Estimate** uses a related configuration and **—** indicates missing data. Model cards read local benchmark summaries without running inference. Screenshots show a demonstration catalog.
+
+</details>
 
 The local library calls Drama 3 **Kiku Echo Studio** and S2-Pro **Kiku Wave Pro**. Existing voice selections and download paths carry over. Lab builds with a fixed memory or reference profile hide the corresponding control.
 
@@ -15,6 +29,10 @@ Studio saves the active lab tab, selected entry, mode, prompt, strength, preset 
 ### Local runner contract
 
 Studio looks for `catalog.json` and `preview.ps1` in `%LOCALAPPDATA%\Kiku\Lab`. Only install a runner you trust. It executes as your Windows user when you request a preview. The catalog cannot supply executable paths. It contains a `models` array with unique IDs, names beginning with `Kiku `, a kind of `conversation` or `voice`, descriptive detail and a boolean `ready`. Restart Studio to pick up changes.
+
+A row can supply a short `family` and `format`, `weightBytes` including dependencies, and `ownBytes` for the package. An optional `presets` array contains pairs of `id` and `name`. IDs use ASCII letters, digits and hyphens. The selected ID is sent as `voice`. Set `reference` to false for fixed voices or provide an empty list. Older catalogs with reference support and no preset list keep IDs 1 and 2. Set `budget` to false to hide GPU budget selection.
+
+Optional `stats` contains `device`, `estimated`, `count`, two-element ranges `vram` and `ram` in GiB, `ttft` and `pcm` in milliseconds, `rtf` and optional logical `reads` in MiB. The optional `budgets` object maps 4, 6 or 8 to summaries with the same fields. Only set `estimated` to false when the measurements match the profile.
 
 The local runner reads a single UTF-8 JSON object from standard input with `version` 1, `model`, `mode`, `prompt`, `strength`, `voice`, `budget`, `text`, `context` and `play`. Return one JSON object with a string `message` and optionally an opaque `context` or a local `audio` identifier. Playback requests pass the identifier in `play`. Validate all inputs and reject paths outside your own output directory. Return a failure exit code on errors. No runner, account data or model artifacts are bundled.
 

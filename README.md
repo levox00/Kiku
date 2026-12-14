@@ -18,7 +18,7 @@
 
 **[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Release](https://github.com/levox00/Kiku/releases/latest)
 
-If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-lab) adds a separate preview area under **Models**. It keeps experimental voices and conversation profiles out of live calls. The standard installation includes no research weights or local preview runner.
+If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-lab) shows model sizes, memory ranges and speed measurements under **Models**. Open **Voices → Kiku Lab** to preview a supported preset. It keeps experimental voices and conversation profiles out of live calls. The standard installation includes no research weights or local preview runner.
 
 > **First call**
 >

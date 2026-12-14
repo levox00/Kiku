@@ -298,7 +298,7 @@ pub(super) fn settings(s: &State) -> El {
     }
     body.child(provider(s, 0))
         .child(provider(s, 1))
-        .child(navigation::link(s, "api-keys-voices", Destination::Page(Tab::Voices)).self_start())
+        .child(navigation::link(s, "api-keys-voices", Destination::Voices(false)).self_start())
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
 
 **Upgrading to v0.29.1** · After your call, close Studio and the bot. Rebuild as in step 3 to update both audio pickers. Saved references and the `wavPath` setting still work.
 
-**Upgrading to v0.29.0** · Rebuild Studio as in step 3 after closing the application. Existing setups require no migration. [Kiku Lab](../control/docs/MODELS.md#kiku-lab) appears only on Windows accounts with a local preview catalog. It does not replace the live model selection.
+**Upgrading to v0.30.0** · Rebuild Studio as in step 3 after closing the application. Existing setups require no migration. [Kiku Lab](../control/docs/MODELS.md#kiku-lab) appears only on Windows accounts with a local preview catalog. The **Voices** tab also offers a Lab preset browser when the catalog contains compatible builds. The active call voice stays unchanged.
 
 **Upgrading to v0.28.0** · Finish your call and close Studio and the bot. Update the source and build once as in step 3. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` to add **Kiku Studio** to Start. Future stable releases appear in the [Studio updates dialog](../control/docs/UI.md#studio-updates).
 

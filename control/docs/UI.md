@@ -1,6 +1,6 @@
 # Kiku desktop interface
 
-With a registered local runner, **Models → Kiku Lab** opens [experimental previews](MODELS.md#kiku-lab). A red text warning marks unfinished builds. Settings persist per Windows account. The regular model library and calls retain their own selection.
+With a registered local runner, **Models → Kiku Lab** opens [experimental model cards](MODELS.md#kiku-lab). **Voices → Kiku Lab** shares their preset editor. Use **Live voices** to return to the active voice. A red text warning marks unfinished builds. Settings persist per Windows account. The regular model library and calls retain their own selection.
 
 The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL shaders draw the background, navigation highlight, buttons, menus, graph markers and color picker. Open it with `KIKU-CONTROL.cmd` after building the controller.
 

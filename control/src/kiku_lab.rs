@@ -16,7 +16,70 @@ struct Entry {
     voice: bool,
     ready: bool,
     budget: bool,
-    reference: bool,
+    presets: Vec<(String, String)>,
+    family: String,
+    format: String,
+    weights: u64,
+    own: Option<u64>,
+    stats: Value,
+    budgets: Value,
+}
+fn short(v: &Value, fallback: &str) -> String {
+    v.as_str()
+        .filter(|s| {
+            !s.trim().is_empty() && s.chars().count() <= 36 && !s.chars().any(char::is_control)
+        })
+        .unwrap_or(fallback)
+        .into()
+}
+fn presets(row: &Value) -> Vec<(String, String)> {
+    if row["kind"] != "voice" || row["reference"] == false {
+        return vec![];
+    }
+    if row.get("presets").is_none() {
+        return vec![
+            ("1".into(), "Voice 1".into()),
+            ("2".into(), "Voice 2".into()),
+        ];
+    }
+    let mut list = Vec::new();
+    if let Some(items) = row["presets"].as_array() {
+        for p in items.iter().take(12) {
+            let id = short(&p["id"], "");
+            let label = short(&p["name"], "");
+            if !id.is_empty()
+                && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                && !label.is_empty()
+                && !list.iter().any(|(i, l)| i == &id || l == &label)
+            {
+                list.push((id, label))
+            }
+        }
+    }
+    list
+}
+impl Entry {
+    fn supports(&self, id: &str) -> bool {
+        self.presets.iter().any(|(k, _)| k == id)
+    }
+    fn preset_name(&self, id: &str) -> &str {
+        self.presets
+            .iter()
+            .find(|(k, _)| k == id)
+            .or_else(|| self.presets.first())
+            .map_or("", |(_, name)| name.as_str())
+    }
+    fn group(&self) -> &str {
+        if self.ready { &self.family } else { "Archive" }
+    }
+    fn measurements(&self, budget: &str) -> &Value {
+        let matching = &self.budgets[budget];
+        if self.budget && matching.is_object() {
+            matching
+        } else {
+            &self.stats
+        }
+    }
 }
 fn catalog(doc: &Value, runner: bool) -> Vec<Entry> {
     let mut entries = Vec::new();
@@ -49,7 +112,27 @@ fn catalog(doc: &Value, runner: bool) -> Vec<Entry> {
             name: label.to_owned(),
             voice: kind == "voice",
             budget: row["budget"] != false,
-            reference: row["reference"] != false,
+            presets: presets(row),
+            family: short(
+                &row["family"],
+                if kind == "voice" {
+                    "Voice"
+                } else {
+                    "Conversation"
+                },
+            ),
+            format: short(
+                &row["format"],
+                if kind == "voice" {
+                    "Voice"
+                } else {
+                    "Conversation"
+                },
+            ),
+            weights: row["weightBytes"].as_u64().unwrap_or_default(),
+            own: row["ownBytes"].as_u64(),
+            stats: row["stats"].clone(),
+            budgets: row["budgets"].clone(),
             ready: runner && row["ready"] == true,
             detail: row["detail"]
                 .as_str()
@@ -79,7 +162,7 @@ fn write(path: &Path, data: &Value) -> std::io::Result<()> {
 pub(super) struct Lab {
     dir: Option<PathBuf>,
     items: Vec<Entry>,
-    open: bool,
+    pub(super) open: bool,
     selected: String,
     mode: String,
     prompt: TextEdit,
@@ -87,6 +170,10 @@ pub(super) struct Lab {
     strength: String,
     voice: String,
     budget: String,
+    picks: std::collections::BTreeMap<String, (String, String)>,
+    editing: bool,
+    pub(super) voices: bool,
+    filter: String,
     saved: Value,
     failed: bool,
     result: String,
@@ -107,6 +194,10 @@ impl Default for Lab {
             strength: "1".into(),
             voice: "1".into(),
             budget: "6".into(),
+            picks: Default::default(),
+            editing: false,
+            voices: false,
+            filter: String::new(),
             saved: Value::Null,
             failed: false,
             result: String::new(),
@@ -140,6 +231,7 @@ impl Lab {
         lab.failed = path.exists() && !prefs.as_ref().is_ok_and(|p| p["version"] == 1);
         let prefs = prefs.unwrap_or(Value::Null);
         lab.open = prefs["open"] == true;
+        lab.voices = prefs["voices"] == true && lab.has_presets();
         lab.selected = prefs["model"].as_str().unwrap_or(&first.id).into();
         lab.prompt = TextEdit::new(prefs["prompt"].as_str().unwrap_or(""));
         for (field, key, valid) in [
@@ -152,13 +244,75 @@ impl Lab {
                 *field = value.into()
             }
         }
+        for e in &lab.items {
+            let old = &prefs["profiles"][&e.id];
+            let voice = old[0]
+                .as_str()
+                .filter(|v| e.supports(v))
+                .unwrap_or(&lab.voice);
+            let budget = old[1]
+                .as_str()
+                .filter(|v| matches!(*v, "4" | "6" | "8"))
+                .unwrap_or(&lab.budget);
+            if e.voice && e.ready {
+                let key = if e.supports(voice) {
+                    voice
+                } else {
+                    e.presets.first().map_or("1", |(id, _)| id)
+                };
+                lab.picks.insert(e.id.clone(), (key.into(), budget.into()));
+            }
+        }
+        lab.restore_profile();
         lab.saved = lab.preferences();
         lab.dir = Some(dir);
         lab
     }
+    pub(super) fn installed(&self) -> bool {
+        !self.items.is_empty()
+    }
+    pub(super) fn has_presets(&self) -> bool {
+        self.items
+            .iter()
+            .any(|e| e.ready && e.voice && !e.presets.is_empty())
+    }
+    pub(super) fn show_tab(&mut self, voices: bool, lab: bool) {
+        if voices {
+            self.voices = lab && self.has_presets()
+        } else {
+            self.open = lab && self.installed()
+        }
+        self.editing = false;
+        self.save_changes();
+    }
+    fn restore_profile(&mut self) {
+        if let Some((voice, budget)) = self.picks.get(&self.selected) {
+            self.voice.clone_from(voice);
+            self.budget.clone_from(budget);
+        } else if let Some(e) = self.chosen() {
+            self.voice = e
+                .presets
+                .first()
+                .map_or_else(|| "1".into(), |(id, _)| id.clone());
+            self.budget = "6".into();
+        }
+    }
+    fn edit(&mut self, id: &str) {
+        if self.job.is_some() || !self.items.iter().any(|e| e.id == id) {
+            return;
+        }
+        if self.selected != id {
+            self.selected = id.to_owned();
+            self.restore_profile();
+            self.clear();
+            self.query = TextEdit::new("");
+        }
+        self.editing = true;
+        self.save_changes();
+    }
     fn preferences(&self) -> Value {
-        json!({"version":1,"open":self.open,"model":self.selected,"prompt":self.prompt.text,
-            "mode":self.mode,"strength":self.strength,"voice":self.voice,"budget":self.budget})
+        json!({"version":1,"open":self.open,"voices":self.voices,"model":self.selected,"prompt":self.prompt.text,
+            "profiles":self.picks,"mode":self.mode,"strength":self.strength,"voice":self.voice,"budget":self.budget})
     }
     fn clear(&mut self) {
         self.result.clear();
@@ -170,6 +324,7 @@ impl Lab {
             return false;
         }
         if self.saved["open"] == self.open
+            && self.saved["voices"] == self.voices
             && self.saved["model"] == self.selected
             && self.saved["prompt"] == self.prompt.text
             && self.saved["mode"] == self.mode
@@ -178,6 +333,12 @@ impl Lab {
             && self.saved["budget"] == self.budget
         {
             return false;
+        }
+        if self.chosen().is_some_and(|e| e.ready && e.voice) {
+            self.picks.insert(
+                self.selected.clone(),
+                (self.voice.clone(), self.budget.clone()),
+            );
         }
         let current = self.preferences();
         for key in ["model", "mode", "prompt", "strength", "voice", "budget"] {
@@ -214,7 +375,14 @@ impl Lab {
         {
             return None;
         }
+        if !e.presets.is_empty() && !e.supports(&self.voice) {
+            return None;
+        }
         let mut data = self.preferences();
+        data.as_object_mut()?.remove("profiles");
+        if e.presets.is_empty() {
+            data["voice"] = json!("1")
+        }
         if e.voice || self.mode == "adaptive" {
             data["prompt"] = json!("")
         }
@@ -372,7 +540,7 @@ fn options(
     key: &'static str,
     caption: &str,
     selected: &str,
-    pairs: &[(&'static str, &str)],
+    pairs: &[(&str, &str)],
 ) -> El {
     let mut group = row()
         .w_full()
@@ -381,6 +549,7 @@ fn options(
         .center()
         .child(text(caption.to_owned()).font(type_::LABEL).color(muted()));
     for &(id, label) in pairs {
+        let id = id.to_owned();
         group = group.child(option(
             s,
             &format!("lab-{key}-{id}"),
@@ -389,10 +558,10 @@ fn options(
             move |st| {
                 let l = &mut st.lab;
                 match key {
-                    "mode" => l.mode = id.into(),
-                    "voice" => l.voice = id.into(),
-                    "budget" => l.budget = id.into(),
-                    _ => l.strength = id.into(),
+                    "mode" => l.mode = id.clone(),
+                    "voice" => l.voice = id.clone(),
+                    "budget" => l.budget = id.clone(),
+                    _ => l.strength = id.clone(),
                 }
                 l.save_changes();
             },
@@ -425,81 +594,301 @@ fn field(value: &TextEdit, key: &str, title: &str, prompt: bool) -> El {
             ),
     )
 }
-fn panel_body(s: &State) -> El {
-    let l = &s.lab;
-    let busy = l.job.is_some();
-    let mut body=col().w_full().gap(12.)
-        .child(el().w_full().padding(10.).radius(8.).fill(oklcha(0.60,0.18,26.,0.12)).border(1.,oklcha(0.74,0.17,25.,0.5))
-            .child(warn("Warning · Experimental models · Not optimized yet. Quality, speed and memory use may vary.")));
-    if l.failed {
-        body = body.child(warn(
-            "Settings unavailable. Check preferences.json and folder access, then reopen Studio.",
+fn number(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|x| x.is_finite() && *x > 0. && *x < 1e8)
+}
+fn memory(v: &Value) -> String {
+    match (number(&v[0]), number(&v[1])) {
+        (Some(a), Some(b)) if b >= a => {
+            let (lo, hi) = (format!("{a:.2}"), format!("{b:.2}"));
+            if lo == hi {
+                format!("{lo} GiB")
+            } else {
+                format!("{lo}–{hi} GiB")
+            }
+        }
+        _ => "—".into(),
+    }
+}
+fn disk(bytes: u64) -> String {
+    if bytes == 0 {
+        "—".into()
+    } else if bytes < 10_000_000 {
+        format!("{:.2} MB", bytes as f64 / 1e6)
+    } else {
+        format!("{:.2} GB", bytes as f64 / 1e9)
+    }
+}
+fn time(v: &Value) -> String {
+    number(v).map_or_else(
+        || "—".into(),
+        |x| {
+            if x >= 1000. {
+                format!("{:.2} s", x / 1000.)
+            } else {
+                format!("{x:.0} ms")
+            }
+        },
+    )
+}
+fn line_item(key: &'static str, value: String) -> El {
+    row()
+        .w_full()
+        .gap(4.)
+        .center_y()
+        .child(text(key).font(type_::LABEL).color(muted()))
+        .child(el().grow(1.).min_w(0.))
+        .child(
+            text(value)
+                .font(rune::TextStyle::new(12., 590.))
+                .color(ink())
+                .min_w(0.)
+                .max_lines(1)
+                .truncate(),
+        )
+}
+fn stats(e: &Entry, v: &Value) -> El {
+    let mut list = col()
+        .w_full()
+        .gap(5.)
+        .child(line_item(
+            "Package",
+            match e.own {
+                Some(0) => "Shared".into(),
+                Some(n) if n <= e.weights => disk(n),
+                _ => disk(e.weights),
+            },
+        ))
+        .child(line_item("With base", disk(e.weights)))
+        .child(line_item("VRAM", memory(&v["vram"])))
+        .child(line_item("RAM", memory(&v["ram"])))
+        .child(el().w_full().h(1.).fill(line()))
+        .child(line_item("TTFT", time(&v["ttft"])));
+    if e.voice {
+        list = list
+            .child(line_item("First audio", time(&v["pcm"])))
+            .child(line_item(
+                "RTF",
+                number(&v["rtf"]).map_or_else(|| "—".into(), |x| format!("{x:.2}")),
+            ))
+    } else if let Some(reads) = number(&v["reads"]) {
+        list = list.child(line_item(
+            "Logical reads",
+            format!("{:.2} GiB", reads / 1024.),
         ))
     }
-    for voice in [false, true] {
-        let kind = if voice {
-            Field::Voice
-        } else {
-            Field::Conversation
-        };
-        let mut group = row()
-            .w_full()
-            .center()
-            .flex_wrap()
-            .gap(6.)
-            .child(icon(kind.glyph(""), 16.).color(muted()))
-            .child(text(kind.label()).font(type_::LABEL).color(muted()));
-        for e in l.items.iter().filter(|e| e.voice == voice) {
-            let id = e.id.clone();
-            group = group.child(option(
-                s,
-                &format!("lab-select-{id}"),
-                &e.name,
-                l.selected == id,
-                move |st| {
-                    if st.lab.job.is_none() {
-                        st.lab.selected = id.clone();
-                        st.lab.query = TextEdit::new("");
-                        st.lab.save_changes();
-                    }
+    list
+}
+fn origin(v: &Value) -> String {
+    let count = v["count"].as_u64().unwrap_or_default();
+    if count == 0 {
+        return "No benchmark yet".into();
+    }
+    let device = short(&v["device"], "Local");
+    let method = if v["estimated"] == false {
+        "Measured"
+    } else {
+        "Estimate"
+    };
+    format!("{method} · {device} · n={count}")
+}
+fn tile(s: &State, e: &Entry) -> El {
+    let l = &s.lab;
+    let selected = e.id == l.selected;
+    let accent = if selected { s.tint.accent() } else { muted() };
+    let id = e.id.clone();
+    let mut header = row()
+        .w_full()
+        .gap(7.)
+        .center_y()
+        .child(
+            icon(
+                if e.voice {
+                    &ICON_VOICE
+                } else {
+                    Field::Conversation.glyph("")
                 },
-            ));
-        }
-        if l.items.iter().any(|e| e.voice == voice) {
-            body = body.child(group)
+                17.,
+            )
+            .color(accent),
+        )
+        .child(
+            text(e.name.clone())
+                .font(rune::TextStyle::new(14., 630.))
+                .color(ink())
+                .grow(1.)
+                .min_w(0.)
+                .max_lines(2)
+                .truncate(),
+        );
+    if selected {
+        header = header.child(text("✓").color(accent).font(type_::BODY))
+    }
+    let tag = if !e.ready {
+        "Archived".into()
+    } else if !e.presets.is_empty() {
+        let v = l.picks.get(&id).map_or("1", |(v, _)| v.as_str());
+        e.preset_name(v).to_owned()
+    } else if e.voice {
+        "Fixed voice".into()
+    } else {
+        "Conversation".into()
+    };
+    let title = if !e.ready {
+        "Details"
+    } else if !e.presets.is_empty() {
+        "Voice presets"
+    } else if e.voice {
+        "Preview voice"
+    } else {
+        "Preview chat"
+    };
+    let mut body = col()
+        .w_full()
+        .padding(13.)
+        .gap(9.)
+        .radius(11.)
+        .fill(panel())
+        .border(
+            if selected { 1.5 } else { 1. },
+            if selected { accent } else { line() },
+        )
+        .child(header)
+        .child(
+            text(format!("{}  /  {tag}", e.format))
+                .font(type_::LABEL)
+                .color(muted())
+                .w_full()
+                .max_lines(2),
+        );
+    if e.ready || e.stats.is_object() {
+        body = body.child(stats(e, &e.stats)).child(note(origin(&e.stats)))
+    } else {
+        body = body
+            .child(line_item("Weights", disk(e.weights)))
+            .child(note(e.detail.clone()))
+    }
+    body.child(row().w_full().child(model_action_button(
+        s,
+        &format!("lab-select-{id}"),
+        title,
+        l.job.is_none(),
+        move |st| st.lab.edit(&id),
+    )))
+}
+fn groups(l: &Lab, voices: bool) -> Vec<(&str, usize)> {
+    let mut groups = Vec::new();
+    for e in l
+        .items
+        .iter()
+        .filter(|e| !voices || (e.voice && e.ready && !e.presets.is_empty()))
+    {
+        let name = e.group();
+        if let Some((_, count)) = groups.iter_mut().find(|(k, _)| *k == name) {
+            *count += 1
+        } else {
+            groups.push((name, 1usize))
         }
     }
-    let Some(e) = l.chosen() else {
-        return body.child(warn("Saved model unavailable. Select another local build."));
-    };
-    body = body.child(note(format!(
-        "{} · {} · {}",
-        e.name,
-        if e.ready {
-            "Local preview"
-        } else {
-            "Incomplete"
-        },
-        e.detail
-    )));
-    if !e.ready {
-        return body.child(warn(
-            "Preview unavailable. This build still needs local files or a compatible worker.",
+    groups.sort_by_key(|(name, _)| match *name {
+        "Echo" => 0,
+        "Wave" => 1,
+        "Archive" => 3,
+        _ => 2,
+    });
+    groups
+}
+fn gallery(s: &State, columns: usize, voices: bool) -> El {
+    let l = &s.lab;
+    let groups = groups(l, voices);
+    let active = groups
+        .iter()
+        .find(|(name, _)| *name == l.filter)
+        .or_else(|| groups.first())
+        .map_or("", |(name, _)| *name);
+    let mut tabs = row().w_full().gap(7.).center_y().flex_wrap();
+    for (name, count) in groups {
+        let group = name.to_owned();
+        tabs = tabs.child(option(
+            s,
+            &format!("lab-filter-{name}"),
+            &format!("{name}  {count}"),
+            active == name,
+            move |st| st.lab.filter.clone_from(&group),
         ));
     }
-    if busy {
+    let entries: Vec<_> = l
+        .items
+        .iter()
+        .filter(|e| {
+            e.group() == active && (!voices || (e.voice && e.ready && !e.presets.is_empty()))
+        })
+        .collect();
+    let cols = columns.clamp(1, 3).min(entries.len().max(1));
+    let mut grid = row().w_full().items_start().gap(10.);
+    for i in 0..cols {
+        let mut stack = col().min_w(0.).grow(1.).gap(10.);
+        for e in entries.iter().skip(i).step_by(cols) {
+            stack = stack.child(tile(s, e))
+        }
+        grid = grid.child(stack);
+    }
+    let mut area = col().w_full().gap(12.).child(tabs);
+    if active == "Archive" {
+        area = area.child(note("These builds are available for inspection only."))
+    } else {
+        area = area.child(note(
+            "Shared weights count once on disk. VRAM and RAM show the range across runs.",
+        ))
+    }
+    area.child(grid).child(note("Times are medians after loading. TTFT measures the first text or audio token. First audio measures the first PCM block. RTF below 1 means faster than real time. Estimates use related runs."))
+}
+fn panel_body(s: &State) -> El {
+    let l = &s.lab;
+    let mut body = col().w_full().gap(10.);
+    let Some(e) = l.chosen() else {
+        return body.child(warn("Saved model unavailable. Choose a local build."));
+    };
+    body = body
+        .child(
+            text(e.name.clone())
+                .font(rune::TextStyle::new(18., 640.))
+                .color(ink())
+                .w_full()
+                .max_lines(2),
+        )
+        .child(note(e.detail.clone()));
+    if !e.ready {
+        return body.child(warn(
+            "This archived build has no compatible preview worker.",
+        ));
+    }
+    if l.job.is_some() {
         return body.child(note(
             "Running locally… Cold starts can take a minute. Keep Studio open.",
         ));
     }
     if e.voice {
-        if e.reference {
-            body = body.child(options(s, "voice", "Reference", &l.voice, &[("1", "Voice 1"), ("2", "Voice 2")]));
+        if !e.presets.is_empty() {
+            let entries: Vec<_> = e
+                .presets
+                .iter()
+                .map(|(id, label)| (id.as_str(), label.as_str()))
+                .collect();
+            body = body.child(options(s, "voice", "Voice presets", &l.voice, &entries));
         }
         if e.budget {
-            body = body.child(options(s, "budget", "GPU budget", &l.budget, &[("4", "4 GiB"), ("6", "6 GiB"), ("8", "8 GiB")]));
+            body = body.child(options(
+                s,
+                "budget",
+                "GPU budget",
+                &l.budget,
+                &[("4", "4 GiB"), ("6", "6 GiB"), ("8", "8 GiB")],
+            ))
         }
-        body = body.child(note("Short samples only. The worker keeps the sample and input in the local lab. Memory estimates exclude other apps."));
+        body = body.child(note(
+            "The local runner may keep your text and sample. Settings are saved for this model.",
+        ));
     } else {
         body = body
             .child(options(
@@ -596,9 +985,149 @@ fn panel_body(s: &State) -> El {
                 .max_lines(14),
         )
     }
-    body.child(note(
-        "Settings save on this PC. Live calls and Brain keep their existing models.",
+    let data = e.measurements(&l.budget);
+    let sample = if e.budget && e.budgets[&l.budget].is_object() {
+        format!("{} GiB budget", l.budget)
+    } else if e.budget {
+        "All budgets".into()
+    } else {
+        "Profile".into()
+    };
+    let mut resources = col()
+        .w_full()
+        .padding(12.)
+        .gap(8.)
+        .radius(9.)
+        .fill(panel())
+        .child(note(format!("{sample} · {}", origin(data))))
+        .child(stats(e, data));
+    if let Some(own) = e.own.filter(|own| *own < e.weights) {
+        resources = resources.child(note(if own == 0 {
+            "Uses shared weights. No additional checkpoint.".into()
+        } else {
+            format!(
+                "{} in this package. The total includes shared weights.",
+                disk(own)
+            )
+        }));
+    }
+    body.child(resources.child(note("VRAM shows peak memory reserved by the worker. RAM shows sampled process memory. Other apps use additional memory. Logical reads can include cached data.")))
+}
+fn link_target<'a>(s: &'a State, voice: &str) -> Option<&'a Entry> {
+    s.lab.items.iter().find(|e| {
+        e.ready
+            && e.voice
+            && !e.presets.is_empty()
+            && match voice {
+                "drama-3" => e.id == "echo",
+                "s2-pro" => e.id == "kiku-wave-pro",
+                _ => false,
+            }
+    })
+}
+pub(super) fn link(s: &State, voice: &str, from_models: bool) -> Option<El> {
+    let e = link_target(s, voice)?;
+    let id = e.id.clone();
+    let group = e.group().to_owned();
+    let label = if voice == "drama-3" {
+        "Tiny lab presets"
+    } else {
+        "Lab presets"
+    };
+    Some(model_action_button(
+        s,
+        &format!("lab-link-{from_models}-{voice}"),
+        label,
+        s.lab.job.is_none(),
+        move |st| {
+            st.lab.filter.clone_from(&group);
+            (if from_models {
+                Destination::Models(true)
+            } else {
+                Destination::Voices(true)
+            })
+            .visit(st);
+            st.lab.edit(&id);
+        },
     ))
+}
+
+fn lab_view(s: &State, columns: usize, voices: bool) -> El {
+    let l = &s.lab;
+    let editing = l.editing
+        && l.chosen()
+            .is_some_and(|e| !voices || (e.voice && e.ready && !e.presets.is_empty()));
+    let mut body=col().w_full().gap(12.)
+        .child(el().w_full().padding(10.).radius(8.).fill(oklcha(0.60,0.18,26.,0.12)).border(1.,oklcha(0.74,0.17,25.,0.5))
+            .child(warn("Not optimized yet · Local previews only. Live calls and Brain keep their existing models.")));
+    if let Some(active) = s.tts_view["models"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["id"] == s.tts_view["model"]))
+    {
+        body = body.child(note(format!(
+            "Live voice · {}",
+            active["label"].as_str().unwrap_or("Unknown")
+        )));
+    }
+    if l.failed {
+        body = body.child(warn(
+            "Settings unavailable. Check preferences.json and folder access, then reopen Studio.",
+        ))
+    }
+    if editing {
+        body = body
+            .child(row().w_full().child(model_action_button(
+                s,
+                "lab-back",
+                "Back to models",
+                l.job.is_none(),
+                |st| st.lab.editing = false,
+            )))
+            .child(panel_body(s));
+    } else {
+        body = body.child(gallery(s, columns, voices));
+    }
+    body
+}
+
+pub(super) fn voices(s: &State, columns: usize) -> El {
+    let mut page = col().w_full().gap(18.).child(page_title(
+        Tab::Voices,
+        "Choose a local voice or speech API and manage voice presets.",
+    ));
+    if s.lab
+        .items
+        .iter()
+        .any(|e| e.ready && e.voice && !e.presets.is_empty())
+    {
+        let mut tabs = row().w_full().gap(8.).flex_wrap().center_y();
+        for (key, name, show) in [
+            ("lab-live-voices", "Live voices", false),
+            ("lab-voice-presets", "Kiku Lab", true),
+        ] {
+            tabs = tabs.child(option(s, key, name, s.lab.voices == show, move |st| {
+                Destination::Voices(show).visit(st);
+            }))
+        }
+        page = page.child(tabs);
+        if s.lab.voices {
+            return page.child(card(
+                s,
+                "Kiku Lab  /  Voice presets",
+                lab_view(s, columns, true),
+            ));
+        }
+    }
+    page.child(tts_card(s))
+}
+
+pub(super) fn page_key(s: &State) -> String {
+    let open = (s.tab == Tab::Models && s.lab.open) || (s.tab == Tab::Voices && s.lab.voices);
+    if open {
+        format!("page-{}-lab-{}", s.tab.label(), s.lab.editing)
+    } else {
+        format!("page-{}", s.tab.label())
+    }
 }
 pub(super) fn models(s: &State, columns: usize) -> El {
     let mut page = col().w_full().gap(18.).child(page_title(
@@ -612,8 +1141,7 @@ pub(super) fn models(s: &State, columns: usize) -> El {
             ("lab-open", "Kiku Lab", true),
         ] {
             tab = tab.child(option(s, key, title, s.lab.open == show, move |st| {
-                st.lab.open = show;
-                st.lab.save_changes();
+                Destination::Models(show).visit(st);
             }));
         }
         if !s.lab.open {
@@ -625,7 +1153,11 @@ pub(super) fn models(s: &State, columns: usize) -> El {
         }
         page = page.child(tab);
         if s.lab.open {
-            return page.child(card(s, "Kiku Lab  /  Local previews", panel_body(s)));
+            return page.child(card(
+                s,
+                "Kiku Lab  /  Local previews",
+                lab_view(s, columns, false),
+            ));
         }
     }
     page.child(recommendations_section(s))
@@ -635,15 +1167,72 @@ pub(super) fn preview(s: &mut State, voice: bool) {
     s.tab = Tab::Models;
     s.lab = Lab::default();
     s.lab.open = true;
-    s.lab.items = catalog(
-        &json!({"models":[
-            {"id":"muse","name":"Kiku Muse","kind":"conversation","detail":"Conversation adapter · Built with Fish Audio","ready":true},
-            {"id":"context","name":"Kiku Muse Context","kind":"conversation","detail":"Follow-up training","ready":true},
-            {"id":"echo","name":"Kiku Echo Tiny","kind":"voice","detail":"40 layers · Built with Fish Audio","ready":true},
-            {"id":"small","name":"Kiku Echo Small","kind":"voice","detail":"40 layers","ready":true}
-        ]}),
-        true,
-    );
+    s.lab.editing = voice;
+    let presets = json!([{"id":"1","name":"Warm · EN"},{"id":"2","name":"Warm · DE"},{"id":"3","name":"Lively · EN"},{"id":"4","name":"Male · EN"},{"id":"5","name":"Male · DE"},{"id":"6","name":"Bass · EN"}]);
+    let mut rows = vec![];
+    for (id, name, format, size, lo, hi, ram, ttft, pcm, rtf, count) in [
+        (
+            "echo",
+            "Kiku Echo Tiny",
+            "Mixed precision",
+            47.87,
+            3.60,
+            7.72,
+            [7.36, 11.59],
+            287.,
+            332.,
+            0.885,
+            116,
+        ),
+        (
+            "small",
+            "Kiku Echo Small",
+            "NVFP4",
+            49.63,
+            3.60,
+            7.72,
+            [8.98, 13.06],
+            302.,
+            346.,
+            0.883,
+            102,
+        ),
+        (
+            "studio",
+            "Kiku Echo Studio",
+            "FP8 + BF16",
+            41.47,
+            5.84,
+            5.84,
+            [10.18, 10.18],
+            975.,
+            1078.,
+            2.346,
+            1,
+        ),
+    ] {
+        rows.push(json!({"id":id,"name":name,"family":"Echo","kind":"voice","format":format,"detail":format!("{format} · 40 layers · Built with Fish Audio"),"ready":true,"reference":id!="studio","budget":id!="studio","presets":presets,"weightBytes":(size*1e9) as u64,
+            "stats":{"count":count,"device":"RTX 5070","estimated":id=="studio","ttft":ttft,"pcm":pcm,"rtf":rtf,"vram":[lo,hi],"ram":ram}}));
+    }
+    rows.push(json!({"id":"wave","name":"Kiku Wave Fast","family":"Wave","kind":"voice","ready":true,"presets":presets,"budget":false}));
+    for (id, name) in [("muse", "Kiku Muse"), ("context", "Kiku Muse Context")] {
+        rows.push(json!({"id":id,"name":name,"family":"Muse","kind":"conversation","detail":"Conversation adapter · Built with Fish Audio","ready":true}));
+    }
+    rows.push(json!({"id":"early","name":"Kiku Muse v4","kind":"conversation","ready":false}));
+    for item in &mut rows {
+        if item["id"] == "echo" {
+            item["ownBytes"] = json!(6394466720u64);
+            item["budgets"] = json!({"6":{"device":"RTX 5070","estimated":false,"count":35,"vram":[5.32,5.88],"ram":[9.06,11.59],"ttft":294.,"pcm":334.,"rtf":0.918}});
+        } else if item["id"] == "small" {
+            item["ownBytes"] = json!(8157584960u64)
+        }
+    }
+    s.lab.items = catalog(&json!({"models":rows}), true);
+    if voice {
+        s.tab = Tab::Voices;
+        s.lab.voices = true;
+        s.tts_view = json!({"model":"amy","models":[{"id":"amy","label":"Amy"}]});
+    }
     s.lab.selected = if voice { "echo" } else { "muse" }.into();
     s.lab.query = TextEdit::new(if voice {
         "Welcome back."
@@ -693,6 +1282,7 @@ mod tests {
         lab.strength = "0.3".into();
         lab.voice = "2".into();
         lab.open = true;
+        lab.voices = true;
         lab.prompt = TextEdit::new("Kurze Sätze, bitte.");
         lab.query = TextEdit::new("Never persist this message");
         lab.context = json!({"history":[["private","answer"]]});
@@ -740,32 +1330,132 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn previews_are_separate_and_reachable_at_both_widths() {
-        for width in [340., 840.] {
+    fn cards_and_preset_controls_fit_at_both_widths() {
+        for width in [260., 840.] {
             for voice in [false, true] {
                 let mut s = State::default();
                 preview(&mut s, voice);
                 let mut rt = rune::Runtime::new(
                     s,
-                    |s: &State, _: &mut Cx<State>| panel_body(s),
-                    (width, 1200.),
+                    |s: &State, cx: &mut Cx<State>| {
+                        lab_view(s, if cx.window_size().0 > 500. { 3 } else { 1 }, false)
+                    },
+                    (width, 1800.),
                     rune::Env::new(true, 1.0),
                 );
                 rt.frame(0.);
-                for key in [
-                    "lab-select-muse",
-                    "lab-select-echo",
-                    "lab-query",
-                    "lab-run",
-                    "lab-clear",
-                ] {
-                    let r = rt.presented(key).unwrap().0;
+                let keys = if voice {
+                    vec![
+                        "lab-voice-6",
+                        "lab-query",
+                        "lab-run",
+                        "lab-budget-6",
+                        "lab-back",
+                    ]
+                } else {
+                    vec![
+                        "lab-filter-Echo",
+                        "lab-filter-Muse",
+                        "lab-select-echo",
+                        "lab-select-small",
+                        "lab-select-studio",
+                    ]
+                };
+                for key in keys {
+                    let r = rt.presented(key).unwrap_or_else(|| panic!("{key}")).0;
                     assert!(r[0] >= -0.1 && r[0] + r[2] <= width + 0.1, "{key} {r:?}");
                 }
-                assert_eq!(rt.presented("lab-prompt").is_some(), !voice);
-                assert_eq!(rt.presented("lab-budget-6").is_some(), voice);
             }
         }
+    }
+    #[test]
+    fn lab_profiles_survive_navigation_and_restart() {
+        let dir = directory();
+
+        let doc = json!({"models":(["one","two"].map(|id|json!({"id":id,"name":format!("Kiku {id}"),"kind":"voice","ready":true,"presets":[{"id":"1","name":"Warm"},{"id":"6","name":"Bass"}]})))});
+        write(&dir.join("catalog.json"), &doc).unwrap();
+        let mut l = Lab::from_dir(dir.clone());
+        l.voice = "6".into();
+        l.budget = "4".into();
+        assert!(l.save_changes());
+        l.edit("two");
+        assert_eq!(l.voice, "1");
+        l.budget = "8".into();
+        l.save_changes();
+        let mut l = Lab::from_dir(dir.clone());
+        l.edit("one");
+        assert_eq!((&l.voice[..], &l.budget[..]), ("6", "4"));
+        l.query = TextEdit::new("Hello");
+        let req = l.request(false).unwrap();
+        assert_eq!(req["voice"], "6");
+        assert!(req.get("profiles").is_none());
+        l.voice = "7".into();
+        assert!(l.request(false).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn presets_obey_capabilities_and_estimates_are_explicit() {
+        let mut s = State::default();
+        preview(&mut s, true);
+        assert!(link_target(&s, "drama-3").is_some());
+        assert!(link_target(&s, "not-fish").is_none());
+        assert_eq!(groups(&s.lab, true), vec![("Echo", 2), ("Wave", 1)]);
+        assert!(origin(&s.lab.items[2].stats).starts_with("Estimate"));
+        assert_eq!(memory(&json!([3.6, 7.72])), "3.60–7.72 GiB");
+        assert_eq!(memory(&json!([8, 3])), "—");
+        assert_eq!(disk(3_200_000_000), "3.20 GB");
+        assert!(presets(&json!({"kind":"voice","presets":[]})).is_empty());
+        assert!(presets(&json!({"kind":"voice","reference":false})).is_empty());
+        let echo = s.lab.chosen().unwrap();
+        assert_eq!(echo.presets.len(), 6);
+        assert_eq!(echo.measurements("6")["count"], 35);
+        assert_eq!(echo.measurements("8")["count"], 116);
+        assert!(s.lab.voices);
+    }
+    #[test]
+    fn api_form_and_live_selection_survive_lab_history() {
+        let mut s = State::default();
+        preview(&mut s, false);
+        seed_voice_api(&mut s);
+        s.brain_ui.dev = true;
+        s.animations = false;
+        let mut rt = rune::Runtime::new(s, view, (1180., 950.), rune::Env::new(true, 1.));
+        rt.use_clipboard(&rune::clipboard::memory());
+        rt.frame(0.);
+        for (i, key) in [
+            "tts-edit-api-elevenlabs",
+            "tts-api-voice",
+            "tts-api-keys",
+            "api-keys-voices",
+            "lab-voice-presets",
+            "history-back",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(rt.presented(key).is_some(), "missing {key}");
+            rt.click(key);
+            if i == 1 {
+                rt.paste("example-voice-id")
+            }
+            rt.frame((i + 1) as f64 * 0.4);
+            if i == 4 {
+                assert!(rt.state.lab.voices);
+                assert!(rt.presented("lab-select-echo").is_some())
+            }
+        }
+        assert!(!rt.state.lab.voices);
+        assert!(rt.presented("tts-api-voice").is_some());
+        assert_eq!(rt.state.tts_edit_model, "api-elevenlabs");
+        assert!(
+            rt.accessibility_json()
+                .to_string()
+                .contains("example-voice-id")
+        );
+        assert_eq!(rt.state.tts_view["model"], "api-fish");
+        rt.click("history-forward");
+        rt.frame(3.);
+        assert!(rt.state.lab.voices);
     }
     #[cfg(windows)]
     #[test]

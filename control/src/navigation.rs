@@ -55,6 +55,8 @@ pub(super) const GROUPS: &[(&str, &[Tab])] = &[
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Destination {
     Page(Tab),
+    Voices(bool),
+    Models(bool),
     Rules,
     Safety,
     Character,
@@ -72,6 +74,8 @@ impl Destination {
             Tab::Moderation => Rules,
             Tab::Personality if s.integrations.profile => ServerProfile,
             Tab::Personality => Character,
+            Tab::Voices if s.lab.has_presets() => Voices(s.lab.voices),
+            Tab::Models if s.lab.installed() => Models(s.lab.open),
             Tab::Settings => Settings(s.settings_section),
             Tab::TestCenter => Tests(s.test_center_view),
             _ => Page(tab),
@@ -81,6 +85,8 @@ impl Destination {
     fn tab(self) -> Tab {
         match self {
             Page(tab) => tab,
+            Voices(_) => Tab::Voices,
+            Models(_) => Tab::Models,
             Rules | Safety => Tab::Moderation,
             Character | ServerProfile => Tab::Personality,
             Settings(_) => Tab::Settings,
@@ -91,6 +97,10 @@ impl Destination {
     pub(super) fn label(self) -> &'static str {
         match self {
             Page(t) => t.label(),
+            Voices(true) => "Kiku Lab presets",
+            Voices(false) => "Live voices",
+            Models(true) => "Kiku Lab",
+            Models(false) => "Library",
             Rules => "Rules",
             Safety => "Safety",
             Character => "Character",
@@ -108,6 +118,8 @@ impl Destination {
     pub(super) fn glyph(self) -> &'static Icon {
         match self {
             Page(t) => tab_icon(t),
+            Voices(_) => tab_icon(Tab::Voices),
+            Models(_) => tab_icon(Tab::Models),
             Rules => &moderation::SHIELD,
             Safety => &integrations::SAFETY,
             Character => &ICON_PERSONALITY,
@@ -130,6 +142,8 @@ impl Destination {
         s.tab = self.tab();
         api_keys::navigate(s, self == Settings(SettingsSection::ApiKeys));
         match self {
+            Voices(lab) => s.lab.show_tab(true,lab),
+            Models(lab) => s.lab.show_tab(false,lab),
             Settings(section) => s.settings_section = section,
             Tests(view) => s.test_center_view = view,
             Rules | Safety => integrations::show_moderation(s, self == Safety),
@@ -145,7 +159,7 @@ impl Destination {
             return;
         }
         match self {
-            Page(Tab::Voices) => refresh_tts(s),
+            Voices(_) | Page(Tab::Voices) => refresh_tts(s),
             Tests(TestCenterView::LoadedModels) => refresh_resident(s),
             Tests(TestCenterView::VoiceTest) => refresh_test_studio(s),
             _ => {}

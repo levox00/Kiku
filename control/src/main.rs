@@ -1097,6 +1097,7 @@ fn tts_card(s: &State) -> El {
                     .on_press(move |st: &mut State| { st.tts_reference_editor = None; st.tts_edit_model = edit_id.clone(); st.tts_choose = false; st.tts_notice.clear(); st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new(""); })
                     .child(text(if edit_model == id { "Editing presets" } else { "Voice presets" }).font(type_::LABEL).color(ink()))));
             }
+            if let Some(button) = kiku_lab::link(s,&id,false) { item = item.child(button); }
             if selected && (!fish_voice::local_voice(&id) || available) { item = item.child(text("Active").font(type_::LABEL).color(ink())); }
             else if model["api"].is_object() {
                 item = item.child(text("Editing").font(type_::LABEL).color(dim()));
@@ -2286,18 +2287,19 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     if is_tts {
         let voice_id = m.id.trim_start_matches("tts-").to_string();
         let supports_presets = s.tts_view["models"].as_array().is_some_and(|models| models.iter().any(|v| v["id"].as_str() == Some(&voice_id) && (v["reference"].as_bool() == Some(true) || v["prompt"].as_bool() == Some(true))));
+        if let Some(button) = kiku_lab::link(s,&voice_id,true) { actions = actions.child(button); action_count += 1; }
         if m.id.starts_with("tts-api-") {
             actions = actions.child(model_action_button(s,&format!("model-api-{}",m.id),"API settings",true,
                 move |st: &mut State| {
                     speech_api::edit(st,&voice_id);
-                    Destination::Page(Tab::Voices).visit(st);
+                    Destination::Voices(false).visit(st);
                 }));
             action_count += 1;
         } else if supports_presets {
             actions = actions.child(model_action_button(s, &format!("model-voice-presets-{}", m.id), "Voice presets",true,move |st: &mut State| {
                 st.tts_reference_editor = None; st.tts_edit_model = voice_id.clone(); st.tts_choose = false; st.tts_notice.clear();
                 st.tts_preset_name = TextEdit::new(""); st.tts_transcript = TextEdit::new("");
-                Destination::Page(Tab::Voices).visit(st);
+                Destination::Voices(false).visit(st);
             }));
             action_count += 1;
         }
@@ -3435,9 +3437,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
             integrations::page(s, cx.window_size()),
         Tab::Models => kiku_lab::models(s, columns),
         Tab::TestCenter => test_center_page(s,cx.system_reduced_motion()),
-        Tab::Voices => col().w_full().gap(18.0)
-            .child(page_title(Tab::Voices, "Choose a local voice or speech API and manage voice presets."))
-            .child(tts_card(s)),
+        Tab::Voices => kiku_lab::voices(s,columns),
         Tab::Brain => return brain_ui::workspace(s, cx, compact),
         Tab::Personality => integrations::personality(s, compact, cx.window_size().0, cx.system_reduced_motion()),
         Tab::Waifu => waifu::page(s, cx.window_size().0, cx.system_reduced_motion()),
@@ -3451,7 +3451,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
     let fixed = matches!(s.tab,Tab::Settings | Tab::TestCenter | Tab::Moderation | Tab::Personality) || integrations::page_id(s.tab).is_some();
     let frame = col().grow(1.0).min_w(0.0).h_full().padding(if cx.window_size().0<670.0{16.0}else{26.0}).gap(18.0);
     let frame = if fixed {frame} else {frame.scroll(rune::ScrollSpec::default())};
-    frame.key(format!("page-{}",s.tab.label()))
+    frame.key(kiku_lab::page_key(s))
         .transition(page_transition(cx.system_reduced_motion()))
         .transition_motion(Curve::tween(0.18, Easing::EASE_OUT), Curve::tween(0.12, Easing::EASE_IN))
         .child(page)

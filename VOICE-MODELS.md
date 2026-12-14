@@ -1,6 +1,6 @@
 # Kiku: Voice-Modelle und Brain
 
-**Models → Kiku Lab** erscheint nur bei lokal eingerichteten [Forschungsmodellen](control/docs/MODELS.md#kiku-lab). Die rote Warnung markiert unfertige Varianten. Stimme, GPU-Budget, Modell und Persona-Einstellungen bleiben auf diesem PC gespeichert. Für Anrufe und Brain gelten weiterhin die regulären Modelle. Die Vorschau benötigt einen separaten lokalen Worker und eigene Modellgewichte.
+**Models → Kiku Lab** erscheint nur bei lokal eingerichteten [Forschungsmodellen](control/docs/MODELS.md#kiku-lab). Die Modellkarten zeigen Dateigröße, Speicherbedarf und verfügbare Messwerte. Über **Voices → Kiku Lab** erreichst du dieselben Stimmprofile. Die rote Warnung markiert unfertige Varianten. Stimme, GPU-Budget, Modell und Persona-Einstellungen bleiben auf diesem PC gespeichert. Für Anrufe und Brain gelten weiterhin die regulären Modelle. Die Vorschau benötigt einen separaten lokalen Worker und eigene Modellgewichte.
 
 Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den CPU-Brain-Builder. Der optionale E5-Embedding-Worker läuft ebenfalls auf der CPU. Im Duplex-Modus nutzt PersonaPlex ein eigenes Speech-to-Speech-Modell; der gemeinsame Brain-Dienst bleibt separat.
 
