@@ -3547,7 +3547,7 @@ fn initial() -> State {
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -4004,6 +4004,7 @@ fn main() {
             ("api-keys", api_keys::preview),
             ("channel-debug",channel_debug::preview),
             ("voice-api", seed_voice_api),
+            ("voice-openrouter", speech_api::preview_router),
             ("voice-drama", seed_voice_drama),
             ("voice-fish-settings", seed_fish_settings),
             ("voice-fish-ssd", seed_fish_ssd),

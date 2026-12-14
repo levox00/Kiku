@@ -14,6 +14,39 @@ const failure = status => [401,403].includes(status) ? 'Check the API key and vo
   [429,402].includes(status) ? 'Check your quota and retry later.' : 'The voice catalog is unavailable. Try Fetch again.';
 const stamp = key => createHash('sha256').update('kiku-voice-list\0'+key).digest('hex');
 
+// The public price feed has no unit field. Map reviewed model IDs to the
+// units on openrouter.ai/collections/text-to-speech-models and model pages.
+// A new ID or changed billing shape must not look artificially cheap.
+const characterModels = new Set([
+  'assemblyai/assemblyai-tts-1','assemblyai/assemblyai-tts-1-1','bytedance-seed/seed-tts-3-0',
+  'canopylabs/orpheus-3b-0.1-ft','deepgram/aura-2','deepgram/flux-tts',
+  'elevenlabs/eleven-flash-v2','elevenlabs/eleven-flash-v2.5','elevenlabs/eleven-multilingual-v2',
+  'elevenlabs/eleven-turbo-v2','elevenlabs/eleven-turbo-v2.5','elevenlabs/eleven-v3',
+  'elevenlabs/eleven-v3-conversational','elevenlabs/eleven-v4','elevenlabs/eleven-v4-turbo',
+  'hexgrad/kokoro-82m','heygen/heygen-voice-1','heygen/heygen-voice-1-turbo',
+  'microsoft/mai-voice-2','microsoft/mai-voice-2-flash','microsoft/mai-voice-2.1','microsoft/mai-voice-2.1-flash',
+  'minimax/speech-2.8-hd','minimax/speech-2.8-turbo','mistralai/voxtral-mini-tts-2603','mistralai/voxtral-mini-tts-3-0',
+  'qwen/qwen-audio-3.0-tts-flash','qwen/qwen-audio-3.0-tts-plus','qwen/qwen-audio-3.1-tts-plus',
+  'qwen/qwen3-tts-1.7b','sesame/csm-1b','speechify/simba-3.5','x-ai/grok-voice-tts-1.0',
+]);
+const tokenModels = new Set([
+  'google/gemini-2.5-pro-tts','google/gemini-2.5-flash-tts','google/gemini-3.1-flash-tts-preview',
+  'google/gemini-3.8-flash-lite-tts','google/gemini-3.8-flash-tts',
+  'qwen/qwen-audio-3.1-tts-flash','qwen/qwen-audio-3.1-tts-next',
+]);
+function speechPrice(id, pricing) {
+  const validRate=v=>(typeof v==='number'||(typeof v==='string' && /^\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(v))) &&
+    Number.isFinite(+v*1e6) && +v>=0;
+  if (!validRate(pricing?.prompt) || !validRate(pricing?.completion)) return;
+  if (Object.entries(pricing).some(([k,v])=>!['prompt','completion'].includes(k) && v!=='0' && v!==0))return;
+  const input=+pricing.prompt, output=+pricing.completion;
+  // Illustrative one-minute workload, not metered usage.
+  if (!input && !output) return {unit:'free',minute:0};
+  if (characterModels.has(id) && !output) return {unit:'characters',input,minute:input*900};
+  if (tokenModels.has(id) && output) return {unit:'tokens',input,output,minute:input*225+output*1500};
+  if (id==='bytedance-seed/seed-audio-1-5' && !input) return {unit:'seconds',output,minute:output*60};
+}
+
 export class SpeechCatalog {
   #cache=new Map();
   #jobs=new Map();
@@ -55,7 +88,7 @@ export class SpeechCatalog {
     if(openrouter)key=publicKey;
     const cached=this.get(id,key);
     if(!key)return {error:label+' · Add an API key in Settings first.'};
-    if(cached && !force)return cached;
+    if(cached && !force && (!openrouter || cached.pricesUpdated))return cached;
     if(this.#jobs.has(id))return {...cached,error:label+' · Fetch already in progress.'};
     const controller=new AbortController();
     this.#jobs.set(id,controller);
@@ -88,6 +121,7 @@ export class SpeechCatalog {
         if (clean && !voices.has(id)) voices.set(id,{id,name:clean,group});
       };
       let models=provider.models.slice(), limited=false, warning='';
+      let rates;
       if(openrouter){
         const result=await request('/api/v1/audio/speech/models');
         if(!Array.isArray(result?.data)){reason='Invalid speech model list.';throw new Error();}
@@ -102,6 +136,24 @@ export class SpeechCatalog {
           }
         }
         models=[...discovered].sort();
+        if(models.length){
+          const prices={};
+          try{
+            const feed=await request('/api/v1/models?output_modalities=speech');
+            for(const item of feed.data){
+              if(!discovered.has(item?.id))continue;
+              const rate=speechPrice(item.id,item.pricing);
+              if(rate)prices[item.id]=rate;
+            }
+          }catch{} // Prices are optional. Voice discovery can still succeed.
+          if(Object.keys(prices).length){
+            rates={prices,pricesUpdated:Date.now()};
+          }else{
+            const saved=Object.fromEntries(models.filter(id=>cached?.prices?.[id]).map(id=>[id,cached.prices[id]]));
+            rates={prices:saved,pricesUpdated:cached?.pricesUpdated??0,pricesStale:true};
+            warning='OpenRouter · Could not refresh prices. '+(Object.keys(saved).length?'Showing saved estimates.':'Models and voices are still available.');
+          }
+        }
       }else if(fish){
         for(const own of [true,false]){
           for(let page=1;page<=100;page++){
@@ -132,7 +184,7 @@ export class SpeechCatalog {
         }
       }
       if(!voices.size){reason='No voices returned. Check your library and read permissions.';throw new Error();}
-      const data={voices:[...voices.values()],models,limited,updated:Date.now()};
+      const data={voices:[...voices.values()],models,limited,...rates,updated:Date.now()};
       signal.throwIfAborted();
       if(this.dir){
         reason='Could not save voice list. Check the Studio data folder.';

@@ -97,8 +97,54 @@ test('empty catalogs and silent or missing PCM report actionable errors without 
   assert.equal(voices.view().speechError,null);
 });
 
+test('OpenRouter joins anonymous price data by exact compatible ID and survives pricing outages', async t=>{
+  const chars='hexgrad/kokoro-82m', tokens='google/gemini-2.5-flash-tts', seconds='bytedance-seed/seed-audio-1-5';
+  const ids=[chars,tokens,seconds,'demo/free','demo/missing','demo/unknown','demo/invalid'];
+  let calls=0,offline=false;
+  const {voices,config,root}=fixture(t,async (url,opts)=>{
+    calls++;
+    assert.deepEqual(opts.headers,{});
+    if(url.endsWith('/audio/speech/models'))return Response.json({data:ids.map(id=>({id,output_modalities:[
+      {type:'speech',supported_parameters:{response_format:{values:['pcm']},voice:{values:['River']}}}
+    ]}))});
+    assert.equal(url,'https://openrouter.ai/api/v1/models?output_modalities=speech');
+    if(offline)return new Response('private response',{status:503});
+    const rate=(id,prompt,completion)=>({id,pricing:{prompt,completion},description:'private response'});
+    return Response.json({data:[rate(seconds,'0','0.0025'),rate(chars,'0.00000099','0'),
+      rate('demo/free',0,0),rate('demo/unknown','0.001',0),rate('demo/invalid',null,0),
+      rate(tokens,'0.0000005','0.00001'),rate('demo/unlisted','0','0')]});
+  },{});
+  const provider='api-openrouter';
+  const list=await voices.speechCatalog(provider);
+  assert.equal(list.models.length,ids.length);
+  assert.equal(Object.keys(list.prices).length,4);
+  assert.equal(list.prices['demo/free'].minute,0);
+  assert.equal(list.prices[chars].minute,900*0.00000099);
+  assert.equal(list.prices[tokens].minute,225*0.0000005+1500*0.00001);
+  assert.equal(list.prices[seconds].minute,0.15);
+  const reopened=new TtsVoices(config);
+  assert.deepEqual((await reopened.speechCatalog(provider)).prices,list.prices);
+  assert.equal(calls,2);
+  offline=true;
+  const stale=await reopened.speechCatalog(provider,true);
+  assert.match(stale.warning,/saved estimates/);
+  assert.deepEqual(stale.prices,list.prices);
+  assert.equal(stale.pricesStale,true);
+  const file=join(root,'voices-api-openrouter.json');
+  const raw=readFileSync(file,'utf8');
+  assert.doesNotMatch(raw,/private response/);
+  const legacy=JSON.parse(raw);
+  delete legacy.prices;
+  delete legacy.pricesUpdated;
+  writeFileSync(file,JSON.stringify(legacy));
+  offline=false;
+  assert.deepEqual((await new TtsVoices(config).speechCatalog(provider)).prices,list.prices);
+  assert.equal(calls,6);
+});
+
 test('OpenRouter only pairs catalog voices with their own PCM model and keeps the key out of discovery',async t=>{
   const {voices,config}=fixture(t,async (url,opts)=>{
+    if(url.endsWith('?output_modalities=speech'))return Response.json({data:[]});
     if(url.endsWith('/models')){
       assert.deepEqual(opts.headers,{});
       const model=(id,voice,format)=>({id,output_modalities:[{type:'speech',supported_parameters:{

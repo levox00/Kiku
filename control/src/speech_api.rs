@@ -8,6 +8,9 @@ pub(super) struct VoiceForm {
     voice: TextEdit,
     search: TextEdit,
     model_page: usize,
+    model_search: TextEdit,
+    model_query: String,
+    order: ModelOrder,
     page: usize,
     query: String,
     fetch: Option<Fetch>,
@@ -27,6 +30,9 @@ impl VoiceForm {
             voice: TextEdit::new(""),
             search: TextEdit::new(""),
             model_page: 0,
+            model_search: TextEdit::new(""),
+            model_query: String::new(),
+            order: ModelOrder::Name,
             page: 0,
             query: String::new(),
             fetch: None,
@@ -54,9 +60,11 @@ impl VoiceForm {
         }
         self.provider = provider.to_string();
         self.model = api["model"].as_str().unwrap_or_default().into();
-        self.model_page = api["models"]
-            .as_array()
-            .and_then(|a| a.iter().position(|v| v == &self.model))
+        self.model_search = TextEdit::new("");
+        self.model_query.clear();
+        self.model_page = model_options(self, api)
+            .iter()
+            .position(|&id| id == self.model)
             .unwrap_or(0)
             / 6;
         self.voice = TextEdit::new(api["voice"].as_str().unwrap_or_default());
@@ -142,7 +150,16 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
                     s.api_voice.alert.clear();
                 }
                 if data["voices"].is_array() {
-                    s.api_voice.catalog = data;
+                    if s.api_voice.provider == "api-openrouter" && s.api_voice.catalog.is_null() {
+                        s.api_voice.catalog = data;
+                        s.api_voice.model_page = model_options(&s.api_voice, &Value::Null)
+                            .iter()
+                            .position(|&id| id == s.api_voice.model)
+                            .unwrap_or(0)
+                            / 6;
+                    } else {
+                        s.api_voice.catalog = data;
+                    }
                 }
             }
             _ => s.api_voice.alert = "Voice fetch failed. Check Studio and try again.".into(),
@@ -240,21 +257,25 @@ fn picker(s: &State) -> El {
             }
         )
     };
-    list = list.child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.)
-            .flex_wrap()
-            .child(text(count).font(type_::LABEL).color(muted()))
-            .child(model_action_button(
-                s,
-                "tts-api-fetch",
-                label,
-                (f.configured || f.provider == "api-openrouter") && !fetching,
-                |st| request(st, true),
-            )),
-    );
+    if f.provider == "api-openrouter" {
+        list = list.child(text(count).font(type_::LABEL).color(muted()));
+    } else {
+        list = list.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .flex_wrap()
+                .child(text(count).font(type_::LABEL).color(muted()))
+                .child(model_action_button(
+                    s,
+                    "tts-api-fetch",
+                    label,
+                    f.configured && !fetching,
+                    |st| request(st, true),
+                )),
+        );
+    }
     if rows.is_empty() {
         return list;
     }
@@ -367,6 +388,53 @@ pub(super) fn draft_matches(s: &State, id: &str) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn router_orders_unknown_last_and_keeps_draft_until_a_model_is_picked() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            col().w_full().child(tts_card(s))
+        }
+        for width in [340., 900.] {
+            let mut s = State::default();
+            preview_router(&mut s);
+            s.animations = false;
+            let f = &mut s.api_voice;
+            f.catalog["prices"]["demo/river"]["minute"] = serde_json::json!(0);
+            let low = model_options(f, &Value::Null);
+            assert_eq!(low[0], "demo/river");
+            assert_eq!(low.last(), Some(&"demo/north"));
+            let mut rt = rune::Runtime::new(s, scene, (width, 1600.), rune::Env::new(true, 1.));
+            rt.frame(0.);
+            for key in [
+                "tts-api-fetch",
+                "tts-sort-low",
+                "tts-sort-high",
+                "tts-sort-name",
+                "tts-model-search",
+                "tts-api-model-demo/sky",
+                "tts-api-use",
+            ] {
+                let [x, _, w, _] = rt.presented(key).expect(key).0;
+                assert!(x >= 0. && x + w <= width + 1., "{key} outside {width}");
+            }
+            rt.click("tts-sort-high");
+            rt.frame(0.1);
+            let f = &rt.state.api_voice;
+            let high = model_options(f, &Value::Null);
+            assert_eq!(high[0], "demo/glow");
+            assert_eq!(high.last(), Some(&"demo/north"));
+            assert_eq!(f.model, "demo/sky");
+            assert_eq!(f.voice.text, "Dawn");
+            rt.click("tts-api-model-demo/glow");
+            rt.frame(0.2);
+            let f = &mut rt.state.api_voice;
+            assert_eq!(f.model, "demo/glow");
+            assert!(f.voice.text.is_empty());
+            f.model_search = TextEdit::new("SKY");
+            assert_eq!(model_options(f, &Value::Null), vec!["demo/sky"]);
+            assert_eq!(rt.state.tts_view["model"], "api-fish");
+        }
+    }
+
+    #[test]
     fn speech_error_appears_during_call_and_stays_dismissed() {
         let mut s = State::default();
         seed_voice_api(&mut s);
@@ -393,6 +461,158 @@ pub(super) fn preview(s: &mut State) {
     ]});
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ModelOrder {
+    Name,
+    Lowest,
+    Highest,
+}
+
+fn minute(price: &Value) -> Option<f64> {
+    price["minute"]
+        .as_f64()
+        .filter(|n| n.is_finite() && *n >= 0.)
+}
+
+fn price_labels(price: &Value) -> (String, String) {
+    let Some(cost) = minute(price) else {
+        return ("Price unavailable".into(), "—".into());
+    };
+    let per_million = |key: &str| format!("${:.2}", price[key].as_f64().unwrap_or_default() * 1e6);
+    let rate = match price["unit"].as_str() {
+        Some("characters") => format!("{} / 1M characters", per_million("input")),
+        Some("tokens") => format!(
+            "{} in · {} out / 1M tokens",
+            per_million("input"),
+            per_million("output")
+        ),
+        Some("seconds") => format!(
+            "${:.4} / second",
+            price["output"].as_f64().unwrap_or_default()
+        ),
+        Some("free") => "Free".into(),
+        _ => "Price unavailable".into(),
+    };
+    let estimate = if cost == 0. {
+        "$0".into()
+    } else if cost < 0.00001 {
+        "< $0.00001".into()
+    } else {
+        format!("${cost:.5}")
+    };
+    (rate, estimate)
+}
+
+fn model_options<'a>(f: &'a VoiceForm, api: &'a Value) -> Vec<&'a str> {
+    let router = f.provider == "api-openrouter";
+    let query = f.model_search.text.trim().to_ascii_lowercase();
+    let mut options: Vec<_> = f.catalog["models"]
+        .as_array()
+        .filter(|_| router)
+        .or_else(|| api["models"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|m| !router || query.is_empty() || m.to_ascii_lowercase().contains(&query))
+        .collect();
+    if router {
+        let prices = &f.catalog["prices"];
+        options.sort_by(|&a, &b| {
+            use std::cmp::Ordering::*;
+            if f.order == ModelOrder::Name {
+                return a.cmp(b);
+            }
+            match (minute(&prices[a]), minute(&prices[b])) {
+                (Some(x), Some(y)) => {
+                    if f.order == ModelOrder::Lowest {
+                        x.total_cmp(&y)
+                    } else {
+                        y.total_cmp(&x)
+                    }
+                }
+                (Some(_), None) => Less,
+                (None, Some(_)) => Greater,
+                (None, None) => Equal,
+            }
+            .then_with(|| a.cmp(b))
+        });
+    }
+    options
+}
+
+fn router_filters(s: &State, count: usize) -> El {
+    let f = &s.api_voice;
+    let fetching = f.fetch.is_some();
+    let mut sort = row().w_full().flex_wrap().center_y().gap(6.);
+    for (key, label, order) in [
+        ("tts-sort-name", "Name", ModelOrder::Name),
+        ("tts-sort-low", "Lowest cost", ModelOrder::Lowest),
+        ("tts-sort-high", "Highest cost", ModelOrder::Highest),
+    ] {
+        let selected = order == f.order;
+        sort = sort.child(controls::tab(
+            s,
+            key,
+            selected,
+            el().h(28.)
+                .px(10.)
+                .radius(7.)
+                .center()
+                .role("button")
+                .label(label)
+                .focusable(true)
+                .press_on_return()
+                .on_press(move |st: &mut State| {
+                    st.api_voice.order = order;
+                    st.api_voice.model_page = 0;
+                })
+                .child(
+                    text(label)
+                        .font(type_::LABEL)
+                        .color(if selected { base() } else { ink() }),
+                ),
+        ));
+    }
+    let status = if f.catalog["pricesStale"] == true || f.catalog["error"].is_string() {
+        "Saved prices · Refresh unavailable"
+    } else {
+        "Estimated USD per minute"
+    };
+    col().w_full().gap(8.)
+        .child(row().w_full().center_y().flex_wrap().gap(8.)
+            .child(text(format!("{count} speech models")).font(type_::BODY).color(ink()))
+            .child(el().grow(1.).min_w(0.))
+            .child(model_action_button(s,"tts-api-fetch",if fetching{"Fetching…"}else{"Fetch models"}, !fetching,|st|request(st,true))))
+        .child(el().w_full().h(34.).px(10.).radius(8.).fill(panel()).border(1.,line()).center_y()
+            .child(text_input(&f.model_search,type_::BODY).key("tts-model-search").label("Search speech models")
+            .placeholder("Search by model or provider",dim()).color(ink()).w_full().single_line()
+            .on_edit(|st:&mut State|&mut st.api_voice.model_search)))
+        .child(sort)
+        .child(text(format!("{status} · 900 characters, 225 input and 1,500 output tokens or 60 seconds. Actual cost varies."))
+          .font(type_::LABEL).color(muted()).w_full().max_lines(6))
+}
+
+pub(super) fn preview_router(s: &mut State) {
+    seed_voice_api(s);
+    edit(s, "api-openrouter");
+    s.api_voice.order = ModelOrder::Lowest;
+    s.api_voice.catalog = serde_json::json!({
+        "models":["demo/alto","demo/river","demo/sky","demo/cedar","demo/luna","demo/glow","demo/north"],
+        "prices":{
+            "demo/alto":{"unit":"tokens","input":0.0000005,"output":0.00001,"minute":0.0151125},
+            "demo/river":{"unit":"characters","input":0.000002,"minute":0.0018},
+            "demo/sky":{"unit":"characters","input":0.000004,"minute":0.0036},
+            "demo/cedar":{"unit":"characters","input":0.000012,"minute":0.0108},
+            "demo/luna":{"unit":"characters","input":0.00002,"minute":0.018},
+            "demo/glow":{"unit":"seconds","output":0.0025,"minute":0.15}
+        },
+        "voices":[{"id":"Dawn","name":"Dawn","model":"demo/sky","group":"demo"},
+                  {"id":"Dusk","name":"Dusk","model":"demo/sky","group":"demo"}]
+    });
+    s.api_voice.model = "demo/sky".into();
+    s.api_voice.voice = TextEdit::new("Dawn");
+}
+
 pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
     let api = &row_data["api"];
     let configured = api["configured"] == true;
@@ -403,68 +623,118 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
     } else {
         "Add a key to use this provider."
     };
-    let mut models = row().w_full().flex_wrap().center_y().gap(8.0);
-    let choices = api["models"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let router = form.provider == "api-openrouter";
+    let mut models = if router {
+        col().w_full().gap(4.)
+    } else {
+        row().w_full().flex_wrap().center_y().gap(8.)
+    };
+    let choices = model_options(form, api);
     let pages = choices.len().div_ceil(6).max(1);
-    let page = form.model_page.min(pages - 1);
+    let page = if form.model_query != form.model_search.text {
+        0
+    } else {
+        form.model_page.min(pages - 1)
+    };
     let mut group = col().w_full().gap(6.);
-    if pages > 1 {
-        group = group
-            .child(
-                text(format!("Selected · {}", form.model))
-                    .font(type_::LABEL)
-                    .color(ink())
-                    .w_full()
-                    .max_lines(2),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .flex_wrap()
-                    .gap(6.)
-                    .center_y()
-                    .child(model_action_button(
-                        s,
-                        "model-prev",
-                        "Previous",
-                        page > 0,
-                        move |st| st.api_voice.model_page = page.saturating_sub(1),
-                    ))
-                    .child(
-                        text(format!("{} / {}", page + 1, pages))
-                            .font(type_::LABEL)
-                            .color(muted()),
-                    )
-                    .child(model_action_button(
-                        s,
-                        "model-next",
-                        "Next",
-                        page + 1 < pages,
-                        move |st| st.api_voice.model_page = page + 1,
-                    )),
-            );
+    if router {
+        group = group.child(router_filters(s, choices.len()));
+        if choices.is_empty() {
+            group = group.child(text("No matching models").font(type_::LABEL).color(muted()));
+        }
+        group = group.child(
+            text(format!("Selected · {}", form.model))
+                .font(type_::LABEL)
+                .color(ink())
+                .w_full()
+                .max_lines(3),
+        );
+    } else {
+        group = group.child(text("Speech model").font(type_::LABEL).color(muted()));
     }
-    for model in choices
-        .iter()
-        .skip(6 * page)
-        .take(6)
-        .filter_map(|m| m.as_str())
-    {
+    if pages > 1 {
+        group = group.child(
+            row()
+                .w_full()
+                .flex_wrap()
+                .gap(6.)
+                .center_y()
+                .child(model_action_button(
+                    s,
+                    "model-prev",
+                    "Previous",
+                    page > 0,
+                    move |st| {
+                        st.api_voice.model_query = st.api_voice.model_search.text.clone();
+                        st.api_voice.model_page = page.saturating_sub(1)
+                    },
+                ))
+                .child(
+                    text(format!("{} / {}", page + 1, pages))
+                        .font(type_::LABEL)
+                        .color(muted()),
+                )
+                .child(model_action_button(
+                    s,
+                    "model-next",
+                    "Next",
+                    page + 1 < pages,
+                    move |st| {
+                        st.api_voice.model_query = st.api_voice.model_search.text.clone();
+                        st.api_voice.model_page = page + 1
+                    },
+                )),
+        );
+    }
+    for &model in choices.iter().skip(6 * page).take(6) {
         let current = model == form.model;
-        let choice = model.to_string();
+        let choice = model.to_owned();
+        let fg = if current { base() } else { ink() };
+        let mut button = if router {
+            row().w_full().h(46.).gap(6.).center_y()
+        } else {
+            el().h(32.).center()
+        };
+        let mut label = choice.clone();
+        if router {
+            let (rate, estimate) = price_labels(&form.catalog["prices"][model]);
+            label = format!("{model}, {rate}, {estimate} estimated per minute");
+            button = button
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(2.)
+                        .child(
+                            text(choice.clone())
+                                .font(type_::LABEL)
+                                .w_full()
+                                .max_lines(1)
+                                .truncate()
+                                .color(fg),
+                        )
+                        .child(
+                            text(rate)
+                                .font(type_::LABEL)
+                                .w_full()
+                                .max_lines(1)
+                                .truncate()
+                                .color(if current { base() } else { muted() }),
+                        ),
+                )
+                .child(text(estimate).font(type_::BODY).color(fg));
+        } else {
+            button = button.child(text(choice.clone()).font(type_::LABEL).color(fg));
+        }
         models = models.child(controls::tab(
             s,
             &format!("tts-api-model-{model}"),
             current,
-            el().h(32.0)
-                .px(12.0)
-                .radius(8.0)
-                .center()
+            button
+                .px(10.)
+                .radius(8.)
                 .role("button")
-                .label(choice.clone())
+                .label(label)
                 .focusable(true)
                 .press_on_return()
                 .on_press(move |st: &mut State| {
@@ -475,12 +745,7 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
                     }
                     st.api_voice.model = choice.clone();
                     st.tts_notice.clear();
-                })
-                .child(
-                    text(model.to_string())
-                        .font(type_::LABEL)
-                        .color(if current { base() } else { ink() }),
-                ),
+                }),
         ));
     }
     let chosen = form.catalog["voices"]
@@ -503,7 +768,6 @@ pub(super) fn editor(s: &State, row_data: &serde_json::Value) -> El {
         .child(row().w_full().flex_wrap().center_y().gap(10.0)
             .child(text(key_status).font(type_::LABEL).color(muted()))
             .child(navigation::link(s,"tts-api-keys",Destination::Settings(SettingsSection::ApiKeys))))
-        .child(text("Speech model").font(type_::LABEL).color(muted()))
         .child(group.child(models))
         .child(picker(s))
         .child(text(field).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate())

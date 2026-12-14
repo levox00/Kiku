@@ -315,7 +315,15 @@ Cascade can stream speech from these providers without loading a local TTS model
 
 Fish Audio lists [your voices and the public catalog](https://docs.fish.audio/api-reference/endpoint/model/list-models) up to its visibility limit. The speech models in the table are built in. ElevenLabs supplies [available voices](https://elevenlabs.io/docs/api-reference/voices/search) and [speech models](https://elevenlabs.io/docs/api-reference/models/list). Catalog access requires read permissions. Fetching sends no speech text and generates no audio. Kiku stores names, IDs, groups, model choices and a key fingerprint locally under `data/companion-studio`. Keep that folder private.
 
-OpenRouter lists its public [speech models](https://openrouter.ai/api/v1/audio/speech/models) without sending your key. Choose a model before picking a voice. Switching models clears the draft voice. The key is required to synthesize speech. Kiku requests 24 kHz mono PCM playback and rejects other declared sample rates. Reference-only and prompt-only models are excluded.
+You can browse **Voices → OpenRouter API** before adding a key. **Fetch models** refreshes both the [speech model and voice list](https://openrouter.ai/api/v1/audio/speech/models) and [public prices](https://openrouter.ai/api/v1/models?output_modalities=speech) without sending credentials or generating speech. Studio saves the list locally. Use **Name**, **Lowest cost** or **Highest cost** and filter by model or provider. Sorting leaves the active voice unchanged.
+
+Each row shows the listed rate and an estimated cost in USD for one example minute. Kiku applies the [billing unit](https://openrouter.ai/collections/text-to-speech-models) for that model to 900 characters, 225 input plus 1,500 output tokens, or 60 seconds of audio. Your language, pace and tokenization affect the final bill. Models without a recognized rate or unit appear last in either cost order. If a price refresh fails, saved estimates are marked and the voice list remains usable.
+
+[![OpenRouter model search with sample rates, lowest cost selected and a separate voice picker](media/kiku-openrouter.png)](media/kiku-openrouter.png)
+
+The preview uses fictional models and prices. Verification covered a live public catalog refresh and simulated price outages. No paid synthesis was requested for this comparison.
+
+Choose a model before picking a voice. Switching models clears the draft voice. The key is required to synthesize speech. Kiku requests 24 kHz mono PCM playback and rejects other declared sample rates. Reference-only and prompt-only models are excluded.
 
 Cascade removes marked reasoning before speech. For API voices, it checks the complete generated reply before sending its text. This can increase the delay to first audio. Free-form commentary without a recognizable marker can still be spoken.
 
