@@ -22,7 +22,7 @@ If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-la
 
 > **First call**
 >
-> In **Call → Local microphone**, choose your microphone and playback device, then select **Start conversation**. Speak when the banner says **Listening**. Use **Leave call** to close the microphone.
+> In **Call → Local microphone**, choose your microphone and playback device, then select **Start conversation**. Speak when the banner says **Listening**. Use **Leave call** to close the microphone. In **Settings → Connection**, set your own Discord user ID to associate future microphone calls with your profile. Leave it empty for a private local profile. [Memory settings](docs/STUDIO.md#local-microphone)
 
 [![Overview with sample data showing the call controls, three voice stages and GPU memory.](docs/media/kiku-overview.png)](docs/STUDIO.md#desktop-tour)
 
@@ -100,7 +100,7 @@ In a private Nerve call, Kiku can [continue after a short “mhm”](control/doc
 
 **Cascade** transcribes speech, generates a reply and reads it aloud. **Duplex** handles audio directly, for example with Haru-4B Q6_K (5.61 GB). [Compare voice options](VOICE-MODELS.md).
 
-With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Parakeet keeps a separate audio stream for each speaker. [Group replies](control/docs/AUTONOMY.md#conversation) uses names and recent spoken replies to decide when Kiku should answer a question addressed to “you”. Guests can opt out with `/leave` and return with `/join`. **Auto memory** remains a separate choice for each person in `/memory studio`. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
+With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Parakeet keeps a separate audio stream for each speaker. [Group replies](control/docs/AUTONOMY.md#conversation) uses names and recent spoken replies to decide when Kiku should answer a question addressed to “you”. Guests can opt out with `/leave` and return with `/join`. Each person can privately check **Auto memory** with `/callstatus` and opt in with `/callstatus memory:true`. The choice persists on that server. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
 
 To investigate missed or repeated replies, open **Settings → Debug**. [Channel debugging](docs/STUDIO.md#channel-debugging) is off by default. It records local text and playback events for participating speakers in Discord Cascade calls.
 
@@ -133,7 +133,7 @@ In **Models → Conversation**, click **↓ Kiku rating** to rank individual dow
 
 ![Studio ranking individual 1–3B downloads with four skill scores and a short review on each card](docs/media/kiku-ratings.png)
 
-Studio preview with simulated installation status and scores from isolated local model runs.
+A checkmark identifies the selected edition. The outline follows the active card. The preview uses simulated installation status and scores from isolated local model runs.
 
 </details>
 

@@ -397,6 +397,12 @@ test('group addressing follows actual playout, other listeners, room changes and
   const {turn,hub,session,save,advance}=calls(t);
   const a=hub.autonomy;
   assert.equal(turn('Kommst du auch mit?'),'listen');
+  assert.equal(turn('Hallo, hörst du mich?'),'reply');
+  assert.equal(turn('Can you hear me?'),'reply');
+  assert.equal(turn('Who was just talking to you?'),'reply');
+  assert.equal(turn('Wer hat eben mit dir gesprochen?'),'reply');
+  assert.equal(turn('Kai, hörst du mich?'),'listen');
+  assert.equal(turn('Hörst du mich oder ihn besser?'),'listen');
   assert.equal(turn('Iku, wie geht es dir?'),'reply');
   assert.equal(turn('Kannst du das sehen?'),'listen'); // no audio yet
   assert.equal(turn('Kiku, can you hear me?'),'reply');
@@ -421,6 +427,8 @@ test('group addressing follows actual playout, other listeners, room changes and
   assert.equal(turn('Kai, kommst du?'),'reply');
   save('autonomy',{turns:'direct'});
   assert.equal(turn('Kiku ist heute ruhig.'),'listen');
+  assert.equal(turn('Can you hear me?'),'listen');
+  assert.equal(turn('Who was just talking to you?'),'listen');
   assert.equal(turn('Wie geht es dir, Kiku?'),'reply');
 });
 

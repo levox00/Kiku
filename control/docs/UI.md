@@ -6,6 +6,8 @@ The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL 
 
 For design decisions and review criteria, see the [UI hierarchy and recognition guidelines](UI_HIERARCHY.md) (German).
 
+On Windows the top-right controls keep their native minimize, maximize, restore and close actions. The close button has a red background. Checkmarks on model cards indicate the selected edition, even if its weights are unloaded.
+
 ## Windows taskbar
 
 <img src="../../docs/media/kiku-windows-icon.png" alt="Kiku Studio window icon with the white Kiku mark on a graphite tile" width="64" height="64">
@@ -45,6 +47,8 @@ After [installation and build](../../README.md#getting-started), open `KIKU-CONT
 Choose **Use microphone** or press **Esc** to clear your draft and skip bot setup on future launches. Open **Workspace → Call** or click the mode button in the title bar. Choose a microphone and playback device, then select **Start conversation**. Studio remembers both. During the call, check the input and output levels and the recognition status. Use **Leave call** to stop capture before switching modes. See the [local call guide](../../docs/STUDIO.md#local-microphone) for provider and output settings.
 
 ![Local microphone mode with System default selected and capture off](../../docs/media/kiku-local-call.png)
+
+Under **Settings → Connection → Target user**, enter your own Discord ID to associate local calls with your profile or clear it for a private profile. Changes apply at the next call. **Local microphone memory** controls private profiles. Server profiles keep their personal Discord setting.
 
 The Windows build enumerated real input devices. The host and audio tests used synthetic input and simulated inference. No live microphone conversation was recorded or tested.
 

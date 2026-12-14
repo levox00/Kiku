@@ -10,11 +10,15 @@ mod bridge;
 mod brain_ui;
 mod graph;
 mod controls;
+mod model_selection;
+#[cfg(windows)]
+mod caption;
 mod recommendations;
 mod navigation;
 mod dashboard;
 mod local_audio;
 mod local_call;
+mod local_memory;
 mod kiku_lab;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
@@ -347,7 +351,8 @@ struct State {
     target_touched: bool,
     target_saved: String,
     target_seen: String,
-    target_failed: String,
+    target_failed: Option<String>,
+    local_memory: local_memory::Memory,
     target_changed_at: f64,
     target_hint: String,
     // Live call details from /api/status (or a join response).
@@ -477,7 +482,8 @@ impl Default for State {
             target_touched: false,
             target_saved: String::new(),
             target_seen: String::new(),
-            target_failed: String::new(),
+            target_failed: None,
+            local_memory: local_memory::Memory::default(),
             target_changed_at: 0.0,
             target_hint: String::new(),
             call_channel: String::new(),
@@ -892,7 +898,14 @@ fn set_power(st: &mut State, field: &'static str, delta: i64) {
 }
 
 fn valid_discord_id(id: &str) -> bool {
-    (15..=22).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+    (17..=20).contains(&id.len()) && !id.starts_with('0') && id.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn target_save_due(s: &State, current: &str, now: f64) -> bool {
+    current != s.target_saved
+        && s.target_failed.as_deref() != Some(current)
+        && now - s.target_changed_at >= 1.0
+        && (!current.is_empty() || s.target_touched)
 }
 
 // Persist the Discord user ID: load the saved value once, then save it about a
@@ -900,6 +913,7 @@ fn valid_discord_id(id: &str) -> bool {
 fn sync_target_user(s: &mut State, now: f64) {
     if !s.target_loaded {
         if let Ok(v) = bridge::get("/api/target-user") {
+            s.local_memory.receive(&v);
             let saved = v["userId"].as_str().unwrap_or("").trim().to_string();
             s.target_saved = saved.clone();
             s.target_seen = s.target_user.text.trim().to_string();
@@ -915,9 +929,7 @@ fn sync_target_user(s: &mut State, now: f64) {
     if s.target_seen != current {
         s.target_seen = current.clone();
         s.target_changed_at = now;
-        if s.target_failed != current {
-            s.target_failed.clear();
-        }
+        s.target_failed = None;
     }
     if !current.is_empty() && !valid_discord_id(&current) {
         s.target_hint = "invalid Discord id".to_string();
@@ -926,20 +938,15 @@ fn sync_target_user(s: &mut State, now: f64) {
     if s.target_hint == "invalid Discord id" {
         s.target_hint.clear();
     }
-    if current == s.target_saved || current == s.target_failed || now - s.target_changed_at < 1.0 {
-        return;
-    }
-    // Empty only overwrites a saved id when the user actually cleared the field.
-    if current.is_empty() && !s.target_saved.is_empty() && !s.target_touched {
-        return;
-    }
+    if !target_save_due(s, &current, now) { return; }
     match bridge::post("/api/target-user", &serde_json::json!({ "userId": current.clone() })) {
-        Ok(_) => {
+        Ok(v) => {
+            s.local_memory.receive(&v);
             s.target_saved = current;
             s.target_hint = "saved".to_string();
         }
         Err(e) => {
-            s.target_failed = current;
+            s.target_failed = Some(current);
             s.target_hint = format!("save failed: {e}");
         }
     }
@@ -969,6 +976,7 @@ fn stepper_row(s: &State, title: &'static str, value: u32, field: &'static str) 
 fn refresh_settings(st: &mut State) {
     match bridge::get("/api/settings") {
         Ok(v) => {
+            st.local_memory.receive(&v);
             st.settings = v["settings"].as_array().cloned().unwrap_or_default().iter().map(|x| SettingRow {
                 key: x["key"].as_str().unwrap_or("?").to_string(),
                 value: match &x["current"] {
@@ -1078,11 +1086,16 @@ fn tts_card(s: &State) -> El {
             let id = model["id"].as_str().unwrap_or_default().to_owned();
             let title = model["label"].as_str().unwrap_or("Speech API").to_owned();
             let open = !s.tts_choose && edit_model == id;
-            sources = sources.child(controls::tab(s, &format!("tts-edit-{id}"), open,
-                el().h(32.0).px(12.0).radius(8.0).center().role("button").label(title.clone())
-                    .focusable(true).press_on_return()
-                    .on_press(move |st: &mut State| speech_api::edit(st,&id))
-                    .child(text(title).font(type_::LABEL).color(if open { base() } else { ink() }))));
+            let selected = s.tts_view["model"] == id;
+            let color = if open { base() } else { ink() };
+            let key = format!("tts-edit-{id}");
+            let mut tab = row().h(32.0).px(12.0).gap(5.0).radius(8.0).center().role("button")
+                .label(if selected { format!("{title} · Selected voice") } else { title.clone() })
+                .focusable(true).press_on_return()
+                .on_press(move |st: &mut State| speech_api::edit(st,&id));
+            if selected { tab = tab.child(icon(&controls::CHECK, 14.).color(color).a11y_hidden()); }
+            let tab = controls::tab(s, &key, open, tab.child(text(title).font(type_::LABEL).color(color)));
+            sources = sources.child(model_selection::outline(s, tab, selected && !open, 8.));
         }
         body = body.child(sources);
         if s.tts_choose || s.tts_view["model"] != edit_model {
@@ -1100,8 +1113,9 @@ fn tts_card(s: &State) -> El {
             let reference = model["reference"].as_bool().unwrap_or(false);
             let label = model["label"].as_str().unwrap_or("Voice").to_string();
             let detail = model["detail"].as_str().unwrap_or("").to_string();
-            let mut item = row().w_full().center().flex_wrap().gap(8.0).padding(10.0).radius(9.0).fill(panel())
-                .child(col().grow(1.0).min_w(0.0).gap(2.0)
+            let mut item = row().w_full().center().flex_wrap().gap(8.0).padding(10.0).radius(9.0).fill(panel());
+            if selected { item = item.child(model_selection::marker(s, "voice", &id, &label)); }
+            item = item.child(col().grow(1.0).min_w(0.0).gap(2.0)
                     .child(text(label).font(type_::BODY).color(ink()))
                     .child(text(detail).font(type_::LABEL).color(dim()).w_full().max_lines(2).truncate()));
             if s.tts_choose && (reference || model["prompt"].as_bool() == Some(true)) {
@@ -1149,6 +1163,7 @@ fn tts_card(s: &State) -> El {
                         move |st|run_model_job(st,"benchmark",&target)));
                 }
             }
+            item = model_selection::outline(s, item, selected, 9.);
             body = body.child(item.key(format!("voice-item-{id}")).transition(page_transition(!s.animations)));
         }
         if let Some(model) = models.iter().find(|m| !s.tts_choose && m["id"].as_str() == Some(edit_model)) {
@@ -2278,8 +2293,9 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     let use_enabled = !routed && ready && actionable && use_label != "Selected" && !busy_job && call_matches
         && !s.unload_pending && !s.model_switching && s.resident_models["unloadJob"]["running"]!=true;
     let can_benchmark = ready && actionable && !busy_job && !s.joined && !m.id.starts_with("tts-api-") && if is_asr { true } else if is_tts || is_embedding { m.active } else { m.loaded };
-    let mut heading = row().w_full().items_start().gap(6.0)
-        .child(text(title.to_string()).font(type_::BODY).color(ink()).grow(1.0).min_w(0.0).max_lines(2).truncate());
+    let mut heading = row().w_full().items_start().gap(6.0);
+    if m.active { heading = heading.child(model_selection::marker(s, "model", &m.id, &m.label)); }
+    heading = heading.child(text(title.to_string()).font(type_::BODY).color(ink()).grow(1.0).min_w(0.0).max_lines(2).truncate());
     if can_download(m) {
         let id = m.id.clone();
         let enabled = !busy_job;
@@ -2402,7 +2418,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     } else if let Some(rate) = m.benchmark["tokensPerSecond"].as_f64() {
         card=card.child(text(format!("{rate:.1} tokens/s")).font(micro_tok()).color(dim()));
     }
-    card
+    model_selection::outline(s, card, m.active, 9.)
 }
 
 /// Keep local paths legible on Windows and Unix without exposing long folders.
@@ -2485,13 +2501,8 @@ fn family_tile(s: &State, key: &str, title: &str, members: &[(&ModelRow, String)
     let mut chips = row().w_full().gap(4.0).flex_wrap();
     if members.len() > 1 {
         for (model, label) in members {
-            let active = model.id == selected.id;
             let chip = if model.id == "dialog-ministral3-3b-original" { "Original Q4" } else { label.as_str() };
-            let family_id = key.to_string();
-            let model_id = model.id.clone();
-            chips = chips.child(controls::compact(s, &format!("variant-{model_id}"), active, el().h(24.0).px(7.0).radius(6.0).center()
-                .on_press(move |st: &mut State| { st.model_choices.insert(family_id.clone(), model_id.clone()); })
-                .child(text(chip.to_string()).font(micro_tok()).color(if active { base() } else { muted() }))));
+            chips = chips.child(model_selection::variant(s, key, model, chip, model.id == selected.id));
         }
     }
     model_tile(s, selected, title, chips, cascade, pipeline)
@@ -3340,7 +3351,7 @@ fn connection_settings(s: &State) -> El {
             .child(navigation::link(s,"target-call",Destination::Page(Tab::Call))))
         .child(text("Join user connects to this person’s current voice channel. You can also choose a channel on the Call page.").font(type_::LABEL).color(dim()).w_full().max_lines(4));
     col().w_full().gap(16.0)
-        .child(card(s, "TARGET USER", target))
+        .child(card(s, "TARGET USER", target.child(local_memory::settings(s))))
         .child(discord_setup::card(s))
         .child(card(s, "CONNECTION", connection))
         .child(listening_card(s))
@@ -3601,7 +3612,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let (width, height) = cx.window_size();
     cx.reduced_motion(!s.animations || cx.system_reduced_motion());
     #[cfg(windows)]
-    cx.set_titlebar(rune::Titlebar::new(if width < 680.0 { 32.0 } else { 58.0 }));
+    {
+        cx.set_titlebar(rune::Titlebar::new(if width < 680.0 { 32.0 } else { 58.0 }));
+        cx.caption_color(ink());
+    }
     let chrome = cx.chrome_insets();
     let inset = chrome.leading + chrome.trailing;
     let narrow_frame = inset > 0.0 && width < 680.0;
@@ -3616,6 +3630,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         status_strip(s, width)
     };
+    #[cfg(windows)]
+    let header = caption::decorate(header, chrome);
     let compact = width < 860.0;
     let idle = if s.tab == Tab::Brain { brain_ui::idle_enabled(s, cx.system_reduced_motion()) }
         else { s.animations && !cx.system_reduced_motion() };
@@ -3795,7 +3811,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     s.poll_step = (s.poll_step + 1) % 4;
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
-        1 => {refresh_power(s); if s.tab==Tab::Settings && s.settings_section==SettingsSection::Debug {channel_debug::refresh(s);}},
+        1 => {refresh_power(s); local_memory::refresh(s); if s.tab==Tab::Settings && s.settings_section==SettingsSection::Debug {channel_debug::refresh(s);}},
         2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if s.joined || matches!(s.tab, Tab::Call | Tab::TestCenter | Tab::Settings | Tab::Voices | Tab::Models | Tab::Overview) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }

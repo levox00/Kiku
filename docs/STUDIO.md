@@ -381,7 +381,9 @@ After updating to v0.26.0, rebuild the desktop as in step 3 and restart Studio a
 3. Choose **Start conversation**. Wait for **Listening**, then check the input level as you speak. The status shows when Kiku recognizes speech. **Output level** shows audio sent to the device. If the meter moves and you hear nothing, check the selected device and Windows volume mixer. Headphones help prevent echo.
 4. The mode button in the title bar returns to **Call**. Use **Leave call** before changing devices or modes. Closing the window that started a local call ends it.
 
-The local call uses Cascade and a separate personal profile. It does not join a Discord channel or route speech to Discord actions. A connected bot can stay online. Configured external dialogue and speech providers can still receive data. For on-device inference, select local models for all three stages.
+**Settings → Connection → Target user** sets the microphone owner at the start of each call. Use your own Discord user ID. With a configured server, local calls use that server profile and its personal **Auto memory** setting. Use `/callstatus memory:true` on that server to opt in. With no server, the ID stays in a local profile. Clearing the ID selects the private local profile. For either private profile, turn on **Local microphone memory** here if you want to save future transcripts for Brain. A single microphone attributes every voice it picks up to its owner. Prior entries stay where they were.
+
+The local call uses Cascade. It does not join a Discord channel or route speech to Discord actions. A connected bot can stay online. Configured external dialogue and speech providers can still receive data. For on-device inference, select local models for all three stages.
 
 [![Call in local mode with the microphone off, the Windows input selector and Start conversation](media/kiku-local-call.png)](media/kiku-local-call.png)
 
@@ -478,7 +480,7 @@ In **Settings → Connection**, **Listen to everyone** automatically connects el
 
 1. For several microphones, select **Parakeet** under **Models → Speech recognition**. Native Nemotron currently supports the caller's microphone only. Parakeet supports up to eight active recognition streams by default. When someone joins an active solo Cascade call with everyone enabled, Kiku clears private context before continuing as a group.
 2. Guests can opt out with `/leave` for the rest of the session, including after rejoining the channel. Explicit `/join` resumes sharing. In list mode eligible guests use `/join`.
-3. Each speaker can turn on **Auto memory** in `/memory studio`. It starts off. In Cascade, changing this setting during a call applies to that speaker's active microphone. Kiku skips earlier speech when the speaker opts in. Turning it off stops new automatic capture. It leaves existing memories in place.
+3. Each speaker can check their own status with `/callstatus`. Use `/callstatus memory:true` to allow storage of future transcripts for Brain on this server and `/callstatus memory:false` to stop. The same **Auto memory** preference is available in `/memory studio`. It starts off. In Cascade, changing this setting during a call applies to that speaker's active microphone. Kiku skips earlier speech when the speaker opts in. Turning it off stops new automatic capture. It leaves existing memories in place.
 
 In Discord Cascade calls, each speaker has a separate Discord subscription, decoder, audio buffer, recognizer stream and timing history. Final transcripts retain their speaker IDs. Leaving discards the old stream. The shared conversation still includes what other people in the room said. Microphone echo can cause the same voice to reach two physical microphones. The native semi-full-duplex audio bridge mixes incoming audio.
 

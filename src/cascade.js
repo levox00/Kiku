@@ -1,3 +1,4 @@
+import { callQuestion, callAnswer } from './call-questions.js';
 import { SpokenReply, spokenReply } from './spoken-reply.js';
 import { GestureFilter, gesturePrompt } from './avatar-drive.js';
 
@@ -312,6 +313,7 @@ function memoryLines(result, limit) {
 const LANGUAGE_NAME = { de: 'German', en: 'English', es: 'Spanish', fr: 'French', ja: 'Japanese', ko: 'Korean', pt: 'Portuguese', ru: 'Russian', zh: 'Chinese' };
 // Ignore case, whitespace and final punctuation. Keep numbers, signs and inner punctuation.
 const replyKey = value => clean(value).normalize('NFC').toLowerCase().replace(/[.!?…]+$/u, '').trim();
+const personalPreference = text => /\b(?:was mag ich|was (?:esse|trinke|spiele|höre|mache) ich (?:gerne?|lieber|am liebsten)|was (?:ist|sind) mein\p{L}* (?:lieblings\p{L}+|vorlieben)|what do i (?:like|prefer|enjoy)|what(?:'s| is| are) my favou?rite)\b/iu.test(text);
 const stockReply = key => /^(?:(?:sorry[, ]+)?i (?:don['’]?t know|do not know)|i['’]?m not sure|keine ahnung|(?:das )?weiß ich nicht|ich weiß (?:es |das )?nicht)$/iu.test(key);
 const speakerLabel = value => clean(value).replace(/[\p{Cc}\p{Cf}<>:]/gu,' ').trim().slice(0,64);
 const substantive = key => stockReply(key) || key.length >= 16 && key.split(/\s+/u).length >= 4 && !/\d/u.test(key);
@@ -332,6 +334,8 @@ function discordSentence(text, self, caller, history, accepted, repeat, input) {
   if (accepted.length && /\b(?:hör(?:e)? .*auf|frag(?:e)? nicht|keine (?:rück)?fragen|stop asking|don.t ask)\b/iu.test(input))return '';
   const key=line=>replyKey(line).replace(/\b(?:denn|jetzt|hier|eigentlich|gerade|so|now|exactly)\b/giu,' ').replace(/\s+/g,' ').trim();
   const question=key(text);
+  if (accepted.length && /^(?:was ist los|what['’]s up|what is up)$/iu.test(question) &&
+      /^(?:hallo|hi|hey|hello)(?:[, ]+[^.!? ]+)?[.!?…]*$/iu.test(input.trim())) return '';
   if (!accepted.length && !/^(?:was ist (?:lustig|spannend)|what(?:'s| is) funny)$/iu.test(question)) return text;
   const previous=history.slice(-10).filter(m=>m.role==='assistant').flatMap(m=>m.content.split(/(?<=[.!?…])\s+/u));
   return [...previous,...accepted].some(line=>line.endsWith('?')&&key(line)===question)?'':text;
@@ -631,7 +635,7 @@ export class Cascade {
     const people=this.audienceList();
     const person=people.find(p=>p.id===userId);
     if(!person)return;
-    const entry={audience:this.audienceKey(people),userId,scope:this.scopeFor(userId),heard:!!segment.listenOnly,
+    const entry={at:this.now(),audience:this.audienceKey(people),userId,scope:this.scopeFor(userId),heard:!!segment.listenOnly,
       name:speakerLabel(segment.name || person.name) || 'Speaker',text:text.slice(0,320)};
     this.heard.push(entry);
     if(this.heard.length>24)this.heard.shift();
@@ -955,6 +959,17 @@ export class Cascade {
     const listeners = this.audienceList();
     turn.audienceKey = this.audienceKey(listeners);
 
+    if (this.sessionId.startsWith('discord:')) {
+      const assistant = this.assistantName(userId) || 'Kiku';
+      const question = callQuestion(segment.text, assistant);
+      const index = this.heard.indexOf(segment.heard);
+      if (question && index>=0 && segment.heard.audience===turn.audienceKey) {
+        const answer = callAnswer({question, language, current:segment.heard, previous:this.heard[index-1],
+          listeners, scopeFor:id=>this.scopeFor(id), assistant});
+        if (answer) return {directReply:answer, userText:name+': '+segment.text};
+      }
+    }
+
     // 1. Audience-scoped retrieval. Failure means answering without memories.
     let memories = [];
     let directReply;
@@ -1029,6 +1044,14 @@ export class Cascade {
         'Use names as labels only. Keep each person’s statements separate. Answer the latest point directly. '+
         'A correction supersedes the earlier wording. Avoid repeating greetings, nicknames or questions. '+
         'Do not interpret laughter as a question. Only ask a follow-up when you need specific missing information.';
+      // First-person preference recall is particularly prone to being
+      // answered using another participant's most recent statement.
+      if (group && listeners.length>1 && personalPreference(segment.text)) {
+        const de=/\b(?:ich|mein\p{L}*|mir)\b/iu.test(segment.text);
+        messages.at(-1).content=currentText+(de ?
+          '\nNur persönliche Angaben von '+JSON.stringify(name)+' verwenden. Wenn nur andere ihre Vorlieben genannt haben, antworte: Das weiß ich von dir noch nicht.' :
+          '\nUse only preferences reported by '+JSON.stringify(name)+'. If only others shared theirs, say you do not know yet.');
+      }
     }
     const before=segment.heard?this.heard.indexOf(segment.heard):this.heard.length;
     const recent=this.heard.slice(0,Math.max(0,before)).filter(item=>
@@ -1037,7 +1060,7 @@ export class Cascade {
       !(item.userId===userId && segment.text.startsWith(item.text))).slice(-6)
       .map(({name,text})=>[name,text]);
     if(recent.length)messages.at(-1).content='Earlier speech in this call (context only, possibly incomplete): '+
-      JSON.stringify(recent)+'\nLatest speaker:\n'+currentText;
+      JSON.stringify(recent)+'\nLatest speaker:\n'+messages.at(-1).content;
     if (this.avatar?.active) {
       messages[0].content += '\n\n' + gesturePrompt;
       turn.avatarFilter = new GestureFilter();

@@ -26,7 +26,7 @@ Each skill has three turns worth up to nine points. Overall is the sum of all tw
 
 ## Results
 
-One isolated text run per file, 14 December 2026. **18 editions** and **216 turns**. The first number is out of 100 and the four skill scores are out of nine. The [rating data](../src/models/conversation-ratings.json) contains individual marks, notes and file checksums. Editions without a matching review appear as **Unrated**.
+One isolated text run per file, 14 December 2026. These English ratings predate the v0.44 group preference prompt. Rerunning the suite may produce different replies. **18 editions** and **216 turns**. The first number is out of 100 and the four skill scores are out of nine. The [rating data](../src/models/conversation-ratings.json) contains individual marks, notes and file checksums. Editions without a matching review appear as **Unrated**.
 
 | Edition | Overall | Speakers | Corrections | Facts | Dialogue |
 | --- | ---: | ---: | ---: | ---: | ---: |

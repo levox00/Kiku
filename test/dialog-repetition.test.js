@@ -78,6 +78,51 @@ test('Discord speaker names and unaddressed remarks survive the next turn but ne
   assert.doesNotMatch(JSON.stringify(f.requests[1].messages),/Mira|bike is green/);
 });
 
+test('Discord audio checks and speaker questions use only the last live turn in this room',async()=>{
+  const f=fixture([]);
+  let time=0, lookups=0;
+  f.c.now=()=>time;
+  f.c.language=()=>'auto';
+  f.c.brain={retrieve:async()=>{lookups++;return [];}};
+  f.c.audience=()=>[{id:'a',name:'Sam'},{id:'b',name:'Mira'}];
+  f.c.beginSession({sessionId:'discord:test',group:true,ownerId:'a'});
+  f.c.onTranscript({userId:'b',text:'Good morning!',listenOnly:true});
+  await f.send('Wer hat gerade mit dir gesprochen?');
+  await f.send('Kiku, can you hear me?');
+  await f.send('Who was just talking to you?');
+  time+=91000;
+  await f.send('Who spoke last?');
+  f.c.audienceChanged();
+  await f.send('Wer hat eben mit dir geredet?');
+  f.c.audience=()=>[{id:'a',name:'Sam'},{id:'b',name:'<@12345678901234567>'}];
+  f.c.onTranscript({userId:'b',text:'One more thing.',listenOnly:true});
+  await f.send('Who just spoke?');
+  assert.deepEqual(f.spoken,['Zuletzt habe ich Mira gehört.','Yes, I can hear you.','I heard you last.',
+    "I'm not sure who spoke last.",'Das kann ich gerade nicht sicher zuordnen.',"I'm not sure who spoke last."]);
+  assert.equal(lookups,0);
+  assert.equal(f.requests.length,0);
+});
+
+test('Discord greetings skip stock questions but a follow-up to a real problem stays audible',async()=>{
+  const f=fixture([['Hi! What’s up?'],['Oh! What’s up?']]);
+  f.c.beginSession({sessionId:'discord:test',group:true,ownerId:'a'});
+  await f.send('Hi!');
+  await f.send('I have a problem.');
+  assert.deepEqual(f.spoken,['Hi!','Oh!','What’s up?']);
+});
+
+test('personal preference prompts distinguish the current speaker from listen-only speech',async()=>{
+  const f=fixture([['I don’t know yet.'],['Not sure.']]);
+  f.c.audience=()=>[{id:'a',name:'Sam'},{id:'b',name:'Mira'}];
+  f.c.beginSession({sessionId:'discord:test',group:true,ownerId:'a'});
+  f.c.onTranscript({userId:'b',text:'I like orange.',listenOnly:true});
+  await f.send('What is my favorite color?');
+  assert.match(f.requests[0].messages.at(-1).content,/Mira.*orange.*preferences reported by "Sam"/s);
+  assert.doesNotMatch(f.c.history.at(-2).content,/preferences reported/);
+  await f.send('Was trinke ich am liebsten?');
+  assert.match(f.requests[1].messages.at(-1).content,/Angaben von "Sam"/);
+});
+
 test('all Discord dialog backends identify themselves and omit recurring follow-ups before TTS',async()=>{
   for(const id of ['dialog-qwen35-heretic','another-model',null]){
     const f=fixture([['Gern geschehen, Nova! Was ist denn so lustig?'],['Verstanden. Was ist denn jetzt so lustig?'],['Ich bin Nova.']],id);

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { ensure, UserError } from './store.js';
+import { ensure, scope, UserError } from './store.js';
 import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames, trackParticipation } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
 import { NEMOTRON_BACKEND } from './nemotron.js';
@@ -12,6 +12,7 @@ export const liveCommands=[
   {name:'join',description:'Talk to Kiku. Your microphone is processed live; no audio recording is saved.'},
   {name:'leave',description:'Stop your participation or disconnect Kiku if you started the call'},
   {name:'callstatus',description:'Show the status of the live voice conversation',options:[
+    {type:5,name:'memory',description:'Let the host save my future transcripts for Brain on this server until I turn it off'},
     {type:5,name:'debug',description:'Allow or stop local text logs of my speech and Kiku replies for this connection (7 days)'}
   ]},
 ];
@@ -114,16 +115,17 @@ export class LiveCalls {
   callProfiles(scope){
     const current=this.lease.current;
     return this.studio.store.callProfiles(scope).filter(({userId})=>this.canListen(userId)&&
-      !(current?.guildId===scope.split(':')[0]&&current.profileOptOut.has(userId)));
+      !((current?.brainGuildId??current?.guildId)===scope.split(':')[0]&&current.profileOptOut.has(userId)));
   }
   activateMicProfile(s,user,mic,resumed=false){
-    const scope=`${s.guildId}:${user}`;
+    const guildId=s.brainGuildId??s.guildId;
+    const scope=`${guildId}:${user}`;
     if((this.canListen&&!this.canListen(user))||this.studio.store.profileRevoked?.(scope,user))return;
     const {name}=mic;
-    try{this.studio.store.notePerson(scope,{userId:user,name,transcript:null});this.onProfilesChanged?.(s.guildId);}
+    try{this.studio.store.notePerson(scope,{userId:user,name,transcript:null});this.onProfilesChanged?.(guildId);}
     catch{this.log('[Live] Could not record the participant.');}
     // The host checks personal memory settings before any service consent grant.
-    try{this.onConsent?.({guildId:s.guildId,userId:user,name,...(resumed?{resumed:true}:{})});}catch{}
+    try{this.onConsent?.({guildId,userId:user,name,...(resumed?{resumed:true}:{})});}catch{}
     mic.profileActive=true;
   }
   // Only ASR finals enter this path. Never wait for Discord before dialogue,
@@ -289,6 +291,22 @@ export class LiveCalls {
       canJoin:same&&s.group&&!s.closed&&!s.setupPending&&!s.swapping&&!joined&&!this.callerOnlyAsr,
     };
   }
+  async personalMemoryStatus(i,requested){
+    const {store}=this.studio;
+    const c={i,guild:i.guildId,user:i.user.id,s:scope(i.guildId,i.user.id)};
+    const revoked=store.profileRevoked?.(c.s,c.user);
+    let update='';
+    if(typeof requested==='boolean' && store.prefs(c.s).autoMemory!==requested){
+      ensure(!requested||!revoked,'Your Brain profile is revoked. Memory stays off.');
+      store.setPrefs(c.s,{autoMemory:requested});
+      // Reuse Memory Studio's per-microphone consent boundary, even during a call.
+      update=await this.studio.changed(c,'autoMemory');
+    }
+    if(revoked)return 'Off. Your Brain profile is revoked.';
+    const enabled=store.prefs(c.s).autoMemory===true;
+    return [enabled?'On for you on this server.':'Off for you on this server. Listening alone does not save Brain memories.',
+      'Use /callstatus memory:true to let the host store your future transcripts for Brain or memory:false to stop. This setting persists across calls.',update].filter(Boolean).join(' ');
+  }
   async handle(i){
     if(!isLiveCommand(i))return false;
     // The live commands use the same Components V2 envelope as the Studio
@@ -305,6 +323,9 @@ export class LiveCalls {
         const session=this.lease.current;
         const debug=this.channelDebug;
         const requested=i.options?.getBoolean?.('debug');
+        const memory=i.options?.getBoolean?.('memory');
+        ensure(typeof memory!=='boolean'||typeof requested!=='boolean','Change memory and debugging separately with /callstatus.');
+        const personal=await this.personalMemoryStatus(i,memory);
         if(typeof requested==='boolean'){
           ensure(session?.guildId===i.guildId && session.channelId===i.member?.voice?.channelId &&
             debug?.consent(session,i.user.id,requested),'Join a Cascade call with channel debugging enabled first.');
@@ -314,6 +335,7 @@ export class LiveCalls {
         await i.editReply({...render({title:'Live call',description:x.voiceChannel,fields:[
           {name:'Conversation',value:x.conversation},{name:'In call',value:x.inCall?'Yes':'No'},
           {name:'Can join',value:x.canJoin?'Yes':'No'},
+          {name:'Your automatic memory',value:personal},
           ...(logging?[{name:'Local text debugging',value:(debug.allowed(session,i.user.id)?'On for you. ':'Off for you. ')+
             'The host can review your transcript and Kiku’s replies for 7 days. Use /callstatus debug:true or debug:false.'}]:[]),
           {name:'Pipeline',value:x.pipeline==='cascade'?'3-layer cascade (ASR -> brain -> TTS)':'Semi-full-duplex (Haru speech model)'},
@@ -446,7 +468,10 @@ export class LiveCalls {
     try{m.subscription.destroy();}catch{}try{m.decoder.delete();}catch{}m.input.clear();
     // Guests can leave before the caller. Commit each mic once on detach.
     const seconds=Math.floor((m.activeMs??0)/1000);
-    if(seconds>0)try{this.studio.noteSession?.(s.guildId,user,seconds);}catch{this.log('[Live] Could not update friendship.');}
+    if(seconds>0)try{
+      const guildId=s.brainGuildId??s.guildId;
+      if(!this.studio.store?.profileRevoked?.(guildId+':'+user,user))this.studio.noteSession?.(guildId,user,seconds);
+    }catch{this.log('[Live] Could not update friendship.');}
   }
   async start(i,{group=false}={}){
     ensure(!this.unloadBusy(),'Models are unloading. Try again when it finishes.');

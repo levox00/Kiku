@@ -76,6 +76,24 @@ const STOPWORDS: &[&str] = &[
     "nein", "ok", "okay", "thanks", "danke", "hello", "hallo", "hi", "test", "mhm",
 ];
 
+// An exact quote can contain a dish, or even a whole unrelated clause,
+// without saying the speaker likes it. Only constrain DE/EN self-reports.
+#[rustfmt::skip]
+fn supports_food_preference(source: &str, quote: &str) -> bool {
+    if !contains(source, &[" i ", " my ", " for me ", " ich ", " mir ", " mein ", " meine "]) {
+        return true;
+    }
+    contains(quote, &[
+        " i like ", " i love ", " i enjoy ", " i prefer ", " my favorite ", " my favourite ",
+        " ich mag ", " mag ich ", " ich liebe ", " liebe ich ", " ich bevorzuge ",
+        " ich esse gern ", " ich esse gerne ", " esse ich gern ", " esse ich gerne ",
+        " ich esse am liebsten ", " am liebsten esse ich ", " mein lieblings", " meine lieblings",
+        " schmeckt mir ", " schmecken mir ",
+    ]) && !contains(quote, &[
+        " not ", " never ", " no longer ", " nicht ", " nie ", " kein ", " keine ", " keinen ",
+    ])
+}
+
 pub(crate) fn useful(c: &Candidate, source: &str) -> bool {
     let full = phrase_line(source);
     if contains(&full, UNSUITABLE) {
@@ -131,6 +149,13 @@ pub(crate) fn useful(c: &Candidate, source: &str) -> bool {
     // utterance. Speaking in a language is not a request to use it.
     if tokens(&c.predicate).any(|word| matches!(word, "language" | "languages" | "sprache"))
         && !contains(&quote, LANGUAGE_EVIDENCE)
+    {
+        return false;
+    }
+    if matches!(
+        c.predicate.rsplit("__").next(),
+        Some("likes_food" | "favorite_food" | "favourite_food" | "food_preference")
+    ) && !supports_food_preference(&full, &quote)
     {
         return false;
     }

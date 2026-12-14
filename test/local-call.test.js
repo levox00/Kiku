@@ -9,7 +9,8 @@ import {join} from 'node:path';
 import {loadConfig} from '../setup/config.mjs';
 import {LiveCalls} from '../src/live.js';
 import {FRAME_BYTES} from '../src/live-audio.js';
-import {startLocal, audioPipe, LOCAL_SPEAKER} from '../src/local-call.js';
+import {startLocal, audioPipe, localIdentity, LOCAL_SERVER, LOCAL_SPEAKER} from '../src/local-call.js';
+import {callMemory} from '../src/call-memory.js';
 
 const temp=t=>{
   const dir=mkdtempSync(join(tmpdir(),'kiku-mic-'));
@@ -27,11 +28,13 @@ test('local launch needs no .env and passes no Discord credentials',t=>{
   const app=loadConfig(root,{local:true});
   assert.equal(app.token,'');
   assert.equal(app.guild,'');
+  assert.equal(app.localBrainGuild,'12345678901234567');
   assert.deepEqual(app.operators,[]);
   assert.equal(app.entry,join(root,'setup','studio-host.mjs'));
 });
 
-test('host starts without login, serves the desktop and protects microphone access',t=>{
+for(const configuredGuild of ['', '12345678901234567'])
+test('host needs no login and pins the saved microphone owner '+(configuredGuild?'with':'without')+' a guild',t=>{
   const dir=temp(t);
   const host=new URL('../setup/studio-host.mjs',import.meta.url);
   const source=`
@@ -44,6 +47,14 @@ test('host starts without login, serves the desktop and protects microphone acce
     import cp from 'node:child_process';
     import {syncBuiltinESMExports} from 'node:module';
     import {LiveCalls} from './src/live.js';
+    import {BrainClient} from './src/brain-client.js';
+    import {LOCAL_SERVER,LOCAL_SPEAKER} from './src/local-call.js';
+    const owner='300000000000000001',other='300000000000000002';
+    const scope=(process.env.KIKU_LOCAL_BRAIN_GUILD||LOCAL_SERVER)+':'+owner;
+    const grants=[],segments=[],snapshots=[];
+    BrainClient.prototype.grant=async args=>grants.push(args);
+    BrainClient.prototype.ingestCallSegment=async args=>segments.push(args);
+    BrainClient.prototype.snapshot=async args=>{snapshots.push(args);return {nodes:[],edges:[],revision:1};};
     process.chdir(process.env.HARU_DATA_DIR);
     // Keep the real host, lease, bridge and packet handlers. Replace hardware
     // and inference in this disposable process before the first request.
@@ -93,9 +104,11 @@ test('host starts without login, serves the desktop and protects microphone acce
     assert.match(after.join.error,/microphone/);
     live.ensureCascadeModels=async()=>{};
     live.notifyBrain=()=>{};
-    live.onConsent=live.onProfilesChanged=null;
+    live.studio.store.bootstrap(scope);
+    if(process.env.KIKU_LOCAL_BRAIN_GUILD)live.studio.store.setPrefs(scope,{autoMemory:true});
+    live.studio.store.notePerson(scope,{userId:owner,name:'Jules'});
     live.asr.prewarmCohere=()=>{};
-    live.asr.tap=()=>{captured=true;};
+    live.asr.tap=(id,pcm,name)=>{captured={id,name};};
     const post=async(path,payload)=>(await fetch(base+path,{method:'POST',headers,body:JSON.stringify(payload)})).json();
     const catalogBody={action:'catalog',id:'api-fish'};
     assert.equal((await fetch(base+'tts',{method:'POST',body:JSON.stringify(catalogBody)})).status,401);
@@ -105,22 +118,68 @@ test('host starts without login, serves the desktop and protects microphone acce
     assert.ok(!JSON.stringify(library).includes('fixture-token'));
     assert.equal((await get('tts')).model,previous);
     assert.equal(lookups,2);
-    const started=await post('call/local',{device:'default',pid:process.pid});
+    const memory='brain/local-memory';
+    assert.equal((await fetch(base+memory)).status,401);
+    assert.equal((await fetch(base+memory,{method:'POST',body:'{}'})).status,401);
+    assert.equal((await (await fetch(base+'settings')).json()).localMemory,undefined);
+    const initial=(await get('settings')).localMemory;
+    assert.equal(initial.available,true);
+    assert.equal(initial.enabled,false);
+    assert.equal(initial.userId,'');
+    assert.equal((await post(memory,{userId:'',enabled:true})).localMemory.enabled,true);
+    const linked=(await post('target-user',{userId:owner})).localMemory;
+    assert.equal(linked.userId,owner);
+    assert.equal((await post(memory,{userId:'',enabled:false})).ok,undefined);
+    if(process.env.KIKU_LOCAL_BRAIN_GUILD){
+      assert.equal(linked.available,false);
+      assert.match(linked.reason,/callstatus/);
+      assert.ok((await post(memory,{userId:owner,enabled:false})).error);
+      assert.equal(live.studio.store.prefs(scope).autoMemory,true);
+    }else{
+      assert.equal(linked.enabled,false);
+      assert.equal((await post(memory,{userId:owner,enabled:true})).localMemory.enabled,true);
+    }
+    const started=await post('call/local',{device:'default',pid:process.pid,userId:other,guildId:other});
     assert.ok(started.call.local && started.pending);
     for(let n=0;n<20&&!live.lease.current?.audioPipe;n++)await new Promise(r=>setTimeout(r,10));
     assert.equal((await get('status')).call.ready,true);
+    assert.equal(live.lease.current.guildId,LOCAL_SERVER);
+    assert.equal(live.lease.current.owner,owner);
+    assert.deepEqual(grants,[{scope,userId:owner,name:'Jules'}]);
+    assert.equal(live.canListen(other),false);
+    assert.equal((await post('target-user',{userId:other})).localMemory.userId,owner);
+    assert.equal(live.asr.scopeFor(owner),scope);
+    assert.equal(live.cascade.scopeFor(other),'');
+    live.cascade.ingest({userId:owner},'My cat is called Mochi.');
+    live.cascade.ingest({userId:other},'Someone else.');
+    await get('brain/snapshot');
+    assert.equal(snapshots.at(-1).scope,scope);
+    assert.deepEqual(snapshots.at(-1).users,[owner]);
+    assert.equal(segments.length,1);
+    assert.equal(segments[0].scope,scope);
+    assert.equal(segments[0].speaker,owner);
+    assert.ok(segments[0].session.startsWith('local:'));
+    if(!process.env.KIKU_LOCAL_BRAIN_GUILD){
+      assert.equal((await post(memory,{userId:owner,enabled:false})).localMemory.enabled,false);
+      live.cascade.ingest({userId:owner},'This must not be stored.');
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(segments.length,1);
+    }
     worker.stdout.write(Buffer.concat([Buffer.from([1]),Buffer.alloc(960,40)]));
-    assert.ok(captured);
+    assert.deepEqual(captured,{id:owner,name:'Jules'});
     assert.ok((await get('status')).call.level>0);
     assert.equal((await (await fetch(base+'status')).json()).call.level,undefined);
     assert.equal((await post('call/local/end',{})).call.inCall,false);
+    assert.equal((await post('target-user',{userId:''})).localMemory.enabled,true);
+    await get('brain/snapshot');
+    assert.equal(snapshots.at(-1).scope,LOCAL_SERVER+':'+LOCAL_SPEAKER);
     assert.ok(worker.killed);
     console.log('Local host verified');
     process.exit(0);
   `;
   const r=spawnSync(process.execPath,['--input-type=module','-e',source],{encoding:'utf8',timeout:30000,windowsHide:true,
     env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:dir,TMP:dir,HOME:dir,
-         KIKU_LOCAL_HOST:'1',KIKU_FISH_API_KEY:'fixture-token',KIKU_STUDIO_SESSION:'a'.repeat(32),HARU_DATA_DIR:dir,CUDA_VISIBLE_DEVICES:'-1'}});
+         KIKU_LOCAL_HOST:'1',KIKU_LOCAL_BRAIN_GUILD:configuredGuild,KIKU_FISH_API_KEY:'fixture-token',KIKU_STUDIO_SESSION:'a'.repeat(32),HARU_DATA_DIR:dir,CUDA_VISIBLE_DEVICES:'-1'}});
   assert.ifError(r.error);
   assert.equal(r.status,0,r.stderr.slice(-1400));
   assert.match(r.stdout,/Local host verified/);
@@ -157,6 +216,44 @@ function fixture(t) {
   return {live,events};
 }
 const opts={device:'default',pid:process.pid};
+test('a missing or invalid saved owner stays entirely private, even with a configured server',()=>{
+  for(const targetUserId of [undefined,'','123','not-an-id',LOCAL_SPEAKER,LOCAL_SERVER,123456789012345678]){
+    assert.deepEqual(localIdentity({targetUserId,guildId:'12345678901234567'}),{owner:LOCAL_SPEAKER,brainGuildId:LOCAL_SERVER});
+  }
+});
+
+test('local memory processing respects opt-in, revocation and the exact offline owner scope',async t=>{
+  const {live}=fixture(t);
+  const identity={targetUserId:'300000000000000001',guildId:'300000000000000002'};
+  const scope=identity.guildId+':'+identity.targetUserId;
+  const {store}=live.studio;
+  const calls=[],sessions=[];
+  let enabled=false,revoked=false;
+  store.prefs=key=>({autoMemory:enabled&&key===scope});
+  store.profileRevoked=()=>revoked;
+  live.studio.noteSession=(...args)=>sessions.push(args);
+  const client={grant:async()=>{},ingestCallSegment:async args=>calls.push(args),status:async()=>({}),process:async args=>calls.push(args)};
+  const memory=callMemory({current:()=>live,store,client,liveProcessing:true,batchMs:5});
+  live.onConsent=memory.onConsent;
+  const s=await startLocal(live,{...opts,identity,open:async()=>({close(){}})});
+  const segment={speaker:s.owner,scope,session:'local:1',text:'My bike is blue.',atMs:Date.now()};
+  await memory.ingest(segment);
+  assert.equal(calls.length,0);
+  enabled=true;
+  await memory.changed({domain:'autoMemory',userId:s.owner,guildId:identity.guildId});
+  segment.atMs=Date.now();
+  await memory.ingest({...segment,scope:LOCAL_SERVER+':'+s.owner});
+  await memory.ingest(segment);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.deepEqual(calls,[segment,{scope,session:'local:1',timeoutMs:125000}]);
+  revoked=true;
+  await memory.ingest(segment);
+  assert.equal(calls.length,2);
+  revoked=false;
+  s.mics.get(s.owner).activeMs=2500;
+  await live.stop(s,'done');
+  assert.deepEqual(sessions,[[identity.guildId,s.owner,2]]);
+});
 test('one-person call isolates Discord and clocks synthetic mic and Cascade playback',async t=>{
   const {live,events}=fixture(t);
   let audio;

@@ -582,7 +582,7 @@ fn option(
             .radius(7.)
             .key(key)
             .fill(ink())
-            .child(text(format!("✓ {label}")).font(type_::LABEL).color(base()));
+            .child(text(label.to_owned()).font(type_::LABEL).color(base()));
     }
     model_action_button(s, key, label, s.lab.job.is_none(), action)
 }
@@ -756,7 +756,7 @@ fn tile(s: &State, e: &Entry) -> El {
     } else if e.calls {
         s.tts_view["model"] == "kiku-lab" && s.tts_view["lab"]["model"] == e.id
     } else {
-        e.id == l.selected && !e.voice
+        false // Opening a preview does not assign a model to a call.
     };
     let accent = if selected { s.tint.accent() } else { muted() };
     let id = e.id.clone();
@@ -785,7 +785,7 @@ fn tile(s: &State, e: &Entry) -> El {
                 .truncate(),
         );
     if selected {
-        header = header.child(text("✓").color(accent).font(type_::BODY))
+        header = header.child(model_selection::marker(s, "lab", &id, &e.name));
     }
     let tag = if !e.ready {
         "Archived".into()
@@ -812,10 +812,7 @@ fn tile(s: &State, e: &Entry) -> El {
         .gap(9.)
         .radius(11.)
         .fill(panel())
-        .border(
-            if selected { 1.5 } else { 1. },
-            if selected { accent } else { line() },
-        )
+        .border(1., line())
         .child(header)
         .child(
             text(format!("{}  /  {tag}", e.format))
@@ -878,9 +875,10 @@ fn tile(s: &State, e: &Entry) -> El {
             },
         ));
     }
-    body.child(actions.child(model_action_button(
+    body = body.child(actions.child(model_action_button(
         s, &format!("lab-select-{id}"), title, l.job.is_none(), move |st| st.lab.edit(&id),
-    )))
+    )));
+    model_selection::outline(s, body, selected, 11.)
 }
 // Each build has one home. Keep text experiments and the archive separate
 // from voice models with editable presets.

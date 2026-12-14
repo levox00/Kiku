@@ -8,7 +8,15 @@ import { FRAME_BYTES, PcmQueue, trackParticipation } from './live-audio.js';
 // Reserved profile keys with leading zeroes can never be real Discord snowflakes.
 export const LOCAL_SERVER='00000000000000000';
 export const LOCAL_SPEAKER='00000000000000001';
-const name='You';
+const snowflake=/^[1-9]\d{16,19}$/;
+
+// Only the saved desktop identity may choose this scope. The transport stays
+// on LOCAL_SERVER so Discord commands and voice events cannot enter the call.
+export function localIdentity({targetUserId,guildId}={}) {
+  const owner=typeof targetUserId==='string' && snowflake.test(targetUserId)?targetUserId:LOCAL_SPEAKER;
+  const brainGuildId=owner!==LOCAL_SPEAKER && typeof guildId==='string' && snowflake.test(guildId)?guildId:LOCAL_SERVER;
+  return {owner,brainGuildId};
+}
 const failed='Local audio stopped. Check microphone access, the selected input and Windows playback device.';
 
 // The audio worker uses pipes only. Each packet is a ready byte, a microphone
@@ -75,23 +83,29 @@ export function audioPipe({device,output='default',signal,onMic,onPull,onFailure
   });
 }
 
-export async function startLocal(live,{device,output='default',pid,open=audioPipe,report=()=>{},exists=processExists}) {
+export async function startLocal(live,{device,output='default',pid,identity,open=audioPipe,report=()=>{},exists=processExists}) {
   ensure(typeof output==='string' && output.length<=512 &&
     (output==='default'||/^wasapi:[^\p{Cc}]+$/iu.test(output)),'Choose an available playback device.');
   ensure(typeof device==='string' && device.length<=512 &&
     (device==='default'||/^wasapi:[^\p{Cc}]+$/iu.test(device)),'Choose an available microphone.');
   ensure(Number.isSafeInteger(pid) && pid>0 && pid<=2147483647 && exists(pid),'Open Studio to start the microphone.');
   ensure(!live.busy && !live.closing && !live.previewBusy() && !live.unloadBusy(),'Finish the current call or model operation first.');
-  const s=live.lease.begin(LOCAL_SERVER,LOCAL_SPEAKER,'local');
-  Object.assign(s,{local:true,studioPid:pid,pipeline:'cascade',setupPending:true,setupAbort:new AbortController(),
+  // Pin the owner at call start, even if Settings changes during recognition.
+  const {owner,brainGuildId}=localIdentity(identity);
+  const scope=brainGuildId+':'+owner;
+  const s=live.lease.begin(LOCAL_SERVER,owner,'local');
+  Object.assign(s,{local:true,brainGuildId,studioPid:pid,pipeline:'cascade',setupPending:true,setupAbort:new AbortController(),
     lastActivity:Date.now(),state:'Preparing voice models',level:0});
   const signal=s.setupAbort.signal;
   const current=()=>!s.closed && live.lease.current===s && !signal.aborted;
   const fail=reason=>{if(current()){report(reason);void live.stop(s,reason);}};
   s.metrics=setInterval(()=>{if(!exists(pid))fail('Studio closed.');},500);
-  const mic={name,input:new PcmQueue()};
   try{
-    live.studio.store.bootstrap(LOCAL_SERVER+':'+LOCAL_SPEAKER);
+    const store=live.studio.store;
+    store.bootstrap(scope);
+    // Keep an existing Discord display name across offline microphone calls.
+    const name=(owner!==LOCAL_SPEAKER && store.callProfiles?.(scope).find(p=>p.userId===owner)?.name)||'You';
+    const mic={name,input:new PcmQueue()};
     s.mics.set(s.owner,mic);
     ensure(live.asr.resume()!==false && live.asr.enabled,'Wait for speech recognition to finish unloading.');
     live.asr.prewarmCohere?.(s.owner,signal);

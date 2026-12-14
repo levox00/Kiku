@@ -59,6 +59,8 @@ Bei **Conversation** und **Brain building** speichert Kiku **Share if verified**
 
 ## Gesprächsdiagnose
 
+Bei **Local microphone** gilt die unter **Settings → Connection → Target user** gespeicherte Discord-ID ab dem nächsten Anruf für alle Stimmen am Mikrofon. Ohne ID bleibt das Profil lokal. Die Speicherfreigabe eines Serverprofils lässt sich persönlich über `/callstatus` prüfen und mit `/callstatus memory:true` oder `memory:false` ändern. Für private Profile gibt es **Local microphone memory**. Bestehende Einträge werden nicht verschoben.
+
 Unter **Settings → Debug** kannst du für Discord-Gespräche mit Cascade die erkannten Sätze, Antworttexte und den Beginn der Wiedergabe lokal protokollieren. Die Funktion ist standardmäßig aus. Gäste entscheiden mit `/callstatus debug:true` und `/callstatus debug:false` selbst über ihre Teilnahme. Rohaufnahmen werden nicht gespeichert. [Details zur Aufbewahrung](docs/STUDIO.md#channel-debugging)
 
 ## Sprachsynthese über eine API

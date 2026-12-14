@@ -1,3 +1,4 @@
+import { callQuestion } from './call-questions.js';
 import { words } from './integration-settings.js';
 
 const acknowledgement = /^(?:m+h+m*|h+m+|aha|uh huh|ähm|äh|yep|jep|okay|ok|ach so|alles klar|got it)$/u;
@@ -83,7 +84,8 @@ export class ConversationAutonomy {
     const filler=acknowledgement.test(normalized) || /^(?:ja|jo|yeah|yes|yup|jap|genau|right|danke|thanks)$/u.test(normalized);
     const follow=state.focus===userId && now<state.until && !other &&
       (secondPerson.test(line) || correction.test(line) || text.trim().endsWith('?'));
-    const ambiguous=secondPerson.test(line) && !follow;
+    const check=!namedOther && callQuestion(line);
+    const ambiguous=secondPerson.test(line) && !follow && !check;
     const serious = cfg.enabled && (this.serious(guild,text,call.channelId) || distress.test(normalized));
     let reason = '';
     if (other || state.focus!==userId || now>=state.until) state.focus=null;
@@ -93,7 +95,7 @@ export class ConversationAutonomy {
       else if (groupFilter && ambiguous) reason='Unclear who was addressed';
       else if (groupFilter && laugh.test(normalized)) reason='Laughter';
       else if ((!group || groupFilter) && cfg.listen && filler) reason='Short acknowledgement';
-      else if (groupFilter && !follow && !serious && !question.test(line) && !text.trim().endsWith('?')) {
+      else if (groupFilter && !check && !follow && !serious && !question.test(line) && !text.trim().endsWith('?')) {
         if (!cfg.enabled || now-state.last < cfg.gap*1000) reason='Giving others a turn';
         else if (this.random()*100 >= cfg.talk) reason='Listening to the group';
       }
@@ -104,7 +106,7 @@ export class ConversationAutonomy {
       direct?'address-bot':follow?'address-followup':'address-room');
     if(!cfg.enabled)return !!reason;
     this.report(guild,'autonomy',reason || (direct ? 'Direct request' : follow ? 'Follow-up' : 'Joining the conversation'));
-    if (cfg.proactive && !serious && !other && !ambiguous && !laugh.test(normalized) && !filler && !direct && normalized &&
+    if (cfg.proactive && !check && !serious && !other && !ambiguous && !laugh.test(normalized) && !filler && !direct && normalized &&
         this.settings(guild,'events').enabled) {
       const ids = this.social.eventAudience(call);
       if (ids?.includes(userId)) {

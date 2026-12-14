@@ -10,10 +10,13 @@ export function createServiceBrainEventStream({client,defaultScope=()=>'',pollMs
   }
   async function pump(sub) {
     if(closed||sub.closed||sub.running||sub.blocked)return;
+    // Let Studio rebuild the graph when the microphone owner changes.
+    if(sub.overview && sub.scope!==defaultScope())return drop(sub);
     sub.running=true;
     try {
       const result=await client.events({scope:sub.scope,users:sub.users,after:sub.cursor,limit:200});
       if(closed||sub.closed)return;
+      if(sub.overview && sub.scope!==defaultScope())return drop(sub);
       if(!Array.isArray(result.events))throw new Error('Invalid event response');
       for(const row of result.events) {
         const seq=Number(row?.seq);

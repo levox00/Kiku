@@ -6,7 +6,8 @@ export function callMemory({ current, store, client, now = Date.now, liveProcess
   function microphone(scope, userId) {
     const live = current();
     const session = live?.lease.current;
-    if (!session || session.closed || scope !== session.guildId + ':' + userId) return;
+    if (!session || session.closed || scope !== (session.brainGuildId??session.guildId) + ':' + userId) return;
+    if (session.local && userId!==session.owner) return;
     return session.mics.get(userId);
   }
 
@@ -41,7 +42,7 @@ export function callMemory({ current, store, client, now = Date.now, liveProcess
   // Coalesce final transcripts per microphone. Never keep transcript text in
   // a timer, alter the global voice-busy flag or force a quarantined batch.
   function schedule(grant,mic,scope,speaker,session) {
-    if (!liveProcessing || !session?.startsWith('discord:') || grant.timer) return;
+    if (!liveProcessing || !session?.startsWith(current()?.lease.current?.local?'local:':'discord:') || grant.timer) return;
     if (grant.running) { grant.again=true; return; }
     grant.timer=setTimeout(async()=>{
       grant.timer=null;

@@ -1,5 +1,7 @@
 # Models – Roster and Swapping
 
+A checkmark and an accent outline mark the model selected for its role. When inspecting another edition, look for the checkmark on the selected variant. Browsing does not switch models. Loading and unloading are separate from selection.
+
 ## Kiku Lab
 
 An interactive Windows installation with a trusted local preview runner shows **Models → Lab builds** for text experiments and the archive. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Opening the Lab starts no downloads and sends no messages to Discord.
@@ -96,7 +98,7 @@ Open **Models → Conversation → All models → Qwen3.5 4B** and select **Abli
 
 This edition requires manual selection and uses the ordinary llama.cpp Conversation path. The experimental multi-token prediction settings for standard Q6_K do not apply. See the [isolated conversation comparison](../../docs/CONVERSATION-RATING.md) for scores and limitations.
 
-![Qwen3.5 4B with the Abliterated Q6_K option selected, showing the file source, GPU estimate and rating in a demo workspace](../../docs/media/qwen35-editions.png)
+![Qwen3.5 4B showing the checkmark on Heretic Q8_0 while inspecting the source, GPU estimate and rating for Abliterated Q6_K in a demo workspace](../../docs/media/qwen35-editions.png)
 
 ## Conversation ratings
 

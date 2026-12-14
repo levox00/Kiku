@@ -202,18 +202,25 @@ mod tests {
 
     #[test]
     fn pointer_tracks_nested_controls_and_fades_on_exit() {
+        // Brain falls below the scroll area on short displays.
+        for (height, nav) in [(720., "nav-body-Models"), (1080., "nav-body-Brain")] {
+            pointer_tracks_visible_controls(height, nav);
+        }
+    }
+
+    fn pointer_tracks_visible_controls(height: f32, nav: &str) {
         let mut state = State::default();
         state.brain_ui.dev = true;
         state.tab = crate::Tab::Overview;
         let mut rt = rune::Runtime::new(
             state,
             crate::view,
-            (1100.0, 720.0),
+            (1100.0, height),
             rune::Env::new(true, 1.0),
         );
         rt.frame(0.0);
         for (i, key) in [
-            "nav-body-Brain",
+            nav,
             "open-brain",
             "wave-banner",
             "card-surface-resources",

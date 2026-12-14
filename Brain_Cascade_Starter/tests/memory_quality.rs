@@ -150,6 +150,30 @@ fn filtering_keeps_useful_statements_and_completes_the_whole_batch() {
 }
 
 #[test]
+fn food_preferences_need_evidence_of_liking_even_for_verbatim_values() {
+    for (text, value, supported) in [
+        (
+            "Die Anleitung hilft mir, alles zu sortieren.",
+            "alles zu sortieren",
+            false,
+        ),
+        ("I picked up some rice.", "rice", false),
+        ("Ich mag Spinat nicht.", "Spinat", false),
+        ("My colleague likes pasta.", "pasta", false),
+        ("Ich esse gerne Reis.", "Reis", true),
+        ("Mein Lieblingsessen ist Curry.", "Curry", true),
+        ("I like green apples.", "green apples", true),
+        ("My favourite food is soup.", "soup", true),
+    ] {
+        let mut s = store();
+        let c = add(&mut s, 0, "a", text, "preference", "likes_food", value);
+        let result = process(&mut s, vec![c]);
+        assert_eq!(result.review, usize::from(supported), "{text}");
+        assert_eq!(result.filtered, usize::from(!supported), "{text}");
+    }
+}
+
+#[test]
 fn subjects_corrections_and_predicates_stay_distinct_during_deduplication() {
     let mut s = store();
     let rows = [

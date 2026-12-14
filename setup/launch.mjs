@@ -104,6 +104,7 @@ async function main(){
     ...c.cascadeOverrides,
     ...studioEnv,
     KIKU_LOCAL_HOST:local?'1':'0',
+    KIKU_LOCAL_BRAIN_GUILD:c.localBrainGuild,
     KIKU_NERVE_DRAFT:process.env.KIKU_NERVE_DRAFT??c.nerveDraft,
     KIKU_NEMOTRON_DEVICE:process.env.KIKU_NEMOTRON_DEVICE??c.nemotronDevice,
     KIKU_VOICE_SAVED_CLOCK:process.env.KIKU_VOICE_SAVED_CLOCK??c.voiceSavedClock,

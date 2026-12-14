@@ -26,6 +26,8 @@ export function loadConfig(root,{local=false}={}) {
   const file=resolve(root,'.env');
   if(!local && !existsSync(file)) throw new Error('Missing .env. Run INSTALL.cmd first.');
   const c=existsSync(file)?parseEnv(readFileSync(file,'utf8').replace(/^\uFEFF/,'')):{};
+  // Keep the non-secret profile namespace when starting without Discord.
+  const localBrainGuild=local && /^[1-9]\d{16,19}$/.test(c.DISCORD_GUILD_ID??'')?c.DISCORD_GUILD_ID:'';
   if(local){
     c.DISCORD_TOKEN=c.DISCORD_GUILD_ID=c.DISCORD_OPERATOR_IDS=c.BOT_ENTRY='';
   }else{
@@ -63,7 +65,7 @@ export function loadConfig(root,{local=false}={}) {
   }
   const overrides = cascadeOverrides(c);
   if (entry === resolve(root,'setup/studio-host.mjs')) Object.assign(overrides,speechApiKeys(c));
-  return {cascadeOverrides:overrides,nerveDraft,nemotronDevice,discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
+  return {cascadeOverrides:overrides,nerveDraft,nemotronDevice,discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,localBrainGuild,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
 }
 export function loadTools(root){
   const path=resolve(root,'setup/tools.json');

@@ -497,7 +497,9 @@ export class AsrHub {
     // speaker presence in the legacy roster, once per recognition stream.
     if (!said || !this.store || sp.personNoted) return;
     try {
-      this.store.notePerson(this.scopeFor(sp.userId), {userId:sp.userId,name:sp.name,transcript:null});
+      const scope=this.scopeFor(sp.userId);
+      if(!scope || this.store.profileRevoked?.(scope,sp.userId))return;
+      this.store.notePerson(scope, {userId:sp.userId,name:sp.name,transcript:null});
       sp.personNoted=true;
     } catch {}
   }

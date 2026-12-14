@@ -47,7 +47,7 @@ import { searchMembers } from '../src/members.js';
 import { discordAvatars } from './discord-avatars.mjs';
 import { projectGraph } from '../src/brain-graph.js';
 import { callMemory } from '../src/call-memory.js';
-import { startLocal, LOCAL_SERVER, LOCAL_SPEAKER } from '../src/local-call.js';
+import { startLocal, localIdentity, LOCAL_SERVER, LOCAL_SPEAKER } from '../src/local-call.js';
 import { localVoiceModels, studioRoster } from '../src/models/studio-roster.js';
 import { BrainClient } from '../src/brain-client.js';
 import { createBrainRetrieval, prepareBrainRetrieval } from '../src/brain-retrieval.js';
@@ -196,6 +196,12 @@ async function play(i,wav){
   }finally{if(previewConnection===preview)previewConnection=null;clearTimeout(timer);client.off(Events.VoiceStateUpdate,moved);connection.off(VoiceConnectionStatus.Disconnected,disconnected);player.stop(true);try{connection.destroy();}catch{}}
 }
 let live;
+const localSettings=()=>({targetUserId:power.targetUserId,guildId:localOnly?process.env.KIKU_LOCAL_BRAIN_GUILD:guildId});
+const scopeFor=userId=>{
+  const session=live?.lease.current;
+  if(session?.local && userId!==session.owner)return '';
+  return `${session?.brainGuildId??session?.guildId??guildId}:${userId}`;
+};
 const runtime={
   liveVoice:true,
   languageMode:()=>power.languageMode,
@@ -311,11 +317,11 @@ const cascade=new Cascade({
   mergeContinuations:segment=>!sovOmni && segment.continuationProfile,
   splitOpeningClause:()=>process.env.KIKU_VOICE_SENTENCE==='clause' && ttsVoices.state.model==='thorsten' && ttsVoices.piperWorkerAvailable() && !process.env.HARU_DIALOG_URL,
   language:()=>sovOmni?'en':power.languageMode,
-  scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,
+  scopeFor,
   audience:()=>{
     // Audience is host context: the people actually opted into this call.
     const s=live?.lease?.current;if(!s)return [];
-    if(s.local)return [{id:s.owner,name:'You'}];
+    if(s.local)return [{id:s.owner,name:s.mics.get(s.owner)?.name||'You'}];
     const channel=client.guilds.cache.get(s.guildId)?.channels.cache.get(s.channelId);
     if(!channel?.members)return []; // Unknown audience must never retrieve private memories.
     return [...channel.members.entries()].filter(([id,m])=>id!==client.user.id&&!m.user?.bot&&/^\d{17,20}$/.test(String(id))).map(([id,m])=>({id,name:m.displayName||''}));
@@ -344,7 +350,13 @@ const cascade=new Cascade({
 // The dialog adapter retained its own copy. Workers do not need API credentials.
 delete process.env.HARU_DIALOG_KEY;
 delete process.env.KIKU_SOV_OMNI_KEY;
-const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,scopeFor:userId=>`${live?.lease?.current?.guildId??guildId}:${userId}`,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),onCandidate:candidate=>cascade.onCandidate(candidate.userId===LOCAL_SPEAKER?candidate:integrations.candidate(candidate)),onSpeechStart:userId=>{if(userId!==LOCAL_SPEAKER){integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}cascade.onSpeechStart(userId);},log:console.log});
+const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,
+  scopeFor,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),
+  onCandidate:candidate=>cascade.onCandidate(live?.lease.current?.local?candidate:integrations.candidate(candidate)),
+  onSpeechStart:userId=>{
+    if(!live?.lease.current?.local){integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}
+    cascade.onSpeechStart(userId);
+  },log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
   if(users.length!==1||users[0]!==String(ownerId))return '';
@@ -357,7 +369,7 @@ const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
 const ensureCascadeModels=async({name,signal})=>{
   if((ttsVoices.usesApi || ttsVoices.localFish(ttsVoices.state.model)) && ttsVoices.configurationIssue()) throw new UserError(ttsVoices.configurationIssue());
   const session=live?.lease?.current;
-  const scope=session?`${session.guildId}:${session.owner}`:'';
+  const scope=session?scopeFor(session.owner):'';
   if(sovOmni){
     if(power.languageMode!=='en')throw new UserError('Set the voice language to English for SOV-Omni.');
     if(!speechExe || !existsSync(speechExe) || asrHub.backend!=='speech.cpp'){
@@ -447,7 +459,7 @@ const channelDebug=new ChannelDebug(dataDir,{
     voice:ttsVoices.state.model,engine:ttsVoices.state.apiVoices?.[ttsVoices.state.model]?.model})
 });
 setInterval(()=>{try{channelDebug.prune();}catch{channelDebug.error='Check the debug directory permissions.';}},3600000).unref();
-live=new LiveCalls({channelDebug,client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,onProfilesChanged,listenEveryone:()=>power.listenAll,canListen:userId=>live?.lease?.current?.local ? userId===LOCAL_SPEAKER : power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:voiceMemory.onConsent});
+live=new LiveCalls({channelDebug,client,studio,voice,OpusScript:Opus,python,brainContext:duplexBrainContext,ensureCascadeModels,ensureSharedBrain,notifyBrain,isOperator:i=>operators.has(i.user.id),previewBusy:()=>active||!!modelJobs?.status().running,unloadBusy:()=>!!unloadController?.status().running,channelFor:i=>authorizedChannel(i,true),activateModel:(id,opts)=>manager.activate(id,opts),asr:asrHub,cascade,moderation,onProfilesChanged,listenEveryone:()=>power.listenAll,canListen:userId=>localOnly||live?.lease?.current?.local ? userId===microphoneIdentity().owner : power.listenAll||power.listenUserIds.includes(String(userId)),onConsent:voiceMemory.onConsent});
 function trackIntegration(work) {
   const running=Promise.resolve(work).catch(()=>console.warn('[Discord] Integration request failed.'));
   inflight.add(running);
@@ -569,8 +581,27 @@ residentModels=new ResidentModels({changes,roster:modelRoster,manager,textModels
 });
   // Local control bridge for the Rust/Rune interface (control/docs/BRIDGE.md).
 // Snapshots, polling and SSE all use the same scoped Rust service cursor.
-const defaultBrainScope=()=>localOnly || live.lease.current?.local ?
-  LOCAL_SERVER+':'+LOCAL_SPEAKER : `${guildId}:${[...operators][0]??''}`;
+function microphoneIdentity(){
+  const session=live?.lease.current;
+  return session?.local?session:localIdentity(localSettings());
+}
+const defaultBrainScope=()=>{
+  if(!localOnly&&!live.lease.current?.local)return `${guildId}:${[...operators][0]??''}`;
+  const {brainGuildId,owner}=microphoneIdentity();
+  return brainGuildId+':'+owner;
+};
+function localMemoryStatus(){
+  const {brainGuildId,owner}=microphoneIdentity();
+  const userId=owner===LOCAL_SPEAKER?'':owner;
+  const scope=brainGuildId+':'+owner;
+  if(brainGuildId!==LOCAL_SERVER)return {userId,available:false,enabled:false,
+    reason:'Manage personal memory with /callstatus in Discord.'};
+  if(studio.store.profileRevoked(scope,owner))return {userId,available:false,enabled:false,
+    reason:'Memory permission has been revoked for this profile.'};
+  return {userId,available:true,enabled:studio.store.prefs(scope).autoMemory===true,
+    reason:owner!==localIdentity(localSettings()).owner?
+      'The new user ID applies to the next microphone call.':''};
+}
 const brainEvents=createServiceBrainEventStream({client:brainClient,defaultScope:defaultBrainScope,log:console.log});
 function refreshListening(previous){
   if(previous.listenAll===power.listenAll&&previous.listenUserIds.join(',')===power.listenUserIds.join(','))return;
@@ -685,6 +716,25 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   // bridge's bearer-token check (control-token); the service itself stays on 127.0.0.1.
   ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,avatarFor:discordAvatars(client),
     profilesFor:scope=>live.callProfiles(scope),onProfilesChanged,log:console.log}),
+  // Only private local scopes can grant consent from Studio. Never change a
+  // Discord user's server preference, even if a stale UI submits an old ID.
+  '/api/brain/local-memory':async({method,body})=>{
+    const status=localMemoryStatus();
+    if(method==='GET')return {ok:true,localMemory:status};
+    if(method!=='POST'||typeof body?.enabled!=='boolean')throw new UserError('Choose whether to remember local speech.');
+    if(!status.available)throw new UserError(status.reason);
+    if(body.userId!==status.userId)throw new UserError('The microphone owner changed. Refresh Settings.');
+    const userId=status.userId||LOCAL_SPEAKER,scope=LOCAL_SERVER+':'+userId;
+    studio.store.setPrefs(scope,{autoMemory:body.enabled});
+    const localMemory=localMemoryStatus();
+    if(live.lease.current?.local){
+      try{
+        const {applied}=await voiceMemory.changed({domain:'autoMemory',scope,guildId:LOCAL_SERVER,userId});
+        if(!applied)localMemory.reason='Saved. Start a new microphone call to apply the change.';
+      }catch{localMemory.reason='Saved. Brain is unavailable. Try a new microphone call.';}
+    }
+    return {ok:true,localMemory};
+  },
   '/api/status':async({auth})=>{
     const h=await manager.health();
     const call=globalCallStatus();
@@ -715,9 +765,9 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     return {ok:true,all:power.listenAll,ids:power.listenUserIds};
   },
   '/api/members':async({url})=>({ok:true,members:await searchMembers(client,url.searchParams.get('q')??'')}),
-  '/api/target-user':async({method,body})=>{
+  '/api/target-user':async({method,body,auth})=>{
     if(method==='POST'){power=mergePowerSettings(power,{targetUserId:body?.userId});writePower(power);lastSeen=Date.now();}
-    return {ok:true,userId:power.targetUserId??''};
+    return {ok:true,userId:power.targetUserId??'',...(auth?{localMemory:localMemoryStatus()}:{})};
   },
   '/api/identity':async({method,body})=>{
     if(method==='POST')return {ok:true,...studio.store.setIdentity({name:body?.name})};
@@ -746,7 +796,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       throw new UserError('Finish the current call or model operation first.');
     const report=error=>{controlJoin={pending:false,error,message:''};};
     controlJoin={pending:true,error:'',message:'Preparing local conversation…'};
-    void startLocal(live,{device:body?.device,output:body?.output,pid:body?.pid,report}).then(session=>{
+    void startLocal(live,{device:body?.device,output:body?.output,pid:body?.pid,identity:localSettings(),report}).then(session=>{
       if(controlJoin.pending)controlJoin={pending:false,error:'',message:session?'Microphone connected.':''};
     }).catch(error=>report(error instanceof UserError ? error.message : 'Local call failed. Check Models, Voices and microphone access.'));
     return {ok:true,pending:true,call:globalCallStatus()};
@@ -834,11 +884,11 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     if(!Object.hasOwn(body??{},'autoDowngrade'))power.autoDowngrade=manager.autoDegrade;
     return {ok:true,...power,...(localOnly?{duplex:false,cascadeEnabled:true}:{}),callIdleMs:live?.callIdleMs?.()??0,modelLoaded:!!manager.client};
   },
-  '/api/settings':async()=>{
-    const owner=localOnly?LOCAL_SPEAKER:[...operators][0]??client.user?.id;
-    let ds={};try{ds=await runtime.settingDescriptors?.({guildId,userId:owner})??{};}catch{}
+  '/api/settings':async({auth})=>{
+    const [server,owner]=defaultBrainScope().split(':');
+    let ds={};try{ds=await runtime.settingDescriptors?.({guildId:server,userId:owner||client.user?.id})??{};}catch{}
     const values=studio.store.globals(guildId);
-    return {ok:true,values,settings:Object.entries(ds).map(([key,d])=>({key,type:d.type??'string',scope:d.scope??'bot',reload:!!d.reload,choices:d.choices??null,current:d.current??values[key]??null}))};
+    return {ok:true,values,...(auth?{localMemory:localMemoryStatus()}:{}),settings:Object.entries(ds).map(([key,d])=>({key,type:d.type??'string',scope:d.scope??'bot',reload:!!d.reload,choices:d.choices??null,current:d.current??values[key]??null}))};
   },
   '/api/brain/events/stream':async({url,req,res})=>brainEvents.handle({url,req,res}),
   '/api/brain/graph':async({url})=>({ok:true,...projectGraph(studio.store,{scope:url.searchParams.get('scope')||null})}),

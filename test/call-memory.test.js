@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { callMemory } from '../src/call-memory.js';
 import { Studio } from '../src/studio.js';
+import { LiveCalls, liveCommands } from '../src/live.js';
 
 const info = { guildId:'10', userId:'21', scope:'10:21', domain:'autoMemory' };
 const segment = { scope:info.scope, speaker:info.userId, atMs:101, text:'My project is called Forest.' };
@@ -42,6 +43,49 @@ test('Discord schedules a scoped CPU batch after ingestion, coalesces turns and 
   f.store.setPrefs(info.scope,{autoMemory:false});
   await new Promise(resolve=>setTimeout(resolve,35));
   assert.equal(runs.length,1);
+});
+
+function guestStatus(f){
+  const studio=Object.assign(Object.create(Studio.prototype),{store:f.store,runtime:f.memory});
+  const calls=new LiveCalls({client:{on(){}},studio,asr:f.live.asr});
+  calls.lease=f.live.lease;
+  Object.assign(calls.lease.current,{owner:'20',group:true,pipeline:'cascade',state:'Listening'});
+  return async (options={})=>{
+    let response;
+    const i={guildId:info.guildId,user:{id:info.userId},isChatInputCommand:()=>true,commandName:'callstatus',
+      options:{getBoolean:key=>options[key]??null},
+      deferReply:async({flags})=>{assert.equal(flags,64);i.deferred=true;},
+      editReply:async body=>{response=body;}};
+    await calls.handle(i);
+    return JSON.stringify(response.components);
+  };
+}
+
+test('private call status enables only the guest’s future Brain transcripts and can stop them mid-call',async()=>{
+  assert.equal(liveCommands.find(c=>c.name==='callstatus').options.find(o=>o.name==='memory').type,5);
+  const f=setup(),status=guestStatus(f);
+  assert.match(await status(),/Off for you on this server/);
+  assert.deepEqual(f.granted,[]);
+  assert.match(await status({memory:true}),/Saved and applied/);
+  assert.match(await status(),/On for you on this server/);
+  await status({memory:true});
+  assert.deepEqual(f.granted,[{scope:info.scope,userId:info.userId,name:'Guest'}]);
+  await f.memory.ingest({...segment,atMs:99});
+  await f.memory.ingest(segment);
+  assert.deepEqual(f.saved,[segment]);
+  assert.match(await status({memory:false}),/Off for you on this server/);
+  await f.memory.ingest(segment);
+  assert.deepEqual(f.saved,[segment]);
+  assert.equal(f.store.prefs('10:20').autoMemory,true);
+});
+
+test('call status cannot re-enable revoked profiles or conflate debug and memory consent',async()=>{
+  const f=setup(),status=guestStatus(f);
+  assert.match(await status({memory:true,debug:true}),/separately/);
+  f.store.profileRevoked=()=>true;
+  assert.match(await status({memory:true}),/revoked/);
+  assert.equal(f.store.prefs(info.scope).autoMemory,false);
+  assert.deepEqual(f.granted,[]);
 });
 
 test('Memory Studio activates only the joined guest who opted in, including mid-call', async()=>{
