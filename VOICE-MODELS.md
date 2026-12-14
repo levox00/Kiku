@@ -1,5 +1,7 @@
 # Kiku: Voice-Modelle und Brain
 
+**Models → Kiku Lab** erscheint nur bei lokal eingerichteten [Forschungsmodellen](control/docs/MODELS.md#kiku-lab). Die rote Warnung markiert unfertige Varianten. Stimme, GPU-Budget, Modell und Persona-Einstellungen bleiben auf diesem PC gespeichert. Für Anrufe und Brain gelten weiterhin die regulären Modelle. Die Vorschau benötigt einen separaten lokalen Worker und eigene Modellgewichte.
+
 Die App nutzt im Cascade-Modus vier getrennte Rollen: ASR, Dialog, TTS und den CPU-Brain-Builder. Der optionale E5-Embedding-Worker läuft ebenfalls auf der CPU. Im Duplex-Modus nutzt PersonaPlex ein eigenes Speech-to-Speech-Modell; der gemeinsame Brain-Dienst bleibt separat.
 
 ## Wenn sich eine Antwort wiederholt
@@ -16,11 +18,11 @@ Die automatischen Integrationstests prüfen die Auswahl aller sechs ASR-Einträg
 
 **Built with Fish Audio** · [S2-Pro auf Hugging Face](https://huggingface.co/fishaudio/s2-pro) · [Fish Audio Research License](licenses/fish-audio/S2-Pro.md) · [Einrichtung](docs/STUDIO.md#local-s2-pro)
 
-**Fish Audio S2-Pro · Local** ist eine optionale CUDA-Stimme für kurze englische und deutsche Texte in Cascade. Der separate API-Eintrag nutzt den Dienst von Fish Audio. Die lokale Variante braucht keinen API-Schlüssel. Die Modelllizenz erlaubt Forschung und nichtkommerzielle Nutzung. Für kommerzielle Nutzung verlangt Fish Audio eine eigene Lizenz.
+**Kiku Wave Pro · S2-Pro** ist eine optionale CUDA-Stimme für kurze englische und deutsche Texte in Cascade. Der separate API-Eintrag nutzt den Dienst von Fish Audio. Die lokale Variante braucht keinen API-Schlüssel. Die Modelllizenz erlaubt Forschung und nichtkommerzielle Nutzung. Für kommerzielle Nutzung verlangt Fish Audio eine eigene Lizenz.
 
 1. Richte die [Fish-Speech-Umgebung](docs/STUDIO.md#local-drama-3) mit CUDA und BF16-Unterstützung ein. Eine vorhandene Drama-3-Umgebung kannst du wiederverwenden.
 2. Registriere S2-Pro im Kiku-Ordner mit `node setup/configure-drama3.mjs --model s2-pro --python .venv-drama3/Scripts/python.exe --fish vendor/fish-speech`. Passe die Pfade an. Für bereits vorhandene Gewichte ergänze `--weights "D:/Models/s2-pro"`. Ein identischer, gemeinsam genutzter Codec lässt sich dann mit `--codec "D:/Models/drama-3/codec.pth"` angeben. Kiku prüft die Dateien per SHA-256.
-3. Starte Studio und Bot neu. Lade die Gewichte bei Bedarf unter **Models** herunter. Wähle **Voices → Choose local voice → Fish Audio S2-Pro · Local → Use**. Teste zunächst einen kurzen Satz über **Speed test**.
+3. Starte Studio und Bot neu. Lade die Gewichte bei Bedarf unter **Models** herunter. Wähle **Voices → Choose local voice → Kiku Wave Pro · S2-Pro → Use**. Teste zunächst einen kurzen Satz über **Speed test**.
 
 | Speicher | S2-Pro lokal | Drama 3 lokal |
 |---|---:|---:|
@@ -36,12 +38,12 @@ Die Startwerte gelten für die Stimme allein. Spracherkennung, Dialog und andere
 
 **Built with Fish Audio** · [Modell und Lizenz](https://huggingface.co/fishaudio/drama-3/blob/78e5ab79e49aa9a25abe8799eff2c4d73a1c3216/LICENSE) · [Einrichtung auf Englisch](docs/STUDIO.md#local-drama-3)
 
-Ab v0.22.0 findest du die lokale Variante unter **Voices → Choose local voice → Fish Audio Drama 3 · Local**. Die Option **Fish Audio API** sendet Text an den Anbieter. Für die lokale Variante brauchst du keinen API-Schlüssel. Die aktuelle Stimme bleibt aktiv, bis du ausdrücklich eine andere auswählst oder mit ihr einen Test startest.
+Ab v0.22.0 findest du die lokale Variante unter **Voices → Choose local voice → Kiku Echo Studio · Drama 3**. Die Option **Fish Audio API** sendet Text an den Anbieter. Für die lokale Variante brauchst du keinen API-Schlüssel. Die aktuelle Stimme bleibt aktiv, bis du ausdrücklich eine andere auswählst oder mit ihr einen Test startest.
 
 **SSD-Offloading** lädt die ausgewählten Experten während der Synthese nach. Bei vier aufgezeichneten englischen und deutschen Modellläufen ergab die Simulation mit Kikus echter Cache-Logik etwa **17–44 GiB angeforderte Daten je Clip**. Die Clips dauerten 0,98–3,48 Sekunden. Pro Clip startete der 4,5-GiB-Cache leer. Windows kann einen Teil der Anfragen aus dem Arbeitsspeicher bedienen. Bei kleinerem Cache können mehr Daten anfallen. Die Angaben beschreiben Lesevolumen und verursachen keinen entsprechend höheren Platzbedarf.
 
 - **Voraussetzungen** sind CUDA mit FP8-Unterstützung ab SM 8.9, Triton, etwa 9 GiB freier Grafikspeicher und mindestens 10 GiB freier Arbeitsspeicher beim Start. Plane eine schnelle SSD ein. ASR, Dialogmodell und andere Apps brauchen zusätzlich Speicher. Bei knappem VRAM kannst du unter **Loaded models** ungenutzte Modelle entladen.
-- **Modelldateien** lädt **Models → Fish Audio Drama 3 · Local** auf Wunsch von Hugging Face. Der Download umfasst 41,5 GB. Ein vorhandener Ordner lässt sich mit `--weights` einbinden. Dabei prüft Kiku die Dateien per SHA-256 und liest sie direkt vom bisherigen Laufwerk. Das dauert beim Einrichten einen Moment.
+- **Modelldateien** lädt **Models → Kiku Echo Studio · Drama 3** auf Wunsch von Hugging Face. Der Download umfasst 41,5 GB. Ein vorhandener Ordner lässt sich mit `--weights` einbinden. Dabei prüft Kiku die Dateien per SHA-256 und liest sie direkt vom bisherigen Laufwerk. Das dauert beim Einrichten einen Moment.
 - **Laufzeit** und Gewichte werden getrennt eingerichtet. Folge der [Anleitung für Fish Speech](docs/STUDIO.md#local-drama-3). Nach der Konfiguration Studio und Bot neu starten. **Use** wählt die lokale Stimme aus. **Speed test** prüft die Stimme allein und **Test Center** die gesamte Kaskade.
 - **Grenzen** der experimentellen Ausgabe sind kurze Texte auf Englisch oder Deutsch und höchstens 256 Audioframes pro Anfrage. Bei fehlendem Satzende wird der Clip verworfen. Referenzaufnahmen, Voice Design und Live-Streaming sind für diese lokale Integration deaktiviert. Ohne Referenz kann sich die Stimme zwischen Anfragen ändern. Auf der getesteten RTX 5070 ist die Synthese langsamer als die Wiedergabe. VoxCPM2 bleibt die Voreinstellung.
 

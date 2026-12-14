@@ -53,6 +53,8 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
 
+**Upgrading to v0.29.0** · Rebuild Studio as in step 3 after closing the application. Existing setups require no migration. [Kiku Lab](../control/docs/MODELS.md#kiku-lab) appears only on Windows accounts with a local preview catalog. It does not replace the live model selection.
+
 **Upgrading to v0.28.0** · Finish your call and close Studio and the bot. Update the source and build once as in step 3. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` to add **Kiku Studio** to Start. Future stable releases appear in the [Studio updates dialog](../control/docs/UI.md#studio-updates).
 
 **Upgrading to v0.16.0** · End calls and close Studio and the bot. Update the source, rebuild as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your data. [Autonomy](../control/docs/AUTONOMY.md) starts off. It only tracks new actions after you enable timers.
@@ -239,8 +241,8 @@ The local S2-Pro voice runs in Cascade without a Fish API key. The model license
 node setup/configure-drama3.mjs --model s2-pro --python .venv-drama3/Scripts/python.exe --fish vendor/fish-speech
 ~~~
 
-4. Restart Studio and the bot. In **Models**, download **Fish Audio S2-Pro · Local**. For an existing checkpoint, add `--weights "D:/Models/s2-pro"` to the registration command and skip the download. If the identical codec is already in another directory, add `--codec "D:/Models/drama-3/codec.pth"` together with `--weights`. The helper checks file hashes before saving the configuration. The remaining S2-Pro files occupy about 8.51 GiB when the codec is shared.
-5. In **Voices → Choose local voice**, select **Fish Audio S2-Pro · Local → Use**. Test a short English or German sentence with **Models → Speed test**. The first request loads the worker. Use **Loaded models** to unload it when finished.
+4. Restart Studio and the bot. In **Models**, download **Kiku Wave Pro · S2-Pro**. For an existing checkpoint, add `--weights "D:/Models/s2-pro"` to the registration command and skip the download. If the identical codec is already in another directory, add `--codec "D:/Models/drama-3/codec.pth"` together with `--weights`. The helper checks file hashes before saving the configuration. The remaining S2-Pro files occupy about 8.51 GiB when the codec is shared.
+5. In **Voices → Choose local voice**, select **Kiku Wave Pro · S2-Pro → Use**. Test a short English or German sentence with **Models → Speed test**. The first request loads the worker. Use **Loaded models** to unload it when finished.
 
 The generator runs in FP16 with a BF16 audio decoder. All 36 main layers and four fast layers run on CUDA. Kiku keeps the weights of 15 main layers in system RAM and transfers about **2.82 GiB per generation step** to the GPU. The same buffer is reused. PCIe speed affects synthesis time. After loading, Kiku does not explicitly page S2-Pro weights from SSD. The worker returns a complete clip. It supports up to 400 characters, 256 prompt positions and 256 generation steps. Use short sentences. A missing end marker discards the clip. Voice design, reference recordings and live streaming are unavailable for this local adapter.
 
@@ -266,14 +268,14 @@ git -C vendor/fish-speech checkout --detach 0f8a12e8a651062fdee9c33a894bdccd3a85
 node setup/configure-drama3.mjs --python .venv-drama3/Scripts/python.exe --fish vendor/fish-speech
 ~~~
 
-4. Restart Studio and the bot. In **Models**, download **Fish Audio Drama 3 · Local**. Kiku fetches only the pinned weights, configuration, tokenizer and license and checks the SHA-256 digests. If you already have the original files, append `--weights "D:/Models/drama-3"` to the registration command before restarting and skip the download. The helper verifies the existing directory and leaves its files in place. Re-run registration without that option to return to managed downloads. A custom Studio data directory can be passed via `--data`.
-5. Select **Voices → Choose local voice → Fish Audio Drama 3 · Local → Use**. Test it alone with **Models → Speed test**. For a full Cascade test select the same voice in **Test Center**. The first request loads the worker. Requests are limited to 400 characters, 256 prompt rows and 256 generated frames (about 11.9 seconds). If the end marker is missing the clip is discarded. Cancelling an in-flight request releases this worker. **Loaded models → Unload** frees the idle worker.
+4. Restart Studio and the bot. In **Models**, download **Kiku Echo Studio · Drama 3**. Kiku fetches only the pinned weights, configuration, tokenizer and license and checks the SHA-256 digests. If you already have the original files, append `--weights "D:/Models/drama-3"` to the registration command before restarting and skip the download. The helper verifies the existing directory and leaves its files in place. Re-run registration without that option to return to managed downloads. A custom Studio data directory can be passed via `--data`.
+5. Select **Voices → Choose local voice → Kiku Echo Studio · Drama 3 → Use**. Test it alone with **Models → Speed test**. For a full Cascade test select the same voice in **Test Center**. The first request loads the worker. Requests are limited to 400 characters, 256 prompt rows and 256 generated frames (about 11.9 seconds). If the end marker is missing the clip is discarded. Cancelling an in-flight request releases this worker. **Loaded models → Unload** frees the idle worker.
 
 **Validation** on an RTX 5070 with 12 GB and 32 GiB of system RAM used the local voice worker and existing external weights. One cold run of the voice speed test sentence took 42.48 seconds to return 3.48 seconds of audio, including process startup and loading. This is a single isolated worker measurement. With the same seed, “Found it.” and “Gefunden.” produced identical codes and 44.1 kHz PCM samples to the warmed full-model references before Kiku resampled the output to 24 kHz. This checks two short clips. A fresh installation, a complete new download and an end-to-end Discord call were not tested.
 
 ### Optional SSD cache
 
-After selecting **Drama 3 · Local**, open **Voices → SSD offloading**. By default all experts come from the model drive. Windows can offer another healthy fixed SSD when the storage provider identifies both physical disks and reports enough free space. A second partition on the same disk is ineligible. Leave at least 23 GiB free for roughly 20 GiB of data, checksums and a 2 GiB reserve.
+After selecting **Kiku Echo Studio · Drama 3**, open **Voices → SSD offloading**. By default all experts come from the model drive. Windows can offer another healthy fixed SSD when the storage provider identifies both physical disks and reports enough free space. A second partition on the same disk is ineligible. Leave at least 23 GiB free for roughly 20 GiB of data, checksums and a 2 GiB reserve.
 
 ![An example offer to create a cache on drive E or defer it](media/kiku-fish-ssd.png)
 

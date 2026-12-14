@@ -15,6 +15,7 @@ mod navigation;
 mod dashboard;
 mod local_audio;
 mod local_call;
+mod kiku_lab;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
 mod speech_api;
@@ -236,6 +237,7 @@ struct State {
     updates: updates::Updates,
     discord: discord_bot::Bot,
     local: local_call::Local,
+    lab: kiku_lab::Lab,
     tab: Tab,
     history: navigation::History,
     waifu: waifu::Companion,
@@ -365,6 +367,7 @@ impl Default for State {
             discord: discord_bot::Bot::default(),
             updates: updates::Updates::default(),
             local: local_call::Local::default(),
+            lab: kiku_lab::Lab::default(),
             tab: Tab::Overview,
             history: navigation::History::default(),
             waifu: waifu::Companion::default(),
@@ -3399,10 +3402,7 @@ fn content(s: &State, compact: bool, cx: &mut Cx<State>) -> El {
         Tab::Moderation => integrations::moderation_page(s, cx.window_size().0, cx.system_reduced_motion()),
         Tab::Chat | Tab::Actions | Tab::Gaming | Tab::Events | Tab::Soundboard | Tab::Relationships | Tab::Autonomy =>
             integrations::page(s, cx.window_size()),
-        Tab::Models => col().w_full().gap(18.0)
-            .child(page_title(Tab::Models, "Browse, download and select models for each part of the voice pipeline."))
-            .child(recommendations_section(s))
-            .child(models_card(s, columns)),
+        Tab::Models => kiku_lab::models(s, columns),
         Tab::TestCenter => test_center_page(s,cx.system_reduced_motion()),
         Tab::Voices => col().w_full().gap(18.0)
             .child(page_title(Tab::Voices, "Choose a local voice or speech API and manage voice presets."))
@@ -3508,7 +3508,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && scene == "update-preview" { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
@@ -3516,6 +3516,7 @@ fn initial() -> State {
         return s;
     }
     s.waifu.load();
+    s.lab = kiku_lab::load();
     s.tint = tint::Tint::load();
     s.animations = tint::load_motion();
     // HARU_POINTER=x,y pins the eased pointer for headless snapshot checks.
@@ -3564,7 +3565,7 @@ fn load_studio(s: &mut State) {
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx) | local_call::poll(s,tx)
         | moderation::poll_permissions(s, tx) | recommendations::poll(s, tx)
-        | integrations::poll_profile(s, tx) | updates::poll(s,tx);
+        | integrations::poll_profile(s, tx) | updates::poll(s,tx) | kiku_lab::poll(s,tx);
     // Check after both the viewer and the bot. Either one can end the preview.
     waifu::call_view::sync(s, tx) || changed
 }
@@ -3829,11 +3830,11 @@ fn seed_voice_drama(s: &mut State) {
     seed_vox(s);
     s.tts_choose = true;
     s.tts_view["models"].as_array_mut().unwrap().push(serde_json::json!({
-        "id":DRAMA_VOICE, "label":"Fish Audio Drama 3 · Local", "detail":"CUDA · 40 layers · FP8 + BF16",
+        "id":DRAMA_VOICE, "label":"Kiku Echo Studio · Drama 3", "detail":"CUDA · 40 layers · FP8 + BF16",
         "available":true, "installed":true, "runtimeReady":true, "reference":false, "prompt":false
     }));
     s.models.push(ModelRow {
-        id: DRAMA_MODEL.into(), label: "Fish Audio Drama 3 · Local".into(), role: "tts".into(),
+        id: DRAMA_MODEL.into(), label: "Kiku Echo Studio · Drama 3".into(), role: "tts".into(),
         component: true, installed: true, runtime_ready: Some(true), support: "experimental".into(),
         ..Default::default()
     });
@@ -3861,12 +3862,12 @@ fn seed_fish_ssd(s: &mut State) {
 fn seed_voice_s2(s: &mut State) {
     seed_voice_drama(s);
     s.tts_view["models"].as_array_mut().unwrap().push(serde_json::json!({
-        "id":S2_VOICE, "label":"Fish Audio S2-Pro · Local", "detail":"CUDA · 36 + 4 layers · FP16 + BF16 DAC",
+        "id":S2_VOICE, "label":"Kiku Wave Pro · S2-Pro", "detail":"CUDA · 36 + 4 layers · FP16 + BF16 DAC",
         "available":false, "installed":false, "runtimeReady":true, "reference":false, "prompt":false,
         "downloadId":S2_MODEL
     }));
     s.models.push(ModelRow {
-        id: S2_MODEL.into(), label: "Fish Audio S2-Pro · Local".into(), role: "tts".into(),
+        id: S2_MODEL.into(), label: "Kiku Wave Pro · S2-Pro".into(), role: "tts".into(),
         component: true, installed: false, runtime_ready: Some(true), support: "experimental".into(),
         ..Default::default()
     });
@@ -3923,6 +3924,8 @@ fn main() {
             ("brain", |s| s.tab = Tab::Brain),
             ("overview", |s| s.tab = Tab::Overview),
             ("models", |s| s.tab = Tab::Models),
+            ("kiku-lab", |s| kiku_lab::preview(s,false)),
+            ("kiku-lab-voice", |s| kiku_lab::preview(s,true)),
             ("test-center", |s| s.tab = Tab::TestCenter),
             ("personality", |s| s.tab = Tab::Personality),
             ("logs", |s| s.tab = Tab::Logs),
@@ -3990,6 +3993,7 @@ fn main() {
     app
         .on_close(|st: &mut State, _: &mut Tx| {
             st.waifu.close();
+            st.lab.save_changes();
             if !st.brain_ui.dev { discord_bot::close(st); }
         })
         .run();

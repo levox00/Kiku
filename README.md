@@ -18,6 +18,8 @@
 
 **[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Release](https://github.com/levox00/Kiku/releases/latest)
 
+If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-lab) adds a separate preview area under **Models**. It keeps experimental voices and conversation profiles out of live calls. The standard installation includes no research weights or local preview runner.
+
 > **First call**
 >
 > In **Call → Local microphone**, select an input and choose **Start conversation**. Speak when the banner says **Listening**. Use **Leave call** to close the microphone.
@@ -66,7 +68,7 @@ Native Nemotron listens to one speaker in English or German. For several microph
 
 **During a Discord call**, open **Loaded models** to unload a worker and free memory. Choose **Resume models** for paused Cascade stages or load a compatible replacement in **Models**. Switching interrupts the current reply and keeps the call connected. [See the controls](docs/STUDIO.md#change-models-during-a-call).
 
-**[Fish Audio S2-Pro · Local](docs/STUDIO.md#local-s2-pro)** and **[Drama 3 · Local](docs/STUDIO.md#local-drama-3)** generate short English and German clips on CUDA. Studio shows how much memory to leave free and where each model gets its weights. Both experimental voices finish each clip before playback. Keep VoxCPM2 for live conversations. **Built with Fish Audio** · [Licenses and attribution](NOTICE)
+**[Kiku Wave Pro · S2-Pro](docs/STUDIO.md#local-s2-pro)** and **[Kiku Echo Studio · Drama 3](docs/STUDIO.md#local-drama-3)** generate short English and German clips on CUDA. Studio shows how much memory to leave free and where each model gets its weights. Both experimental voices finish each clip before playback. Keep VoxCPM2 for live conversations. **Built with Fish Audio** · [Licenses and attribution](NOTICE)
 
 | Local voice | Model files | Free VRAM at startup | Free RAM at startup | During synthesis |
 |---|---:|---:|---:|---|

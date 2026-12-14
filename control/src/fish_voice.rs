@@ -42,9 +42,9 @@ pub(super) fn key(voice: &str) -> &'static str {
 
 pub(super) fn name(voice: &str) -> &'static str {
     if voice == S2_VOICE {
-        "S2-Pro"
+        "Kiku Wave Pro (S2-Pro)"
     } else {
-        "Drama 3"
+        "Kiku Echo Studio (Drama 3)"
     }
 }
 

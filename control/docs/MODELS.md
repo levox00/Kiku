@@ -1,5 +1,23 @@
 # Models – Roster and Swapping
 
+## Kiku Lab
+
+An interactive Windows installation with a trusted local preview runner shows **Models → Kiku Lab**. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Nothing in the lab changes a production model, starts a download or sends a message to Discord.
+
+![Kiku Lab showing experimental conversation models, a persona prompt and adapter strength with synthetic example settings](../../docs/media/kiku-lab.png)
+
+**Conversation** supports a manual prompt, adaptive style or a hybrid of both, plus adapter strength. Adaptive mode ignores the saved manual prompt until you switch back. **Voice** uses a reference preset and a GPU budget. Generate a short sample, then use **Play sample** to listen. Cold starts can take a minute. End any call and use **Unload** if other models occupy the required memory. The runner must enforce its own resource and call checks.
+
+The local library calls Drama 3 **Kiku Echo Studio** and S2-Pro **Kiku Wave Pro**. Existing voice selections and download paths carry over. Lab builds with a fixed memory or reference profile hide the corresponding control.
+
+Studio saves the active lab tab, selected entry, mode, prompt, strength, preset and budget in the Windows user's local preferences. Settings are plain text. Keep credentials out of the prompt. Clear session discards the in-memory context, input and response. Voice runners can keep local text and audio files for diagnostics. A missing model cannot silently select another one.
+
+### Local runner contract
+
+Studio looks for `catalog.json` and `preview.ps1` in `%LOCALAPPDATA%\Kiku\Lab`. Only install a runner you trust. It executes as your Windows user when you request a preview. The catalog cannot supply executable paths. It contains a `models` array with unique IDs, names beginning with `Kiku `, a kind of `conversation` or `voice`, descriptive detail and a boolean `ready`. Restart Studio to pick up changes.
+
+The local runner reads a single UTF-8 JSON object from standard input with `version` 1, `model`, `mode`, `prompt`, `strength`, `voice`, `budget`, `text`, `context` and `play`. Return one JSON object with a string `message` and optionally an opaque `context` or a local `audio` identifier. Playback requests pass the identifier in `play`. Validate all inputs and reject paths outside your own output directory. Return a failure exit code on errors. No runner, account data or model artifacts are bundled.
+
 **Goal:** One roster of every local model the interface can load, grouped by role, swappable at runtime without restarting the bot.
 
 **Related documentation:** [PIPELINES.md](PIPELINES.md) (`which roles a pipeline needs`), [BRIDGE.md](BRIDGE.md) (`activate endpoint`), [UI.md](UI.md) (`model cards`), [ROADMAP.md](ROADMAP.md).

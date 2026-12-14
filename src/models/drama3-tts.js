@@ -6,8 +6,9 @@ import {homedir} from 'node:os';
 import {safeChildEnv} from '../safe-child-env.js';
 import resources from './fish-resources.json' with {type:'json'};
 
-export const DRAMA3 = {
-  id:'tts-drama-3', voiceId:'drama-3', label:'Fish Audio Drama 3 · Local',
+export const KIKU_ECHO_STUDIO = {
+  kikuId:'kiku-echo-studio',
+  id:'tts-drama-3', voiceId:'drama-3', label:'Kiku Echo Studio · Drama 3',
   role:'tts', component:true, backend:'drama-3', repo:'fishaudio/drama-3',
   revision:'78e5ab79e49aa9a25abe8799eff2c4d73a1c3216', dir:'tts/drama-3',
   quantization:'FP8 + BF16', languages:['en','de'], pipelines:['cascade'],
@@ -41,8 +42,9 @@ export const DRAMA3 = {
 export const DRAMA3_CONFIG = 'drama3-local.json';
 export const S2PRO_CONFIG = 's2pro-local.json';
 
-export const S2PRO = {
-  id:'tts-s2-pro', voiceId:'s2-pro', label:'Fish Audio S2-Pro · Local',
+export const KIKU_WAVE_PRO = {
+  kikuId:'kiku-wave-pro',
+  id:'tts-s2-pro', voiceId:'s2-pro', label:'Kiku Wave Pro · S2-Pro',
   role:'tts', component:true, backend:'s2-pro', repo:'fishaudio/s2-pro',
   revision:'1de9996b6be38b745688de084d87a5633f714e4e', dir:'tts/s2-pro',
   quantization:'FP16 + BF16 DAC', languages:['en','de'], pipelines:['cascade'],
@@ -65,7 +67,10 @@ export const S2PRO = {
   ],
 };
 
-export const LOCAL_FISH = [DRAMA3,S2PRO];
+// Preserve existing downloads, voice selections and integrations.
+export const DRAMA3 = KIKU_ECHO_STUDIO;
+export const S2PRO = KIKU_WAVE_PRO;
+export const LOCAL_FISH = [KIKU_ECHO_STUDIO,KIKU_WAVE_PRO];
 
 export function dramaRuntime(root, dataDir, model = DRAMA3) {
   const s2 = model === S2PRO;
@@ -109,7 +114,7 @@ export function dramaRuntime(root, dataDir, model = DRAMA3) {
     return runtimeReady() ? '' : 'Configure the Fish Speech CUDA runtime with setup/configure-drama3.mjs. See VOICE-MODELS.md.';
   }
   function view() {
-    return {id:model.voiceId, label:model.label, detail:s2 ? 'CUDA · 36 + 4 layers · FP16 + BF16 DAC' : 'CUDA · 40 layers · FP8 + BF16',
+    return {id:model.voiceId, kikuId:model.kikuId, label:model.label, detail:s2 ? 'CUDA · 36 + 4 layers · FP16 + BF16 DAC' : 'CUDA · 40 layers · FP8 + BF16',
       languages:model.languages, resources:model.resources, reference:false, prompt:false, downloadId:model.id,
       external:weights!==defaults, installed:installed(), runtimeReady:runtimeReady()};
   }

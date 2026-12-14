@@ -4,7 +4,7 @@ See the [voice benchmark report](../../docs/BENCHMARKS.md) for replay results an
 
 Open **Test Center → Voice speed test** or choose **Voice speed test** in the Overview pipeline. The adjacent **Loaded models** view shows running workers and individual unload controls. **Models** opens the library. You can move between the two views with the shortcuts or use **Alt + Left** to return.
 
-**Fish Audio Drama 3 · Local** is opt-in. If the selected local runtime goes missing, choose another voice to continue. Test Center does not substitute the Fish Audio API. The first audio measurement includes generation of the entire short clip. For a voice-only check, use **Models → Speed test** after selecting the voice. [Requirements](../../docs/STUDIO.md#local-drama-3)
+**Kiku Echo Studio · Drama 3** is opt-in. If the selected local runtime goes missing, choose another voice to continue. Test Center does not substitute the Fish Audio API. The first audio measurement includes generation of the entire short clip. For a voice-only check, use **Models → Speed test** after selecting the voice. [Requirements](../../docs/STUDIO.md#local-drama-3)
 
 Use the **Speech recognition**, **Conversation** and **Voice** dropdowns to choose compatible installed models. A check mark shows the selection for the test. A menu is disabled when it has no eligible models or a test is running.
 
