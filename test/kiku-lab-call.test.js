@@ -1,3 +1,5 @@
+import { pcmWav } from '../src/speech-worker.js';
+import { prepareLocalReference } from '../src/audio.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -5,13 +7,14 @@ import { PassThrough } from 'node:stream';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { LabBackbone } from '../src/models/lab-backbone.js';
 import { TtsVoices } from '../src/tts-voices.js';
 import { LiveModelChanges } from '../src/live-model-changes.js';
 import { localVoiceModels } from '../src/models/studio-roster.js';
 
 const selection = {model:'echo',voice:'1',budget:'4',acknowledged:true};
 const ref = 'ref-'+'a'.repeat(32);
-function lab(t) {
+function lab(t, sharedRoles=[]) {
   const root = mkdtempSync(join(tmpdir(),'kiku-lab-call-'));
   const prev = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA=root;
@@ -23,7 +26,7 @@ function lab(t) {
   const dir=join(root,'Kiku','Lab');
   const bank=join(dir,'references',ref);
   mkdirSync(bank,{recursive:true});
-  const echo={id:'echo',name:'Kiku Echo',ready:true,calls:true,kind:'voice',customReference:true,
+  const echo={sharedRoles,id:'echo',name:'Kiku Echo',ready:true,calls:true,kind:'voice',customReference:true,
     presets:[{id:'1',name:'Warm'}]};
   writeFileSync(join(dir,'catalog.json'),JSON.stringify({models:[echo,
     {...echo,id:'archive',ready:false},{...echo,id:'preview',calls:false},{...echo,id:'text',kind:'conversation'}]}));
@@ -41,8 +44,11 @@ function lab(t) {
     child.stdin.on('data',data=>{
       const req=JSON.parse(data);
       requests.push(req);
-      const result=req.text.split(' ').length>2 ? {split:true} :
-        {rate:44100,device:'cuda',pcm:Buffer.alloc(4096,4).toString('base64')};
+      const result=req.op==='chat' ?
+        {role:req.role,finish:'stop',content:req.messages[0].content.includes('exact JSON') ?
+          '{"ok":true}' : req.role==='brain' ? '{"facts":[]}' : 'Hello.'} :
+        req.text.split(' ').length>2 ? {split:true} :
+        {sharedRoles,rate:44100,device:'cuda',pcm:Buffer.alloc(4096,4).toString('base64')};
       setImmediate(()=>child.stdout.write(JSON.stringify({...result,id:req.id})+'\n'));
     });
     return child;
@@ -112,4 +118,80 @@ test('Lab cancellation discards pending PCM and releases the worker', async t=>{
   await assert.rejects(job,/aborted/);
   assert.equal(children[0].killed,true);
   assert.equal(v.worker,null);
+});
+
+
+test('a transcript edit invalidates cached voice prompts without changing the saved reference ID',async t=>{
+  const {create,bank,children}=lab(t);
+  const v=create();
+  v.selectLab({...selection,voice:ref});
+  const old=v.draftVoiceKey();
+  assert.ok(await v.warmLab());
+  writeFileSync(join(bank,'metadata.json'),JSON.stringify({id:ref,name:'Renamed',transcript:'Updated words'}));
+  assert.match(v.view().models[0].label,/Renamed/);
+  assert.notEqual(v.draftVoiceKey(),old);
+  assert.ok(await v.warmLab());
+  assert.equal(children.length,2);
+  assert.ok(children[0].killed);
+  assert.equal(v.state.lab.voice,ref);
+  v.stopWorker();
+});
+
+test('both local roles serve chat on the same warmed voice worker, then return to dedicated models',async t=>{
+  const {create,children,requests}=lab(t,['dialog','brain']);
+  const voices=create();
+  voices.selectLab(selection);
+  const loaded=[],stopped=[];
+  const selected={dialog:'chat',brain:'memory'};
+  const text={selected,running:new Map(Object.entries(selected)),
+    async unload(role){stopped.push(role);this.running.delete(role);},
+    async load(id){loaded.push(id);}};
+  const mux=new LabBackbone(voices,text,{ports:{dialog:0,brain:0}});
+  t.after(()=>mux.close());
+  await mux.sync();
+  assert.deepEqual(stopped,['dialog','brain']);
+  assert.deepEqual(loaded,[]);
+  for(const role of ['dialog','brain']){
+    assert.ok(mux.active(role));
+    const port=mux.routes.get(role).server.address().port;
+    const r=await fetch('http://127.0.0.1:'+port+'/v1/chat/completions',{
+      method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({messages:[{role:'user',content:'Good morning'}],stream:role==='dialog'})});
+    assert.equal(r.status,200);
+    assert.equal((await r.json()).choices[0].message.content,role==='brain'?'{"facts":[]}':'Hello.');
+  }
+  assert.equal(children.length,1);
+  assert.equal(requests.filter(r=>r.op==='chat').length,4);
+  voices.stopWorker();
+  voices.state.model='amy';
+  await mux.sync(undefined,true);
+  assert.deepEqual(loaded,['chat','memory']);
+  assert.equal(mux.routes.size,0);
+});
+
+test('a voice without verified roles never displaces a local text model',async t=>{
+  const {create,children}=lab(t);
+  const v=create();
+  v.selectLab(selection);
+  const routes=new LabBackbone(v,{running:new Map([['dialog',{}]]),unload(){assert.fail();}});
+  await routes.sync();
+  assert.equal(children.length,0);
+  assert.equal(routes.routes.size,0);
+});
+
+test('long references can preview and save the same ten-second window without altering the source',async t=>{
+  const {dir}=lab(t);
+  const input=join(dir,'long.wav');
+  const pcm=Buffer.alloc(16*44100*2);
+  pcm.fill(33,44100*2*3);
+  const original=pcmWav(pcm,44100);
+  writeFileSync(input,original);
+  for(const name of ['preview.wav','saved.wav']) {
+    const output=join(dir,name);
+    const info=await prepareLocalReference(input,output,{clipStart:3},44100);
+    assert.equal(info.duration,10);
+    assert.ok(readFileSync(output).subarray(-44100*2*10).every(n=>n===33));
+  }
+  assert.deepEqual(readFileSync(input),original);
+  await assert.rejects(prepareLocalReference(input,join(dir,'invalid.wav'),{clipStart:-1},44100),/Invalid clip/);
 });

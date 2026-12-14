@@ -81,26 +81,27 @@ export async function inspectAudio(path,ffprobe='ffprobe',{probeImpl=exec, durat
   return {format,duration,codec:stream.codec_name,channels:stream.channels,sampleRate:Number(stream.sample_rate)};
 }
 
-export async function normalizeAudio(input,output,ffmpeg='ffmpeg',{maxSeconds=180,sampleRate=24000,format}={}) {
+export async function normalizeAudio(input,output,ffmpeg='ffmpeg',{maxSeconds=180,sampleRate=24000,format,clipStart}={}) {
+  if (clipStart !== undefined) ensure(Number.isFinite(clipStart) && clipStart>=0 && clipStart<=86400,'Invalid clip start.');
   format ??= await identifyContainer(input);
   try {
-    await exec(ffmpeg,['-nostdin','-v','error','-xerror',...localMedia,'-f',format,
+    await exec(ffmpeg,['-nostdin','-v','error','-xerror',...localMedia,'-f',format,...(clipStart === undefined ? [] : ['-ss',String(clipStart)]),
       '-threads','1','-i',resolve(input),'-map','0:a:0','-vn','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
-      '-t',String(maxSeconds+1),'-ac','1','-ar',String(sampleRate),'-c:a','pcm_s16le','-threads','1','-n',resolve(output)],mediaOptions(30000));
+      '-t',String(clipStart === undefined ? maxSeconds+1 : 10),'-ac','1','-ar',String(sampleRate),'-c:a','pcm_s16le','-threads','1','-n',resolve(output)],mediaOptions(30000));
   } catch (error) {
     if (error.code==='ENOENT') fail('FFmpeg is unavailable. Check your FFmpeg installation.');
     fail('Audio conversion failed. Try a standard WAV recording.');
   }
 }
 
-export async function prepareLocalReference(source,output,{ffmpeg,ffprobe,probeImpl},sampleRate=24000) {
+export async function prepareLocalReference(source,output,{ffmpeg,ffprobe,probeImpl,clipStart},sampleRate=24000) {
   checkLocalAudioPath(source);
   const info=await stat(source).catch(()=>null);
   ensure(info?.isFile() && info.size>0 && info.size<=MAX,'Choose a non-empty local recording up to 20 MB.');
   // Compressed audio may include encoder padding or omit duration entirely.
   // Decode at most one second past the limit, then measure the actual WAV.
   const input=await inspectAudio(source,ffprobe,{probeImpl,durationRange:null});
-  await normalizeAudio(source,output,ffmpeg,{maxSeconds:30,sampleRate,format:input.format});
+  await normalizeAudio(source,output,ffmpeg,{maxSeconds:30,sampleRate,format:input.format,clipStart});
   const result=await inspectAudio(output,ffprobe,{probeImpl,durationRange:[1,30]});
   ensure(result.channels===1 && result.codec==='pcm_s16le' && result.sampleRate===sampleRate,'Unexpected converted audio format.');
   return result;

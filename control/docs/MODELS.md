@@ -4,34 +4,34 @@
 
 An interactive Windows installation with a trusted local preview runner shows **Models → Kiku Lab**. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Opening the Lab starts no downloads and sends no messages to Discord.
 
-Open **Voices → Kiku Lab** to see just the builds with selectable presets. **Models → Kiku Lab** also includes fixed voices, conversation models and an **Archive** for incomplete builds. The family tabs show the number of entries. Both views open the same **Voice presets** editor and remember the preset and GPU budget for each model. **Live voices** returns to the regular voice picker. A lab preview leaves the active voice unchanged. The Echo Studio shortcut opens Echo Tiny, which has its own presets.
+Open **Voices → Kiku Lab** to choose a voice. **Models → Kiku Lab** also includes conversation models and an **Archive** for incomplete builds. The family tabs show the number of entries. Both views open the same **Voice presets** editor and remember the preset and GPU budget for each model. **Live voices** returns to the regular voice picker. A lab preview leaves the active voice unchanged. The Echo Studio shortcut opens Echo Tiny, which has its own presets.
 
 ![Three Echo model cards comparing disk, memory, first token, first audio and RTF in a demonstration catalog](../../docs/media/kiku-lab.png)
 
 ### Use a Lab voice in calls
 
 1. Choose **Cascade** for a Discord call or a local microphone session.
-2. Open **Voices → Kiku Lab → Voice presets**. Choose a preset or a saved recording. Select the GPU budget if the build offers one.
-3. Read the red warning and select **Use in calls**. The button changes to **Active in calls**. The selection persists across restarts. You can also switch voices during a connected Cascade call. Kiku stops the previous reply and clears its queued audio.
-4. Choose another voice under **Live voices** to switch back. Exploring presets or generating a preview leaves the active voice unchanged. Conversation and Brain keep their existing models.
+2. Open **Voices → Kiku Lab**. Each compatible card has a **Use** button for its last saved preset and GPU budget. To change either, open **Voice presets**. Fixed Echo Studio uses the installed local Drama 3 voice.
+3. Read the red warning and select **Use**. The button changes to **Active**. The selection persists across restarts. You can also switch voices during a connected Cascade call. Kiku stops the previous reply and clears its queued audio.
+4. Choose another voice under **Live voices** to switch back. Exploring presets or generating a preview leaves the active voice unchanged. **Overview → Voice** follows the selected voice across both tabs. Conversation and Brain keep their existing models unless the voice worker passes the checks for that specific role.
 
 Experimental workers can take a minute to load, use substantial GPU memory or fail to produce audio. Kiku warms the selected voice when joining Cascade and discards the warm-up audio. Switching during a call can delay the next reply while the new model loads. A missing runtime or recording requires you to restore it or choose another voice. Kiku never substitutes a speech API. Save new recordings and run previews outside calls.
 
 ### Add a personal reference voice
 
 1. Open **Voices → Kiku Lab** or **Models → Kiku Lab** and choose **Voice presets** on a compatible card.
-2. Select **Add reference audio** and choose a local recording you have permission to use. Use 2–10 seconds of one clear speaker, up to 20 MB. The local Fish runner detects the format from the recording and converts it to mono 44.1 kHz PCM. Common inputs include WAV, MP3, FLAC, M4A and Ogg.
-3. Enter a voice name and the exact words spoken in the clip. Choose **Save reference**. The first import can take several seconds. The selected reference becomes available to compatible Lab models on this Windows account.
+2. Select **Add reference audio** and choose a local recording you have permission to use. Choose a file up to 20 MB. **Start at** accepts seconds, including fractions. **Preview clip** plays up to ten seconds starting there. Choose a section with at least two seconds of clear speech from one speaker. The local Fish runner detects the format from the recording and converts it to mono 44.1 kHz PCM. Common inputs include WAV, MP3, FLAC, M4A and Ogg.
+3. Enter a voice name and the exact words in the selected clip. **Save reference** adds it to **Saved references**. **Save & use** also activates it for calls. The first import can take several seconds. The selected reference becomes available to compatible Lab models on this Windows account.
 4. Type a short sentence and choose **Generate sample**, then **Play sample**. **Play reference** plays the saved recording. Choose a built-in preset to switch back. Each model remembers its choice.
 
-The local reference runner stores a converted clip, transcript and encoded voice under `%LOCALAPPDATA%\Kiku\Lab\references`. **Remove → Remove reference** deletes that entry across the Lab. Your original file and previously generated samples remain. Reference controls are hidden for incompatible runners, fixed voices and archived models. Switch away from the active call reference before removing it.
+The local reference runner stores a converted clip, transcript and encoded voice under `%LOCALAPPDATA%\Kiku\Lab\references`. **Edit** lets you rename the recording or correct its transcript without re-encoding it. Use **Save changes** or **Save & use**. **Delete → Remove reference** deletes the entry across the Lab. Your original file and previously generated samples remain. Reference controls are hidden for incompatible runners, fixed voices and archived models. Switch away from the active call reference before removing it.
 
 **Conversation** supports a manual prompt, adaptive style or a hybrid of both, plus adapter strength. Adaptive mode ignores the saved manual prompt until you switch back. **Voice** uses a reference preset and a GPU budget. Generate a short sample, then use **Play sample** to listen. Cold starts can take a minute. End any call and use **Unload** if other models occupy the required memory. The runner must enforce its own resource and call checks.
 
 <details>
 <summary>Voice preset editor and benchmark definitions</summary>
 
-![Voice preset editor with a saved example, GPU budget, red warning and Use in calls button](../../docs/media/kiku-lab-voice.png)
+![Voice preset editor with a saved recording, Edit, Delete, GPU budget and Use](../../docs/media/kiku-lab-voice.png)
 
 - **Package** counts the variant's own weights. **With base** includes required shared weights once, in decimal GB. A shared runtime profile needs no additional checkpoint. These numbers exclude caches and temporary files.
 - **VRAM** shows the range of peak worker reservations. **RAM** shows the range of sampled worker memory in GiB. System usage, additional programs and the free memory needed to start a worker may be higher. Logical reads can include cache hits.
@@ -59,6 +59,14 @@ Only enable `calls: true` on a ready voice with a compatible `call.py` next to t
 Read one UTF-8 JSON object per line from stdin with `id` and `text`. Write one JSON response per line on stdout with the same `id`, `device` set to `cuda`, `rate` set to 44100 and `pcm` containing base64 mono signed 16-bit little-endian samples in whole 2,048-sample frames. Return `split: true` to retry an overlong phrase in smaller parts before playback, or an `error` string for a failed request. Keep diagnostic output on stderr and exclude private text and audio. Calls use short completed phrases. Card timings measure the underlying research runs and do not predict end-to-end call latency.
 
 Isolated CUDA checks used Echo Tiny with an imported synthetic recording and Wave Fast with a built-in preset. Simulated tests cover a mid-call switch and cancellation. These checks did not place a Discord call or record a microphone.
+
+#### Saved recordings and shared text roles
+
+For `preview-clip` and `import-reference`, accept a local `path` and nonnegative `clipStart` in seconds. Use the same audio window for both. The preview is temporary. For `edit-reference`, accept only a known recording ID in `voice` plus `name` and `transcript`. Preserve the recording and code files. Replace metadata atomically and return the same `reference` ID. The next synthesis reads the updated transcript.
+
+Opt in only after validating each text role with the actual checkpoint. A compatible catalog entry and its warmed worker both declare `sharedRoles` as an array containing `dialog`, `brain` or both. Each role must pass a JSON request over the same process pipe. Requests include `op` set to `chat`, a unique `id`, `role`, `messages`, `temperature`, `max_tokens` and optional `response_format`. Return the matching ID and role, a string `content` and `finish` set to `stop`. Support cancellation by ID and isolate context between requests.
+
+Kiku serves verified roles locally on the existing loopback chat ports, 8081 for conversation and 8082 for Brain. Explicit external conversation endpoints keep priority. An active shared role appears in Overview and uses the voice process in place of its dedicated model. A failed capability check leaves that role on the dedicated path. The current Echo and Wave call workers are voice-only. A separate conversation adapter does not qualify them for sharing. Both roles were tested with a simulated worker. No hardware savings are claimed.
 
 Optional `stats` contains `device`, `estimated`, `count`, two-element ranges `vram` and `ram` in GiB, `ttft` and `pcm` in milliseconds, `rtf` and optional logical `reads` in MiB. The optional `budgets` object maps 4, 6 or 8 to summaries with the same fields. Only set `estimated` to false when the measurements match the profile.
 

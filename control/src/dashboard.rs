@@ -209,7 +209,14 @@ fn stage(s: &State, name: &str, glyph: &'static Icon, model: Option<&ModelRow>, 
         .fill(raised())
         .border(1.0, rim())
         .child(icon(glyph, 17.0).color(s.tint.accent()));
-    let sub = if let Some(m) = model {
+    let selected_voice = if name == "Voice" {
+        s.tts_view["models"].as_array().and_then(|list| list.iter()
+            .find(|row| row["id"] == s.tts_view["model"]))
+            .and_then(|row| row["label"].as_str())
+    } else {None};
+    let sub = if let Some(label) = selected_voice {
+        label.to_owned()
+    } else if let Some(m) = model {
         match m.vram_estimate_mb {
             Some(mb) if mb > 0 => format!("{} · ~{:.1} GB VRAM", m.label, mb as f32 / 1024.0),
             _ => m.label.clone(),

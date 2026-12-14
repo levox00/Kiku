@@ -3666,7 +3666,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
         1 => refresh_power(s),
-        2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices | Tab::Models) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
+        2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices | Tab::Models | Tab::Overview) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }
     brain_ui::refresh(s);

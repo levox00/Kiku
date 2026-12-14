@@ -4,6 +4,8 @@ use super::*;
 
 pub(super) struct Draft {
     path: String,
+    existing: Option<String>,
+    start: TextEdit,
     name: TextEdit,
     words: TextEdit,
 }
@@ -11,14 +13,32 @@ impl Draft {
     fn new(path: String) -> Self {
         Self {
             path,
+            existing: None,
+            start: TextEdit::new("0"),
             name: TextEdit::new(""),
             words: TextEdit::new(""),
         }
     }
+    fn from_bank(dir: &Path, id: &str) -> Option<Self> {
+        if !custom(id) { return None; }
+        let doc = read(&dir.join("references").join(id).join("metadata.json")).ok()?;
+        if doc["id"] != id {return None;}
+        Some(Self {
+            path: String::new(),
+            existing: Some(id.to_owned()),
+            start: TextEdit::new("0"),
+            name: TextEdit::new(doc["name"].as_str()?),
+            words: TextEdit::new(doc["transcript"].as_str()?),
+        })
+    }
+    fn offset(&self) -> Option<f64> {
+        self.start.text.trim().replace(',',".").parse::<f64>().ok()
+            .filter(|value| (0.0..=86400.0).contains(value))
+    }
     fn valid(&self) -> bool {
         let name = self.name.text.trim();
         let words = self.words.text.trim();
-        !name.is_empty()
+        self.offset().is_some() && !name.is_empty()
             && !words.is_empty()
             && name.chars().count() <= 22
             && words.chars().count() <= 240
@@ -78,9 +98,23 @@ fn action(l: &Lab, op: &str) -> Option<Value> {
     }
     let mut data = json!({"version":1,"model":e.id,"action":op});
     match op {
-        "import-reference" => {
-            let d = l.recording.as_ref().filter(|d| d.valid())?;
+        "preview-clip" => {
+            let d = l.recording.as_ref().filter(|d| d.existing.is_none())?;
             data["path"] = json!(d.path);
+            data["clipStart"] = json!(d.offset()?);
+        }
+        "import-reference" | "edit-reference" => {
+            let d = l.recording.as_ref().filter(|d| d.valid())?;
+            match (&d.existing, op) {
+                (Some(id), "edit-reference") if custom(id) && id == &l.voice && e.supports(id) => {
+                    data["voice"] = json!(id);
+                }
+                (None, "import-reference") => {
+                    data["path"] = json!(d.path);
+                    data["clipStart"] = json!(d.offset()?);
+                }
+                _ => return None,
+            }
             data["name"] = json!(d.name.text.trim());
             data["transcript"] = json!(d.words.text.trim());
         }
@@ -95,6 +129,13 @@ fn action(l: &Lab, op: &str) -> Option<Value> {
     }
     Some(data)
 }
+fn save(s: &mut State, apply: bool) {
+    if s.tts_save.is_some() {return;}
+    let edit = s.lab.recording.as_ref().is_some_and(|d| d.existing.is_some());
+    start(s, if edit {"edit-reference"} else {"import-reference"});
+    if s.lab.ref_job.is_some() { s.lab.use_after_save = apply; }
+}
+
 fn start(s: &mut State, op: &'static str) {
     if s.joined || s.brain_ui.dev || !discord_bot::interactive() {
         return;
@@ -117,18 +158,23 @@ pub(super) fn finish(l: &mut Lab, op: &str, reply: Result<Value, String>) {
         return;
     };
     l.ref_notice = short_msg(&data);
-    if op == "play-reference" {
+    if matches!(op, "play-reference" | "preview-clip") {
         return;
     }
     let Some(dir) = l.dir.clone() else { return };
     refresh(&mut l.items, &dir);
-    if op == "import-reference" {
+    if matches!(op, "import-reference" | "edit-reference") {
         if let Some(id) = data["reference"].as_str() {
             if !custom(id) || !l.chosen().is_some_and(|e| e.supports(id)) {
                 l.ref_notice = "Could not find the saved reference. Check the local runner.".into();
                 return;
             }
+            if op == "edit-reference" && id != l.voice {
+                l.ref_notice = "The saved recording changed. Reopen the editor.".into();
+                return;
+            }
             l.voice = id.into();
+            l.clear();
             l.recording = None;
             l.save_changes();
         }
@@ -160,8 +206,10 @@ fn short_msg(data: &Value) -> String {
         .take(200)
         .collect()
 }
-fn input(d: &Draft, words: bool) -> El {
-    let (field, key, label) = if words {
+fn input(d: &Draft, part: &'static str) -> El {
+    let (field, key, label) = if part == "start" {
+        (&d.start,"lab-clip-start","Start at · seconds")
+    } else if part == "words" {
         (
             &d.words,
             "lab-words",
@@ -186,7 +234,7 @@ fn input(d: &Draft, words: bool) -> El {
                     .w_full()
                     .on_edit(move |st: &mut State| {
                         let d = st.lab.recording.as_mut().expect("active reference form");
-                        if words { &mut d.words } else { &mut d.name }
+                        match part {"words" => &mut d.words, "start" => &mut d.start, _ => &mut d.name}
                     }),
             ),
     )
@@ -201,13 +249,35 @@ pub(super) fn editor(s: &State, e: &Entry) -> El {
         .radius(8.)
         .fill(panel());
     if let Some(d) = &l.recording {
-        let file = model_filename(&d.path).unwrap_or_default();
-        block=block.child(note(format!("Reference audio · {file}")))
-            .child(input(d,false)).child(input(d,true))
-            .child(note("Use 2–10 seconds of one clear voice. The Lab saves a local copy and transcript for compatible models."))
-            .child(row().w_full().gap(6.).flex_wrap()
-                .child(model_action_button(s,"lab-save-ref","Save reference",d.valid()&&!s.joined&&!l.failed,|st|start(st,"import-reference")))
-                .child(model_action_button(s,"lab-cancel-ref","Cancel",true,|st|{st.lab.recording=None;st.lab.ref_notice.clear()})));
+        let edit = d.existing.is_some();
+        let title = if edit {
+            "Edit saved reference".to_owned()
+        } else {
+            format!("Reference audio · {}", model_filename(&d.path).unwrap_or_default())
+        };
+        let ok = d.valid() && !s.joined && !l.failed && s.tts_save.is_none();
+        let mut actions = row().w_full().gap(6.).flex_wrap();
+        if e.calls {
+            actions = actions.child(model_action_button(s,"lab-save-use-ref","Save & use",ok,|st|save(st,true)));
+        }
+        actions = actions.child(model_action_button(s,"lab-save-ref",if edit {"Save changes"} else {"Save reference"},ok,|st|save(st,false)))
+            .child(model_action_button(s,"lab-cancel-ref","Cancel",true,|st|{st.lab.recording=None;st.lab.ref_notice.clear()}));
+        block = block.child(note(title)).child(input(d,"name"));
+        if !edit {
+            block = block.child(input(d,"start"))
+                .child(note("Kiku takes up to 10 seconds from this point. Preview the clip and enter only the words you hear."))
+                .child(row().w_full().child(model_action_button(s,"lab-clip-preview","Preview clip",d.offset().is_some() && !s.joined,|st|start(st,"preview-clip"))));
+        }
+        block = block.child(input(d,"words"))
+            .child(note(if edit {
+                "Changes apply to this recording across all compatible Lab voices."
+            } else {
+                "Save keeps a local copy. Save & use also selects this model and recording for Cascade calls."
+            }));
+        if !d.valid() {
+            block = block.child(note("Enter a name and a single line of spoken words within the limits above."));
+        }
+        block = block.child(actions);
     } else {
         let list: Vec<_> = e
             .presets
@@ -215,10 +285,15 @@ pub(super) fn editor(s: &State, e: &Entry) -> El {
             .filter(|(id, _)| custom(id))
             .map(|(id, name)| (id.as_str(), name.as_str()))
             .collect();
-        if !list.is_empty() {
+        if list.is_empty() {
+            block = block.child(note("Saved references · No recordings yet"));
+        } else {
             block = block.child(options(s, "voice", "Saved references", &l.voice, &list))
         }
         let selected = custom(&l.voice);
+        if selected && active_reference(s) {
+            block = block.child(note("Active in calls. Switch voices before deleting this recording."));
+        }
         if selected && l.confirm_remove {
             block = block
                 .child(warn(
@@ -276,14 +351,28 @@ pub(super) fn editor(s: &State, e: &Entry) -> El {
                     ))
                     .child(model_action_button(
                         s,
+                        "lab-edit-ref",
+                        "Edit",
+                        !s.joined && !l.failed && s.tts_save.is_none(),
+                        |st| {
+                            let l = &mut st.lab;
+                            l.ref_notice.clear();
+                            l.recording = l.dir.as_deref().and_then(|dir|Draft::from_bank(dir,&l.voice));
+                            if l.recording.is_none() {
+                                l.ref_notice="Unable to open the saved recording.".into();
+                            }
+                        },
+                    ))
+                    .child(model_action_button(
+                        s,
                         "lab-remove-ref",
-                        if active_reference(s) {"In use"} else {"Remove"},
+                        if active_reference(s) {"In use"} else {"Delete"},
                         !s.joined && !active_reference(s) && s.tts_save.is_none() && s.tts_view["model"].is_string(),
                         |st| st.lab.confirm_remove = true,
                     ));
             }
             block = block.child(buttons).child(note(
-                "Choose a local clip with 2–10 seconds of clear speech, up to 20 MB.",
+                "Choose local audio up to 20 MB. Pick 2–10 seconds of speech from a longer file.",
             ));
         }
     }
@@ -327,16 +416,22 @@ mod tests {
         draft.words = TextEdit::new("<|bad|>");
         assert!(!draft.valid());
         draft.words = TextEdit::new("Guten Morgen");
+        draft.start = TextEdit::new("1,5");
+        assert_eq!(draft.offset(), Some(1.5));
         l.recording = Some(draft);
         let req = action(&l, "import-reference").unwrap();
         assert_eq!(req["transcript"], "Guten Morgen");
+        assert_eq!(req["clipStart"], 1.5);
+        let sample = action(&l,"preview-clip").unwrap();
+        assert_eq!(sample["clipStart"],1.5);
+        assert!(sample.get("transcript").is_none());
         assert!(!req.to_string().contains("Private"));
         assert!(action(&l, "remove-reference").is_none());
         finish(&mut l, "import-reference", Ok(json!({"message":"Failed"})));
         assert!(l.recording.is_some());
         let root = dir.join("references").join(ID);
         fs::create_dir_all(&root).unwrap();
-        write(&root.join("metadata.json"), &json!({"name":"Test","id":ID})).unwrap();
+        write(&root.join("metadata.json"), &json!({"name":"Test","id":ID,"transcript":"Guten Morgen"})).unwrap();
         finish(
             &mut l,
             "import-reference",
@@ -344,6 +439,19 @@ mod tests {
         );
         assert!(l.recording.is_none());
         assert_eq!(l.request(false).unwrap()["voice"], ID);
+        let mut edit = Draft::from_bank(&dir, ID).unwrap();
+        assert_eq!(edit.words.text, "Guten Morgen");
+        edit.name = TextEdit::new("Updated");
+        edit.words = TextEdit::new("Corrected text");
+        l.recording = Some(edit);
+        let update = action(&l,"edit-reference").unwrap();
+        assert_eq!(update["voice"],ID);
+        assert!(update.get("path").is_none());
+        assert_eq!(update["transcript"],"Corrected text");
+        assert!(action(&l,"import-reference").is_none());
+        write(&root.join("metadata.json"), &json!({"name":"Updated","id":ID,"transcript":"Corrected text"})).unwrap();
+        finish(&mut l,"edit-reference",Ok(json!({"message":"Saved","reference":ID})));
+        assert_eq!(l.chosen().unwrap().preset_name(ID),"Updated");
         assert!(!l.preferences().to_string().contains("Guten Morgen"));
         assert!(!l.preferences().to_string().contains("Stimme"));
         assert!(!l.items[2].supports(ID) && !l.items[3].supports(ID));
@@ -376,6 +484,7 @@ mod tests {
         for width in [260., 860.] {
             let mut s = State::default();
             preview(&mut s, true);
+            let previous = s.lab.voice.clone();
             s.animations = false;
             let mut rt = rune::Runtime::new(
                 s,
@@ -394,7 +503,7 @@ mod tests {
             rt.resolve_file_dialog(Some(r"C:\demo\Stimme.音声.mp3".into()))
                 .unwrap();
             rt.frame(0.2);
-            for id in ["lab-name", "lab-words", "lab-save-ref", "lab-cancel-ref"] {
+            for id in ["lab-name", "lab-words", "lab-clip-start", "lab-clip-preview", "lab-save-use-ref", "lab-save-ref", "lab-cancel-ref"] {
                 let [x, _, w, _] = rt.presented(id).unwrap_or_else(|| panic!("{id}")).0;
                 assert!(x >= -0.1 && x + w <= width + 0.1, "{id} {x} {w}");
             }
@@ -404,7 +513,7 @@ mod tests {
             rt.click("lab-cancel-ref");
             rt.frame(1.0);
             assert!(rt.state.lab.recording.is_none());
-            assert_eq!(rt.state.lab.voice, "1");
+            assert_eq!(rt.state.lab.voice, previous);
             assert_eq!(rt.state.tts_view["model"], "amy");
         }
     }

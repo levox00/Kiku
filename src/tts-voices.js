@@ -102,7 +102,7 @@ export class TtsVoices {
   }
   // Existing draft audio is valid only for this exact voice and preset.
   draftVoiceKey() {
-    if (this.state.model === LAB) return JSON.stringify([LAB, this.state.lab]);
+    if (this.state.model === LAB) return JSON.stringify([LAB, this.state.lab, this.labInfo()?.revision]);
     if (this.usesApi) return JSON.stringify([this.state.model,this.state.apiVoices?.[this.state.model]]);
     return JSON.stringify([this.state.model, this.state.activeReferences[this.state.model],
       this.state.activePrompts[this.state.model], this.state.voxMode, this.sampleRate]);
@@ -324,12 +324,31 @@ export class TtsVoices {
     this.workerLines?.close(); this.workerLines = null;
     if (proc) { try { proc.kill(); } catch {} }
   }
+  labInfo() {
+    if (this.state.model !== LAB) return null;
+    try { return labVoice(this.state.lab,this.voxPython); } catch { return null; }
+  }
+  labRoles() { return this.labInfo()?.roles ?? []; }
+  async labChat(worker,role,body,signal) {
+    if (!worker || worker !== this.worker || this.workerModel !== LAB ||
+        !this.labRoles().includes(role) || !this.labVerified?.includes(role) ||
+        (role === 'brain' && this.workerBusy)) throw new Error('Shared role unavailable.');
+    const pick=this.state.lab;
+    const message={role,messages:body.messages,temperature:body.temperature,
+      max_tokens:Math.min(2048,Math.max(1,Number(body.max_tokens)||220)),response_format:body.response_format};
+    const job=this.workerQueue.catch(()=>{}).then(()=>{
+      if (worker!==this.worker || signal?.aborted || (role==='brain' && this.workerBusy)) throw new Error('Shared request cancelled.');
+      return this.generateReferenceQueued(LAB,'',pick,'auto',signal,message);
+    });
+    this.workerQueue=job.catch(()=>{});
+    return job;
+  }
   async warmLab(signal) {
     if (this.state.model !== LAB || signal?.aborted) return false;
     const pick = this.state.lab;
     const issue = this.configurationIssue();
     if (issue) throw new Error(issue);
-    if (this.worker && this.labWorkerPick === pick && this.workerDevice === 'cuda') return true;
+    if (this.worker && this.labWorkerPick === pick && this.labRevision === this.labInfo()?.revision && this.workerDevice === 'cuda') return true;
     const pcm = await this.generateReference(LAB, 'Ready.', pick, signal);
     return !!pcm && !signal?.aborted && this.state.model === LAB && this.state.lab === pick;
   }
@@ -446,11 +465,11 @@ export class TtsVoices {
       job.then(value=>finish(null,value),error=>finish(error));
     });
   }
-  async generateReferenceQueued(model, text, ref, language, signal) {
+  async generateReferenceQueued(model, text, ref, language, signal, chat=null) {
     const lab = model === LAB;
     if (lab && (this.state.model !== LAB || ref !== this.state.lab)) throw new Error('Voice changed.');
     const fish = lab ? labVoice(ref,this.voxPython) : this.localFish(model);
-    if (this.worker && (this.workerModel !== model || (lab && this.labWorkerPick !== ref))) this.stopWorker();
+    if (this.worker && (this.workerModel !== model || (lab && (this.labWorkerPick !== ref || this.labRevision !== fish.revision)))) this.stopWorker();
     if (!this.worker) {
       const spec=this.qwenSpec(model), kokoro=this.kokoroSpec(model), chatter=this.chatterSpec(model);
       const piper=this.isPiper(model);
@@ -460,6 +479,8 @@ export class TtsVoices {
       const proc = this.spawnImpl(fish ? fish.python : piper ? this.piperPython : chatter ? this.chatterPython : spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true, env:lab ? labEnv() : fish ? dramaEnv(fish.paths) : safeChildEnv()});
       this.worker = proc;
       this.labWorkerPick = lab ? ref : null;
+      this.labRevision = lab ? fish.revision : '';
+      this.labVerified = [];
       this.workerModel = model;
       this.workerDevice = null;
       this.workerErrorTail = '';
@@ -488,7 +509,16 @@ export class TtsVoices {
       };
       const failed = e => finish(e);
       const cancel = () => finish(new Error('Voice worker stopped.'));
-      const abort = () => { finish(new Error('aborted')); if (this.worker === proc) this.stopWorker(); };
+      const abort = () => {
+        if (lab && this.labVerified?.length) {
+          // A cancelled turn must never tear down the other shared roles.
+          try { proc.stdin.write(JSON.stringify({op:'cancel',id})+'\n'); } catch {}
+          finish(new Error('aborted'));
+          return;
+        }
+        finish(new Error('aborted'));
+        if (this.worker === proc) this.stopWorker();
+      };
       const timer = setTimeout(() => { finish(new Error(fish ? fish.name+' timed out. Try a shorter sentence.' : 'Reference voice timed out.')); if (this.worker === proc) this.stopWorker(); }, fish ? 300000 : 180000);
       this.workerPendingCancel = cancel;
       proc.once('exit', exited); proc.once('error', failed);
@@ -497,17 +527,25 @@ export class TtsVoices {
           const result = JSON.parse(line);
           if (result.id !== id) return;
           if (result.error) throw new Error(result.error);
+          if (chat) {
+            if (result.role !== chat.role || result.finish !== 'stop' || typeof result.content !== 'string' ||
+                !result.content.trim() || result.content.length>65535) throw new Error('Invalid shared response.');
+            return finish(null,result.content);
+          }
           if (lab && result.split === true) return finish(null,null);
           const pcm = Buffer.from(result.pcm,'base64');
           if (fish && (result.device !== 'cuda' || result.rate !== 44100 || !pcm.length || pcm.length % 4096)) {
             throw new Error('Invalid '+fish.name+' audio.');
+          }
+          if (lab && Array.isArray(result.sharedRoles)) {
+            this.labVerified = fish.roles.filter(role=>result.sharedRoles.includes(role));
           }
           this.workerDevice = result.device ?? 'cpu';
           if (model===DRAMA3.voiceId) this.workerDrives = [1,2,3].includes(result.ssdDrives) ? result.ssdDrives : 1;
           finish(null, result.rate ? resamplePcm16(pcm,result.rate,this.sampleRate) : pcm);
         } catch (error) {
           finish(error);
-          if (fish && this.worker === proc) this.stopWorker();
+          if (fish && !chat && this.worker === proc) this.stopWorker();
         }
       };
       lines.on('line', onLine);
@@ -515,7 +553,7 @@ export class TtsVoices {
         signal?.addEventListener('abort', abort, {once:true});
         if (signal?.aborted) return abort();
       }
-      const request=fish || this.isPiper(model) || this.kokoroSpec(model) ? {text} : this.qwenSpec(model)?.design ? {text, prompt:ref.text} : {text, path:join(this.dir,ref.file), transcript:ref.text};
+      const request=chat ? {op:'chat',...chat} : fish || this.isPiper(model) || this.kokoroSpec(model) ? {text} : this.qwenSpec(model)?.design ? {text, prompt:ref.text} : {text, path:join(this.dir,ref.file), transcript:ref.text};
       request.id=id;
       if (this.qwenSpec(model)) request.language=language;
       try { proc.stdin.write(JSON.stringify(request) + '\n'); } catch (e) { finish(e); }

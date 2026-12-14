@@ -194,6 +194,7 @@ pub(super) struct Lab {
     confirm_remove: bool,
     ref_job: Option<&'static str>,
     ref_notice: String,
+    use_after_save: bool,
 }
 impl Default for Lab {
     fn default() -> Self {
@@ -222,6 +223,7 @@ impl Default for Lab {
             confirm_remove: false,
             ref_job: None,
             ref_notice: String::new(),
+            use_after_save: false,
         }
     }
 }
@@ -307,6 +309,10 @@ impl Lab {
             self.open = lab && self.installed()
         }
         self.editing = false;
+        if self.job.is_none() {
+            self.recording = None;
+            self.confirm_remove = false;
+        }
         self.save_changes();
     }
     fn restore_profile(&mut self) {
@@ -514,7 +520,18 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             .join()
             .unwrap_or_else(|_| Err(FAIL.into()));
         if let Some(op) = l.ref_job.take() {
+            let apply = std::mem::take(&mut l.use_after_save);
             references::finish(l, op, result);
+            if l.recording.is_none() && matches!(op, "import-reference" | "edit-reference") {
+                if apply {
+                    if let Some(data) = call_selection(l) {
+                        update_tts(s, data);
+                    }
+                } else if op == "edit-reference" {
+                    refresh_tts(s);
+                    refresh_models(s);
+                }
+            }
             return true;
         }
         match result {
@@ -592,6 +609,7 @@ fn options(
                 match key {
                     "mode" => l.mode = id.clone(),
                     "voice" => {
+                        if l.recording.is_some() {return;}
                         l.voice = id.clone();
                         l.confirm_remove = false;
                         l.ref_notice.clear();
@@ -730,7 +748,14 @@ fn origin(v: &Value) -> String {
 }
 fn tile(s: &State, e: &Entry) -> El {
     let l = &s.lab;
-    let selected = e.id == l.selected;
+    let fixed = e.id == "kiku-echo-studio" && e.ready && e.presets.is_empty();
+    let selected = if fixed {
+        s.tts_view["model"] == "drama-3"
+    } else if e.calls {
+        s.tts_view["model"] == "kiku-lab" && s.tts_view["lab"]["model"] == e.id
+    } else {
+        e.id == l.selected && !e.voice
+    };
     let accent = if selected { s.tint.accent() } else { muted() };
     let id = e.id.clone();
     let mut header = row()
@@ -804,12 +829,34 @@ fn tile(s: &State, e: &Entry) -> El {
             .child(line_item("Weights", disk(e.weights)))
             .child(note(e.detail.clone()))
     }
-    body.child(row().w_full().child(model_action_button(
-        s,
-        &format!("lab-select-{id}"),
-        title,
-        l.job.is_none(),
-        move |st| st.lab.edit(&id),
+    let mut actions = row().w_full().gap(6.).flex_wrap().center_y();
+    if fixed {
+        let available = s.tts_view["models"].as_array().is_some_and(|rows|
+            rows.iter().any(|r| r["id"] == "drama-3" && r["available"] == true));
+        actions = actions.child(model_action_button(
+            s, "lab-use-studio", if selected {"Active"} else {"Use"},
+            !selected && available && l.job.is_none() && s.tts_save.is_none(),
+            |st| update_tts(st, json!({"action":"model","id":"drama-3"})),
+        ));
+    } else if e.calls && e.ready {
+        let target = id.clone();
+        let same = selected && l.picks.get(&id).is_some_and(|(voice,budget)|
+            s.tts_view["lab"]["voice"] == *voice &&
+            (!e.budget || s.tts_view["lab"]["budget"] == *budget));
+        actions = actions.child(model_action_button(
+            s, &format!("lab-use-{id}"), if same {"Active"} else {"Use"},
+            !same && l.job.is_none() && !l.failed && s.tts_save.is_none() && l.recording.is_none(),
+            move |st| {
+                st.lab.edit(&target);
+                st.lab.editing = false;
+                if let Some(data) = call_selection(&st.lab) {
+                    update_tts(st, data);
+                }
+            },
+        ));
+    }
+    body.child(actions.child(model_action_button(
+        s, &format!("lab-select-{id}"), title, l.job.is_none(), move |st| st.lab.edit(&id),
     )))
 }
 fn groups(l: &Lab, voices: bool) -> Vec<(&str, usize)> {
@@ -817,7 +864,7 @@ fn groups(l: &Lab, voices: bool) -> Vec<(&str, usize)> {
     for e in l
         .items
         .iter()
-        .filter(|e| !voices || (e.voice && e.ready && !e.presets.is_empty()))
+        .filter(|e| !voices || (e.voice && e.ready && (!e.presets.is_empty() || e.id == "kiku-echo-studio")))
     {
         let name = e.group();
         if let Some((_, count)) = groups.iter_mut().find(|(k, _)| *k == name) {
@@ -857,7 +904,7 @@ fn gallery(s: &State, columns: usize, voices: bool) -> El {
         .items
         .iter()
         .filter(|e| {
-            e.group() == active && (!voices || (e.voice && e.ready && !e.presets.is_empty()))
+            e.group() == active && (!voices || (e.voice && e.ready && (!e.presets.is_empty() || e.id == "kiku-echo-studio")))
         })
         .collect();
     let cols = columns.clamp(1, 3).min(entries.len().max(1));
@@ -919,14 +966,16 @@ fn panel_body(s: &State) -> El {
     }
     if l.job.is_some() {
         return body.child(note(match l.ref_job {
-            Some("import-reference") => "Preparing reference audio locally… Keep Studio open.",
+            Some("import-reference") => "Saving reference audio locally… Keep Studio open. This may take a minute.",
+            Some("edit-reference") => "Saving reference changes…",
+            Some("preview-clip") => "Playing the selected clip…",
             Some("play-reference") => "Playing the saved reference…",
             Some(_) => "Updating saved references…",
             None => "Running locally… Cold starts can take a minute. Keep Studio open.",
         }));
     }
     if e.voice {
-        if !e.presets.is_empty() {
+        if l.recording.is_none() && !e.presets.is_empty() {
             let entries: Vec<_> = e
                 .presets
                 .iter()
@@ -959,7 +1008,7 @@ fn panel_body(s: &State) -> El {
                 && (!e.budget || s.tts_view["lab"]["budget"] == l.budget);
             body = body.child(warn("Experimental · May be slow, use substantial GPU memory or stop speaking. Applies to Discord and microphone Cascade calls."))
                 .child(row().w_full().child(model_action_button(
-                    s, "lab-use-in-calls", if active {"Active in calls"} else {"Use in calls"},
+                    s, "lab-use-in-calls", if active {"Active"} else {"Use"},
                     !active && selection.is_some() && s.tts_save.is_none(),
                     |st| {
                         if let Some(data) = call_selection(&st.lab) {
@@ -1112,6 +1161,7 @@ fn link_target<'a>(s: &'a State, voice: &str) -> Option<&'a Entry> {
             && match voice {
                 "drama-3" => e.id == "echo",
                 "s2-pro" => e.id == "kiku-wave-pro",
+                "kiku-lab" => s.tts_view["lab"]["model"] == e.id,
                 _ => false,
             }
     })
@@ -1147,10 +1197,10 @@ fn lab_view(s: &State, columns: usize, voices: bool) -> El {
     let l = &s.lab;
     let editing = l.editing
         && l.chosen()
-            .is_some_and(|e| !voices || (e.voice && e.ready && !e.presets.is_empty()));
+            .is_some_and(|e| !voices || (e.voice && e.ready && (!e.presets.is_empty() || e.id == "kiku-echo-studio")));
     let mut body=col().w_full().gap(12.)
         .child(el().w_full().padding(10.).radius(8.).fill(oklcha(0.60,0.18,26.,0.12)).border(1.,oklcha(0.74,0.17,25.,0.5))
-            .child(warn("Not optimized yet · Only “Use in calls” changes the live voice. Brain stays unchanged.")));
+            .child(warn("Experimental · Not optimized yet. Use selects the voice for Discord and microphone Cascade calls.")));
     if let Some(active) = s.tts_view["models"]
         .as_array()
         .and_then(|rows| rows.iter().find(|r| r["id"] == s.tts_view["model"]))
@@ -1159,6 +1209,15 @@ fn lab_view(s: &State, columns: usize, voices: bool) -> El {
             "Live voice · {}",
             active["label"].as_str().unwrap_or("Unknown")
         )));
+    }
+    if s.tts_view["model"] == "kiku-lab" {
+        let shared = |role: &str| s.tts_view["sharedLabRoles"].as_array()
+            .is_some_and(|list| list.iter().any(|v| v == role));
+        let status = |role: &str| if shared(role) {"Shared"} else {"Separate"};
+        body = body.child(note(format!("Conversation · {}    Brain · {}",status("dialog"),status("brain"))));
+    }
+    if !editing && !s.tts_notice.is_empty() {
+        body = body.child(note(s.tts_notice.clone()));
     }
     if l.failed {
         body = body.child(warn(
@@ -1172,7 +1231,11 @@ fn lab_view(s: &State, columns: usize, voices: bool) -> El {
                 "lab-back",
                 "Back to models",
                 l.job.is_none(),
-                |st| st.lab.editing = false,
+                |st| {
+                    st.lab.editing = false;
+                    st.lab.recording = None;
+                    st.lab.confirm_remove = false;
+                },
             )))
             .child(panel_body(s));
     } else {
@@ -1289,7 +1352,7 @@ pub(super) fn preview(s: &mut State, voice: bool) {
             102,
         ),
         (
-            "studio",
+            "kiku-echo-studio",
             "Kiku Echo Studio",
             "FP8 + BF16",
             41.47,
@@ -1302,8 +1365,8 @@ pub(super) fn preview(s: &mut State, voice: bool) {
             1,
         ),
     ] {
-        rows.push(json!({"id":id,"name":name,"family":"Echo","kind":"voice","format":format,"detail":format!("{format} · 40 layers · Built with Fish Audio"),"ready":true,"reference":id!="studio","budget":id!="studio","presets":presets,"weightBytes":(size*1e9) as u64,
-            "stats":{"count":count,"device":"RTX 5070","estimated":id=="studio","ttft":ttft,"pcm":pcm,"rtf":rtf,"vram":[lo,hi],"ram":ram}}));
+        rows.push(json!({"id":id,"name":name,"family":"Echo","kind":"voice","format":format,"detail":format!("{format} · 40 layers · Built with Fish Audio"),"ready":true,"reference":id!="kiku-echo-studio","budget":id!="kiku-echo-studio","presets":presets,"weightBytes":(size*1e9) as u64,
+            "stats":{"count":count,"device":"RTX 5070","estimated":id=="kiku-echo-studio","ttft":ttft,"pcm":pcm,"rtf":rtf,"vram":[lo,hi],"ram":ram}}));
     }
     rows.push(json!({"id":"wave","name":"Kiku Wave Fast","family":"Wave","kind":"voice","ready":true,"presets":presets,"budget":false}));
     for (id, name) in [("muse", "Kiku Muse"), ("context", "Kiku Muse Context")] {
@@ -1327,14 +1390,16 @@ pub(super) fn preview(s: &mut State, voice: bool) {
     for entry in &mut s.lab.items {
         entry.calls = entry.voice && !entry.presets.is_empty();
     }
+    s.tts_view = json!({"model":"amy","models":[{"id":"amy","label":"Amy"},{"id":"drama-3","label":"Kiku Echo Studio","available":true}]});
     if voice {
         s.tab = Tab::Voices;
         s.lab.voices = true;
+        s.lab.voice = "ref-1234567890abcdef1234567890abcdef".to_owned();
         s.lab.items[0].presets.push((
             "ref-1234567890abcdef1234567890abcdef".into(),
             "Studio sample".into(),
         ));
-        s.tts_view = json!({"model":"amy","models":[{"id":"amy","label":"Amy"}]});
+
     }
     s.lab.selected = if voice { "echo" } else { "muse" }.into();
     s.lab.query = TextEdit::new(if voice {
@@ -1470,6 +1535,8 @@ mod tests {
                     vec![
                         "lab-voice-6",
                         "lab-use-in-calls",
+                        "lab-edit-ref",
+                        "lab-remove-ref",
                         "lab-query",
                         "lab-run",
                         "lab-budget-6",
@@ -1479,9 +1546,10 @@ mod tests {
                     vec![
                         "lab-filter-Echo",
                         "lab-filter-Muse",
+                        "lab-use-echo",
                         "lab-select-echo",
                         "lab-select-small",
-                        "lab-select-studio",
+                        "lab-select-kiku-echo-studio",
                     ]
                 };
                 for key in keys {
@@ -1522,7 +1590,7 @@ mod tests {
         preview(&mut s, true);
         assert!(link_target(&s, "drama-3").is_some());
         assert!(link_target(&s, "not-fish").is_none());
-        assert_eq!(groups(&s.lab, true), vec![("Echo", 2), ("Wave", 1)]);
+        assert_eq!(groups(&s.lab, true), vec![("Echo", 3), ("Wave", 1)]);
         assert!(origin(&s.lab.items[2].stats).starts_with("Estimate"));
         assert_eq!(memory(&json!([3.6, 7.72])), "3.60–7.72 GiB");
         assert_eq!(memory(&json!([8, 3])), "—");

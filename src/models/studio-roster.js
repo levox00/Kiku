@@ -39,7 +39,7 @@ export function activeApiVoice(voices) {
   }];
 }
 
-export async function studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding}) {
+export async function studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding,labBackbone}) {
   const [speechModels,bench] = await Promise.all([manager.list(),manager.benchmarks()]);
   const voices = ttsVoices.view();
   const speech = speechModels.map(m=>({
@@ -58,6 +58,19 @@ export async function studioRoster({manager,power,asrModels,textModels,ttsVoices
   const qwenReady = ttsVoices.qwenRuntime();
   const piperReady = !!ttsVoices.piperExe && existsSync(ttsVoices.piperExe);
   const kokoroReady = ttsVoices.kokoroRuntime();
+  const textRows = textModels.list(bench);
+  const labVoice = voices.models.find(m=>m.id==='kiku-lab' && voices.model===m.id);
+  if (labVoice) {
+    for (const role of ['dialog','brain']) {
+      if (!labBackbone?.active(role)) continue;
+      for (const item of textRows) if (item.role===role) item.active=false;
+      const label=labVoice.label.split(' · ')[0]+' · Shared';
+      textRows.push({id:'lab-shared-'+role,role,component:true,active:true,loaded:true,
+        installed:true,runtimeReady:true,manualSelection:true,backend:'Kiku Lab',deviceLabel:'CUDA',
+        label,short:label,pipelines:['cascade'],languages:labVoice.languages,vramEstimateMb:0,
+        support:{status:'supported',reason:'Uses the active voice worker.'}});
+    }
+  }
   const rows = mergeModelRoster(speech,[
     ...asrModels.list(bench),
     voice(VOXCPM2,ttsVoices.extraWeights(VOXCPM2),ttsVoices.voxRuntime()),
@@ -73,7 +86,7 @@ export async function studioRoster({manager,power,asrModels,textModels,ttsVoices
     ...PIPER_VOICES.map(m=>voice(m,manager.installed(m),piperReady)),
     ...KOKORO_MODELS.map(m=>voice(m,manager.installed(m),kokoroReady)),
     voice(CHATTERBOX_TURBO,manager.installed(CHATTERBOX_TURBO),ttsVoices.chatterRuntime()),
-    ...textModels.list(bench),...embedding.list(bench),
+    ...textRows,...embedding.list(bench),
   ]);
   return {mode:power.languageMode,apiVoices:activeApiVoice(voices),models:runtimeRows(rows,{
     speechExe:manager.exe,moshiDir:manager.moshiDir,asrDevice:asrModels.hub.device,

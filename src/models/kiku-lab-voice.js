@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
@@ -28,12 +29,15 @@ export function labVoice(pick, python) {
   if (entry?.kind !== 'voice' || entry.calls !== true || entry.ready !== true || entry.reference === false ||
       !entry.name?.startsWith('Kiku ') || !Array.isArray(entry.presets) || !entry.presets.length)
     throw new Error('This Kiku Lab build is unavailable for calls. Select another voice.');
-  let preset;
+  let preset, revision = "";
   if (entry.customReference === true && /^ref-[0-9a-f]{32}$/.test(voice)) {
     try {
       const dir = join(folder, 'references', voice);
       const meta = read(join(dir, 'metadata.json'));
-      if (meta.id === voice && statSync(join(dir, 'codes.npy')).isFile()) preset = meta.name;
+      if (meta.id === voice && statSync(join(dir, 'codes.npy')).isFile()) {
+        preset = meta.name;
+        revision = createHash('sha256').update(JSON.stringify([meta.sha256,meta.transcript])).digest('hex');
+      }
     } catch { /* Keep the saved voice unavailable until the user replaces it. */ }
   } else if (/^[0-6]$/.test(voice)) {
     preset = entry.presets.find(row => row.id === voice)?.name;
@@ -43,7 +47,8 @@ export function labVoice(pick, python) {
   const label = [entry.name, preset, ...(entry.budget === false ? [] : [limit + ' GiB'])].join(' · ');
   const peak = entry.budget === false ? entry.stats?.vram?.[1] : Number(limit);
   const vramEstimateMb = Number.isFinite(peak) && peak > 0 ? Math.ceil(peak * 1024) : null;
-  return {name:'Kiku Lab', vramEstimateMb, python, args:['-I','-B',script,model,voice,limit], label,
+  const roles = ['dialog','brain'].filter(role=>Array.isArray(entry.sharedRoles) && entry.sharedRoles.includes(role));
+  return {name:'Kiku Lab', vramEstimateMb, revision, roles, python, args:['-I','-B',script,model,voice,limit], label,
     selection:{model,voice,budget:limit}};
 }
 

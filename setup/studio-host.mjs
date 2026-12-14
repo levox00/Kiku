@@ -1,4 +1,5 @@
 // Studio host with opt-in Haru live calls; no recording persistence.
+import { LabBackbone } from '../src/models/lab-backbone.js';
 import { Client, Events, GatewayIntentBits, ChannelType, PermissionFlagsBits, Options, Partials, Status } from 'discord.js';
 import * as voice from '@discordjs/voice';
 import { Opus } from '../src/opus.js';
@@ -296,7 +297,7 @@ const cascade=new Cascade({
   enabled:cascadeOn,
   localDialogId:()=>!sovOmni && !process.env.HARU_DIALOG_URL ? textModels.running.get('dialog')?.id : null,
   draftDialog:()=>nerveDraft() || cohereDialogDraft(),
-  draftVoice:()=>!ttsVoices.usesApi && !ttsVoices.localFish(ttsVoices.state.model) && nerveDraft(),
+  draftVoice:()=>ttsVoices.state.model!=='kiku-lab' && !ttsVoices.usesApi && !ttsVoices.localFish(ttsVoices.state.model) && nerveDraft(),
   draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
     runtime.serverName?.(live?.lease?.current?.guildId),
     textModels.running.get('dialog')?.id, ttsVoices.draftVoiceKey()]),
@@ -386,7 +387,9 @@ const ensureCascadeModels=async({name,signal})=>{
   const voiceWarm=ttsVoices.warmPiper(signal).catch(error=>{
     if(!signal.aborted)console.warn('[Voice] Prewarm unavailable: '+error.message);
   });
-  if(!sovOmni && !process.env.HARU_DIALOG_URL){
+  if (labBackbone.supported().length && manager.client) await manager.unload();
+  await labBackbone.sync(signal);
+  if(!sovOmni && !process.env.HARU_DIALOG_URL && !labBackbone.active('dialog')){
     const id=textModels.selected.dialog;
     if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
     else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
@@ -422,6 +425,7 @@ const ensureCascadeModels=async({name,signal})=>{
   if(!signal.aborted)ensureSharedBrain();
 };
 const ensureSharedBrain=()=>{
+  if (labBackbone.active('brain')) return;
   const brain=textModels.selected.brain;
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
@@ -447,6 +451,7 @@ moderation.safety=integrations.safety;
 moderation.recovery=integrations.recovery;
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,
   dialogOptions:{gpuLayers:power.dialogGpuLayers,multiTokenPrediction:process.env.KIKU_DIALOG_MTP==='1'&&!process.env.HARU_DIALOG_URL}});
+const labBackbone=new LabBackbone(ttsVoices,textModels,{externalDialog:!!(sovOmni || process.env.HARU_DIALOG_URL)});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
 const existingTts=localVoiceModels(ttsVoices.view());
@@ -471,6 +476,7 @@ const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...LOCAL_FISH,...QWE
     const call=changes.session;
     if(model.role==='embedding')return embedding.load(model.id);
     if(model.role==='asr')return call?changes.selectAsr(call,model):asrModels.load(model.id);
+    if(labBackbone.active(model.role)) throw new UserError('Switch to a different voice to release its shared role first.');
     if(model.role==='dialog'){
       if(call)return changes.selectDialog(call,model.id);
       if(manager.client)await manager.unload();
@@ -538,7 +544,7 @@ testStudio=new TestStudio({
 });
 let controlJoin={pending:false,error:'',message:''};
 live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'GPU pressure during the call',switchModel:(id,opts)=>live.swapModel(id,opts)});
-const modelRoster=()=>studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding});
+const modelRoster=()=>studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding,labBackbone});
 residentModels=new ResidentModels({changes,roster:modelRoster,manager,textModels,tts:ttsVoices,asr:asrHub,embedding,live,cascade,
   pipeline:()=>cascadeOn()?'cascade':'semi-full-duplex',
   busy:()=>active||changes.busy||closing||manager.switching||directModelOperations>0||modelJobs.status().running||!!testStudio?.status().running||!!unloadController?.status().running,
@@ -602,6 +608,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     }else if(method==='POST'){
       if(closing||changes.busy||directModelOperations||modelJobs.status().running||unloadController.status().running||testStudio.status().running||residentModels.status().running)throw new Error('Wait until the current voice or model operation finishes.');
       const updateVoice=async()=>{
+        const hadShared=labBackbone.routes.size>0;
         if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));
         else if(body?.action==='lab')ttsVoices.selectLab(body);
         else if(body?.action==='fish-preference'){
@@ -618,6 +625,11 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
         else if(body?.action==='prompt-select')ttsVoices.selectPrompt(String(body.model??''),String(body.id??''));
         else throw new Error('Unknown TTS action.');
         cascade.cancelDialogDraft();
+        if (['model','api','lab'].includes(body.action) &&
+            (hadShared || labBackbone.supported().length)) {
+          const inCall=changes.session?.pipeline==='cascade';
+          if(inCall || hadShared || textModels.running.size) await labBackbone.sync(undefined,inCall);
+        }
         cascade.resetFailure('tts');
       };
       if(body?.action==='drama-storage'){
@@ -635,6 +647,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       }else await directModelOperation(()=>['model','api','lab'].includes(body?.action)?changes.selectVoice(changes.session,updateVoice):updateVoice());
     }
     const view=ttsVoices.view();
+    view.sharedLabRoles=['dialog','brain'].filter(role=>labBackbone.active(role));
     if(view.fishSettings){
       if(view.model==='drama-3')view.fishSettings.storage=dramaStorage.view();
       for(const role of ['dialog','brain']){
@@ -901,6 +914,7 @@ async function shutdown(code=0){
   discord.closing();
   clearInterval(headroom);clearInterval(powerTimer);
   brainEvents.close();integrations.close();integrationDialog.close();
+  await labBackbone.close();
   try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}
   await textModels.unloadAll().catch(()=>{});
   await control.close().catch(()=>{});
