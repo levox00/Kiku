@@ -69,6 +69,8 @@ Der Anbieter erhält den zu sprechenden Text mit allen darin enthaltenen Erinner
 
 ## Start und Auswahl
 
+Ab v0.28.0 öffnest du **Kiku Studio** über das Windows-Startmenü. Die App prüft beim Start und stündlich, ob ein stabiles GitHub-Release verfügbar ist. Unter **Settings → Runtime → Studio updates** kannst du selbst prüfen. **Update now** bereitet den Build vor. **Restart and install** installiert ihn nach dem Gespräch. Deine heruntergeladenen Modelle bleiben erhalten. [Einrichtung und Voraussetzungen](control/docs/UI.md#studio-updates)
+
 Falls der Bot in v0.15.0 oder v0.16.0 beim Laden der lokalen Stimmen mit `existingTts is not defined` abbricht, beende laufende Calls und schließe Studio. Aktualisiere auf mindestens v0.16.1 und starte `KIKU-CONTROL.cmd` erneut. Token und Stimmen bleiben erhalten.
 
 Ab v0.26.0 ist **Call → Local microphone** ohne Bot-Token vorausgewählt. Starte `KIKU-CONTROL.cmd` und wähle beim ersten Mal **Use microphone**. Wähle das Mikrofon aus und klicke auf **Start conversation**. **Leave call** schließt den Eingang. Kiku nutzt Cascade, ein eigenes Gesprächsprofil und den Windows-Standardausgang. Nutze Kopfhörer gegen Echo. Externe Dialog- und Sprachdienste bleiben aktiv, falls du sie konfiguriert hast.

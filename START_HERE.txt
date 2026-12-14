@@ -3,6 +3,8 @@ KIKU DISCORD STUDIO 0.27.0 - WINDOWS QUICK START
 
 INSTALL.cmd        Install the bot dependencies on this PC.
 KIKU-CONTROL.cmd   Open Studio for microphone or Discord calls.
+                   You can also search Windows Start for Kiku Studio.
+                   Check Settings > Runtime > Studio updates for new releases.
 START.cmd          Run the bot separately with a visible console.
 
 Windows shows Kiku Studio on the taskbar. After upgrading, rebuild with

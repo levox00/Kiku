@@ -12,6 +12,22 @@ The Windows app is **Kiku Studio**. The build embeds its icon and release versio
 
 After upgrading, finish any active call, close the old window and run `KIKU-CONTROL.cmd`. If a pinned shortcut still points to `haru-control.exe`, unpin it and pin the new running window. The icon above was read from the large window icon of a Windows build running the demo scene.
 
+## Studio updates
+
+After installation and the first desktop build, search for **Kiku Studio** in Windows Start. The shortcut and `KIKU-CONTROL.cmd` open the same executable. To register an existing installation or repair a shortcut after moving the folder, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` from the Kiku folder. The shortcut belongs to your Windows account.
+
+Studio checks the [latest stable GitHub release](https://github.com/levox00/Kiku/releases/latest) on launch and every hour. A check sends a public request to GitHub without your bot credentials. Failed background checks stay quiet. Open **Settings → Runtime → Studio updates** to check manually or return to a hidden update.
+
+![Example update dialog showing the installed and available versions, release notes, Later and Update now](../../docs/media/kiku-studio-update.png)
+
+1. Read the release notes or select **Later** to dismiss that version for this session. Calls and active model operations take priority.
+2. **Update now** downloads the official release tag, verifies its commit and builds it separately. Keep Git, Rust, the Windows SDK, C++ tools, Node.js and npm installed. Allow several minutes and free space for a second build. **Hide** lets you keep working.
+3. Save your work and choose **Restart and install**. Studio asks its own idle host to stop. If you started a bot separately, stop it first. The updater waits for Studio to exit, switches the installation and reopens it. Closing Studio without confirming discards the prepared build.
+
+Updates require a clean Git checkout on `main` that can advance to the release without merging local changes. Keep local edits on another branch. The updater preserves local configuration, model files and memories. Follow any additional migration instructions in the release notes.
+
+The preview uses synthetic version data. A separate Windows checkout tested the real GitHub fetch, dependency installation, Cargo build and switch from v0.26.0 to v0.27.0.
+
 ## Connect Discord
 
 After [installation and build](../../README.md#getting-started), open `KIKU-CONTROL.cmd`. Without a token, Studio defaults to **Local microphone**. With a saved token and automatic startup enabled, Studio starts the bundled bot in the background.

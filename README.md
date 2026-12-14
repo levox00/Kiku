@@ -39,10 +39,12 @@ cd Kiku
 cargo build --locked --manifest-path control/Cargo.toml
 ~~~
 
-1. Run `KIKU-CONTROL.cmd`. Windows shows [Kiku Studio](control/docs/UI.md#windows-taskbar) on the taskbar. Without a token, select **Use microphone** on first launch. Studio remembers this choice and keeps the mic off until you start a conversation.
+1. Search for **Kiku Studio** in Windows Start or run `KIKU-CONTROL.cmd`. Without a token, select **Use microphone** on first launch. Studio remembers this choice and keeps the mic off until you start a conversation.
 2. For Discord only, create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak**. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
 3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). In **Models**, check the three stages – Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B and VoxCPM2. Allow extra time for the first reply while the models load.
 4. Choose a [local microphone](docs/STUDIO.md#local-microphone) in **Call**, or join a Discord voice channel and run `/join`. On Discord, use `/leave` to disconnect.
+
+**[Windows updates](control/docs/UI.md#studio-updates)** · Studio checks for stable GitHub releases at startup and hourly. Choose **Update now** to prepare a build, then **Restart and install**. Existing users can register the Start menu shortcut with `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` from the project folder.
 
 <details>
 <summary>The bot stops before connecting on v0.15.0 or v0.16.0</summary>

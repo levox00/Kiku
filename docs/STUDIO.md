@@ -40,7 +40,7 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
    preset. To use a different stack, see **Alternative Cascade setup with
    llama.cpp and Piper** or **Duplex models and voices**.
 
-5. Open **`KIKU-CONTROL.cmd`**. Choose **Use microphone** for a local call.
+5. Search Windows Start for **Kiku Studio** or open **`KIKU-CONTROL.cmd`**. Choose **Use microphone** for a local call.
    With a saved token, Studio starts the bundled bot automatically unless you
    disabled startup. To connect it, paste the token into **Connect Discord** and
    choose **Save and connect**. Leave **Server ID** blank for one server.
@@ -52,6 +52,8 @@ use WinGet to install Node.js 22.13 or later, FFmpeg and Python 3.12 x64.
 6. Choose the model and available quantization in **Models**. All variants
    use the same launcher. Haru-4B uses Q6_K. Previous Haru selections for
    Q4, Q5, Q8 and PyTorch map to Q6_K.
+
+**Upgrading to v0.28.0** · Finish your call and close Studio and the bot. Update the source and build once as in step 3. Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` to add **Kiku Studio** to Start. Future stable releases appear in the [Studio updates dialog](../control/docs/UI.md#studio-updates).
 
 **Upgrading to v0.16.0** · End calls and close Studio and the bot. Update the source, rebuild as in step 3 and reopen `KIKU-CONTROL.cmd`. Keep your data. [Autonomy](../control/docs/AUTONOMY.md) starts off. It only tracks new actions after you enable timers.
 

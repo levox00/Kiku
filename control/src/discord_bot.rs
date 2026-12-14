@@ -85,7 +85,7 @@ impl Default for Bot {
     }
 }
 
-fn install_root() -> Option<PathBuf> {
+pub(super) fn install_root() -> Option<PathBuf> {
     // Resolve only the installed tree beside control/target/{debug,release}.
     // A shortcut's working directory must never choose a script to execute.
     let exe = std::env::current_exe().ok()?;
@@ -97,7 +97,7 @@ fn install_root() -> Option<PathBuf> {
     .then(|| root.to_owned())
 }
 
-fn interactive() -> bool {
+pub(super) fn interactive() -> bool {
     !cfg!(test)
         && std::env::args_os().len() == 1
         && [
@@ -137,7 +137,7 @@ pub(super) fn init(s: &mut State) {
     b.run(Action::Inspect);
 }
 
-fn hidden(exe: &Path, root: &Path) -> Command {
+pub(super) fn hidden(exe: &Path, root: &Path) -> Command {
     let mut command = Command::new(exe);
     #[cfg(windows)]
     {
@@ -162,7 +162,7 @@ fn hidden(exe: &Path, root: &Path) -> Command {
     command
 }
 
-fn configure(root: &Path, bytes: Zeroizing<Vec<u8>>) -> Response {
+pub(super) fn node_command(root: &Path) -> Result<Command, String> {
     let tools = std::fs::read_to_string(root.join("setup/tools.json")).map_err(|_| "tools")?;
     let tools: Value =
         serde_json::from_str(tools.trim_start_matches('\u{feff}')).map_err(|_| "tools")?;
@@ -170,7 +170,11 @@ fn configure(root: &Path, bytes: Zeroizing<Vec<u8>>) -> Response {
     if !node.is_absolute() || !node.is_file() {
         return Err("tools".into());
     }
-    let mut child = hidden(node, root)
+    Ok(hidden(node, root))
+}
+
+fn configure(root: &Path, bytes: Zeroizing<Vec<u8>>) -> Response {
+    let mut child = node_command(root)?
         .arg(root.join("setup/studio-discord.mjs"))
         .stdin(Stdio::piped())
         .spawn()
@@ -643,6 +647,21 @@ pub(super) fn stop(s: &mut State) {
     if b.managed && b.ready && b.launch.is_some() {
         b.run(Action::Stop);
     }
+}
+
+// The host atomically refuses shutdown during a call, action or model job.
+pub(super) fn stop_for_update(s: &mut State) -> bool {
+    if let Some(proc) = &mut s.discord.launch {
+        if !s.discord.managed || !s.discord.ready || proc.stopping {
+            return false;
+        }
+        if bridge::stop_discord(&proc.key).is_ok_and(|v| v["stopping"] == true) {
+            proc.stopping = true;
+            return true;
+        }
+        return false;
+    }
+    s.offline
 }
 
 pub(super) fn close(s: &State) {

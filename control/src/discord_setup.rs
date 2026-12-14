@@ -31,7 +31,7 @@ fn help(value: impl Into<String>) -> El {
         .color(muted())
 }
 
-fn action(
+pub(super) fn action(
     s: &State,
     key: &'static str,
     label: &'static str,

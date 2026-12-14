@@ -24,6 +24,7 @@ mod moderation;
 mod integrations;
 mod discord_bot;
 mod discord_setup;
+mod updates;
 mod waifu;
 mod waifu_service;
 mod mouse;
@@ -232,6 +233,7 @@ impl Default for PersonalityForm {
 }
 
 struct State {
+    updates: updates::Updates,
     discord: discord_bot::Bot,
     local: local_call::Local,
     tab: Tab,
@@ -361,6 +363,7 @@ impl Default for State {
         // Demo values until the bridge (docs/BRIDGE.md) provides live data.
         Self {
             discord: discord_bot::Bot::default(),
+            updates: updates::Updates::default(),
             local: local_call::Local::default(),
             tab: Tab::Overview,
             history: navigation::History::default(),
@@ -3248,6 +3251,7 @@ fn runtime_settings(s: &State) -> El {
         .child(text(format!("Keeps {} MB free before a model is considered too large. 0 disables the reserve.", s.vram_reserve)).font(type_::LABEL).color(dim()).w_full().max_lines(3));
     col().w_full().gap(16.0)
         .child(card(s, "DIALOG RUNTIME", runtime_card))
+        .child(updates::settings(s))
         .child(card(s, "GPU HEADROOM", headroom))
         .child(card(s, "IDLE & POWER", power_card))
         .child(card(s, "RUNTIME SETTINGS", list))
@@ -3494,6 +3498,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(model_info_tooltip(s))
         .child(navigation::tooltip(s,width < 670.0));
     let root = moderation::overlay(s, dropdown::overlay(s, root, idle), width, height);
+    let root = updates::overlay(s, root, width, height);
     discord_setup::overlay(s, root, width, height)
 }
 
@@ -3503,6 +3508,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
+        if arg == "--scene" && scene == "update-preview" { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
@@ -3531,6 +3537,7 @@ fn initial() -> State {
         load_studio(&mut s);
     }
     discord_bot::init(&mut s);
+    updates::init(&mut s);
     s
 }
 
@@ -3557,7 +3564,7 @@ fn load_studio(s: &mut State) {
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     let changed = poll_studio(s, now, tx) | discord_bot::poll(s, now, tx) | local_call::poll(s,tx)
         | moderation::poll_permissions(s, tx) | recommendations::poll(s, tx)
-        | integrations::poll_profile(s, tx);
+        | integrations::poll_profile(s, tx) | updates::poll(s,tx);
     // Check after both the viewer and the bot. Either one can end the preview.
     waifu::call_view::sync(s, tx) || changed
 }
@@ -3942,6 +3949,7 @@ fn main() {
             ("call-models", seed_call_models),
             ("workspace-preview", seed_workspace),
             ("local-call", local_call::preview),
+            ("update-preview", updates::preview),
             ("discord-call", |s| {seed_workspace(s); s.tab=Tab::Call;}),
             ("model-advisor", recommendations::seed),
             ("advisor-filters", |s| { recommendations::seed(s); s.advisor.filters = true; }),

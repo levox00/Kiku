@@ -156,7 +156,9 @@ try {
     if (Test-Path -LiteralPath $venv) { $toolsPython = $venv }
     $tools = @{node=$node;python=$toolsPython;ffmpeg=$ffmpeg;ffprobe=$ffprobe}
     $tools | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 setup/tools.json
-    Write-Host 'Installation successful. Open KIKU-CONTROL.cmd to set up Discord and start the bot.' -ForegroundColor Green
+    try { & (Join-Path $PSScriptRoot 'start-menu.ps1') }
+    catch { Write-Warning 'Start menu registration failed. You can still use KIKU-CONTROL.cmd.' }
+    Write-Host 'Installation successful. After building the desktop, open Kiku Studio from Start or run KIKU-CONTROL.cmd.' -ForegroundColor Green
     Write-Host 'For a manual start, fill in .env and run START.cmd. Choose voice models in Models.'
 } catch {
     Write-Host 'Installation failed. Full PowerShell diagnostic:' -ForegroundColor Red
