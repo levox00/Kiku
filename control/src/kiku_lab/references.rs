@@ -99,6 +99,9 @@ fn start(s: &mut State, op: &'static str) {
     if s.joined || s.brain_ui.dev || !discord_bot::interactive() {
         return;
     }
+    if op == "remove-reference" && (active_reference(s) || s.tts_save.is_some() || !s.tts_view["model"].is_string()) {
+        return;
+    }
     let l = &mut s.lab;
     let (Some(dir), Some(req)) = (l.dir.clone(), action(l, op)) else {
         return;
@@ -274,8 +277,8 @@ pub(super) fn editor(s: &State, e: &Entry) -> El {
                     .child(model_action_button(
                         s,
                         "lab-remove-ref",
-                        "Remove",
-                        !s.joined,
+                        if active_reference(s) {"In use"} else {"Remove"},
+                        !s.joined && !active_reference(s) && s.tts_save.is_none() && s.tts_view["model"].is_string(),
                         |st| st.lab.confirm_remove = true,
                     ));
             }

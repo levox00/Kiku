@@ -2,11 +2,20 @@
 
 ## Kiku Lab
 
-An interactive Windows installation with a trusted local preview runner shows **Models → Kiku Lab**. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Nothing in the lab changes a production model, starts a download or sends a message to Discord.
+An interactive Windows installation with a trusted local preview runner shows **Models → Kiku Lab**. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Opening the Lab starts no downloads and sends no messages to Discord.
 
 Open **Voices → Kiku Lab** to see just the builds with selectable presets. **Models → Kiku Lab** also includes fixed voices, conversation models and an **Archive** for incomplete builds. The family tabs show the number of entries. Both views open the same **Voice presets** editor and remember the preset and GPU budget for each model. **Live voices** returns to the regular voice picker. A lab preview leaves the active voice unchanged. The Echo Studio shortcut opens Echo Tiny, which has its own presets.
 
 ![Three Echo model cards comparing disk, memory, first token, first audio and RTF in a demonstration catalog](../../docs/media/kiku-lab.png)
+
+### Use a Lab voice in calls
+
+1. Choose **Cascade** for a Discord call or a local microphone session.
+2. Open **Voices → Kiku Lab → Voice presets**. Choose a preset or a saved recording. Select the GPU budget if the build offers one.
+3. Read the red warning and select **Use in calls**. The button changes to **Active in calls**. The selection persists across restarts. You can also switch voices during a connected Cascade call. Kiku stops the previous reply and clears its queued audio.
+4. Choose another voice under **Live voices** to switch back. Exploring presets or generating a preview leaves the active voice unchanged. Conversation and Brain keep their existing models.
+
+Experimental workers can take a minute to load, use substantial GPU memory or fail to produce audio. Kiku warms the selected voice when joining Cascade and discards the warm-up audio. Switching during a call can delay the next reply while the new model loads. A missing runtime or recording requires you to restore it or choose another voice. Kiku never substitutes a speech API. Save new recordings and run previews outside calls.
 
 ### Add a personal reference voice
 
@@ -15,14 +24,14 @@ Open **Voices → Kiku Lab** to see just the builds with selectable presets. **M
 3. Enter a voice name and the exact words spoken in the clip. Choose **Save reference**. The first import can take several seconds. The selected reference becomes available to compatible Lab models on this Windows account.
 4. Type a short sentence and choose **Generate sample**, then **Play sample**. **Play reference** plays the saved recording. Choose a built-in preset to switch back. Each model remembers its choice.
 
-The local reference runner stores a converted clip, transcript and encoded voice under `%LOCALAPPDATA%\Kiku\Lab\references`. **Remove → Remove reference** deletes that entry across the Lab. Your original file and previously generated samples remain. Reference controls are hidden for incompatible runners, fixed voices and archived models. These selections apply only to local previews.
+The local reference runner stores a converted clip, transcript and encoded voice under `%LOCALAPPDATA%\Kiku\Lab\references`. **Remove → Remove reference** deletes that entry across the Lab. Your original file and previously generated samples remain. Reference controls are hidden for incompatible runners, fixed voices and archived models. Switch away from the active call reference before removing it.
 
 **Conversation** supports a manual prompt, adaptive style or a hybrid of both, plus adapter strength. Adaptive mode ignores the saved manual prompt until you switch back. **Voice** uses a reference preset and a GPU budget. Generate a short sample, then use **Play sample** to listen. Cold starts can take a minute. End any call and use **Unload** if other models occupy the required memory. The runner must enforce its own resource and call checks.
 
 <details>
 <summary>Voice preset editor and benchmark definitions</summary>
 
-![Voice preset editor with a saved example, Add reference audio, built-in voices and GPU budget controls](../../docs/media/kiku-lab-voice.png)
+![Voice preset editor with a saved example, GPU budget, red warning and Use in calls button](../../docs/media/kiku-lab-voice.png)
 
 - **Package** counts the variant's own weights. **With base** includes required shared weights once, in decimal GB. A shared runtime profile needs no additional checkpoint. These numbers exclude caches and temporary files.
 - **VRAM** shows the range of peak worker reservations. **RAM** shows the range of sampled worker memory in GiB. System usage, additional programs and the free memory needed to start a worker may be higher. Logical reads can include cache hits.
@@ -42,6 +51,14 @@ Studio looks for `catalog.json` and `preview.ps1` in `%LOCALAPPDATA%\Kiku\Lab`. 
 A row can supply a short `family` and `format`, `weightBytes` including dependencies, and `ownBytes` for the package. An optional `presets` array contains pairs of `id` and `name`. IDs use ASCII letters, digits and hyphens. The selected ID is sent as `voice`. Set `reference` to false for fixed voices or provide an empty list. Older catalogs with reference support and no preset list keep IDs 1 and 2. Set `budget` to false to hide GPU budget selection.
 
 A runner with a reference bank can opt in using `customReference: true` on a ready voice with built-in presets. Reserve IDs of the form `ref-` followed by 32 lowercase hexadecimal characters. For a version 1 request with `action` set to `import-reference`, validate `model`, `name`, `transcript` and the local `path`. Publish a completed `references/<id>/metadata.json` with `id` and `name` before returning `message` and `reference` (the ID). Store all audio locally. For `play-reference` and `remove-reference`, resolve only a known `voice` ID within the reference bank. Return `message` and, on successful removal, `removed` (the ID). Normal synthesis passes the saved ID as `voice`. Reject missing IDs and unsupported models.
+
+#### Optional local call worker
+
+Only enable `calls: true` on a ready voice with a compatible `call.py` next to the catalog. Studio uses the configured local VoxCPM2 Python environment and invokes the worker with `-u -I -B`, followed by the script path, model ID, voice ID and budget in GiB. The fixed worker must independently verify its local packages, available resources and reference IDs. Supported preset IDs are the digits 0 through 6 when listed by the entry. A custom recording uses the opaque ID documented above. A fixed budget ignores the last argument. The public source includes the adapter. Model-specific research workers and weights are separate.
+
+Read one UTF-8 JSON object per line from stdin with `id` and `text`. Write one JSON response per line on stdout with the same `id`, `device` set to `cuda`, `rate` set to 44100 and `pcm` containing base64 mono signed 16-bit little-endian samples in whole 2,048-sample frames. Return `split: true` to retry an overlong phrase in smaller parts before playback, or an `error` string for a failed request. Keep diagnostic output on stderr and exclude private text and audio. Calls use short completed phrases. Card timings measure the underlying research runs and do not predict end-to-end call latency.
+
+Isolated CUDA checks used Echo Tiny with an imported synthetic recording and Wave Fast with a built-in preset. Simulated tests cover a mid-call switch and cancellation. These checks did not place a Discord call or record a microphone.
 
 Optional `stats` contains `device`, `estimated`, `count`, two-element ranges `vram` and `ram` in GiB, `ttft` and `pcm` in milliseconds, `rtf` and optional logical `reads` in MiB. The optional `budgets` object maps 4, 6 or 8 to summaries with the same fields. Only set `estimated` to false when the measurements match the profile.
 

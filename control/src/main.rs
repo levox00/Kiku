@@ -1009,7 +1009,7 @@ fn poll_voice_save(st: &mut State, tx: &mut Tx) -> bool {
                 st.tts_transcript = TextEdit::new("");
                 st.tts_preset_name = TextEdit::new("");
             }
-            if matches!(body["action"].as_str(), Some("model" | "api")) {
+            if matches!(body["action"].as_str(), Some("model" | "api" | "lab")) {
                 st.test_choices.remove("tts");
                 st.tts_edit_model = st.tts_view["model"].as_str().unwrap_or_default().to_owned();
                 st.tts_choose = false;
@@ -3666,7 +3666,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     match s.poll_step {
         0 => if !s.brain_live { refresh_events(s) },
         1 => refresh_power(s),
-        2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
+        2 => { refresh_models(s); if s.model_job["running"].as_bool() != Some(true) { refresh_model_job(s); } refresh_resident(s); if matches!(s.tab, Tab::Settings | Tab::Voices | Tab::Models) { refresh_tts(s); } if s.tab == Tab::TestCenter { refresh_test_studio(s); } },
         _ => refresh_personality(s),
     }
     brain_ui::refresh(s);

@@ -17,6 +17,10 @@ export function localVoiceModels(voices) {
     id:'tts-'+m.id,voiceId:m.id,label:m.label,short:m.label,role:'tts',component:true,
     backend:m.reference?'CPU':'Piper',quantization:'',languages:m.languages??['en'],
     pipelines:['cascade'],vramEstimateMb:0,capabilities:{tts:true,voiceCloning:m.reference},
+    ...(m.id === 'kiku-lab' ? {
+      backend:'Kiku Lab',deviceLabel:'CUDA',manualSelection:true,vramEstimateMb:m.vramEstimateMb,
+      capabilities:{tts:true,voiceCloning:true},
+    } : {}),
     installed:m.available,support:{status:m.available?'supported':'missing',reason:m.detail},
   }));
 }

@@ -18,7 +18,7 @@
 
 **[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Release](https://github.com/levox00/Kiku/releases/latest)
 
-If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-lab) shows model sizes, memory ranges and speed measurements under **Models**. Open **Voices → Kiku Lab** to try a supported preset or [save your own reference recording](control/docs/MODELS.md#add-a-personal-reference-voice) with a compatible runner. It keeps experimental voices and conversation profiles out of live calls. The standard installation includes no research weights or local preview runner.
+If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-lab) shows model sizes, memory ranges and speed measurements under **Models**. Open **Voices → Kiku Lab** to try a supported preset or [save your own reference recording](control/docs/MODELS.md#add-a-personal-reference-voice) with a compatible runner. Choose **Use in calls** to apply a compatible experimental voice to [Discord and microphone Cascade calls](control/docs/MODELS.md#use-a-lab-voice-in-calls). Previewing a voice leaves your call settings alone. The standard installation includes no research weights or Lab workers.
 
 > **First call**
 >

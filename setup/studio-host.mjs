@@ -397,9 +397,9 @@ const ensureCascadeModels=async({name,signal})=>{
     }
   }
   await voiceWarm;
-  if (!signal.aborted && ttsVoices.state.model === VOXCPM2.voiceId) {
+  if (!signal.aborted && [VOXCPM2.voiceId,'kiku-lab'].includes(ttsVoices.state.model)) {
     // A native recognizer can still be loading into the same CUDA device.
-    // Wait for this call's worker before VoxCPM2 checks the remaining VRAM.
+    // Wait for this call's worker before the voice checks the remaining VRAM.
     const speaker = asrHub.speakers.get(session?.owner);
     if (speaker?.nemotron) {
       const deadline = Date.now() + 90000;
@@ -411,7 +411,11 @@ const ensureCascadeModels=async({name,signal})=>{
         throw new UserError('Nemotron could not start. Check its runtime or select Parakeet in Models.');
       }
     }
-    if (!await ttsVoices.warmVoxCPM2(signal) && !signal.aborted) {
+    if (ttsVoices.state.model === 'kiku-lab') {
+      if (!await ttsVoices.warmLab(signal) && !signal.aborted) {
+        throw new UserError('Check the Kiku Lab voice or choose another voice in Live voices.');
+      }
+    } else if (!await ttsVoices.warmVoxCPM2(signal) && !signal.aborted) {
       throw new UserError('Check the VoxCPM2 installation and selected voice in Voices before joining.');
     }
   }
@@ -599,6 +603,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
       if(closing||changes.busy||directModelOperations||modelJobs.status().running||unloadController.status().running||testStudio.status().running||residentModels.status().running)throw new Error('Wait until the current voice or model operation finishes.');
       const updateVoice=async()=>{
         if(body?.action==='model')ttsVoices.selectModel(String(body.id??''));
+        else if(body?.action==='lab')ttsVoices.selectLab(body);
         else if(body?.action==='fish-preference'){
           if(body.option==='split' && (live.lease.current || active || previewConnection || inflight.size))
             throw new Error('Finish the call or preview before changing drives.');
@@ -627,7 +632,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
           void directModelOperation(()=>dramaStorage.approve(body.letter))
             .catch(()=>console.warn('[Drama 3] SSD setup failed. The model drive remains available.'));
         }else throw new Error('Unknown storage action.');
-      }else await directModelOperation(()=>['model','api'].includes(body?.action)?changes.selectVoice(changes.session,updateVoice):updateVoice());
+      }else await directModelOperation(()=>['model','api','lab'].includes(body?.action)?changes.selectVoice(changes.session,updateVoice):updateVoice());
     }
     const view=ttsVoices.view();
     if(view.fishSettings){

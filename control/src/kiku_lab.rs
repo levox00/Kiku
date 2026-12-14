@@ -15,6 +15,7 @@ struct Entry {
     name: String,
     detail: String,
     voice: bool,
+    calls: bool,
     ready: bool,
     budget: bool,
     presets: Vec<(String, String)>,
@@ -113,6 +114,7 @@ fn catalog(doc: &Value, runner: bool) -> Vec<Entry> {
             id: id.to_owned(),
             name: label.to_owned(),
             voice: kind == "voice",
+            calls: kind == "voice" && row["calls"] == true,
             budget: row["budget"] != false,
             imports: kind == "voice"
                 && runner
@@ -239,6 +241,11 @@ impl Lab {
             return lab;
         };
         lab.items = catalog(&doc, dir.join("preview.ps1").is_file());
+        if !dir.join("call.py").is_file() {
+            for entry in &mut lab.items {
+                entry.calls = false;
+            }
+        }
         references::refresh(&mut lab.items, &dir);
         let Some(first) = lab.items.first() else {
             return lab;
@@ -872,6 +879,20 @@ fn gallery(s: &State, columns: usize, voices: bool) -> El {
     }
     area.child(grid).child(note("Times are medians after loading. TTFT measures the first text or audio token. First audio measures the first PCM block. RTF below 1 means faster than real time. Estimates use related runs."))
 }
+fn call_selection(l: &Lab) -> Option<Value> {
+    let entry = l.chosen()?;
+    if !entry.ready || !entry.calls || !entry.supports(&l.voice) || l.failed
+        || l.recording.is_some() || l.job.is_some() {
+        return None;
+    }
+    Some(json!({"action":"lab","acknowledged":true,"model":entry.id,"voice":l.voice,
+        "budget":if entry.budget {l.budget.as_str()} else {"6"}}))
+}
+
+fn active_reference(s: &State) -> bool {
+    s.tts_view["model"] == "kiku-lab" && s.tts_view["lab"]["voice"] == s.lab.voice
+}
+
 fn panel_body(s: &State) -> El {
     let l = &s.lab;
     let mut body = col().w_full().gap(10.).key(if l.recording.is_some() {
@@ -931,6 +952,30 @@ fn panel_body(s: &State) -> El {
                 &l.budget,
                 &[("4", "4 GiB"), ("6", "6 GiB"), ("8", "8 GiB")],
             ))
+        }
+        if e.calls {
+            let selection = call_selection(l);
+            let active = active_reference(s) && s.tts_view["lab"]["model"] == e.id
+                && (!e.budget || s.tts_view["lab"]["budget"] == l.budget);
+            body = body.child(warn("Experimental · May be slow, use substantial GPU memory or stop speaking. Applies to Discord and microphone Cascade calls."))
+                .child(row().w_full().child(model_action_button(
+                    s, "lab-use-in-calls", if active {"Active in calls"} else {"Use in calls"},
+                    !active && selection.is_some() && s.tts_save.is_none(),
+                    |st| {
+                        if let Some(data) = call_selection(&st.lab) {
+                            update_tts(st, data);
+                        }
+                    },
+                )));
+            if !s.tts_notice.is_empty() {
+                body = body.child(note(s.tts_notice.clone()));
+            }
+            if active {
+                body = body.child(note("Switch back by choosing another voice under Live voices."));
+                if let Some(issue) = s.tts_view["configurationIssue"].as_str().filter(|v| !v.is_empty()) {
+                    body = body.child(warn(issue));
+                }
+            }
         }
         body = body.child(note(
             "The local runner may keep your text and sample. Settings are saved for this model.",
@@ -1105,7 +1150,7 @@ fn lab_view(s: &State, columns: usize, voices: bool) -> El {
             .is_some_and(|e| !voices || (e.voice && e.ready && !e.presets.is_empty()));
     let mut body=col().w_full().gap(12.)
         .child(el().w_full().padding(10.).radius(8.).fill(oklcha(0.60,0.18,26.,0.12)).border(1.,oklcha(0.74,0.17,25.,0.5))
-            .child(warn("Not optimized yet · Local previews only. Live calls and Brain keep their existing models.")));
+            .child(warn("Not optimized yet · Only “Use in calls” changes the live voice. Brain stays unchanged.")));
     if let Some(active) = s.tts_view["models"]
         .as_array()
         .and_then(|rows| rows.iter().find(|r| r["id"] == s.tts_view["model"]))
@@ -1201,7 +1246,7 @@ pub(super) fn models(s: &State, columns: usize) -> El {
         if s.lab.open {
             return page.child(card(
                 s,
-                "Kiku Lab  /  Local previews",
+                "Kiku Lab  /  Local models",
                 lab_view(s, columns, false),
             ));
         }
@@ -1279,6 +1324,9 @@ pub(super) fn preview(s: &mut State, voice: bool) {
         }
     }
     s.lab.items = catalog(&json!({"models":rows}), true);
+    for entry in &mut s.lab.items {
+        entry.calls = entry.voice && !entry.presets.is_empty();
+    }
     if voice {
         s.tab = Tab::Voices;
         s.lab.voices = true;
@@ -1325,6 +1373,25 @@ mod tests {
         fs::write(path.join("preview.ps1"), "").unwrap();
         path
     }
+    #[test]
+    fn calls_use_the_selected_voice_without_preview_data() {
+        let mut s = State::default();
+        preview(&mut s, true);
+        s.joined = true;
+        s.lab.query.text.clear();
+        s.lab.voice = "2".into();
+        assert_eq!(call_selection(&s.lab), Some(json!({
+            "action":"lab","acknowledged":true,"model":"echo","voice":"2","budget":"6"
+        })));
+        s.tts_view = json!({"model":"kiku-lab","lab":{"model":"small","voice":"2"}});
+        assert!(active_reference(&s));
+        s.lab.voice = "unknown".into();
+        assert!(call_selection(&s.lab).is_none());
+        s.lab.voice = "2".into();
+        s.lab.items.iter_mut().for_each(|entry| entry.calls = false);
+        assert!(call_selection(&s.lab).is_none());
+    }
+
     #[test]
     fn restart_restores_lab_choices_without_messages_or_live_settings() {
         let dir = directory();
@@ -1402,6 +1469,7 @@ mod tests {
                 let keys = if voice {
                     vec![
                         "lab-voice-6",
+                        "lab-use-in-calls",
                         "lab-query",
                         "lab-run",
                         "lab-budget-6",

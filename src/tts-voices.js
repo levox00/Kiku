@@ -1,3 +1,4 @@
+import { LAB, labVoice, labEnv, labPhrases } from './models/kiku-lab-voice.js';
 // Cascade voice selection. Local reference recordings are converted
 // into the app's data directory, never mixed with Haru S2S voice profiles.
 import { randomUUID } from 'node:crypto';
@@ -62,7 +63,7 @@ export class TtsVoices {
     if (!Array.isArray(this.state.promptPresets)) this.state.promptPresets = [];
     if (!this.state.activePrompts || typeof this.state.activePrompts !== 'object') this.state.activePrompts = {};
     if (!this.state.model && !existsSync(this.file) && this.available(VOXCPM2.voiceId)) this.state.model = VOXCPM2.voiceId;
-    if (!isApiVoice(this.state.model) && ![DRAMA3.voiceId,S2PRO.voiceId, VOXCPM2.voiceId, 'amy', 'lessac', 'thorsten', 'zipvoice', 'moss', ...QWEN_TTS_MODELS.map(m=>m.voiceId), ...PIPER_VOICES.map(m=>m.voiceId), ...KOKORO_MODELS.map(m=>m.voiceId), CHATTERBOX_TURBO.voiceId].includes(this.state.model)) this.state.model = 'amy';
+    if (this.state.model !== LAB && !isApiVoice(this.state.model) && ![DRAMA3.voiceId,S2PRO.voiceId, VOXCPM2.voiceId, 'amy', 'lessac', 'thorsten', 'zipvoice', 'moss', ...QWEN_TTS_MODELS.map(m=>m.voiceId), ...PIPER_VOICES.map(m=>m.voiceId), ...KOKORO_MODELS.map(m=>m.voiceId), CHATTERBOX_TURBO.voiceId].includes(this.state.model)) this.state.model = 'amy';
     if (!this.state.activeReference) this.state.activeReference = '';
     if (!this.state.activeReferences || typeof this.state.activeReferences !== 'object') this.state.activeReferences = {};
     if (this.state.activeReference && !this.state.activeReferences[this.state.model]) this.state.activeReferences[this.state.model] = this.state.activeReference;
@@ -78,7 +79,7 @@ export class TtsVoices {
   qwenSpec(id) { return QWEN_TTS_MODELS.find(m=>m.voiceId===id); }
   kokoroSpec(id) { return KOKORO_MODELS.find(m=>m.voiceId===id); }
   chatterSpec(id) { return id === CHATTERBOX_TURBO.voiceId ? CHATTERBOX_TURBO : null; }
-  isPiper(id) { return !isApiVoice(id) && ![DRAMA3.voiceId,S2PRO.voiceId,VOXCPM2.voiceId,'zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(id) && !this.kokoroSpec(id); }
+  isPiper(id) { return id !== LAB && !isApiVoice(id) && ![DRAMA3.voiceId,S2PRO.voiceId,VOXCPM2.voiceId,'zipvoice','moss','chatterbox-turbo',...QWEN_TTS_MODELS.map(m=>m.voiceId)].includes(id) && !this.kokoroSpec(id); }
   get usesApi() { return isApiVoice(this.state.model); }
   piperWorkerAvailable() { return !!this.piperPython && existsSync(this.piperPython) && existsSync(join(this.root,'setup','piper_worker.py')); }
   extraWeights(spec) {
@@ -101,6 +102,7 @@ export class TtsVoices {
   }
   // Existing draft audio is valid only for this exact voice and preset.
   draftVoiceKey() {
+    if (this.state.model === LAB) return JSON.stringify([LAB, this.state.lab]);
     if (this.usesApi) return JSON.stringify([this.state.model,this.state.apiVoices?.[this.state.model]]);
     return JSON.stringify([this.state.model, this.state.activeReferences[this.state.model],
       this.state.activePrompts[this.state.model], this.state.voxMode, this.sampleRate]);
@@ -151,6 +153,7 @@ export class TtsVoices {
     if (option === 'split' && this.workerModel===model && this.worker) this.stopWorker();
   }
   available(id) {
+    if (id === LAB) return !this.configurationIssue(id);
     if (isApiVoice(id)) return !this.configurationIssue(id);
     if (this.localFish(id)) return !this.localFish(id).issue();
     if (id === VOXCPM2.voiceId) return this.voxRuntime() && this.extraWeights(VOXCPM2);
@@ -169,6 +172,10 @@ export class TtsVoices {
     return !!this.piperExe && existsSync(this.piperExe) && (piper ? piper.files.every(f=>{try{return statSync(join(this.root,'models',piper.dir,f.name)).size===f.size;}catch{return false;}}) : existsSync(path) && existsSync(path + '.json'));
   }
   configurationIssue(model = this.state.model) {
+    if (model === LAB) {
+      try { labVoice(this.state.lab, this.voxPython); return ''; }
+      catch (err) { return err.message; }
+    }
     if (this.localFish(model)) return this.localFish(model).issue();
     if (isApiVoice(model)) return this.#apis.issue(model,this.state.apiVoices?.[model]);
     if (model === VOXCPM2.voiceId) {
@@ -184,10 +191,16 @@ export class TtsVoices {
     return '';
   }
   view() {
-    return { model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
+    const active = this.state.model === LAB;
+    const lab = active ? this.state.lab : null;
+    const info = active && !this.configurationIssue() ? labVoice(lab,this.voxPython) : null;
+    const extra = active ? [{ id:LAB, vramEstimateMb:info?.vramEstimateMb ?? null, languages:['en','de'], reference:false,
+      label:info?.label ?? 'Kiku Lab (unavailable)',
+      detail:'Experimental CUDA voice · Change preset in Kiku Lab' }] : [];
+    return { lab, model: this.state.model, activeReference: this.state.activeReference, activeReferences: this.state.activeReferences, workerDevice: this.worker ? (this.workerDevice ?? null) : null, configurationIssue:this.configurationIssue(),
       voxMode:this.state.voxMode ?? 'design',
       fishSettings:this.fishSettings(),
-      models: [...this.#apis.views(this.state.apiVoices),
+      models: [...extra, ...this.#apis.views(this.state.apiVoices),
         { id:VOXCPM2.voiceId, label:VOXCPM2.label, detail:'English and German · CUDA · Voice Design or reference audio', languages:VOXCPM2.languages, reference:true, prompt:true, transcriptRequired:false, downloadId:VOXCPM2.id }, this.drama.view(), this.s2pro.view(), { id:'amy', label:'Amy', detail:'English (US) · Piper · female', reference:false }, { id:'lessac', label:'Lessac', detail:'English (US) · Piper · female', reference:false }, { id:'thorsten', label:'Thorsten', detail:'German · Piper · male', languages:['de'], reference:false }, { id:'zipvoice', label:'ZipVoice', detail:'English · CPU · reference audio and transcript', reference:true, transcriptRequired:true }, { id:'moss', label:'MOSS TTS Nano', detail:'English · CPU · reference audio', reference:true, transcriptRequired:false }, ...QWEN_TTS_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:m.design?'Multilingual · voice description · sentence-level':'Multilingual · reference audio and transcript · sentence-level',languages:m.languages,reference:!m.design,transcriptRequired:!m.design,prompt:!!m.design,downloadId:m.id})), ...PIPER_VOICES.map(m=>({id:m.voiceId,label:m.label,detail:m.detail,reference:false,downloadId:m.id})), ...KOKORO_MODELS.map(m=>({id:m.voiceId,label:m.label,detail:'English (US) · Kokoro · female preset',reference:false,downloadId:m.id})), {id:CHATTERBOX_TURBO.voiceId,label:CHATTERBOX_TURBO.label,detail:'English · female reference recording over 5 seconds',reference:true,transcriptRequired:false,referenceMinSeconds:5,referenceMinExclusive:true,downloadId:CHATTERBOX_TURBO.id}].map(m => ({...m, languages:m.languages??['en'], transcriptRequired:!!m.transcriptRequired, referenceMinSeconds:m.reference ? (m.referenceMinSeconds ?? 1) : null, referenceMaxSeconds:m.reference ? 30 : null, available:this.available(m.id),configurationIssue:this.configurationIssue(m.id)})),
       references: this.state.references.map(({id,name,text,model}) => ({id,name,text,model:model || ''})), promptPresets:this.state.promptPresets, activePrompts:this.state.activePrompts };
   }
@@ -213,7 +226,17 @@ export class TtsVoices {
     if (issue) throw new Error(issue);
     if (!isApiVoice(id)) this.selectModel(id);
   }
+  selectLab(body) {
+    if (body?.acknowledged !== true) throw new Error('Review the experimental voice warning in Kiku Lab first.');
+    const {selection} = labVoice(body, this.voxPython);
+    const before = this.state;
+    this.state = {...before,model:LAB,lab:selection,activeReference:''};
+    try { this.save(); } catch (error) { this.state = before; throw error; }
+    if (this.workerBusy) this.stopAfterSentence = true;
+    else this.stopWorker();
+  }
   selectModel(id) {
+    if (id === LAB && this.state.model === LAB && this.available(id)) return;
     if (![DRAMA3.voiceId,S2PRO.voiceId,VOXCPM2.voiceId,'amy','lessac','thorsten','zipvoice','moss',...QWEN_TTS_MODELS.map(m=>m.voiceId),...PIPER_VOICES.map(m=>m.voiceId),...KOKORO_MODELS.map(m=>m.voiceId),CHATTERBOX_TURBO.voiceId].includes(id) || !this.available(id)) throw new Error('This TTS model is not installed.');
     if (this.state.model !== id) { if (this.workerBusy) this.stopAfterSentence = true; else this.stopWorker(); }
     const selectedReference = this.reference(id);
@@ -230,7 +253,7 @@ export class TtsVoices {
     this.save();
   }
   reference(model = this.state.model) {
-    if (isApiVoice(model)) return undefined;
+    if (model === LAB || isApiVoice(model)) return undefined;
     const id = this.state.activeReferences[model] || this.state.activeReference;
     return this.state.references.find(r => r.id === id && (!r.model || r.model === model) && existsSync(join(this.dir, r.file)));
   }
@@ -301,6 +324,15 @@ export class TtsVoices {
     this.workerLines?.close(); this.workerLines = null;
     if (proc) { try { proc.kill(); } catch {} }
   }
+  async warmLab(signal) {
+    if (this.state.model !== LAB || signal?.aborted) return false;
+    const pick = this.state.lab;
+    const issue = this.configurationIssue();
+    if (issue) throw new Error(issue);
+    if (this.worker && this.labWorkerPick === pick && this.workerDevice === 'cuda') return true;
+    const pcm = await this.generateReference(LAB, 'Ready.', pick, signal);
+    return !!pcm && !signal?.aborted && this.state.model === LAB && this.state.lab === pick;
+  }
   // Lightweight Piper can start in parallel with the dialogue worker.
   async warmPiper(signal) {
     const model = this.state.model;
@@ -369,11 +401,17 @@ export class TtsVoices {
       yield* piperFallback(this);
       return;
     }
-    const plain = kokoro || piper || !!this.localFish(model);
+    const plain = model === LAB || kokoro || piper || !!this.localFish(model);
     const ref = plain ? null : this.qwenSpec(model)?.design ? this.prompt(model) : this.reference();
     if (!ref && !plain) throw new Error(this.qwenSpec(model)?.design ? 'Select a voice description for this model.' : 'Select a reference recording for this model.');
     this.workerBusy = true;
     try {
+      if (model === LAB) {
+        const pick = this.state.lab;
+        const valid = () => !signal?.aborted && this.state.model === LAB && this.state.lab === pick;
+        yield* labPhrases(text, phrase => this.generateReference(model, phrase, pick, signal, language), valid);
+        return;
+      }
       const pcm = await this.generateReference(model, text, ref, signal, language);
       if (!signal?.aborted) {
         const lead = piper && (firstSentence || clausePart === 'continuation') ? piperPadding(pcm, this.sampleRate, 2) : 0;
@@ -409,16 +447,19 @@ export class TtsVoices {
     });
   }
   async generateReferenceQueued(model, text, ref, language, signal) {
-    const fish = this.localFish(model);
-    if (this.worker && this.workerModel !== model) this.stopWorker();
+    const lab = model === LAB;
+    if (lab && (this.state.model !== LAB || ref !== this.state.lab)) throw new Error('Voice changed.');
+    const fish = lab ? labVoice(ref,this.voxPython) : this.localFish(model);
+    if (this.worker && (this.workerModel !== model || (lab && this.labWorkerPick !== ref))) this.stopWorker();
     if (!this.worker) {
       const spec=this.qwenSpec(model), kokoro=this.kokoroSpec(model), chatter=this.chatterSpec(model);
       const piper=this.isPiper(model);
-      const args = fish ? ['-P', '-B', fish.script, fish.weights, ...(fish.codec ? [fish.codec] : [])] : piper ? [join(this.root,'setup','piper_worker.py'),this.modelPath(model)] : kokoro ? [join(this.root,'setup','kokoro_worker.py'),join(this.root,'models',kokoro.dir),String(kokoro.sid)] : chatter ? [join(this.root,'setup','chatterbox_worker.py'),join(this.root,'models',chatter.dir)] : spec ? [join(this.root,'setup','qwen_tts_worker.py'),join(this.root,'models',spec.dir),String(spec.vramEstimateMb)] : model === 'zipvoice' ? [join(this.root,'setup','zipvoice_worker.py'),this.zipDir,join(this.root,'models','tts')] : [join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano'),this.mossDir];
+      const args = lab ? fish.args : fish ? ['-P', '-B', fish.script, fish.weights, ...(fish.codec ? [fish.codec] : [])] : piper ? [join(this.root,'setup','piper_worker.py'),this.modelPath(model)] : kokoro ? [join(this.root,'setup','kokoro_worker.py'),join(this.root,'models',kokoro.dir),String(kokoro.sid)] : chatter ? [join(this.root,'setup','chatterbox_worker.py'),join(this.root,'models',chatter.dir)] : spec ? [join(this.root,'setup','qwen_tts_worker.py'),join(this.root,'models',spec.dir),String(spec.vramEstimateMb)] : model === 'zipvoice' ? [join(this.root,'setup','zipvoice_worker.py'),this.zipDir,join(this.root,'models','tts')] : [join(this.root,'setup','moss_worker.py'),join(this.root,'vendor','moss-tts-nano'),this.mossDir];
       if (model === DRAMA3.voiceId && this.state.fish?.[model]?.split === true) args.push(...fish.readyStripes());
       this.workerDrives = null;
-      const proc = this.spawnImpl(fish ? fish.python : piper ? this.piperPython : chatter ? this.chatterPython : spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true, env:fish ? dramaEnv(fish.paths) : safeChildEnv()});
+      const proc = this.spawnImpl(fish ? fish.python : piper ? this.piperPython : chatter ? this.chatterPython : spec ? this.qwenPython : this.python, ['-u', ...args], {stdio:['pipe','pipe','pipe'], windowsHide:true, env:lab ? labEnv() : fish ? dramaEnv(fish.paths) : safeChildEnv()});
       this.worker = proc;
+      this.labWorkerPick = lab ? ref : null;
       this.workerModel = model;
       this.workerDevice = null;
       this.workerErrorTail = '';
@@ -456,6 +497,7 @@ export class TtsVoices {
           const result = JSON.parse(line);
           if (result.id !== id) return;
           if (result.error) throw new Error(result.error);
+          if (lab && result.split === true) return finish(null,null);
           const pcm = Buffer.from(result.pcm,'base64');
           if (fish && (result.device !== 'cuda' || result.rate !== 44100 || !pcm.length || pcm.length % 4096)) {
             throw new Error('Invalid '+fish.name+' audio.');
