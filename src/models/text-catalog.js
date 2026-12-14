@@ -1,4 +1,24 @@
+import moeFamilies from './moe.json' with {type:'json'};
+
 const textModel=(id,label,role,repo,revision,name,size,sha256,vramEstimateMb)=>({id,label,short:label,role,component:true,backend:'llama.cpp',repo,revision,dir:`text/${id}`,files:[{name,size,sha256}],quantization:name.match(/Q(?:4_K_M|6_K|8_0)/)?.[0]??'',license:repo.includes('gemma-3')?'Gemma':'Apache-2.0',languages:['en','de'],pipelines:['cascade'],vramEstimateMb,capabilities:{text:true},support:{status:'experimental',reason:'Local llama.cpp server; model-specific compatibility, speed and VRAM must be tested.'}});
+// One independent directory per edition. Some publishers use identical filenames.
+const moeModels=moeFamilies.flatMap(({family,title,license,experts,variants})=>
+  variants.map(({edition,quantization,repo,revision,name,size,sha256})=>{
+    const id=family+'-'+edition.toLowerCase();
+    const label=[title,edition,quantization].join(' · ');
+    // Full offload planning estimate, rounded up with room for context and runtime.
+    // Active expert count affects compute, not the size of the resident weights.
+    const fullGpuMiB=Math.ceil(size/(256*1024**2))*256+2048;
+    const autoCpu=size>12*1024**3;
+    return {
+      ...textModel(id,label,'dialog',repo,revision,name,size,sha256,fullGpuMiB),
+      quantization,license,manualSelection:true,
+      ...(autoCpu?{preferredBackend:'cpu'}:{}),
+      resources:{family,edition,experts,downloadBytes:size,source:repo.split('/')[0],fullGpuMiB,autoCpu},
+    };
+  })
+);
+
 export const DEFAULT_DIALOG_ID='dialog-qwen3-0.6b-f32';
 export const TEXT_MODELS=[
  // Full precision GGUF of Qwen/Qwen3-0.6B. Preserve GPU memory for live
@@ -28,6 +48,7 @@ export const TEXT_MODELS=[
  textModel('dialog-gemma3-4b','Gemma 3 4B IT Q8_0','dialog','ggml-org/gemma-3-4b-it-GGUF','d0976223747697cb51e056d85c532013931fe52e','gemma-3-4b-it-Q8_0.gguf',4130226336,'97b06383df48336e7d2f9b56b6ce545e0fa476407a62c0bd081b53447a58e644',5632),
  textModel('dialog-ministral3-3b','Ministral 3 3B Instruct Q8_0','dialog','mistralai/Ministral-3-3B-Instruct-2512-GGUF','eb599d408350ea2bb60452cb86be7c7b2fc28227','Ministral-3-3B-Instruct-2512-Q8_0.gguf',3652204704,'8c2b72eb5861304fcfd5e82f1eddd6efa4115737f4239fd216a028a8852413ef',5120),
  textModel('dialog-qwen35-heretic','Qwen3.5 4B Heretic Q8_0','dialog','saidutta69/Qwen3.5-4B-heretic','fa5f2b7770ad98297f1cd15ff194150ba90182f7','Qwen3.5-4B-heretic-Q8_0.gguf',4482402816,'9f1fdecc13ec7b7d226ab542ec4dfa04cb82ece35bdce415721c0e171984a3a8',5632),
+ ...moeModels,
  textModel('brain-qwen3-1.7b','Qwen3 1.7B Q8_0','brain','Qwen/Qwen3-1.7B-GGUF','90862c4b9d2787eaed51d12237eafdfe7c5f6077','Qwen3-1.7B-Q8_0.gguf',1834426016,'061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a',0),
  textModel('brain-qwen3-0.6b','Qwen3 0.6B Q8_0','brain','Qwen/Qwen3-0.6B-GGUF','23749fefcc72300e3a2ad315e1317431b06b590a','Qwen3-0.6B-Q8_0.gguf',639446688,'9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031',0),
  textModel('brain-gemma3-1b','Gemma 3 1B IT Q8_0','brain','ggml-org/gemma-3-1b-it-GGUF','f9c28bcd85737ffc5aef028638d3341d49869c27','gemma-3-1b-it-Q8_0.gguf',1069306368,'b205840c5dcef55078e37d344677869a714ffd42a4ae448c48dcfb52e4bb10d5',0),

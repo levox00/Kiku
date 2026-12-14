@@ -82,6 +82,26 @@ Open **Models** from Overview or the Tools group in the sidebar to browse the li
 
 Use **Loaded models** in the library to inspect running workers and available unload actions in Test Center. Use **Models** there to return to the library.
 
+## Mixture of Experts for Conversation
+
+In **Models → Conversation**, select **Mixture of Experts** to see just these five families. Select an edition, click the download arrow on that card, then choose **Use** after the download finishes. The filter only changes the view. Each edition has its own file, even when publishers use the same filename. A new installation keeps the existing default. These optional downloads require a recent local llama.cpp runtime.
+
+| Family | Routed experts per token | Original | Unsloth | Abliterated |
+| --- | --- | --- | --- | --- |
+| Granite 4.0 H Tiny | 6 of 64 | [Q4_K_M · 4.23 GB](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF/tree/240a43d5efe7bdcfa4205b0019bb95e4cc6e5315) | [Q4_K_M · 4.25 GB](https://huggingface.co/unsloth/granite-4.0-h-tiny-GGUF/tree/56b37fdc52891304726c4a0a8b140dd1fc1582d5) | [i1-Q4_K_M · 4.23 GB](https://huggingface.co/mradermacher/Huihui-granite-4.0-h-tiny-abliterated-i1-GGUF/tree/aa50e0d432f89b020a0d95a2684ce2d0741cf743) |
+| LFM2.5 8B A1B | 4 of 32 | [Q4_K_M · 5.16 GB](https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/tree/49c14831707011e64d70b2ebd8462ba08d608434) | [UD-Q4_K_M · 5.32 GB](https://huggingface.co/unsloth/LFM2.5-8B-A1B-GGUF/tree/37563684c4a625e9958906fd924e15095cf9c896) | [i1-Q4_K_M · 5.16 GB](https://huggingface.co/mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF/tree/4cd84d7aa8abf9efd33e23602c7fd769150e9e8a) |
+| LFM2.5 24B A2B | 4 of 64 | [Q4_K_M · 14.53 GB](https://huggingface.co/LiquidAI/LFM2.5-24B-A2B-GGUF/tree/d790f111166905bfb36a81e12a403701ac23a1ca) | [UD-Q4_K_XL · 14.88 GB](https://huggingface.co/unsloth/LFM2.5-24B-A2B-GGUF/tree/aacc77834f6aa568c93b4dbd6d295059736be98c) | [i1-Q4_K_M · 14.53 GB](https://huggingface.co/mradermacher/LFM2.5-24B-A2B-abliterated-i1-GGUF/tree/987332cd9fe316b7f593577e30a34e1660b24f26) |
+| Gemma 4 26B A4B IT | 8 of 128 | [QAT Q4_0 · 14.44 GB](https://huggingface.co/google/gemma-4-26B-A4B-it-qat-q4_0-gguf/tree/d1c082be9cf3c8a514acf63b8761f4b41935842e) | [UD-Q4_K_M · 16.95 GB](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/tree/c099eb48e663fd284577b04978a94ffccb261841) | [i1-Q4_K_M · 16.80 GB](https://huggingface.co/mradermacher/Huihui-gemma-4-26B-A4B-it-abliterated-i1-GGUF/tree/00f632730d7c1b6999c86d4d6035fa0ce39483d8) |
+| Qwen3 30B A3B | 8 of 128 | [Q4_K_M · 18.56 GB](https://huggingface.co/Qwen/Qwen3-30B-A3B-GGUF/tree/e4d4bafdfb96a411a163846265362aceb0b9c63a) | [Q4_K_M · 18.56 GB](https://huggingface.co/unsloth/Qwen3-30B-A3B-GGUF/tree/d5b1d57bd0b504ac62ae6c725904e96ef228dc74) | [Q4_K_M · 18.56 GB](https://huggingface.co/mradermacher/Qwen3-30B-A3B-abliterated-GGUF/tree/5eed9fdfc8dd2a614fa0f344befbb68d9e049978) |
+
+**Original** is the model publisher's GGUF, already quantized. **Unsloth** is an alternative conversion. **Abliterated** uses community modifications distributed as GGUF by [mradermacher](https://huggingface.co/mradermacher). The latter can change refusals and answer quality. Check each repository's terms and upstream license before use, particularly [Liquid's LFM license](https://huggingface.co/LiquidAI/LFM2.5-8B-A1B). Kiku distributes a catalog and no weights.
+
+Start with Granite or LFM2.5 8B on a 12 GiB GPU. MoE routing limits computation per token, but the full weights still need storage. The cards use decimal GB for downloads. The full GPU estimate rounds weights up to 256 MiB and adds 2 GiB for context and runtime. It excludes other workers and can vary with context length. For the three larger families, **Auto** uses CPU. Allow enough system RAM for the entire model plus context and other apps. A manual backend selection still takes precedence subject to memory checks.
+
+All 15 file URLs, sizes and SHA-256 values were checked against Hugging Face metadata. Studio tests exercise edition selection and simulated worker launches. Generation quality, tool use, latency and actual memory consumption remain unverified.
+
+![Studio showing the five Conversation families, selected editions and download sizes with synthetic status data](../../docs/media/kiku-moe.png)
+
 ## Compare setups
 
 Open **Models → Compare setups** with the bot connected. Pick a profile, then compare **Best match**, **Option 2** and **Option 3** when available. Each tab shows the estimated extra VRAM. A row identifies the model, its device or device policy, installation state and any applicable local speed result. Studio refreshes the comparison about every 15 seconds while it is open.

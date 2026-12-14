@@ -291,6 +291,7 @@ struct State {
     advisor: recommendations::Advisor,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
+    model_moe_only: bool,
     model_group_limits: HashMap<String, usize>,
     model_group_info: Option<String>,
     test_choices: HashMap<String, String>,
@@ -422,6 +423,7 @@ impl Default for State {
             advisor: recommendations::Advisor::default(),
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
+            model_moe_only: false,
             model_group_limits: HashMap::new(),
             model_group_info: None,
             test_choices: HashMap::new(),
@@ -2317,7 +2319,19 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         .fill(panel()).border(1.0, if m.active || m.loaded { rim() } else { line() })
         .child(panel_surface(s, 9.0, &format!("model-surface-{pipeline}-{}", m.id)))
         .child(heading).child(variants).child(status_line);
-    if m.support != "download-only" && !fish_voice::local_model(&m.id) {
+    if let (Some(bytes), Some(source), Some(experts), Some(full)) = (
+        m.resources["downloadBytes"].as_u64(), m.resources["source"].as_str(),
+        m.resources["experts"].as_str(), m.resources["fullGpuMiB"].as_u64(),
+    ) {
+        let file = format!("{:.2} GB · {source}", bytes as f64 / 1e9);
+        let memory = format!("Full GPU ~{:.1} GiB", full as f64 / 1024.0);
+        card = card.child(text(file).font(type_::LABEL).color(ink()))
+            .child(text(format!("MoE · {experts} experts active")).font(micro_tok()).color(muted()))
+            .child(text(memory).font(micro_tok()).color(muted()));
+        if m.resources["autoCpu"] == true {
+            card = card.child(text("Auto uses CPU · High RAM use").font(micro_tok()).color(ink()).w_full().max_lines(2));
+        }
+    } else if m.support != "download-only" && !fish_voice::local_model(&m.id) {
         card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
     }
     if same_download_family(&s.model_job,m) { card=card.child(download_card_status(s,m)); }
@@ -2366,6 +2380,24 @@ fn model_filename(path: &str) -> Option<String> {
 /// Family membership is explicitly mapped from catalog IDs: only real
 /// combinations can be selected, and each chip owns one exact model ID.
 fn model_family(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    if id.starts_with("dialog-moe-") {
+        let (key, edition) = id.rsplit_once('-')?;
+        let (family, title) = match key {
+            "dialog-moe-granite-tiny" => ("dialog-moe-granite-tiny", "Granite 4.0 H Tiny"),
+            "dialog-moe-lfm-8b" => ("dialog-moe-lfm-8b", "LFM2.5 8B A1B"),
+            "dialog-moe-lfm-24b" => ("dialog-moe-lfm-24b", "LFM2.5 24B A2B"),
+            "dialog-moe-gemma-26b" => ("dialog-moe-gemma-26b", "Gemma 4 26B A4B IT"),
+            "dialog-moe-qwen-30b" => ("dialog-moe-qwen-30b", "Qwen3 30B A3B"),
+            _ => return None,
+        };
+        let label = match edition {
+            "original" => "Original",
+            "unsloth" => "Unsloth",
+            "abliterated" => "Abliterated",
+            _ => return None,
+        };
+        return Some((family, title, label));
+    }
     match id {
         "dialog-qwen35-4b-q6" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Standard · Q6_K")),
         "dialog-qwen35-4b-q8" => Some(("dialog-qwen35-4b", "Qwen3.5 4B", "Standard · Q8_0")),
@@ -2436,6 +2468,13 @@ fn model_grid<'a>(s: &State, models: impl IntoIterator<Item = &'a ModelRow>, cas
             groups.push((key,title,vec![(model,option)]));
         }
     }
+    for (key, _, members) in &mut groups {
+        if key.starts_with("dialog-moe-") {
+            members.sort_by_key(|(_, label)| match label.as_str() {
+                "Original" => 0, "Unsloth" => 1, _ => 2,
+            });
+        }
+    }
     let columns = columns.clamp(1, 3);
     // Each column owns its own vertical flow. A taller family never stretches
     // its neighbours or pushes unrelated cards down to the same height.
@@ -2464,11 +2503,16 @@ fn model_group_description(title: &str) -> &'static str {
 }
 
 fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models: &[&ModelRow], cascade: bool, pipeline: &str, columns: usize) -> El {
-    let installed = models.iter().filter(|m| m.installed && !m.id.starts_with("tts-api-")).count();
+    let has_moe = title == "Conversation" && models.iter().any(|m| m.id.starts_with("dialog-moe-"));
     let mut families: Vec<String> = Vec::new();
     // Keep active and installed choices visible, even as the catalog grows.
     let mut sorted = models.to_vec();
-    sorted.sort_by_key(|m| (!m.active, !m.installed));
+    if has_moe && s.model_moe_only { sorted.retain(|m| m.id.starts_with("dialog-moe-")); }
+    let installed = sorted.iter().filter(|m| m.installed && !m.id.starts_with("tts-api-")).count();
+    sorted.sort_by_key(|m| {
+        let bytes = if has_moe && s.model_moe_only { m.resources["downloadBytes"].as_u64() } else { None };
+        (!m.active, !m.installed, bytes)
+    });
     for model in &sorted {
         let key = model_family(&model.id).map(|(key, _, _)| key.to_string()).unwrap_or_else(|| model.id.clone());
         if !families.contains(&key) { families.push(key); }
@@ -2504,6 +2548,16 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
             .child(pressable(info_button))
             .child(el().grow(1.0))
             .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())));
+    if has_moe {
+        let mut filters = row().w_full().gap(6.0).flex_wrap();
+        for (key, label, only) in [("dialog-all", "All models", false), ("dialog-moe", "Mixture of Experts", true)] {
+            let active = s.model_moe_only == only;
+            filters = filters.child(controls::tab(s, key, active, el().h(28.0).px(10.0).radius(7.0).center()
+                .label(label).on_press(move |st: &mut State| st.model_moe_only = only)
+                .child(text(label).font(type_::LABEL).color(if active { base() } else { ink() }))));
+        }
+        group = group.child(filters);
+    }
     group = group.child(model_grid(s, shown.iter().copied(), cascade, pipeline, columns));
     if families.len() > limit {
         group = group.child(controls::button(s, &format!("model-more-{title}"), el().h(30.0).px(12.0).self_start().radius(7.0).center().fill(raised())
@@ -3547,7 +3601,7 @@ fn initial() -> State {
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -3826,6 +3880,33 @@ fn seed_call_models(s: &mut State) {
 }
 
 // A populated, clearly marked workspace for layout and navigation checks only.
+fn seed_moe(s: &mut State) {
+    seed_workspace(s);
+    s.tab = Tab::Models;
+    s.duplex = false;
+    s.model_moe_only = true;
+    s.models.clear();
+    let catalog: serde_json::Value = serde_json::from_str(include_str!("../../src/models/moe.json")).unwrap();
+    for group in catalog.as_array().unwrap() {
+        for item in group["variants"].as_array().unwrap() {
+            let family = group["family"].as_str().unwrap();
+            let edition = item["edition"].as_str().unwrap();
+            let quant = item["quantization"].as_str().unwrap();
+            let bytes = item["size"].as_u64().unwrap();
+            let source = item["repo"].as_str().unwrap().split('/').next().unwrap();
+            s.models.push(ModelRow {
+                id:format!("{family}-{}", edition.to_lowercase()),
+                label:format!("{} · {edition} · {quant}", group["title"].as_str().unwrap()),
+                detail:format!("llama.cpp · {quant}"), component:true, role:"dialog".into(),
+                support:"experimental".into(), runtime_ready:Some(true), pipelines:vec!["cascade".into()],
+                resources:serde_json::json!({"source":source, "downloadBytes":bytes, "experts":group["experts"],
+                    "fullGpuMiB":bytes.div_ceil(256 << 20)*256+2048, "autoCpu":bytes>(12_u64 << 30)}),
+                ..Default::default()
+            });
+        }
+    }
+}
+
 fn seed_workspace(s:&mut State) {
     seed_brain(s);
     seed_test_center(s);
@@ -4005,6 +4086,12 @@ fn main() {
             ("api-keys", api_keys::preview),
             ("channel-debug",channel_debug::preview),
             ("voice-api", seed_voice_api),
+            ("moe-models", |s| {
+                seed_moe(s);
+                for (family, edition) in [("dialog-moe-lfm-8b", "unsloth"), ("dialog-moe-gemma-26b", "abliterated")] {
+                    s.model_choices.insert(family.into(), format!("{family}-{edition}"));
+                }
+            }),
             ("voice-openrouter", speech_api::preview_router),
             ("voice-drama", seed_voice_drama),
             ("voice-fish-settings", seed_fish_settings),
@@ -4285,6 +4372,44 @@ mod status_tests {
         let add = rt.presented("tts-add-reference").expect("reference action").0;
         assert!(choose[2] < 260.0, "voice chooser unexpectedly wide: {choose:?}");
         assert!(add[2] < 240.0, "reference action unexpectedly wide: {add:?}");
+    }
+
+    #[test]
+    fn moe_filter_and_edition_switch_target_only_the_chosen_download() {
+        fn scene(s: &State, _: &mut Cx<State>) -> El {
+            let refs: Vec<_> = s.models.iter().collect();
+            col().size(900.0,1400.0).child(model_group(s,"Conversation","Text model",&ICON_MODELS,&refs,true,"cascade",3))
+        }
+        let mut s = State::default();
+        seed_moe(&mut s);
+        assert_eq!(s.models.len(), 15);
+        for m in &s.models {
+            let (key,title,edition) = model_family(&m.id).unwrap();
+            assert!(m.label.starts_with(&format!("{title} · {edition} · ")));
+            assert_eq!(m.id,format!("{key}-{}",edition.to_lowercase()));
+            assert!(can_download(m));
+        }
+        fn press(rt: &mut rune::Runtime<State>, key: &str, time: f64) {
+            let [x,y,w,h] = rt.presented(key).expect(key).0;
+            rt.pointer_move(x+w/2.0,y+h/2.0);
+            rt.pointer_down(x+w/2.0,y+h/2.0);
+            rt.pointer_up(x+w/2.0,y+h/2.0);
+            rt.frame(time);
+            rt.frame(time+0.5);
+        }
+        s.models.reverse();
+        s.models.push(variant("dialog-other",true,true));
+        let mut rt = rune::Runtime::new(s,scene,(900.0,1400.0),rune::Env::new(true,1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("cascade-dialog-other").is_none());
+        assert!(rt.presented("model-download-dialog-moe-lfm-8b-original").is_some());
+        press(&mut rt, "variant-dialog-moe-lfm-8b-unsloth", 1.0);
+        assert!(rt.presented("model-download-dialog-moe-lfm-8b-original").is_none());
+        assert!(rt.presented("model-download-dialog-moe-lfm-8b-unsloth").is_some());
+        press(&mut rt, "variant-dialog-moe-lfm-8b-abliterated", 2.0);
+        assert!(rt.presented("model-download-dialog-moe-lfm-8b-abliterated").is_some());
+        press(&mut rt, "dialog-all", 3.0);
+        assert!(rt.presented("cascade-dialog-other").is_some());
     }
 
     #[test]

@@ -124,6 +124,17 @@ To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model
 
 </details>
 
+### Mixture of Experts for local conversations
+
+In **Models → Conversation → Mixture of Experts**, choose a family and compare **Original**, **Unsloth** and **Abliterated** downloads. Granite 4.0 H Tiny and LFM2.5 8B have the smallest files. [Compare all 15 editions and memory estimates](control/docs/MODELS.md#mixture-of-experts-for-conversation).
+
+<details>
+<summary>Preview the Conversation model cards</summary>
+
+![Five MoE model cards with edition selectors and download sizes in Studio's demo workspace](docs/media/kiku-moe.png)
+
+</details>
+
 ### Discord integrations
 
 Give the bot a different name and picture in each server under [Personality → Server profile](docs/STUDIO.md#server-profile). Turn on **Use Discord name in conversations** to have the bot introduce itself by that server’s nickname and respond to it in calls. You can keep the same character and voice across servers.

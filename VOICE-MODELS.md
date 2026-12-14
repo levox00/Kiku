@@ -71,6 +71,12 @@ Für **Cascade** kannst du Fish Audio, ElevenLabs oder OpenRouter wählen. Die S
 
 Der Anbieter erhält den zu sprechenden Text mit allen darin enthaltenen Erinnerungen. Das gilt auch für gesprochene Hinweise und Testantworten. Dabei können Kosten entstehen. Die TTS-Anbindung lädt keine Mikrofonaufnahmen oder lokalen Referenzdateien hoch. [Modelle und Konfiguration](docs/STUDIO.md#speech-apis)
 
+## Mixture of Experts für Conversation
+
+Unter **Models → Conversation → Mixture of Experts** stehen fünf Modellfamilien mit je drei GGUF-Varianten bereit. Zuerst **Original**, **Unsloth** oder **Abliterated** wählen, dann den Download-Pfeil und nach der Installation **Use** drücken. Die Stimme bleibt unabhängig auswählbar.
+
+Für 12 GiB VRAM sind Granite 4.0 H Tiny und LFM2.5 8B die kleinsten Optionen. Bei den drei größeren Familien verwendet **Auto** die CPU und benötigt entsprechend viel Arbeitsspeicher. [Dateigrößen, Quellen und Schätzverfahren](control/docs/MODELS.md#mixture-of-experts-for-conversation)
+
 ## Modelle vergleichen
 
 Öffne **Models → Compare setups** und wähle **Balanced**, **Fast replies**, **Voice quality** oder **Gaming**. Beim ersten Vergleich bleibt eine installierte GPU-Stimme wie VoxCPM2 angeheftet, sofern du keine andere Komponente festgelegt hast. **Unpin** löst diese Auswahl. Unter **Filters** kannst du mit **Both** eine Stimme verlangen, die Voice Design und Referenzaufnahmen unterstützt. **Multiple** berücksichtigt mehrere Mikrofone. **Use next call** speichert alle drei Cascade-Modelle gemeinsam und lässt Brain sowie deine Stimmprofile unverändert. Die VRAM-Werte sind Schätzungen. [Details zur Auswahl](control/docs/MODELS.md#compare-setups)

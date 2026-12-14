@@ -1,0 +1,177 @@
+[
+  {
+    "family": "dialog-moe-granite-tiny",
+    "title": "Granite 4.0 H Tiny",
+    "license": "Apache-2.0",
+    "experts": "6 of 64",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "Q4_K_M",
+        "repo": "ibm-granite/granite-4.0-h-tiny-GGUF",
+        "revision": "240a43d5efe7bdcfa4205b0019bb95e4cc6e5315",
+        "name": "granite-4.0-h-tiny-Q4_K_M.gguf",
+        "size": 4230976352,
+        "sha256": "5a38b08c441ae1adbafb1d2b8a7167e0d48734d83af68b268cefea1eec553dcd"
+      },
+      {
+        "edition": "Unsloth",
+        "quantization": "Q4_K_M",
+        "repo": "unsloth/granite-4.0-h-tiny-GGUF",
+        "revision": "56b37fdc52891304726c4a0a8b140dd1fc1582d5",
+        "name": "granite-4.0-h-tiny-Q4_K_M.gguf",
+        "size": 4254815392,
+        "sha256": "d9baffe0c4c061e699ddeb8a51271f1e1bab29579a27ad3f213bf621a30b24ee"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "i1-Q4_K_M",
+        "repo": "mradermacher/Huihui-granite-4.0-h-tiny-abliterated-i1-GGUF",
+        "revision": "aa50e0d432f89b020a0d95a2684ce2d0741cf743",
+        "name": "Huihui-granite-4.0-h-tiny-abliterated.i1-Q4_K_M.gguf",
+        "size": 4230977152,
+        "sha256": "b605ec59c61d09b264a17b849c5541125bc48a5c5079535b525420cd2d25979e"
+      }
+    ]
+  },
+  {
+    "family": "dialog-moe-lfm-8b",
+    "title": "LFM2.5 8B A1B",
+    "license": "LFM-1.0",
+    "experts": "4 of 32",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "Q4_K_M",
+        "repo": "LiquidAI/LFM2.5-8B-A1B-GGUF",
+        "revision": "49c14831707011e64d70b2ebd8462ba08d608434",
+        "name": "LFM2.5-8B-A1B-Q4_K_M.gguf",
+        "size": 5155564768,
+        "sha256": "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0"
+      },
+      {
+        "edition": "Unsloth",
+        "quantization": "UD-Q4_K_M",
+        "repo": "unsloth/LFM2.5-8B-A1B-GGUF",
+        "revision": "37563684c4a625e9958906fd924e15095cf9c896",
+        "name": "LFM2.5-8B-A1B-UD-Q4_K_M.gguf",
+        "size": 5322223200,
+        "sha256": "e2c8350d5e6e7c633b2ba4e20805a2c86bc46884cd285e8f3fe36ad917b772c7"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "i1-Q4_K_M",
+        "repo": "mradermacher/Huihui-LFM2.5-8B-A1B-abliterated-i1-GGUF",
+        "revision": "4cd84d7aa8abf9efd33e23602c7fd769150e9e8a",
+        "name": "Huihui-LFM2.5-8B-A1B-abliterated.i1-Q4_K_M.gguf",
+        "size": 5155565664,
+        "sha256": "b080397900e7ff8c1dbd6b5f05a7810b0b6ad592927ad0e7b9c535a91c9e742c"
+      }
+    ]
+  },
+  {
+    "family": "dialog-moe-lfm-24b",
+    "title": "LFM2.5 24B A2B",
+    "license": "LFM-1.0",
+    "experts": "4 of 64",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "Q4_K_M",
+        "repo": "LiquidAI/LFM2.5-24B-A2B-GGUF",
+        "revision": "d790f111166905bfb36a81e12a403701ac23a1ca",
+        "name": "LFM2.5-24B-A2B-Q4_K_M.gguf",
+        "size": 14526258464,
+        "sha256": "d3334405b96228eb9908cdebb5c6194908f2da64282bda852afc3a3910c64e7d"
+      },
+      {
+        "edition": "Unsloth",
+        "quantization": "UD-Q4_K_XL",
+        "repo": "unsloth/LFM2.5-24B-A2B-GGUF",
+        "revision": "aacc77834f6aa568c93b4dbd6d295059736be98c",
+        "name": "LFM2.5-24B-A2B-UD-Q4_K_XL.gguf",
+        "size": 14876901632,
+        "sha256": "a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "i1-Q4_K_M",
+        "repo": "mradermacher/LFM2.5-24B-A2B-abliterated-i1-GGUF",
+        "revision": "987332cd9fe316b7f593577e30a34e1660b24f26",
+        "name": "LFM2.5-24B-A2B-abliterated.i1-Q4_K_M.gguf",
+        "size": 14526259392,
+        "sha256": "0a7b7c684bb6a4fbdbc64f30de8c1debaf2eddc9c3b5d033d53cbd9f55c877c9"
+      }
+    ]
+  },
+  {
+    "family": "dialog-moe-gemma-26b",
+    "title": "Gemma 4 26B A4B IT",
+    "license": "Apache-2.0",
+    "experts": "8 of 128",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "QAT Q4_0",
+        "repo": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
+        "revision": "d1c082be9cf3c8a514acf63b8761f4b41935842e",
+        "name": "gemma-4-26B_q4_0-it.gguf",
+        "size": 14439363584,
+        "sha256": "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d"
+      },
+      {
+        "edition": "Unsloth",
+        "quantization": "UD-Q4_K_M",
+        "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+        "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+        "name": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+        "size": 16947541728,
+        "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "i1-Q4_K_M",
+        "repo": "mradermacher/Huihui-gemma-4-26B-A4B-it-abliterated-i1-GGUF",
+        "revision": "00f632730d7c1b6999c86d4d6035fa0ce39483d8",
+        "name": "Huihui-gemma-4-26B-A4B-it-abliterated.i1-Q4_K_M.gguf",
+        "size": 16796011968,
+        "sha256": "0f9077c9c7b40f1b056b89a48422017717190618e3136d2d3c20c758e3603676"
+      }
+    ]
+  },
+  {
+    "family": "dialog-moe-qwen-30b",
+    "title": "Qwen3 30B A3B",
+    "license": "Apache-2.0",
+    "experts": "8 of 128",
+    "variants": [
+      {
+        "edition": "Original",
+        "quantization": "Q4_K_M",
+        "repo": "Qwen/Qwen3-30B-A3B-GGUF",
+        "revision": "e4d4bafdfb96a411a163846265362aceb0b9c63a",
+        "name": "Qwen3-30B-A3B-Q4_K_M.gguf",
+        "size": 18556685824,
+        "sha256": "0d003f6662faee786ed5da3e31b29c978de5ae5d275c8794c606a7f3c01aa8f5"
+      },
+      {
+        "edition": "Unsloth",
+        "quantization": "Q4_K_M",
+        "repo": "unsloth/Qwen3-30B-A3B-GGUF",
+        "revision": "d5b1d57bd0b504ac62ae6c725904e96ef228dc74",
+        "name": "Qwen3-30B-A3B-Q4_K_M.gguf",
+        "size": 18556686912,
+        "sha256": "9f1a24700a339b09c06009b729b5c809e0b64c213b8af5b711b3dbdfd0c5ba48"
+      },
+      {
+        "edition": "Abliterated",
+        "quantization": "Q4_K_M",
+        "repo": "mradermacher/Qwen3-30B-A3B-abliterated-GGUF",
+        "revision": "5eed9fdfc8dd2a614fa0f344befbb68d9e049978",
+        "name": "Qwen3-30B-A3B-abliterated.Q4_K_M.gguf",
+        "size": 18556686304,
+        "sha256": "60549f0232ed856dd0268e006e8f764620ea3eeaac3239ff0843e647dd9ae128"
+      }
+    ]
+  }
+]

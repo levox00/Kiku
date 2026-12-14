@@ -436,6 +436,10 @@ When a managed local dialogue model repeats its last substantial answer to a dif
 
 [![Connected Cascade call with VoxCPM2 paused, two workers loaded and Resume models available](media/kiku-call-models.png)](media/kiku-call-models.png)
 
+### Mixture of Experts
+
+Open **Models → Conversation → Mixture of Experts** to compare five families. Pick **Original**, **Unsloth** or **Abliterated** before using the download arrow. **Use** activates the installed edition. Check the [file sizes and memory estimates](../control/docs/MODELS.md#mixture-of-experts-for-conversation) before running alongside a voice worker.
+
 ### Compare setups
 
 Open **Models → Compare setups** and select **Balanced**, **Fast replies**, **Voice quality** or **Gaming**. Use **Filters** to keep a stage, choose one or several microphones and check voice capabilities. In this example, **Fast replies** keeps VoxCPM2 and shows how much memory a change in speech recognition could use.
