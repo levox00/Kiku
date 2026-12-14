@@ -8,12 +8,21 @@ Open **Voices → Kiku Lab** to see just the builds with selectable presets. **M
 
 ![Three Echo model cards comparing disk, memory, first token, first audio and RTF in a demonstration catalog](../../docs/media/kiku-lab.png)
 
+### Add a personal reference voice
+
+1. Open **Voices → Kiku Lab** or **Models → Kiku Lab** and choose **Voice presets** on a compatible card.
+2. Select **Add reference audio** and choose a local recording you have permission to use. Use 2–10 seconds of one clear speaker, up to 20 MB. The local Fish runner detects the format from the recording and converts it to mono 44.1 kHz PCM. Common inputs include WAV, MP3, FLAC, M4A and Ogg.
+3. Enter a voice name and the exact words spoken in the clip. Choose **Save reference**. The first import can take several seconds. The selected reference becomes available to compatible Lab models on this Windows account.
+4. Type a short sentence and choose **Generate sample**, then **Play sample**. **Play reference** plays the saved recording. Choose a built-in preset to switch back. Each model remembers its choice.
+
+The local reference runner stores a converted clip, transcript and encoded voice under `%LOCALAPPDATA%\Kiku\Lab\references`. **Remove → Remove reference** deletes that entry across the Lab. Your original file and previously generated samples remain. Reference controls are hidden for incompatible runners, fixed voices and archived models. These selections apply only to local previews.
+
 **Conversation** supports a manual prompt, adaptive style or a hybrid of both, plus adapter strength. Adaptive mode ignores the saved manual prompt until you switch back. **Voice** uses a reference preset and a GPU budget. Generate a short sample, then use **Play sample** to listen. Cold starts can take a minute. End any call and use **Unload** if other models occupy the required memory. The runner must enforce its own resource and call checks.
 
 <details>
 <summary>Voice preset editor and benchmark definitions</summary>
 
-![Voice preset editor with six synthetic voices, the selected 6 GiB budget and profile measurements](../../docs/media/kiku-lab-voice.png)
+![Voice preset editor with a saved example, Add reference audio, built-in voices and GPU budget controls](../../docs/media/kiku-lab-voice.png)
 
 - **Package** counts the variant's own weights. **With base** includes required shared weights once, in decimal GB. A shared runtime profile needs no additional checkpoint. These numbers exclude caches and temporary files.
 - **VRAM** shows the range of peak worker reservations. **RAM** shows the range of sampled worker memory in GiB. System usage, additional programs and the free memory needed to start a worker may be higher. Logical reads can include cache hits.
@@ -31,6 +40,8 @@ Studio saves the active lab tab, selected entry, mode, prompt, strength, preset 
 Studio looks for `catalog.json` and `preview.ps1` in `%LOCALAPPDATA%\Kiku\Lab`. Only install a runner you trust. It executes as your Windows user when you request a preview. The catalog cannot supply executable paths. It contains a `models` array with unique IDs, names beginning with `Kiku `, a kind of `conversation` or `voice`, descriptive detail and a boolean `ready`. Restart Studio to pick up changes.
 
 A row can supply a short `family` and `format`, `weightBytes` including dependencies, and `ownBytes` for the package. An optional `presets` array contains pairs of `id` and `name`. IDs use ASCII letters, digits and hyphens. The selected ID is sent as `voice`. Set `reference` to false for fixed voices or provide an empty list. Older catalogs with reference support and no preset list keep IDs 1 and 2. Set `budget` to false to hide GPU budget selection.
+
+A runner with a reference bank can opt in using `customReference: true` on a ready voice with built-in presets. Reserve IDs of the form `ref-` followed by 32 lowercase hexadecimal characters. For a version 1 request with `action` set to `import-reference`, validate `model`, `name`, `transcript` and the local `path`. Publish a completed `references/<id>/metadata.json` with `id` and `name` before returning `message` and `reference` (the ID). Store all audio locally. For `play-reference` and `remove-reference`, resolve only a known `voice` ID within the reference bank. Return `message` and, on successful removal, `removed` (the ID). Normal synthesis passes the saved ID as `voice`. Reject missing IDs and unsupported models.
 
 Optional `stats` contains `device`, `estimated`, `count`, two-element ranges `vram` and `ram` in GiB, `ttft` and `pcm` in milliseconds, `rtf` and optional logical `reads` in MiB. The optional `budgets` object maps 4, 6 or 8 to summaries with the same fields. Only set `estimated` to false when the measurements match the profile.
 

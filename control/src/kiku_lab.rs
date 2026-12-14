@@ -1,4 +1,5 @@
 //! Optional personal research builds. Only an interactive, local Studio can start a preview.
+mod references;
 use super::*;
 use serde_json::{Value, json};
 use std::{
@@ -17,6 +18,7 @@ struct Entry {
     ready: bool,
     budget: bool,
     presets: Vec<(String, String)>,
+    imports: bool,
     family: String,
     format: String,
     weights: u64,
@@ -112,6 +114,12 @@ fn catalog(doc: &Value, runner: bool) -> Vec<Entry> {
             name: label.to_owned(),
             voice: kind == "voice",
             budget: row["budget"] != false,
+            imports: kind == "voice"
+                && runner
+                && row["ready"] == true
+                && row["customReference"] == true
+                && row["reference"] != false
+                && !presets(row).is_empty(),
             presets: presets(row),
             family: short(
                 &row["family"],
@@ -180,6 +188,10 @@ pub(super) struct Lab {
     context: Value,
     audio: String,
     job: Option<JoinHandle<Result<Value, String>>>,
+    recording: Option<references::Draft>,
+    confirm_remove: bool,
+    ref_job: Option<&'static str>,
+    ref_notice: String,
 }
 impl Default for Lab {
     fn default() -> Self {
@@ -204,6 +216,10 @@ impl Default for Lab {
             context: Value::Null,
             audio: String::new(),
             job: None,
+            recording: None,
+            confirm_remove: false,
+            ref_job: None,
+            ref_notice: String::new(),
         }
     }
 }
@@ -223,6 +239,7 @@ impl Lab {
             return lab;
         };
         lab.items = catalog(&doc, dir.join("preview.ps1").is_file());
+        references::refresh(&mut lab.items, &dir);
         let Some(first) = lab.items.first() else {
             return lab;
         };
@@ -302,6 +319,9 @@ impl Lab {
             return;
         }
         if self.selected != id {
+            self.recording = None;
+            self.confirm_remove = false;
+            self.ref_notice.clear();
             self.selected = id.to_owned();
             self.restore_profile();
             self.clear();
@@ -362,6 +382,7 @@ impl Lab {
         let e = self.chosen()?;
         let q = self.query.text.trim();
         if !e.ready
+            || self.recording.is_some()
             || self.job.is_some()
             || self.failed
             || (play && (!e.voice || self.audio.is_empty()))
@@ -479,13 +500,17 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
             tx.wake_after(std::time::Duration::from_millis(150));
             return changed;
         }
-        match l
+        let result = l
             .job
             .take()
             .unwrap()
             .join()
-            .unwrap_or_else(|_| Err(FAIL.into()))
-        {
+            .unwrap_or_else(|_| Err(FAIL.into()));
+        if let Some(op) = l.ref_job.take() {
+            references::finish(l, op, result);
+            return true;
+        }
+        match result {
             Ok(v) => {
                 l.result = v["message"].as_str().unwrap_or(FAIL).to_string();
                 if let Some(audio) = v["audio"].as_str() {
@@ -559,7 +584,11 @@ fn options(
                 let l = &mut st.lab;
                 match key {
                     "mode" => l.mode = id.clone(),
-                    "voice" => l.voice = id.clone(),
+                    "voice" => {
+                        l.voice = id.clone();
+                        l.confirm_remove = false;
+                        l.ref_notice.clear();
+                    }
                     "budget" => l.budget = id.clone(),
                     _ => l.strength = id.clone(),
                 }
@@ -845,7 +874,11 @@ fn gallery(s: &State, columns: usize, voices: bool) -> El {
 }
 fn panel_body(s: &State) -> El {
     let l = &s.lab;
-    let mut body = col().w_full().gap(10.);
+    let mut body = col().w_full().gap(10.).key(if l.recording.is_some() {
+        "lab-importing"
+    } else {
+        "lab-preview"
+    });
     let Some(e) = l.chosen() else {
         return body.child(warn("Saved model unavailable. Choose a local build."));
     };
@@ -864,18 +897,31 @@ fn panel_body(s: &State) -> El {
         ));
     }
     if l.job.is_some() {
-        return body.child(note(
-            "Running locally… Cold starts can take a minute. Keep Studio open.",
-        ));
+        return body.child(note(match l.ref_job {
+            Some("import-reference") => "Preparing reference audio locally… Keep Studio open.",
+            Some("play-reference") => "Playing the saved reference…",
+            Some(_) => "Updating saved references…",
+            None => "Running locally… Cold starts can take a minute. Keep Studio open.",
+        }));
     }
     if e.voice {
         if !e.presets.is_empty() {
             let entries: Vec<_> = e
                 .presets
                 .iter()
+                .filter(|(id, _)| !e.imports || !references::custom(id))
                 .map(|(id, label)| (id.as_str(), label.as_str()))
                 .collect();
             body = body.child(options(s, "voice", "Voice presets", &l.voice, &entries));
+        }
+        if e.imports {
+            body = body.child(references::editor(s, e));
+            if l.recording.is_some() {
+                if s.joined {
+                    body = body.child(note("Leave the call to save this reference."))
+                }
+                return body;
+            }
         }
         if e.budget {
             body = body.child(options(
@@ -1227,10 +1273,19 @@ pub(super) fn preview(s: &mut State, voice: bool) {
             item["ownBytes"] = json!(8157584960u64)
         }
     }
+    for item in &mut rows {
+        if matches!(item["id"].as_str(), Some("echo" | "small" | "wave")) {
+            item["customReference"] = json!(true);
+        }
+    }
     s.lab.items = catalog(&json!({"models":rows}), true);
     if voice {
         s.tab = Tab::Voices;
         s.lab.voices = true;
+        s.lab.items[0].presets.push((
+            "ref-1234567890abcdef1234567890abcdef".into(),
+            "Studio sample".into(),
+        ));
         s.tts_view = json!({"model":"amy","models":[{"id":"amy","label":"Amy"}]});
     }
     s.lab.selected = if voice { "echo" } else { "muse" }.into();
@@ -1407,7 +1462,7 @@ mod tests {
         assert!(presets(&json!({"kind":"voice","presets":[]})).is_empty());
         assert!(presets(&json!({"kind":"voice","reference":false})).is_empty());
         let echo = s.lab.chosen().unwrap();
-        assert_eq!(echo.presets.len(), 6);
+        assert_eq!(echo.presets.len(), 7);
         assert_eq!(echo.measurements("6")["count"], 35);
         assert_eq!(echo.measurements("8")["count"], 116);
         assert!(s.lab.voices);
