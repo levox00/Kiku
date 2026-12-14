@@ -82,6 +82,24 @@ Open **Models** from Overview or the Tools group in the sidebar to browse the li
 
 Use **Loaded models** in the library to inspect running workers and available unload actions in Test Center. Use **Models** there to return to the library.
 
+## LFM3 1.7B for Conversation
+
+In **Models → Conversation → All models**, open the **LFM3 1.7B** card. Select an edition, click the download arrow and choose **Use** after installation. Each edition has its own file, checksum and installation status. Browsing these choices keeps the active conversation model unchanged. The **Mixture of Experts** filter hides LFM3.
+
+| Edition | Pinned GGUF source | Quantization | Download |
+| --- | --- | --- | --- |
+| Original | [LiquidAI](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/tree/cd0c74c575b5c416f3011b5b4c298077f26ca8c2) | Q6_K | 1.43 GB |
+| Abliterated | [Vortecks · Heretic Abliterated](https://huggingface.co/Vortecks/LFM3-1.7B-Heretic-Abliterated-GGUF/tree/d41a069845366e4770c12c104c1dff19ce7fe853) | Q6_K | 1.43 GB |
+| Uncensored | [AtomicChat · Uncensored](https://huggingface.co/AtomicChat/LFM3-1.7B-Uncensored-GGUF/tree/3ad712542eb9de349dbd28f2739b69c925cdec7d) | AD-Q6_K | 1.59 GB |
+
+Use a recent llama.cpp build with LFM3 support. The card estimates full GPU memory by rounding the download up to the nearest 256 MiB and allowing another 2 GiB for context and runtime. Other voice components use additional memory.
+
+The two community editions use different weights. Their names describe the publishers' modifications and do not guarantee specific behavior. Review each provider's model card and the [Liquid license](https://huggingface.co/LiquidAI/LFM3-1.7B/blob/main/LICENSE) before using or redistributing the weights. Kiku only provides download links.
+
+**Validation in v0.40.0.** All three pinned files passed SHA-256 verification. Each was loaded separately through Kiku's local CUDA text manager and answered two short English prompts through Cascade with a synthetic speaker. The Abliterated edition appended an extra speaker label in one reply. This check covered text streaming only. It did not assess Discord playback or Brain tool reliability.
+
+![LFM3 edition buttons and the Use action in a Studio demo with synthetic installation state](../../docs/media/kiku-lfm3.png)
+
 ## Mixture of Experts for Conversation
 
 In **Models → Conversation**, select **Mixture of Experts** to see just these five families. Select an edition, click the download arrow on that card, then choose **Use** after the download finishes. The filter only changes the view. Each edition has its own file, even when publishers use the same filename. A new installation keeps the existing default. These optional downloads require a recent local llama.cpp runtime.

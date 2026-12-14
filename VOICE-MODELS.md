@@ -71,6 +71,10 @@ Für **Cascade** kannst du Fish Audio, ElevenLabs oder OpenRouter wählen. Die S
 
 Der Anbieter erhält den zu sprechenden Text mit allen darin enthaltenen Erinnerungen. Das gilt auch für gesprochene Hinweise und Testantworten. Dabei können Kosten entstehen. Die TTS-Anbindung lädt keine Mikrofonaufnahmen oder lokalen Referenzdateien hoch. [Modelle und Konfiguration](docs/STUDIO.md#speech-apis)
 
+## LFM3 1.7B für Conversation
+
+Unter **Models → Conversation → All models** stehen drei eigene Downloads bereit. **Original** von LiquidAI und **Abliterated** von Vortecks benötigen jeweils 1,43 GB. **Uncensored** von AtomicChat benötigt 1,59 GB. Wähle eine Variante aus und klicke nach dem Download auf **Use**. Unter dem Filter **Mixture of Experts** ist LFM3 ausgeblendet. [Quellen und Speicherbedarf](control/docs/MODELS.md#lfm3-17b-for-conversation)
+
 ## Mixture of Experts für Conversation
 
 Unter **Models → Conversation → Mixture of Experts** stehen fünf Modellfamilien mit je drei GGUF-Varianten bereit. Zuerst **Original**, **Unsloth** oder **Abliterated** wählen, dann den Download-Pfeil und nach der Installation **Use** drücken. Die Stimme bleibt unabhängig auswählbar.

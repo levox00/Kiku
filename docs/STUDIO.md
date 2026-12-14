@@ -436,6 +436,10 @@ When a managed local dialogue model repeats its last substantial answer to a dif
 
 [![Connected Cascade call with VoxCPM2 paused, two workers loaded and Resume models available](media/kiku-call-models.png)](media/kiku-call-models.png)
 
+### LFM3 1.7B
+
+Go to **Models → Conversation → All models**. The [LFM3 card](../control/docs/MODELS.md#lfm3-17b-for-conversation) offers **Original**, **Abliterated** and **Uncensored**. Each choice updates the source, size and download or **Use** action. Select **Use** to activate the installed edition.
+
 ### Mixture of Experts
 
 Open **Models → Conversation → Mixture of Experts** to compare five families. Pick **Original**, **Unsloth** or **Abliterated** before using the download arrow. **Use** activates the installed edition. Check the [file sizes and memory estimates](../control/docs/MODELS.md#mixture-of-experts-for-conversation) before running alongside a voice worker.

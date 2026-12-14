@@ -124,6 +124,10 @@ To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model
 
 </details>
 
+### LFM3 for local conversations
+
+Find **LFM3 1.7B** under **Models → Conversation → All models**. Choose the LiquidAI original or a community edition from Vortecks or AtomicChat. [Compare the three downloads](control/docs/MODELS.md#lfm3-17b-for-conversation).
+
 ### Mixture of Experts for local conversations
 
 In **Models → Conversation → Mixture of Experts**, choose a family and compare **Original**, **Unsloth** and **Abliterated** downloads. Granite 4.0 H Tiny and LFM2.5 8B have the smallest files. [Compare all 15 editions and memory estimates](control/docs/MODELS.md#mixture-of-experts-for-conversation).
