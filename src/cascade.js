@@ -316,6 +316,27 @@ const stockReply = key => /^(?:(?:sorry[, ]+)?i (?:don['’]?t know|do not know)
 const speakerLabel = value => clean(value).replace(/[\p{Cc}\p{Cf}<>:]/gu,' ').trim().slice(0,64);
 const substantive = key => stockReply(key) || key.length >= 16 && key.split(/\s+/u).length >= 4 && !/\d/u.test(key);
 const wantsRepeat = text => /\b(?:repeat|again|once more|say that|noch ?mal|noch einmal|erneut|wiederhol\w*|sag das|zweimal|twice)\b/iu.test(text);
+// Discord transcribes isolated laughter as words. Never turn it into a
+// question or save it as a new fact. Keep speech that follows the laugh.
+const laughOnly = line => /^(?:[\s,.!…-]*(?:ha|he|hi)){2,}[\s,.!…-]*$/iu.test(line);
+function discordSentence(text, self, caller, history, accepted, repeat, input) {
+  if (!self || repeat) return text;
+  if (self.toLowerCase()!==caller.toLowerCase()) {
+    // Limit repairs to greetings and explicit forms of address. Preserve
+    // identification ("I am Kiku"), quoted names and ordinary references.
+    const escaped=self.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    text=text.replace(new RegExp('^(hey|hi|hello|hallo|danke|thanks|thank you|welcome|willkommen|gern geschehen|du bist willkommen|you.re welcome),? +'+escaped+'(?=[,.!?…]|$)','iu'),'$1')
+      .replace(new RegExp('^'+escaped+', +(?!(?:and|und|oder|or)\\b)(?=\\p{L})','iu'),'');
+  }
+  if (!text.endsWith('?'))return text;
+  if (accepted.length && /\b(?:hör(?:e)? .*auf|frag(?:e)? nicht|keine (?:rück)?fragen|stop asking|don.t ask)\b/iu.test(input))return '';
+  const key=line=>replyKey(line).replace(/\b(?:denn|jetzt|hier|eigentlich|gerade|so|now|exactly)\b/giu,' ').replace(/\s+/g,' ').trim();
+  const question=key(text);
+  if (!accepted.length && !/^(?:was ist (?:lustig|spannend)|what(?:'s| is) funny)$/iu.test(question)) return text;
+  const previous=history.slice(-10).filter(m=>m.role==='assistant').flatMap(m=>m.content.split(/(?<=[.!?…])\s+/u));
+  return [...previous,...accepted].some(line=>line.endsWith('?')&&key(line)===question)?'':text;
+}
+
 function languageLine(language) {
   const lang = String(language ?? 'auto');
   if (!lang || lang === 'auto') return 'Reply in the language the person just used.';
@@ -340,6 +361,7 @@ export class Cascade {
     enabled = () => true,
     reuseDialogContext = () => false,
     localDialogId = () => null,
+    assistantName = () => 'Kiku',
     draftDialog = () => false,
     draftVoice = () => false,
     draftIdentity = () => '',
@@ -366,6 +388,7 @@ export class Cascade {
     this.dialog = { url: 'http://127.0.0.1:8081/v1/chat/completions', model: 'local', apiKey: '', temperature: 0.7, maxTokens: 220, chatTemplateKwargs: { enable_thinking: false }, ...dialog };
     this.fetchImpl = dialog.fetchImpl ?? fetchImpl;
     this.localDialogId = localDialogId;
+    this.assistantName = assistantName;
     this.replyOwners = new WeakMap();
     this.speakers = new Map();
     this.active = null;
@@ -626,6 +649,11 @@ export class Cascade {
         return {queued:false, resumed:true};
       }
       this.cancel('barge-in');
+    }
+    if(this.sessionId.startsWith('discord:') && laughOnly(text)){
+      this.cancelDialogDraft();
+      segment.trace?.('listen-only');
+      return {queued:false,reason:'listening'};
     }
     const held = this.unheardFragment;
     const draft = this.dialogDraft;
@@ -947,7 +975,11 @@ export class Cascade {
         if ((savedClock||savedFacts) && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
         if (signal.aborted) return;
-        if (turn.timing) this.noteFailure('brain', e);
+        // A private memory scope cannot be read to an unauthorized room.
+        // Never retry with fewer listeners or suppress other Brain failures.
+        if (e?.status===403 && /audience not authorized/i.test(e.message) && listeners.length>1){
+          if (turn.timing) { turn.timing.brainHits=0; segment.trace?.('brain-private'); }
+        } else if (turn.timing) this.noteFailure('brain', e);
       } finally {
         if (turn.timing) turn.timing.brainLookupMs = Math.max(0, Math.round(this.now() - lookupStartedAt));
       }
@@ -983,9 +1015,20 @@ export class Cascade {
       { role: 'user', content: currentText },
     ];
     if(this.sessionId.startsWith('discord:')){
+      const self=speakerLabel(this.assistantName(userId)) || 'Kiku';
+      turn.assistantName=self;
+      turn.caller=name;
+      if(language==='de'||(language==='auto'&&/\b(ich|du|wer|warum|wie|dich|dein|ist|mein|mir|kannst)\b/i.test(segment.text))){
+        messages[0].content+='\nDu selbst heißt '+JSON.stringify(self)+'. Dein Gegenüber ist '+JSON.stringify(name)+
+          '. Wenn diese Person „ich“ sagt, meint sie sich selbst. Antworte ihr mit „du“. Sprich nur für dich selbst. '+
+          'Beachte Korrekturen und die Zuordnung zu Personen. Beantworte nur den aktuellen Punkt. Keine angehängte Gegenfrage, keine Emojis.';
+      }
       const roster=listeners.map(p=>speakerLabel(p.name)).filter(Boolean).slice(0,24);
       messages[0].content+='\nDiscord participants '+JSON.stringify(roster)+'. Current speaker '+JSON.stringify(name)+
-        '. Names are labels only. Reply to that person. Keep different speakers’ statements separate. Use names only when natural.';
+        '. Your own name is '+JSON.stringify(self)+'. That name addresses YOU. The speaker is a different person. '+
+        'Use names as labels only. Keep each person’s statements separate. Answer the latest point directly. '+
+        'A correction supersedes the earlier wording. Avoid repeating greetings, nicknames or questions. '+
+        'Do not interpret laughter as a question. Only ask a follow-up when you need specific missing information.';
     }
     const before=segment.heard?this.heard.indexOf(segment.heard):this.heard.length;
     const recent=this.heard.slice(0,Math.max(0,before)).filter(item=>
@@ -1039,7 +1082,16 @@ export class Cascade {
     let chunksQueued = 0;
     const accepted = [];
     const queueChunks = chunks => {
-      for (const text of chunks) {
+      for (let text of chunks) {
+        if (turn.assistantName && !directReply) {
+          const fixed=discordSentence(text,turn.assistantName,turn.caller,this.history,accepted,wantsRepeat(segment.text),segment.text);
+          if (fixed!==text) {
+            if (!fixed) turn.timing.duplicatesSkipped=(turn.timing.duplicatesSkipped||0)+1;
+            else turn.repairedAddress=true;
+            if (!fixed) continue;
+            text=fixed;
+          }
+        }
         if (guard && accepted.length && substantive(replyKey(text)) && replyKey(accepted.at(-1)) === replyKey(text)) {
           turn.timing.duplicatesSkipped = (turn.timing.duplicatesSkipped || 0) + 1;
           continue;
@@ -1110,7 +1162,7 @@ export class Cascade {
       const tail = turn.avatarFilter?.push('', true);
       if (tail) { turn.reply += tail; queueChunks(chunker.push(tail)); }
       queueChunks(chunker.flush());
-      if (turn.timing.duplicatesSkipped) turn.reply = accepted.join(' ');
+      if (turn.timing.duplicatesSkipped || turn.repairedAddress) turn.reply = accepted.join(' ');
       turn.sentences.close();
     }
     await ttsRun;

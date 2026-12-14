@@ -8,6 +8,19 @@ const scope = guild + ':' + owner;
 const ctx = ids => ({url:new URL('http://localhost/api/brain/avatars?ids=' + ids)});
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 
+test('desktop profiles can resolve avatars without reading a second memory scope', async()=>{
+  const calls=[];
+  const h=brainBridgeHandlers({defaultScope:()=>scope,profilesFor:()=>[{userId:other,name:'Guest'}],
+    client:{snapshot:async args=>{assert.equal(args.scope,scope);return {nodes:[]};}},
+    avatarFor:async(g,id)=>{calls.push([g,id]);return 'image';}});
+  const get=h['/api/brain/avatars'];
+  for(const query of [other,other+'&user='+owner,other+'&scope='+scope,other+'&users='+owner]){
+    assert.deepEqual((await get({...ctx(query),auth:query!==other})).avatars,{});
+  }
+  assert.deepEqual((await get({...ctx(other+','+owner),auth:true})).avatars,{[other]:'image'});
+  assert.deepEqual(calls,[[guild,other]]);
+});
+
 test('only matching person IDs in the authorized roster reach Discord', async () => {
   const calls = [];
   const client = {snapshot:async args => {

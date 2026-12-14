@@ -110,9 +110,44 @@ impl FocusLevel {
     }
 }
 
+// Only a scoped count and a coarse state reach the activity bar. An old
+// scope's outstanding read is discarded with the rest of the graph.
+#[derive(Default)]
+struct QueueStatus {
+    job: Option<std::thread::JoinHandle<Option<String>>>,
+    at: Option<Instant>,
+    label: Option<String>,
+}
+
+impl QueueStatus {
+    fn poll(&mut self, tx: &mut Tx) -> bool {
+        if self.job.as_ref().is_some_and(|job| job.is_finished()) {
+            let next = self.job.take().unwrap().join().ok().flatten();
+            self.at = Some(Instant::now());
+            let changed = next != self.label;
+            self.label = next;
+            tx.wake_after(Duration::from_secs(3));
+            return changed;
+        }
+        if self.job.is_none() && self.at.is_none_or(|t| t.elapsed() >= Duration::from_secs(3)) {
+            self.job = Some(std::thread::spawn(crate::bridge::brain_queue));
+        }
+        if self.job.is_some() {
+            tx.wake_after(Duration::from_millis(100));
+        }
+        false
+    }
+}
+
+pub(super) fn preview_queue(s: &mut State) {
+    crate::seed_folders(s);
+    s.brain_ui.queue.label = Some("3 pending".into());
+}
+
 /// Everything the Brain workspace keeps besides the reducer and the engine.
 pub struct BrainUi {
     pub portraits: crate::portraits::Portraits,
+    queue: QueueStatus,
     pub view: GraphView,
     /// Last laid-out canvas size, needed by pointer/wheel handlers.
     pub canvas: [f32; 2],
@@ -183,6 +218,7 @@ impl Default for BrainUi {
     fn default() -> Self {
         Self {
             portraits: Default::default(),
+            queue: Default::default(),
             view: GraphView::new(),
             canvas: [0.0, 0.0],
             pointer: [0.0, 0.0],
@@ -401,6 +437,7 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
         changed = true;
     }
     if !s.brain_ui.dev && !s.offline {
+        changed |= s.brain_ui.queue.poll(tx);
         changed |= crate::portraits::finish_import(s, tx);
         changed |= s.brain_ui.portraits.poll(&s.brain_ui.view, sync, tx);
     }
@@ -526,6 +563,7 @@ pub fn invalidate_scope(s: &mut State) {
     s.brain_ui.activity_rev = u64::MAX;
     s.brain_ui.node_colors.clear();
     s.brain_ui.portraits = Default::default();
+    s.brain_ui.queue = Default::default();
     s.brain_ui.notice.clear();
     s.brain_ui.graph_signature=None;
     s.brain_ui.retry_at=None;
@@ -2912,7 +2950,11 @@ fn capitalize(raw: &str) -> String {
 fn activity_bar(s: &State, compact: bool) -> El {
     let ui = &s.brain_ui;
     let engine = &ui.view;
-    let summary = format!("{} nodes   ·   {} links", engine.nodes.len(), engine.edges.len());
+    let summary = match &ui.queue.label {
+        Some(label) if compact => label.clone(),
+        Some(label) => format!("{} nodes   ·   {label}", engine.nodes.len()),
+        None => format!("{} nodes   ·   {} links", engine.nodes.len(), engine.edges.len()),
+    };
     let review = engine.nodes.iter().filter(|n| n.status == "review" || n.kind == NodeKind::Candidate).count();
     let mut bar = row().w_full().h(ACTIVITY_H).px(if compact { 10.0 } else { 20.0 }).center_y().gap(10.0)
         .fill(panel())

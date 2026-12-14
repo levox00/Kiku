@@ -21,7 +21,7 @@ const RETRY: Duration = Duration::from_secs(90);
 const REFRESH: Duration = Duration::from_secs(600);
 
 pub fn discord_id(key: &str) -> Option<&str> {
-    let id = key.strip_prefix("person:")?;
+    let id = key.strip_prefix("person:").or_else(|| key.strip_prefix("profile:"))?;
     ((17..=20).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_digit())).then_some(id)
 }
 
@@ -274,8 +274,13 @@ impl Portraits {
             if let Ok(batch) = self.worker.take().unwrap().join() {
                 for (id, data, custom) in batch {
                     if view.has_node(&id) && !self.custom(&id) {
-                        self.entries.insert(id, Entry::new(data, custom));
-                        changed = true;
+                        if data.is_none() && self.get(&id).is_some() {
+                            // A rate limit should not flash a previously loaded face back to initials.
+                            self.entries.get_mut(&id).unwrap().next = Instant::now() + RETRY;
+                        } else {
+                            self.entries.insert(id, Entry::new(data, custom));
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -320,6 +325,8 @@ impl Portraits {
         }
         if self.worker.is_some() {
             tx.wake_after(Duration::from_millis(70));
+        } else if let Some(at) = self.check_at {
+            tx.wake_after(at.saturating_duration_since(Instant::now()));
         }
         changed
     }
@@ -449,6 +456,8 @@ mod tests {
     #[test]
     fn only_person_snowflakes_can_form_file_paths() {
         assert_eq!(discord_id(KEY), Some("100000000000000001"));
+        assert_eq!(discord_id("profile:100000000000000001"), discord_id(KEY));
+        assert_eq!(discord_id("profile:../100000000000000001"), None);
         for bad in [
             "person:../100000000000000001",
             "person:Alex",

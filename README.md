@@ -100,11 +100,11 @@ In a private Nerve call, Kiku can [continue after a short “mhm”](control/doc
 
 **Cascade** transcribes speech, generates a reply and reads it aloud. **Duplex** handles audio directly, for example with Haru-4B Q6_K (5.61 GB). [Compare voice options](VOICE-MODELS.md).
 
-With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Use Parakeet for multiple speakers. Guests can opt out with `/leave` and return with `/join`. **Auto memory** remains a separate choice for each person in `/memory studio`. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
+With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Parakeet keeps a separate audio stream for each speaker. [Group replies](control/docs/AUTONOMY.md#conversation) uses names and recent spoken replies to decide when Kiku should answer a question addressed to “you”. Guests can opt out with `/leave` and return with `/join`. **Auto memory** remains a separate choice for each person in `/memory studio`. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
 
 To investigate missed or repeated replies, open **Settings → Debug**. [Channel debugging](docs/STUDIO.md#channel-debugging) is off by default. It records local text and playback events for participating speakers in Discord Cascade calls.
 
-In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
+In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. The activity bar shows pending or stalled transcripts for the desktop profile. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 
 <details>
 <summary>Memory graph</summary>

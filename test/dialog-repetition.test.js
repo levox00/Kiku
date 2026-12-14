@@ -78,6 +78,35 @@ test('Discord speaker names and unaddressed remarks survive the next turn but ne
   assert.doesNotMatch(JSON.stringify(f.requests[1].messages),/Mira|bike is green/);
 });
 
+test('all Discord dialog backends identify themselves and omit recurring follow-ups before TTS',async()=>{
+  for(const id of ['dialog-qwen35-heretic','another-model',null]){
+    const f=fixture([['Gern geschehen, Nova! Was ist denn so lustig?'],['Verstanden. Was ist denn jetzt so lustig?'],['Ich bin Nova.']],id);
+    f.c.assistantName=()=>'Nova';
+    f.c.beginSession({sessionId:'discord:test',group:true,ownerId:'a'});
+    assert.equal(f.c.onTranscript({userId:'a',text:'Ha ha ha!'}).queued,false);
+    await f.send('Danke, Nova.');
+    await f.send('Warum fragst du das?');
+    await f.send('Wie heißt du?');
+    assert.match(f.requests[0].messages[0].content,/Your own name is "Nova"/);
+    assert.deepEqual(f.spoken,['Gern geschehen!','Was ist denn so lustig?','Verstanden.','Ich bin Nova.']);
+    assert.equal(f.c.history.at(-3).content,'Verstanden.');
+  }
+});
+
+test('a private audience denial does not trigger a solo lookup or a false outage',async()=>{
+  const f=fixture([['Got it.']]);
+  const lookups=[],events=[];
+  f.c.brain={retrieve:async args=>{lookups.push(args.users);throw Object.assign(Error('audience not authorized'),{status:403});}};
+  f.c.audience=()=>[{id:'a',name:'Sam'},{id:'b',name:'Mira'}];
+  f.c.beginSession({sessionId:'discord:test',group:true,ownerId:'a'});
+  f.c.onTranscript({userId:'a',text:'Are we ready?',trace:event=>events.push(event)});
+  await f.c.drain();
+  assert.deepEqual(lookups,[['a','b']]);
+  assert.ok(events.includes('brain-private'));
+  assert.ok(!events.includes('error-brain'));
+  assert.deepEqual(f.spoken,['Got it.']);
+});
+
 test('one adjacent duplicate is removed from speech and future history',async()=>{
   const f=fixture([['The water looks very blue. ', 'The water looks very blue! ', 'I like it.']]);
   await f.send('What do you see?');

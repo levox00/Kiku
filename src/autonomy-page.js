@@ -9,8 +9,8 @@ export function autonomyPage() {
       {
         title:'Conversation', description:'Applies to Cascade voice calls. Commands and moderation always run first.',
         fields:[
-          toggle('enabled','Enable Autonomy','Master switch for all sections. Switching off cancels pending returns and leaves Discord unchanged.'),
-          select('turns','Group replies','Direct requests always get through. Balanced also answers open questions and samples other remarks.',[
+          toggle('enabled','Enable Autonomy','Controls optional initiative, style, tools and timers. Group replies also work with Autonomy off.'),
+          select('turns','Group replies','Balanced uses names and recent spoken replies to interpret “you”. Only when addressed requires a call name. Every turn bypasses group filtering.',[
             option('balanced','Balanced'), option('direct','Only when addressed'), option('all','Every turn'),
           ]),
           input('alias','Extra call name','Optional nickname alongside Kiku. Voice commands still start with Kiku.','',32),

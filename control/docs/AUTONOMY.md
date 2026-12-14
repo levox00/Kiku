@@ -6,7 +6,9 @@ Open **Companion → Autonomy**, choose the Discord server and switch on **Enabl
 
 ## Conversation
 
-For a quieter group call, try **Balanced** with a 35% chance of joining ordinary remarks and an eight-second gap. Kiku answers direct requests and recognizes some open questions. She skips remarks addressed to other listeners when she recognizes their Discord names. **Only when addressed** looks for Kiku or your extra call name. **Every turn** keeps the usual group behavior. The optional acknowledgement filter also works in solo calls.
+**Group replies** works even with the optional Autonomy features off. In **Balanced**, an explicit call name or an open question invites a response. After Kiku starts speaking, that speaker can ask a follow-up for 20 seconds. A new speaker, another listener’s name or a change in the room clears the focus. An ambiguous “du” or “you” usually leaves Kiku listening. This is a short-lived rule per call. It does not train the model or authorize actions. **Every turn** bypasses the group filter. Laughter alone does not start a Cascade reply.
+
+For optional comments on ordinary remarks, enable Autonomy and try **Balanced** with a 35% chance of joining ordinary remarks and an eight-second gap. Kiku answers direct requests and recognizes some open questions. She skips remarks addressed to other listeners when she recognizes their Discord names. **Only when addressed** looks for Kiku or your extra call name. **Every turn** keeps the usual group behavior. The optional acknowledgement filter also works in solo calls.
 
 These decisions use simple German and English speech patterns. Unusual names, interruptions and transcription errors can lead to missed or unwanted replies. The setting affects Cascade speech. Duplex models control their own replies. Listening without speaking still respects the usual transcript and memory settings. Voice commands and moderation run first.
 

@@ -334,8 +334,8 @@ export function friendshipTone({language='en',bond,banter=true,serious=false,gro
       : 'Stay matter-of-fact and set a calm boundary. No teasing, insults or claims about moderation actions.';
   }
   const tone=de
-    ? (score<acquaintance?'Sei freundlich und neugierig, erfinde keine gemeinsame Geschichte.':score<friend?'Bleib locker und frag nach.':score<close?'Sprich vertraut und direkt.':'Sprich sehr vertraut und locker, lass auch mal Stille zu.')
-    : (score<acquaintance?'Be friendly and curious, never invent shared history.':score<friend?'Keep it light and ask questions.':score<close?'Be warm, familiar and direct.':'Be relaxed and very familiar, comfortable with silence.');
+    ? (score<acquaintance?'Sei freundlich und neugierig, erfinde keine gemeinsame Geschichte.':score<friend?'Bleib locker und höre aufmerksam zu.':score<close?'Sprich vertraut und direkt.':'Sprich sehr vertraut und locker, lass auch mal Stille zu.')
+    : (score<acquaintance?'Be friendly and curious, never invent shared history.':score<friend?'Keep it light and listen closely.':score<close?'Be warm, familiar and direct.':'Be relaxed and very familiar, comfortable with silence.');
   const playful=banter!==false && score>=friend;
   const boundary=de
     ? (playful?'Necke nur die sprechende Person gelegentlich liebevoll, wenn sie mitmacht. Bei Unbehagen oder ernsten Themen sofort aufhören.':'Keine persönlichen Witze oder Neckereien, auch bei frechem Charakter.')

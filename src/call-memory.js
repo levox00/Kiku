@@ -1,6 +1,6 @@
 // A consent request belongs to a specific microphone subscription. Neither
 // joining the channel nor creating a roster entry can enable transcript storage.
-export function callMemory({ current, store, client, now = Date.now }) {
+export function callMemory({ current, store, client, now = Date.now, liveProcessing = false, batchMs = 15000, ready = async()=>true }) {
   const grants = new WeakMap();
 
   function microphone(scope, userId) {
@@ -38,6 +38,39 @@ export function callMemory({ current, store, client, now = Date.now }) {
     }
   }
 
+  // Coalesce final transcripts per microphone. Never keep transcript text in
+  // a timer, alter the global voice-busy flag or force a quarantined batch.
+  function schedule(grant,mic,scope,speaker,session) {
+    if (!liveProcessing || !session?.startsWith('discord:') || grant.timer) return;
+    if (grant.running) { grant.again=true; return; }
+    grant.timer=setTimeout(async()=>{
+      grant.timer=null;
+      grant.running=true;
+      const valid=()=>grants.get(mic)===grant && allowed(scope,speaker,mic);
+      try {
+        if (!valid()) return;
+        const status=await client.status();
+        if (!valid()) return;
+        if (status.scheduler?.processing || !(await ready())) {
+          // Bounded retry during startup. The normal scheduler remains the fallback.
+          if ((grant.retries??0)<2) { grant.again=true; grant.retries=(grant.retries??0)+1; }
+          return;
+        }
+        if (!valid()) return;
+        await client.process({scope,session,timeoutMs:125000});
+      } catch {
+        // Never log transcript text or replay on a timed-out commit.
+      } finally {
+        grant.running=false;
+        if (grant.again && valid()) {
+          grant.again=false;
+          schedule(grant,mic,scope,speaker,session);
+        }
+      }
+    },batchMs);
+    grant.timer.unref?.();
+  }
+
   return {
     onConsent: info => { refresh(info, !!info.resumed).catch(() => {}); },
     async changed(info) {
@@ -51,7 +84,12 @@ export function callMemory({ current, store, client, now = Date.now }) {
       if (!grant || !(args.atMs >= grant.since) || !allowed(scope, speaker, mic)) return;
       await grant.pending;
       if (grants.get(mic) !== grant || !allowed(scope, speaker, mic)) return;
-      return client.ingestCallSegment(args);
+      const result=await client.ingestCallSegment(args);
+      if (!result?.skipped && grants.get(mic)===grant && allowed(scope,speaker,mic)) {
+        grant.retries=0;
+        schedule(grant,mic,scope,speaker,args.session);
+      }
+      return result;
     },
   };
 }

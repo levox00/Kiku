@@ -7,6 +7,23 @@ const addressed = (line, name) => !!name && (line === name || line.startsWith(na
 const start = line => line.replace(/^(?:hey|hi|hallo|okay|ok|yo) /u, '');
 const sensitive = mood => ['low','stressed','tired'].includes(mood);
 
+// Addressing evidence is ephemeral and scoped to one live room. Never
+// interpret a name match as permission for a command or a memory lookup.
+const secondPerson = /\b(?:du|dir|dich|dein(?:e|en|em|er|es)?|you|your|yours|youre)\b/u;
+const correction = /^(?:nein|no|i meant|ich meinte|korrektur|actually|warum|why|doch|und|and|what|was|wieso|wie bitte)\b/u;
+const laugh = /^(?:ha|he|hi)(?: *(?:ha|he|hi))+$/u;
+const thirdPerson = /^(?:hat|ist|war|kann|soll|meint|sagt|sagte|fragt|heißt|is|was|said|says|asked|has|should)\b/u;
+function callsName(line,name,text) {
+  if (!name || !addressed(line,name)) return false;
+  if (line===name) return true;
+  if(line.startsWith(name+' ')) {
+    const rest=line.slice(name.length+1);
+    return !thirdPerson.test(rest) || secondPerson.test(rest) || /^(?:(?:hey|hi|hallo)[, ]+)?[^,?!]+[,!]/iu.test(text.trim());
+  }
+  // “Wer ist Kiku?” and “I spoke to Sam” are mentions.
+  return !/\b(?:ist|heißt|über|mit|von|is|about|to|called|like)$/u.test(line.slice(0,-name.length).trim());
+}
+
 // Decisions use the current call only. The optional topic is kept in RAM until
 // the next turn or a single attempt. Commands never reach the topic buffer.
 export class ConversationAutonomy {
@@ -25,39 +42,69 @@ export class ConversationAutonomy {
     state.topic = null;
     state.controller?.abort();
   }
+  audienceChanged(call) {
+    this.calls.get(call)?.controller?.abort();
+    this.calls.delete(call);
+  }
+  // Only audible replies establish a follow-up window. A cancelled draft or
+  // a reply from before the most recent change of speaker cannot claim "you".
+  spoke(call,userId) {
+    const state=this.calls.get(call);
+    if(call!==this.session() || !state || !userId || state.candidate!==userId)return;
+    state.focus=userId;
+    state.until=this.now()+20000;
+  }
   // Returns true only for speech that should be heard without starting a reply.
-  listenOnly({session:call,userId,text,isCurrent}) {
+  listenOnly({session:call,userId,text,isCurrent,trace}) {
     if (call !== this.session() || call.pipeline !== 'cascade') return false;
     const guild = call.guildId;
     const cfg = this.settings(guild,'autonomy');
-    if (!cfg.enabled) return false;
+    if (!cfg.enabled && !call.group) return false;
     if (!isCurrent()) return true;
     const state = this.state(call);
     this.interrupt();
     const normalized = words(text);
     const line = start(normalized);
-    const direct = addressed(line,'kiku') || addressed(line,words(cfg.alias)) || addressed(line,words(this.serverName?.(guild) || ''));
-    const serious = this.serious(guild,text,call.channelId) || distress.test(normalized);
-    const channel = this.client.guilds.cache.get(guild)?.channels.cache.get(call.channelId);
-    const other = !direct && call.group && [...(channel?.members?.values() ?? [])].some(member =>
-      member.id !== userId && member.id !== this.client.user.id &&
-      [member.displayName, member.user?.username].some(name => name && addressed(line,words(name))));
-    const filler = acknowledgement.test(normalized);
     const now = this.now();
-    const groupFilter = call.group && cfg.turns !== 'all';
+    const channel = this.client.guilds.cache.get(guild)?.channels.cache.get(call.channelId);
+    const others=[...(channel?.members?.values() ?? [])].filter(member =>
+      member.id!==userId && member.id!==this.client.user.id && !member.user?.bot);
+    const group=call.group && (!channel?.members || others.length>0);
+    const groupFilter=group && cfg.turns!=='all';
+    const namedOther=group && others.some(member =>
+      [member.displayName,member.user?.globalName,member.user?.username].some(name=>name && callsName(line,words(name),text)));
+    const names=['kiku',this.serverName?.(guild),cfg.enabled && cfg.alias,this.store.identity?.()?.name].filter(Boolean).map(words);
+    const explicit=names.some(name=>callsName(line,name,text) ||
+      !namedOther && (line.startsWith('du heißt selber '+name+' ') || line==='du heißt selber '+name || line==='your name is '+name));
+    // Parakeet sometimes clips the first consonant. Only accept that variant
+    // at a clear address boundary, never for actions or over a real member.
+    const direct=explicit || (!namedOther && /^iku\b[!,?]/iu.test(text.trim()));
+    const other=!direct && namedOther;
+    const filler=acknowledgement.test(normalized) || /^(?:ja|jo|yeah|yes|yup|jap|genau|right|danke|thanks)$/u.test(normalized);
+    const follow=state.focus===userId && now<state.until && !other &&
+      (secondPerson.test(line) || correction.test(line) || text.trim().endsWith('?'));
+    const ambiguous=secondPerson.test(line) && !follow;
+    const serious = cfg.enabled && (this.serious(guild,text,call.channelId) || distress.test(normalized));
     let reason = '';
+    if (other || state.focus!==userId || now>=state.until) state.focus=null;
     if (!direct) {
-      if (groupFilter && other) reason = 'Another listener was addressed';
-      else if (groupFilter && cfg.turns === 'direct') reason = 'Waiting for a direct request';
-      else if ((!call.group || groupFilter) && cfg.listen && filler) reason = 'Short acknowledgement';
-      else if (groupFilter && !serious && !question.test(line) && !text.trim().endsWith('?')) {
-        if (now - state.last < cfg.gap * 1000) reason = 'Giving others a turn';
-        else if (this.random()*100 >= cfg.talk) reason = 'Listening to the group';
+      if (groupFilter && other) reason='Another listener was addressed';
+      else if (groupFilter && cfg.turns==='direct') reason='Waiting for a direct request';
+      else if (groupFilter && ambiguous) reason='Unclear who was addressed';
+      else if (groupFilter && laugh.test(normalized)) reason='Laughter';
+      else if ((!group || groupFilter) && cfg.listen && filler) reason='Short acknowledgement';
+      else if (groupFilter && !follow && !serious && !question.test(line) && !text.trim().endsWith('?')) {
+        if (!cfg.enabled || now-state.last < cfg.gap*1000) reason='Giving others a turn';
+        else if (this.random()*100 >= cfg.talk) reason='Listening to the group';
       }
     }
-    if (!reason) state.last = now;
-    this.report(guild,'autonomy',reason || (direct ? 'Direct request' : 'Joining the conversation'));
-    if (cfg.proactive && !serious && !other && !filler && !direct && normalized &&
+    state.candidate=reason?null:userId;
+    if (!reason) state.last=now;
+    if(group) trace?.(reason ? other?'address-other':ambiguous?'address-unclear':'address-listen':
+      direct?'address-bot':follow?'address-followup':'address-room');
+    if(!cfg.enabled)return !!reason;
+    this.report(guild,'autonomy',reason || (direct ? 'Direct request' : follow ? 'Follow-up' : 'Joining the conversation'));
+    if (cfg.proactive && !serious && !other && !ambiguous && !laugh.test(normalized) && !filler && !direct && normalized &&
         this.settings(guild,'events').enabled) {
       const ids = this.social.eventAudience(call);
       if (ids?.includes(userId)) {

@@ -133,6 +133,9 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
     const {nodes} = await client.snapshot({scope, users:audienceOf(ctx,scope), limit:1});
     const people = new Set(nodes.filter(n => n.kind === 'person' && n.id === 'person:' + n.user_id)
       .map(n => n.user_id));
+    // Only the authenticated default desktop view can include consent-filtered
+    // call profiles. This grants no access to their personal memory scopes.
+    for (const {userId} of profiles(ctx,scope)) people.add(userId);
     const avatars = {};
     await Promise.all(ids.filter(id => people.has(id)).map(async id => {
       const image = await avatarFor(scope.split(':')[0], id);
@@ -151,7 +154,7 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
     const id=tail(ctx.url,'/api/brain/node/');
     if(id.startsWith('profile:')){
       // Check the same service audience as the overview. This id can never
-      // be used to call person(), change scope or request an avatar.
+      // be used to call person(), change scope or retrieve another person's memories.
       const {nodes}=await client.snapshot({scope,users,limit:1});
       const row=profiles(ctx,scope).find(({userId})=>id==='profile:'+userId);
       if(!row||nodes.some(n=>n.id==='person:'+row.userId))throw new Error('Profile unavailable.');
@@ -162,6 +165,16 @@ export function brainBridgeHandlers({ client, defaultScope = () => '', avatarFor
     throw new Error('Unsupported brain node.');
   };
   return {
+    '/api/brain/queue': guarded(async ctx=>{
+      if(!ctx.auth || !isDesktopOverview(ctx.url))throw new Error('Desktop overview required.');
+      const scope=brainScope(defaultScope());
+      const [queue,status]=await Promise.all([client.pending({scope}),client.status()]);
+      if(scope!==defaultScope())throw new Error('Brain scope changed.');
+      const rows=queue.pending.filter(p=>p.scope===scope && Number.isSafeInteger(p.rows) && p.rows>0);
+      const waiting=rows.reduce((sum,p)=>sum+p.rows,0);
+      const blocked=status.sessions?.some(s=>s.scope===scope && s.quarantined && rows.some(p=>p.session===s.session));
+      return {waiting,blocked:!!blocked};
+    }),
     '/api/brain/snapshot': guarded(graphSnapshot),
     '/api/brain/avatars': guarded(graphAvatars),
     '/api/brain/events': guarded(graphEvents),

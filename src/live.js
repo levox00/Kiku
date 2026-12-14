@@ -55,7 +55,10 @@ export class LiveCalls {
         if(moved)this.stop(s,'Bot voice connection was moved.');
         return;
       }
-      if(old.channelId!==next.channelId&&(old.channelId===s.channelId||next.channelId===s.channelId))this.cascade?.audienceChanged?.();
+      if(old.channelId!==next.channelId&&(old.channelId===s.channelId||next.channelId===s.channelId)){
+        this.cascade?.audienceChanged?.();
+        this.integrations?.autonomy?.audienceChanged?.(s);
+      }
       if(!s.group&&next.id!==s.owner&&next.channelId===s.channelId){
         if(!this.listenEveryone() || s.pipeline!=='cascade' || this.callerOnlyAsr || s.setupPending || s.modelPaused){
           this.stop(s,'Another participant joined a private call. '+(this.callerOnlyAsr?NEMOTRON_CALL_NOTICE:'Start /join again for a group call.'));
@@ -136,6 +139,14 @@ export class LiveCalls {
       }
       return;
     }
+    // The ASR process can finish a queued segment after a leave/rejoin.
+    // Reject the old stream before any tool, trace, memory or dialogue hook.
+    if(segment.streamId && this.asr?.speakers && (!session || session.closed ||
+      this.asr.speakers.get(segment.userId)?.streamId!==segment.streamId)){
+      if (this.cascade?.listeningPause?.turn.segment.userId===segment.userId)
+        this.cascade.cancel('listener stream changed');
+      return;
+    }
     if(session && !session.local && segment.userId){
       const mic=session.mics.get(segment.userId);
       const member=this.client.guilds?.cache?.get(session.guildId)?.members?.cache?.get(segment.userId);
@@ -166,7 +177,7 @@ export class LiveCalls {
         this.cascade?.cancelDialogDraft?.();
         return {queued:false,integration:true};
       }
-      if(this.integrations?.autonomy?.listenOnly(final)){
+      if(this.integrations?.autonomy?.listenOnly({...final,trace:segment.trace})){
         return this.cascade?.onTranscript({...segment,listenOnly:true});
       }
     }
@@ -192,11 +203,16 @@ export class LiveCalls {
   callIdleMs(){const s=this.lease.current;return s&&!s.closed?Date.now()-(s.lastActivity??s.startedAt):0;}
   // Cascade audio out: the same 24 kHz mono queue the Haru bridge writes into,
   // so Discord playback (upsample -> Opus) is shared. Never throws into TTS.
-  async playCascade(pcm,{signal,onFirstPlayout}={}){
+  async playCascade(pcm,{signal,onFirstPlayout,speaker}={}){
     const s=this.lease.current;
     if(!s||s.closed||!s.output||signal?.aborted)return false;
     // TTS may return an entire sentence at once. Feed the bounded jitter queue
     // as it drains instead of dropping everything except its last 800 ms.
+    const marker=onFirstPlayout && (()=> {
+      if(!signal?.aborted && s===this.lease.current && !s.closed && s.group)
+        this.integrations?.autonomy?.spoke?.(s,speaker);
+      onFirstPlayout();
+    });
     const bytes=Buffer.from(pcm);
     for(let offset=0;offset<bytes.length;){
       if(signal?.aborted||s.closed||this.lease.current!==s)return false;
@@ -206,7 +222,7 @@ export class LiveCalls {
         continue;
       }
       const count=Math.min(available,bytes.length-offset);
-      s.output.push(bytes.subarray(offset,offset+count),offset===0?{onPlay:onFirstPlayout,audible:true}:undefined);
+      s.output.push(bytes.subarray(offset,offset+count),offset===0?{onPlay:marker,audible:true}:undefined);
       offset+=count;
       s.lastAudible=s.lastActivity=Date.now();
     }
@@ -413,7 +429,7 @@ export class LiveCalls {
         // already joined. Preserve their live audio without giving a guest
         // the native worker just because their next packet arrived first.
         try{if(user===s.owner||!this.callerOnlyAsr)this.asr?.tap?.(user,pcm,m.name,capture);}catch{}
-        m.input.push(pcm);
+        if(s.pipeline!=='cascade')m.input.push(pcm);
       }catch{if(++m.errors>20)failed();}
     });
     m.subscription.on('error',failed);m.subscription.on('close',failed);

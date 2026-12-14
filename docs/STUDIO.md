@@ -462,9 +462,13 @@ In **Settings → Connection**, **Listen to everyone** automatically connects el
 2. Guests can opt out with `/leave` for the rest of the session, including after rejoining the channel. Explicit `/join` resumes sharing. In list mode eligible guests use `/join`.
 3. Each speaker can turn on **Auto memory** in `/memory studio`. It starts off. In Cascade, changing this setting during a call applies to that speaker's active microphone. Kiku skips earlier speech when the speaker opts in. Turning it off stops new automatic capture. It leaves existing memories in place.
 
+In Discord Cascade calls, each speaker has a separate Discord subscription, decoder, audio buffer, recognizer stream and timing history. Final transcripts retain their speaker IDs. Leaving discards the old stream. The shared conversation still includes what other people in the room said. Microphone echo can cause the same voice to reach two physical microphones. The native semi-full-duplex audio bridge mixes incoming audio.
+
+[Group replies](../control/docs/AUTONOMY.md#conversation) considers actual playback, recent speakers and names. The same rules apply to local and remote Cascade dialogue models. In channel debugging, `address-bot`, `address-followup` and `address-room` indicate possible responses. `address-other`, `address-listen` and `address-unclear` indicate listening. `brain-private` means the current listeners lack access to a private memory. Kiku keeps the full audience check.
+
 During Discord calls Kiku supplies the current display name and participant names to the dialogue model. A short in-memory window keeps recent interrupted or unanswered remarks available alongside completed exchanges. It clears on a change of audience or at call end. Memories pending review remain outside normal retrieval.
 
-The default desktop **Brain** overview can show other allowed profiles on the same server by name. Their private memories stay in their own Brain. Changing the listening list controls which additional names appear. Explicitly scoped or audience-filtered views keep their existing access rules.
+The default desktop **Brain** overview can show other allowed profiles on the same server by name and picture. Their private memories stay in their own Brain. Changing the listening list controls which additional names appear. Explicitly scoped or audience-filtered views keep their existing access rules.
 
 ### Channel debugging
 
@@ -507,6 +511,12 @@ duplicates. These checks are tuned for English and German and can miss
 useful information or keep an irrelevant proposal. Existing entries keep
 their review status. Folder names come from memory types, supported topics
 and local rules. No extra model download is needed.
+
+With **Auto memory** enabled and a local Brain, Kiku groups eligible Discord transcripts for about 15 seconds before requesting CPU processing in the background. The normal scheduler handles remaining work. The activity bar in the default desktop overview checks the current profile every three seconds. **Pending** counts unprocessed transcripts. **Stalled** means at least one batch is blocked after repeated failures. Check the Brain worker in Models. A processed batch can yield no memories.
+
+[![Demo Brain graph with three transcripts pending and one memory in review](media/kiku-queue.png)](media/kiku-queue.png)
+
+Verification used simulated Discord subscriptions, real Opus codecs and two simultaneous synthetic German recordings with local Parakeet. Late results, profile access and queue states were also tested with simulated services. The preview uses fictional data.
 
 Update the Brain service together with Studio and the bot. Build it from
 the repository root with `cargo build --release --locked --manifest-path Brain_Cascade_Starter/Cargo.toml` while the service is stopped. Older services can still display direct memory links.

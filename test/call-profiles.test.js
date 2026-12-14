@@ -7,6 +7,8 @@ import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {Store} from '../src/store.js';
 import {LiveCalls} from '../src/live.js';
+import {AsrHub} from '../src/asr.js';
+import {Opus, WasmOpus} from '../src/opus.js';
 import {brainBridgeHandlers} from '../setup/brain-bridge.mjs';
 import {createServiceBrainEventStream} from '../setup/brain-service-stream.mjs';
 
@@ -50,6 +52,84 @@ async function fixture(t){
   return {store,joinAs,add,live,listen,client,guild,consents,changes,
     start:()=>live.start(joinAs(owner),{group:true}),people:id=>store.list(scope(id),'person')};
 }
+
+for (const OpusScript of [Opus,WasmOpus]) test(OpusScript.name+' inputs stay isolated through the ASR pipes and late finals cannot cross a rejoin',async t=>{
+  const f=await fixture(t);
+  f.live.OpusScript=OpusScript;
+  f.live.listenEveryone=()=>true;
+  const s=await f.start();
+  const finals=[];
+  f.live.cascade.onTranscript=seg=>finals.push([seg.userId,seg.text]);
+  const spawnImpl=()=>{
+    const worker=new EventEmitter();
+    worker.stdin=new PassThrough();
+    worker.stdout=new PassThrough();
+    worker.stderr=new PassThrough();
+    worker.audio=[];
+    worker.stdin.on('data',data=>worker.audio.push(Buffer.from(data)));
+    worker.kill=()=>worker.emit('exit',0);
+    return worker;
+  };
+  const hub=f.live.asr=new AsrHub({exe:'speech.exe',enabled:()=>true,spawnImpl,store:f.store,scopeFor:scope,
+    onFinal:seg=>f.live.onTranscript(seg),log:()=>{}});
+  const streams=[owner,guest].map((id,i)=>({
+    id,hz:i?900:400,input:s.mics.get(id).subscription,encoder:new OpusScript(48000,2,OpusScript.Application.VOIP)
+  }));
+  t.after(()=>{hub.close();for(const x of streams)x.encoder.delete();});
+  for(let frame=0;frame<16;frame++) for(const {input,hz,encoder} of streams){
+    const stereo=Buffer.alloc(3840);
+    for(let i=0;i<960;i++){
+      const sample=Math.round(11000*Math.sin(2*Math.PI*hz*(frame*960+i)/48000));
+      stereo.writeInt16LE(sample,i*4);
+      stereo.writeInt16LE(sample,i*4+2);
+    }
+    input.emit('data',encoder.encode(stereo,960));
+  }
+  const a=hub.speakers.get(owner),b=hub.speakers.get(guest);
+  assert.notEqual(a.streamId,b.streamId);
+  assert.notEqual(a.child,b.child);
+  assert.notEqual(a.timeline,b.timeline);
+  const energy=(pcm,hz)=>{
+    let x=0,y=0;
+    for(let i=0;i<pcm.length/2;i++){
+      const phase=2*Math.PI*i*hz/24000,sample=pcm.readInt16LE(i*2);
+      x+=sample*Math.cos(phase);y+=sample*Math.sin(phase);
+    }
+    return Math.hypot(x,y);
+  };
+  for(const {id,hz} of streams){
+    const pcm=Buffer.concat(hub.speakers.get(id).child.audio);
+    assert.equal(pcm.length,16*960);
+    assert.ok(energy(pcm,hz)>20*energy(pcm,hz===400?900:400));
+  }
+  const emit=(sp,text)=>sp.child.stdout.write(JSON.stringify({type:'transcription',text,final:true})+'\n');
+  emit(b,'Blue');emit(a,'Green');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(finals,[[guest,'Blue'],[owner,'Green']]);
+  const old=b.child;
+  f.live.detachMic(s,guest);
+  f.live.attachMic(s,guest);
+  s.mics.get(guest).subscription.emit('data',streams[1].encoder.encode(Buffer.alloc(3840),960));
+  assert.notEqual(hub.speakers.get(guest).streamId,b.streamId);
+  old.stdout.write(JSON.stringify({type:'transcription',text:'Stale',final:true})+'\n');
+  f.live.onTranscript({userId:guest,streamId:b.streamId,text:'Late'});
+  emit(hub.speakers.get(guest),'New');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(finals.slice(2),[[guest,'New']]);
+});
+
+test('queue counts show only the authenticated desktop scope and distinguish stalled work',async()=>{
+  const selected=scope(owner);
+  const h=brainBridgeHandlers({defaultScope:()=>selected,client:{
+    pending:async()=>({pending:[{scope:selected,session:'here',rows:3},{scope:scope(guest),session:'elsewhere',rows:5}]}),
+    status:async()=>({sessions:[{scope:selected,session:'here',quarantined:true}]})
+  }});
+  const route=h['/api/brain/queue'];
+  const path='/api/brain/queue';
+  assert.deepEqual(await route(request(path)),{ok:true,waiting:3,blocked:true});
+  await assert.rejects(route(request(path,false)));
+  await assert.rejects(route(request(path+'?scope='+selected)));
+});
 
 test('Studio everyone mode taps present and arriving humans separately, respects leave and filters',async t=>{
   const f=await fixture(t);

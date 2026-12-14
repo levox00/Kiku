@@ -6,7 +6,7 @@ import { Studio } from '../src/studio.js';
 const info = { guildId:'10', userId:'21', scope:'10:21', domain:'autoMemory' };
 const segment = { scope:info.scope, speaker:info.userId, atMs:101, text:'My project is called Forest.' };
 
-function setup() {
+function setup(options={}) {
   const guest = { name:'Guest' };
   const mics = new Map([['20', {name:'Caller'}], ['21', guest]]);
   const live = { lease:{current:{guildId:'10', mics}}, asr:{enabled:true}, canListen:()=>true };
@@ -21,9 +21,28 @@ function setup() {
     grant:async args=>granted.push(args),
     ingestCallSegment:async args=>saved.push(args),
   };
-  const memory = callMemory({ current:()=>live, store, client, now:()=>100 });
+  const memory = callMemory({ current:()=>live, store, client, now:()=>100, ...options });
   return { live, guest, mics, store, granted, saved, memory, client };
 }
+
+test('Discord schedules a scoped CPU batch after ingestion, coalesces turns and respects withdrawal',async()=>{
+  const f=setup({liveProcessing:true,batchMs:8});
+  const runs=[];
+  f.client.status=async()=>({scheduler:{processing:false}});
+  f.client.process=async args=>runs.push(args);
+  f.store.setPrefs(info.scope,{autoMemory:true});
+  await f.memory.changed(info);
+  const input={...segment,session:'discord:10:100'};
+  await f.memory.ingest(input);
+  await f.memory.ingest(input);
+  assert.equal(runs.length,0);
+  await new Promise(resolve=>setTimeout(resolve,35));
+  assert.deepEqual(runs,[{scope:info.scope,session:input.session,timeoutMs:125000}]);
+  await f.memory.ingest(input);
+  f.store.setPrefs(info.scope,{autoMemory:false});
+  await new Promise(resolve=>setTimeout(resolve,35));
+  assert.equal(runs.length,1);
+});
 
 test('Memory Studio activates only the joined guest who opted in, including mid-call', async()=>{
   const { memory, granted, saved, store } = setup();

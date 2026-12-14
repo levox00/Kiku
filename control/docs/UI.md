@@ -278,9 +278,11 @@ Hover over a visible line to see its two ends. Click the line to pin the preview
 
 Drag the background or a line to pan, drag a node to move it, and scroll to zoom around the pointer. Drag the percentage in the lower right horizontally to zoom around the center. Double-click it to set the zoom to 100%. The adjacent controls frame the graph and center the AI. Right-click a node to inspect, focus or pin it. The toolbar opens filters, graph controls and the inspector. On smaller windows the inspector overlays the canvas. The **Activity** drawer shows recent events. Pausing the visualization leaves data ingestion running.
 
+The default desktop activity bar displays **pending** or **stalled** while the current profile has unprocessed transcripts. See [Memory folders](../../docs/STUDIO.md#memory-folders).
+
 ### People and pictures
 
-Open **Inspector** from the full graph to browse up to 40 people by name. Select a row to zoom to the person's memories. The bot requests each member's server avatar, falling back to their global picture or Discord's default image. Kiku uses IDs to keep people with identical display names separate. Initials appear while loading or when a picture is unavailable. The desktop keeps up to 128 profiles in memory and prioritizes the selected person.
+Open **Inspector** from the full graph to browse up to 40 people by name. Select a row to zoom to the person's memories. The bot requests each member's server avatar, falling back to their global picture or Discord's default image. Kiku uses IDs to keep people with identical display names separate. Initials appear while loading or when a picture is unavailable. The desktop keeps up to 128 profiles in memory and prioritizes the selected person. New visible profiles can load Discord pictures even before they have a memory. With pictures enabled and Brain visible, Kiku checks again after about ten minutes. Temporary failures keep the last picture and retry after 90 seconds. Local replacements take priority.
 
 Right-click a Discord person in the graph and select **Change picture…**. In the inspector, right-click a person in the list or their header picture to open the picker directly. **Overview → Choose picture** remains available.
 

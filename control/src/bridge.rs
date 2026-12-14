@@ -155,6 +155,17 @@ pub fn brain_snapshot(scope: &str, users: &str, limit: usize) -> Result<serde_js
     get_quick(&format!("/api/brain/snapshot?{query}"))
 }
 
+pub fn brain_queue() -> Option<String> {
+    let mut context = String::new();
+    configured_brain_context(&mut context);
+    if !context.is_empty() { return None; }
+    let value = get_quick("/api/brain/queue").ok()?;
+    let count = value["waiting"].as_u64()?;
+    if count == 0 { return None; }
+    let state = if value["blocked"] == true { "stalled" } else { "pending" };
+    Some(format!("{count} {state}"))
+}
+
 /// Called only on the portrait worker, never on the render thread.
 pub fn brain_avatars(ids: &[&str]) -> Result<serde_json::Value, String> {
     let mut query = format!("ids={}", ids.join(","));

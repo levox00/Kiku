@@ -284,7 +284,8 @@ const embeddingPython=resolve(process.cwd(),'.venv-embedding',process.platform==
 const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSync(embeddingPython)
   ? embeddingPython
   : resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
-const voiceMemory=callMemory({current:()=>live,store:studio.store,client:brainClient});
+const voiceMemory=callMemory({current:()=>live,store:studio.store,client:brainClient,
+  liveProcessing:localBrain,ready:()=>textModels.healthy(8082)});
 const cascadeBrain={
   retrieve:createBrainRetrieval(brainClient,embedding),
   ingest:voiceMemory.ingest,
@@ -293,6 +294,7 @@ const avatar=new AvatarDrive();
 const cascade=new Cascade({
   avatar,
   brain:cascadeBrain,
+  assistantName:()=>runtime.serverName?.(live?.lease?.current?.guildId) || studio.store.identity().name,
   tts:ttsVoices,
   dialog:sovOmni??{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
   reuseDialogContext:()=>!sovOmni && !process.env.HARU_DIALOG_URL &&

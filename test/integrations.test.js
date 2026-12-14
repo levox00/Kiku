@@ -367,7 +367,7 @@ test('automatic polls recheck access on Discord and discard unrelated generated 
 
 test('Autonomy is isolated by server, validates limits and listens selectively in groups',async t=>{
   const {turn,save,page,advance,session}=calls(t);
-  assert.equal(turn('Kai, kommst du?'),'reply');
+  assert.equal(turn('Kai, kommst du?'),'listen');
   save('autonomy',{enabled:true,talk:100,gap:12,alias:'Kiki'});
   assert.equal(page('autonomy',other).settings.enabled,false);
   assert.throws(()=>save('autonomy',{muteSeconds:0}));
@@ -391,6 +391,37 @@ test('Autonomy is isolated by server, validates limits and listens selectively i
   assert.equal(turn('okay'),'reply');
   session.pipeline='duplex';
   assert.equal(turn('mhm'),'reply');
+});
+
+test('group addressing follows actual playout, other listeners, room changes and timeout',t=>{
+  const {turn,hub,session,save,advance}=calls(t);
+  const a=hub.autonomy;
+  assert.equal(turn('Kommst du auch mit?'),'listen');
+  assert.equal(turn('Iku, wie geht es dir?'),'reply');
+  assert.equal(turn('Kannst du das sehen?'),'listen'); // no audio yet
+  assert.equal(turn('Kiku, can you hear me?'),'reply');
+  a.spoke(session,one);
+  assert.equal(turn('Kannst du das sehen?'),'reply');
+  assert.equal(turn('Ha ha ha!'),'listen');
+  assert.equal(turn('Kai, kannst du mir helfen?'),'listen');
+  assert.equal(turn('Did you see it?'),'listen');
+  assert.equal(turn('What do we play next?'),'reply');
+  a.spoke(session,one);
+  advance(21000);
+  assert.equal(turn('Are you coming?'),'listen');
+  assert.equal(turn('Kiku, kannst du helfen?'),'reply');
+  a.spoke(session,one);
+  assert.equal(a.listenOnly({session,userId:two,text:'Kannst du helfen?',isCurrent:()=>true}),true);
+  assert.equal(turn('Hast du Zeit?'),'listen');
+  assert.equal(turn('Kiku, wie geht es dir?'),'reply');
+  a.spoke(session,one);
+  a.audienceChanged(session);
+  assert.equal(turn('Und wie geht es dir?'),'listen');
+  save('autonomy',{turns:'all'});
+  assert.equal(turn('Kai, kommst du?'),'reply');
+  save('autonomy',{turns:'direct'});
+  assert.equal(turn('Kiku ist heute ruhig.'),'listen');
+  assert.equal(turn('Wie geht es dir, Kiku?'),'reply');
 });
 
 test('Autonomy applies voice-only style with reciprocal friendship and mood boundaries',async t=>{
