@@ -271,7 +271,7 @@ export class VoiceModeration {
     const { points, step, reset } = escalation(rule, expired ? 0 : prev?.points ?? 0, hits);
     if (reset) scores.delete(userId);
     else scores.set(userId, { points, at: now });
-    report(step?.action ?? 'count', 'preview', pointLabel(points, reset));
+    return report(step?.action ?? 'count', 'preview', pointLabel(points, reset));
   }
 
   async score({ guildId, userId, key, settings, hits, now, current, perform, report }) {

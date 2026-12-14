@@ -145,6 +145,7 @@ impl Field {
                 .models
                 .iter()
                 .filter(|m| test_eligible(m, self.model_role().unwrap()))
+                .filter(|m| m.role!="dialog" || s.conversation.status["active"].is_null() || m.id=="conversation-api")
                 .map(|m| Item {
                     id: m.id.clone(),
                     title: m.label.clone(),

@@ -197,6 +197,10 @@ pub fn post(path: &str, body: &serde_json::Value) -> Result<serde_json::Value, S
 }
 
 /// Cold model startup can take a while. Called only on the persona worker.
+pub(super) fn conversation(body:&serde_json::Value)->Result<serde_json::Value,String>{
+    request_at(&endpoint(),"POST","/api/conversation",Some(&body.to_string()),Some(&token()?),Duration::from_secs(22))
+}
+
 pub(super) fn improve_persona(text: &str) -> Result<serde_json::Value, String> {
     let base = endpoint();
     let host = base.trim_start_matches("http://").trim_end_matches('/');

@@ -18,12 +18,22 @@ export class IntegrationDialog {
       const result = await this.cascade.requestDialog([
         {role:'system',content:system},{role:'user',content:prompt},
       ],{signal:request,stream:false,maxTokens:400,temperature:responseFormat ? 0 : 0.45,responseFormat});
-      const answer = (await result.json()).choices?.[0]?.message?.content;
+      const choice = (await result.json()).choices?.[0];
+      if(responseFormat && choice?.finish_reason==='length')throw Error('Incomplete structured dialogue response.');
+      const answer = choice?.message?.content;
       request.throwIfAborted();
       if (typeof answer !== 'string' || !answer.trim())
         throw new Error('No dialogue output.');
-      const text = spokenReply(answer,true).replace(/[\p{Bidi_Control}]/gu,'').trim();
+      let text = spokenReply(answer,true).replace(/[\p{Bidi_Control}]/gu,'').trim();
       if (!text || /<\/?think\b/iu.test(text)) throw new Error('No dialogue output.');
+      // Some providers wrap even schema-constrained replies in a single
+      // Markdown code block. Never extract commands from surrounding prose.
+      if(responseFormat){
+        const fenced=/^`{3}(?:json)?\s*\n(\{[\s\S]*\})\s*\n`{3}$/i.exec(text);
+        if(fenced)text=fenced[1];
+        // Keep fragments of private model output out of parser errors.
+        try { JSON.parse(text); } catch { throw Error('Invalid structured dialogue response.'); }
+      }
       return text;
     } finally { this.busy = false; }
   }

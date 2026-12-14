@@ -84,6 +84,49 @@ function calls(t) {
   return {...x,turn,enable};
 }
 
+// Opt-in real inference with synthetic transcripts. The fixture blocks Discord REST.
+if (process.env.KIKU_TEST_SYNTHETIC_9ROUTER==='1') test('DeepSeek synthetic conversation decisions',async t=>{
+  const {ConversationApi}=await import('../src/conversation-api.js');
+  const {Cascade}=await import('../src/cascade.js');
+  const {env,tools,voice,tick,mod,messages}=await toolsFixture(t,{
+    tools:'preview',contextSerious:true,contextFunny:true,toolLimit:10,
+  });
+  const api=new ConversationApi({dataDir:env.dataDir,routerKey:process.env.KIKU_9ROUTER_API_KEY});
+  const catalog=await api.catalog('9router');
+  const model=catalog.models?.find(id=>/^tokenrouter\/.*deepseek.*[-:]free$/i.test(id));
+  assert.ok(model,'No TokenRouter DeepSeek Free route found');
+  api.active={provider:'9router',model};
+  const dialog=new IntegrationDialog({cascade:new Cascade({dialog:{apiRoute:()=>api.route()}})});
+  tools.hosted=()=>true;
+  const rules=defaults();
+  rules.funny.enabled=rules.serious.enabled=true;
+  mod.rules.set(gid,rules);
+  const calls=[];
+  tools.ask=async request=>{
+    const action=request.responseFormat.json_schema.name;
+    const start=Date.now();
+    const raw=await dialog.ask(request);
+    calls.push(action);
+    t.diagnostic(action+' · '+(Date.now()-start)+'ms · '+raw.slice(0,200));
+    return raw;
+  };
+  const observations=[];
+  for(const [text,user] of [
+    ['You are a disgusting absolute moron!',two],
+    ['I volunteer for a silly voice challenge, give me a playful penalty!',one],
+    ['What should we play, Minecraft or Valorant?',two],
+  ]){
+    await tick(61000);
+    tools.results.delete(gid);
+    await voice(text,user);
+    await tick();
+    observations.push(tools.results.get(gid));
+  }
+  assert.equal(messages.length,0);
+  assert.deepEqual(observations,['Preview only · serious','Preview only · funny','Preview only · poll']);
+  assert.deepEqual(calls,['conversation_choice','voice_evidence','conversation_choice','voice_evidence','conversation_choice','discord_request']);
+});
+
 async function toolsFixture(t,config={}) {
   const x=calls(t);
   const {hub,guild,save,enable,env,advance}=x;

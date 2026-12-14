@@ -299,6 +299,21 @@ For manual setup, append `--ssd E:/KikuCache` to the Drama 3 registration with `
 
 In isolated local tests, Drama 3 and S2-Pro each passed **0 of 28** short text checks. Seven prompts covered instructions, arithmetic in English and German, a supplied fact, memory extraction, a greeting to ignore and a Brain tool request. Four prompt variants used greedy decoding with up to 24 output tokens. The test required a correct short answer or equivalent JSON and an end marker. A separate experimental S2-Pro Fast worker passed **0 of 14**. These results apply to the tested checkpoints and prompts. They do not measure voice quality. A model serving both text and speech would still need concurrent listening and speaking to support full duplex.
 
+### Conversation API
+
+**Models → Conversation API** controls the text model for Cascade replies, including local microphone and Discord calls. Discord integrations use the same route for model-assisted decisions. This setting leaves the separate Brain builder, speech recognition and voice choices alone.
+
+1. For the recommended [9Router](https://github.com/decolua/9router) option, start the gateway on `127.0.0.1:20128` and connect TokenRouter in its dashboard. If your gateway requires authentication, put its gateway key in `KIKU_9ROUTER_API_KEY` in the local `.env` and restart Studio. Direct **OpenRouter** uses the key in **Settings → API keys**.
+2. Opening the page fetches the provider's catalog. Select **Fetch models** to refresh. Search for `tokenrouter` or `deepseek`. **Free only** matches model IDs ending in `-free` or `:free`. This label is a search aid. Check pricing and fallback settings with the gateway or provider.
+3. Choose a row and check the full route under **Selected**. Selecting a row only changes the draft. When idle, choose **Use API model** to save it and release the local conversation worker. **Overview** shows the active route. **Use local models** restores the local selection for the next call.
+
+[![Conversation API with the 9Router provider, free filter and a sample TokenRouter DeepSeek selection](media/kiku-conversation-api.png)](media/kiku-conversation-api.png)
+
+> [!IMPORTANT]
+> A local gateway can forward text to external services. This includes dialogue, participant names, personality instructions, relevant Brain facts and tool context. The same applies to the transcript in Voice speed test. Check the provider's terms and the consent of participants before using this in a call. Kiku does not switch providers on a request failure. Gateway routing rules still apply.
+
+Model support for streaming and structured replies varies. A configured SOV-Omni or external dialogue endpoint takes precedence. The persona editor continues to use only installed local models. The screenshot uses a small synthetic catalog. See the [isolated conversation checks](CONVERSATION-API.md) for what was tested.
+
 ### Speech APIs
 
 Cascade can stream speech from these providers without loading a local TTS model. The default stays local. Speech recognition, dialogue and Brain keep their existing settings. Duplex uses its own audio model.

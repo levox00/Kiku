@@ -64,8 +64,8 @@ function recipient(guild, userId, person) {
 }
 
 export class IntegrationActions {
-  constructor({ client, operators = new Set(), store, settings, report = () => {}, session = () => null, ask, joinCall, now = Date.now }) {
-    Object.assign(this, { client, operators, settings, report, session, ask, joinCall, now });
+  constructor({ client, operators = new Set(), store, settings, report = () => {}, session = () => null, ask, joinCall, hostedDialog = () => false, now = Date.now }) {
+    Object.assign(this, { client, operators, settings, report, session, ask, joinCall, hostedDialog, now });
     this.pending = new Map();
     this.cooldowns = new Map();
     this.jobs = new ActionJobs({
@@ -182,7 +182,7 @@ export class IntegrationActions {
       this.cooldowns.set(key,this.now()+1500);
       let proposal;
       try {
-        proposal = await proposeAction({text:ctx.text,allowed,ask:this.ask,now:this.now()});
+        proposal = await proposeAction({text:ctx.text,allowed,ask:this.ask,now:this.now(),hosted:this.hostedDialog()});
       } catch {
         report('Could not read the request. Check the dialogue model and structured output support.');
       }

@@ -105,13 +105,17 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 | Appearance | Idle animations, Auto call view and interface tint |
 | Connection | Target user, Discord bot setup and startup, bridge information, refresh and listening permissions |
 | Voice | Active voice, full-duplex memory transcription and voice presets |
-| API keys | Private credentials for speech providers |
+| API keys | Speech provider credentials and the shared OpenRouter key |
 | Runtime | Dialog runtime, GPU headroom, idle limits and reported settings |
 | Debug | [Discord voice traces](../../docs/STUDIO.md#channel-debugging), speaker participation, recent events and deletion |
 
 ## Discord features
 
 Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-in recaps, roles and confirmation buttons, gaming, soundboard and events. Configure optional social details in **Companion → Relationships**. Choose a server on each page. **Save** applies to the selected page, and **Refresh** keeps other drafts. A changed revision requires you to review the draft before reloading.
+
+### Conversation API
+
+Under **Models → Conversation API**, choose a provider, fetch its catalog, and search by model ID. **Selected** is the pending choice. **Use API model** activates it while idle. **Use local models** restores the local route. The [setup and data sharing guide](../../docs/STUDIO.md#conversation-api) covers 9Router and direct OpenRouter.
 
 ### Persona prompt
 

@@ -30,8 +30,8 @@ const voiceKey = 'voice';
 // audience. The normal speech path never awaits a tool or calls a model twice
 // for an addressed command.
 export class ConversationTools {
-  constructor({hub,store,ask,moderation,ready=()=>true}) {
-    Object.assign(this,{hub,store,ask,moderation,ready});
+  constructor({hub,store,ask,moderation,ready=()=>true,hosted=()=>false}) {
+    Object.assign(this,{hub,store,ask,moderation,ready,hosted});
     this.streams = new Map();
     this.usage = new Map();
     this.results = new Map();
@@ -175,8 +175,9 @@ export class ConversationTools {
       const controller=state.controller=new AbortController();
       try {
         await this.decide(state,turn,allowed,usage,controller);
-      } catch {
-        if (!controller.signal.aborted) this.note(g,'Skipped an unavailable model or invalid decision.');
+      } catch (error) {
+        if (!controller.signal.aborted) this.note(g,error?.name==='TimeoutError' ?
+          'Skipped a timed-out decision. No action taken.' : 'Skipped an unavailable model or invalid decision.');
       } finally {
         state.controller=null;
         this.busy=false;
@@ -189,7 +190,10 @@ export class ConversationTools {
     const current=()=>!hub.closed && !state.closed && !controller.signal.aborted &&
       hub.config.get(g,'autonomy')===cfg && same(this.eligible(ctx,call,cfg),ids) &&
       (!call || ids.every((id,i)=>state.mics[i]===call.mics.get(id)));
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
+    // Hosted classification and evidence verification share one wall-clock
+    // budget. The speech, audience, freshness and consent guards still win.
+    const hosted=this.hosted();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(hosted?25000:15000)]);
     const valid=()=>!signal.aborted && current() && turn.guard() && hub.now()-turn.at<60000;
     const bond=this.store.friendship(g,ctx.userId);
     const social=hub.config.get(g,'relationships');
@@ -234,7 +238,7 @@ export class ConversationTools {
     } else if (kind!=='game' && !kind.startsWith('sound')) {
       const text=kind==='poll' ? state.lines.map(l=>l.text).join('\n') : ctx.text;
       command=['join','teams'].includes(kind) ? {kind} :
-        await proposeAction({text,allowed:[kind],ask:this.ask,signal,now:hub.now(),context:true});
+        await proposeAction({text,allowed:[kind],ask:this.ask,signal,now:hub.now(),context:true,hosted});
       if (!command || (kind==='poll' && command.answers.length<2)) return this.note(g,'Insufficient details for '+kind+'.');
       if (kind==='private' && call && ids.length===1) command.group=false;
     }

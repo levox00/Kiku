@@ -1308,22 +1308,25 @@ pub(super) fn models(s: &State, columns: usize) -> El {
     ));
     let mut tab = row().w_full().center_y().gap(8.).flex_wrap();
     let builds=s.lab.items.iter().any(|e|!in_voice_library(e));
-    if builds {
+    {
         for (key, title, show) in [
             ("lab-library", "Library", false),
             ("lab-open", "Lab builds", true),
         ] {
-            tab = tab.child(option(s, key, title, s.lab.open == show, move |st| {
+            if show && !builds {continue;}
+            tab = tab.child(option(s, key, title, !s.conversation.open && (s.lab.open && builds) == show, move |st| {
                 Destination::Models(show).visit(st);
             }));
         }
     }
+    tab=tab.child(option(s,"conversation-tab","Conversation API",s.conversation.open,|st|Destination::ConversationApi.visit(st)));
     tab=tab.child(el().grow(1.0))
         .child(navigation::link(s,"library-voices",Destination::Voices(false)));
     if s.lab.has_presets() {
         tab=tab.child(navigation::link(s,"library-lab-voices",Destination::Voices(true)));
     }
     page=page.child(tab);
+    if s.conversation.open {return page.child(conversation::panel_view(s));}
     if builds && s.lab.open {
         return page.child(card(s,"Kiku Lab  /  Models and archive",lab_view(s,columns,false)));
     }

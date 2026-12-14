@@ -17,7 +17,7 @@ const view = [P.ViewChannel,P.SendMessages];
 const packet = text => ({content:String(text).slice(0,1900),allowedMentions:noPing,flags:MessageFlags.SuppressEmbeds});
 
 export class DiscordIntegrations {
-  constructor({client,store,operators,dataDir,session,ask,speak,joinCall,moderation,toolsReady,now=Date.now,track=()=>{},serious=()=>false}) {
+  constructor({client,store,operators,dataDir,session,ask,speak,joinCall,moderation,toolsReady,hostedDialog,now=Date.now,track=()=>{},serious=()=>false}) {
     Object.assign(this,{client,session,now,track,serious});
     const report = (guild,page,detail) => this.config.report(guild,page,detail);
     const settings = (guild,page='actions') => this.config.get(guild,page);
@@ -56,14 +56,14 @@ export class DiscordIntegrations {
       },
     });
     this.chat = new IntegrationChat({...deps,persona:args=>this.persona(args)});
-    this.actions = new IntegrationActions(deps);
+    this.actions = new IntegrationActions({...deps,hostedDialog});
     this.social = new IntegrationSocial(deps);
     this.autonomy = new ConversationAutonomy({...deps,social:this.social,serious});
     this.recovery = new VoiceRecovery(deps);
     this.sounds = new IntegrationSoundboard(deps);
     this.vision = new IntegrationVision(deps);
     this.safety = new IntegrationSafety(deps);
-    this.tools = new ConversationTools({hub:this,store,ask,moderation,ready:toolsReady});
+    this.tools = new ConversationTools({hub:this,store,ask,moderation,ready:toolsReady,hosted:hostedDialog});
     this.say = speak;
   }
 

@@ -64,7 +64,11 @@ export function loadConfig(root,{local=false}={}) {
     discordOptions[key] = value;
   }
   const overrides = cascadeOverrides(c);
-  if (entry === resolve(root,'setup/studio-host.mjs')) Object.assign(overrides,speechApiKeys(c));
+  if (entry === resolve(root,'setup/studio-host.mjs')) {
+    Object.assign(overrides,speechApiKeys(c));
+    const key=(process.env.KIKU_9ROUTER_API_KEY??c.KIKU_9ROUTER_API_KEY??'').trim();
+    if(key)overrides.KIKU_9ROUTER_API_KEY=key;
+  }
   return {cascadeOverrides:overrides,nerveDraft,nemotronDevice,discordOptions,sovOmniUrl,sovOmniKey,token:c.DISCORD_TOKEN,guild:c.DISCORD_GUILD_ID,localBrainGuild,operators:ids,hf:c.HF_TOKEN?.trim()||'',entry,voiceEndpoint,voiceSentence,voiceDialogDraft,voiceSavedClock,voiceDirectMemory,dialogMtp};
 }
 export function loadTools(root){

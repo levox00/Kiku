@@ -49,7 +49,10 @@ export function createBrainRetrieval(client,embedding){
           if (Array.isArray(selected) && selected.length===count &&
               selected.every(row=>Number.isInteger(row?.index) && nodes[row.index] && Number.isFinite(row.score)) &&
               new Set(selected.map(row=>row.index)).size===count) {
-            const memories=selected.map(({index,score})=>({value:nodes[index].label,score}));
+            const memories=selected.map(({index,score})=>{
+              const {label,subject}=nodes[index];
+              return {value:label,score,...(subject?{subject}:{})};
+            });
             let directReply;
             if((savedClock||savedFacts)&&args.users.length===1&&snapshot.has_more===false&&eligible.length<=50){
               const ranked=memories.map(memory=>memory.value);

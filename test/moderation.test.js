@@ -89,8 +89,9 @@ test('preview simulates its own escalation, never affects live totals and starts
   const before=f.state().points;
   assert.equal(before[0].points,1);
   f.save({...config,previewOnly:true});
-  await f.speak('Idiot');
+  const receipt=await f.speak('Idiot');
   assert.match(f.state().lastResult,/1 point · warn · Preview/);
+  assert.equal(receipt,f.state().lastResult);
   await f.speak('Dummkopf');
   assert.match(f.state().lastResult,/2 points → 0 · timeout · Preview/);
   await f.speak('Idiot');

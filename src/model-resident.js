@@ -103,7 +103,7 @@ export class ResidentModels {
       else if(m.configurationIssue)state='needs_voice';
       else if(callActive && (current.pausedRoles?.has(role)||(role==='asr'&&this.asr?.paused)||(pipeline==='cascade'&&this.cascade?.dead)||(role==='speech-to-speech'&&current?.modelPaused)))state='paused';
       else if(residents.some(e=>e.id===m.id))state='loaded';
-      else if(role==='asr'||role==='tts')state='on_demand';
+      else if(role==='asr'||role==='tts'||m.backend==='API')state='on_demand';
       else state='not_loaded';
       return {role,id:m.id,label:m.label,state};
     });

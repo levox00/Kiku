@@ -1,5 +1,7 @@
 # Cascade speed test
 
+When a [Conversation API](../../docs/STUDIO.md#conversation-api) is active, the conversation stage uses that route and sends the test transcript to the provider. Switch to **Use local models** before testing a downloaded text model.
+
 See the [voice benchmark report](../../docs/BENCHMARKS.md) for replay results and measured optimizations.
 
 Open **Test Center → Voice speed test** or choose **Voice speed test** in the Overview pipeline. The adjacent **Loaded models** view shows running workers and individual unload controls. **Models** opens the library. You can move between the two views with the shortcuts or use **Alt + Left** to return.

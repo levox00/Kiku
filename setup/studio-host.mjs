@@ -14,6 +14,7 @@ import { DiscordIntegrations } from '../src/integrations.js';
 import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { ConversationApi, API_DIALOG } from '../src/conversation-api.js';
 import { improvePersona } from '../src/persona-editor.js';
 import { startControlBridge } from './control-bridge.mjs';
 import { DramaStorage } from './drama3-storage.mjs';
@@ -239,13 +240,17 @@ const moderation=new VoiceModeration({dataDir,client,operators,store:studio.stor
 // Cascade never waits on the brain in the audio path.
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':localOnly||!power.duplex;};
 const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
+const conversationApi=new ConversationApi({dataDir,routerKey:process.env.KIKU_9ROUTER_API_KEY,
+  openRouterKey:apiKeys.KIKU_OPENROUTER_API_KEY,locked:!!(sovOmni||process.env.HARU_DIALOG_URL)});
+delete process.env.KIKU_9ROUTER_API_KEY;
+const externalDialog=()=>!!(conversationApi.active || conversationApi.locked);
 const cohereEndpoint = !sovOmni && process.env.KIKU_VOICE_ENDPOINT === 'cohere';
 const cohereDraftRequested = () => cohereEndpoint && process.env.KIKU_VOICE_DIALOG_DRAFT === '1' &&
-  !process.env.HARU_DIALOG_URL && localBrain && power.languageMode==='de';
+  !externalDialog() && localBrain && power.languageMode==='de';
 const cohereDialogDraft = () => cohereDraftRequested() && textModels.running.get('dialog')?.id==='dialog-qwen35-4b-q6';
 // Only Kiku-owned local dialogue workers may process unconfirmed speech.
 const nerveDraft = () => asrHub.backend === 'nemotron-stream' && !sovOmni &&
-  !process.env.HARU_DIALOG_URL && localBrain && !!textModels.running.get('dialog')?.id &&
+  !externalDialog() && localBrain && !!textModels.running.get('dialog')?.id &&
   process.env.KIKU_NERVE_DRAFT !== '0';
 const soloCascade = userId => {
   const session = live?.lease?.current;
@@ -304,11 +309,11 @@ const cascade=new Cascade({
   brain:cascadeBrain,
   assistantName:()=>runtime.serverName?.(live?.lease?.current?.guildId) || studio.store.identity().name,
   tts:ttsVoices,
-  dialog:sovOmni??{url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
-  reuseDialogContext:()=>!sovOmni && !process.env.HARU_DIALOG_URL &&
+  dialog:sovOmni??{apiRoute:()=>conversationApi.route(),url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
+  reuseDialogContext:()=>!externalDialog() &&
     ['dialog-qwen35-4b-q4','dialog-qwen35-4b-q6'].includes(textModels.running.get('dialog')?.id),
   enabled:cascadeOn,
-  localDialogId:()=>!sovOmni && !process.env.HARU_DIALOG_URL ? textModels.running.get('dialog')?.id : null,
+  localDialogId:()=>!externalDialog() ? textModels.running.get('dialog')?.id : null,
   draftDialog:()=>nerveDraft() || cohereDialogDraft(),
   draftVoice:()=>ttsVoices.state.model!=='kiku-lab' && !ttsVoices.usesApi && !ttsVoices.localFish(ttsVoices.state.model) && nerveDraft(),
   draftIdentity:()=>JSON.stringify([asrHub.backend, asrHub.model, power.languageMode,
@@ -317,7 +322,7 @@ const cascade=new Cascade({
   savedClock:()=>(process.env.KIKU_VOICE_SAVED_CLOCK==='1'||process.env.KIKU_VOICE_DIRECT_MEMORY==='1') && cohereDialogDraft(),
   savedFacts:()=>process.env.KIKU_VOICE_DIRECT_MEMORY==='1' && cohereDialogDraft(),
   mergeContinuations:segment=>!sovOmni && segment.continuationProfile,
-  splitOpeningClause:()=>process.env.KIKU_VOICE_SENTENCE==='clause' && ttsVoices.state.model==='thorsten' && ttsVoices.piperWorkerAvailable() && !process.env.HARU_DIALOG_URL,
+  splitOpeningClause:()=>process.env.KIKU_VOICE_SENTENCE==='clause' && ttsVoices.state.model==='thorsten' && ttsVoices.piperWorkerAvailable() && !externalDialog(),
   language:()=>sovOmni?'en':power.languageMode,
   scopeFor,
   audience:()=>{
@@ -408,7 +413,7 @@ const ensureCascadeModels=async({name,signal})=>{
   });
   if (labBackbone.supported().length && manager.client) await manager.unload();
   await labBackbone.sync(signal);
-  if(!sovOmni && !process.env.HARU_DIALOG_URL && !labBackbone.active('dialog')){
+  if(!externalDialog() && !labBackbone.active('dialog')){
     const id=textModels.selected.dialog;
     if(id&&textModels.running.get('dialog')?.id!==id){if(manager.client)await manager.unload();await textModels.load(id);}
     else if(!id&&!await textModels.healthy(8081))throw new UserError('Load a dialogue model on the Models page before joining the cascade.');
@@ -470,6 +475,7 @@ function trackIntegration(work) {
 const integrationDialog=new IntegrationDialog({live,cascade,tts:ttsVoices,client,touch});
 const integrations=new DiscordIntegrations({
   client,store:studio.store,operators,dataDir,session:()=>live.lease.current?.local?null:live.lease.current,moderation,
+  hostedDialog:()=>!!conversationApi.active,
   toolsReady:()=>!closing && !cascade.active && !integrationDialog.busy && !integrationDialog.playing &&
     !live.lease.current?.output?.buffer?.length && !unloadController?.status().running,
   joinCall:{guildId,join:(interaction,notify)=>live.join(interaction,notify)},
@@ -482,12 +488,12 @@ moderation.safety=integrations.safety;
 moderation.recovery=integrations.recovery;
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,
   dialogOptions:{gpuLayers:power.dialogGpuLayers,multiTokenPrediction:process.env.KIKU_DIALOG_MTP==='1'&&!process.env.HARU_DIALOG_URL}});
-const labBackbone=new LabBackbone(ttsVoices,textModels,{externalBrain:!localBrain,externalDialog:!!(sovOmni || process.env.HARU_DIALOG_URL)});
+const labBackbone=new LabBackbone(ttsVoices,textModels,{externalBrain:!localBrain,externalDialog:externalDialog()});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
 const existingTts=localVoiceModels(ttsVoices.view());
 const changes=new LiveModelChanges({live,cascade,asr:asrHub,asrModels,tts:ttsVoices,textModels,labBackbone,
-  externalDialog:!!(sovOmni||process.env.HARU_DIALOG_URL),sovOmni:!!sovOmni,
+  externalDialog:externalDialog(),sovOmni:!!sovOmni,
   interrupt:()=>{integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}});
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,changes,tts:ttsVoices,asr:asrHub,textModels,embedding,
   previewActive:()=>active,blocked:()=>active||closing||changes.busy||directModelOperations>0||!!testStudio?.status().running||!!residentModels?.status().running});
@@ -509,6 +515,7 @@ const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...LOCAL_FISH,...QWE
     if(model.role==='asr')return call?changes.selectAsr(call,model):asrModels.load(model.id);
     if(labBackbone.active(model.role)) throw new UserError('Switch to a different voice to release its shared role first.');
     if(model.role==='dialog'){
+      if(conversationApi.active)throw new UserError('Select Use local models under Models → Conversation API first.');
       if(call)return changes.selectDialog(call,model.id);
       if(manager.client)await manager.unload();
     }
@@ -558,15 +565,22 @@ testStudio=new TestStudio({
     } else if(!asrExe || !existsSync(asrExe))throw new Error(asr?.backend==='transcribe.cpp'?'Install the Redux runtime: run setup/install-redux.ps1.':'speech.cpp runtime is unavailable.');
     const voiceId=ttsId.startsWith('tts-')?ttsId.slice(4):'';
     if(!asr||!asrModels.path(asr))throw new Error('Download the selected speech recognition model first.');
-    if(!dialog||!textModels.installed(dialog))throw new Error('Download the selected conversation model first.');
+    if(conversationApi.active && dialogId!==API_DIALOG)throw new Error('Choose the active API model or switch to local models first.');
+    if(dialogId===API_DIALOG && conversationApi.active)conversationApi.route();
+    else if(!dialog||!textModels.installed(dialog))throw new Error('Download the selected conversation model first.');
     // This switches the same active conversation model and voice used by calls.
     // Prepare is excluded from the measured response time.
     ttsVoices.selectTestVoice(voiceId);
     if(manager.client)await manager.unload();
-    await textModels.load(dialogId);
+    if(dialogId!==API_DIALOG)await textModels.load(dialogId);
   },
   transcribe:(id,options)=>asrModels.transcribeTest(id,options),
   reply:async transcript=>{
+    if(conversationApi.active){
+      const res=await cascade.requestDialog([{role:'system',content:'Respond briefly and naturally to the speaker.'},{role:'user',content:transcript}],
+        {signal:AbortSignal.timeout(45000),stream:false,maxTokens:400});
+      return spokenReply((await res.json())?.choices?.[0]?.message?.content);
+    }
     const res=await fetch('http://127.0.0.1:8081/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'local',messages:[{role:'system',content:'Respond briefly and naturally to the speaker.'},{role:'user',content:transcript}],max_tokens:120,temperature:0.7,stream:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(120000)});
     if(!res.ok)throw new Error(`Conversation model returned HTTP ${res.status}.`);
     return spokenReply((await res.json())?.choices?.[0]?.message?.content);
@@ -575,7 +589,7 @@ testStudio=new TestStudio({
 });
 let controlJoin={pending:false,error:'',message:''};
 live.autoHeadroom=()=>manager.enforceHeadroom({busy:false,restore:false,reason:'GPU pressure during the call',switchModel:(id,opts)=>live.swapModel(id,opts)});
-const modelRoster=()=>studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding,labBackbone});
+const modelRoster=async()=>conversationApi.roster(await studioRoster({manager,power,asrModels,textModels,ttsVoices,embedding,labBackbone}));
 residentModels=new ResidentModels({changes,roster:modelRoster,manager,textModels,tts:ttsVoices,asr:asrHub,embedding,live,cascade,
   pipeline:()=>cascadeOn()?'cascade':'semi-full-duplex',
   busy:()=>active||changes.busy||closing||manager.switching||directModelOperations>0||modelJobs.status().running||!!testStudio?.status().running||!!unloadController?.status().running,
@@ -616,7 +630,7 @@ const modelRecommendations = createRecommendationHandler({
     pipeline:cascadeOn()?'cascade':'semi-full-duplex',
     language:power.languageMode,overrides:power.modelLanguages,reserveMb:manager.vramReserveMb,
     backend:power.dialogBackend,layers:power.dialogGpuLayers,voice:ttsVoices.draftVoiceKey(),
-    external:!!(sovOmni||process.env.HARU_DIALOG_URL||process.env.HARU_ASR_MODEL),
+    external:!!(externalDialog()||process.env.HARU_ASR_MODEL),
   }),
   busy:()=>closing||active||live.busy||!!previewConnection||controlJoin.pending||inflight.size>0||
     manager.switching||directModelOperations>0||modelJobs.status().running||testStudio.status().running||
@@ -660,6 +674,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     if(method==='POST' && body?.action==='reload-key'){
       if(typeof body.id!=='string')throw new Error('Unknown speech provider.');
       reloadSpeechKey(ttsVoices,body.id);
+      if(body.id==='api-openrouter')reloadSpeechKey(conversationApi,body.id);
       if(ttsVoices.state.model===body.id)cascade.resetFailure('tts');
     }else if(method==='POST'){
       if(closing||changes.busy||directModelOperations||modelJobs.status().running||unloadController.status().running||testStudio.status().running||residentModels.status().running)throw new Error('Wait until the current voice or model operation finishes.');
@@ -708,7 +723,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     if(view.fishSettings){
       if(view.model==='drama-3')view.fishSettings.storage=dramaStorage.view();
       for(const role of ['dialog','brain']){
-        const external=role==='dialog' ? !!(sovOmni || process.env.HARU_DIALOG_URL) : !localBrain;
+        const external=role==='dialog' ? externalDialog() : !localBrain;
         const running=textModels.running.get(role)?.id;
         const selected=textModels.selected[role];
         const label=textModels.spec(running || selected)?.label;
@@ -782,6 +797,16 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   '/api/personality':async({method,url,body})=>{
     if(method==='POST')return {ok:true,...applyPersonality(studio.store,body??{},body?.scope??url.searchParams.get('scope')??undefined)};
     return {ok:true,...personalityView(studio.store,url.searchParams.get('scope')??undefined)};
+  },
+  '/api/conversation':async({method,body,auth})=>{
+    ensureLocalRequest(method,auth);
+    if(body?.action==='fetch')return conversationApi.catalog(body.provider);
+    if(!['use','local'].includes(body?.action))throw new UserError('Unknown conversation action.');
+    if(closing || live.busy || active || previewConnection || controlJoin.pending || manager.switching ||
+       changes.busy || directModelOperations || modelJobs.status().running || testStudio.status().running ||
+       residentModels.status().running || unloadController.status().running || integrationDialog.busy || cascade.active)
+      return {ok:false,error:'Finish the current call or model operation before changing conversation.'};
+    return directModelOperation(()=>conversationApi.select(body,{textModels,labBackbone,changes}));
   },
   '/api/personality/improve':async({method,body,auth})=>{
     ensureLocalRequest(method,auth);
@@ -958,7 +983,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
   '/api/models/recommend':modelRecommendations,
-  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
+  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,conversation:conversationApi.view(),models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{
     const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));
     let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}

@@ -20,6 +20,7 @@ mod local_audio;
 mod local_call;
 mod local_memory;
 mod persona;
+mod conversation;
 mod kiku_lab;
 use navigation::{Destination, nav_item, title as page_title};
 mod dropdown;
@@ -277,6 +278,7 @@ struct State {
     api_keys: api_keys::Keys,
     channel_debug:channel_debug::DebugView,
     api_voice: speech_api::VoiceForm,
+    conversation: conversation::Form,
     tts_transcript: TextEdit,
     tts_preset_name: TextEdit,
     tts_edit_model: String,
@@ -411,6 +413,7 @@ impl Default for State {
             api_keys: api_keys::Keys::default(),
             channel_debug:channel_debug::DebugView::default(),
             api_voice: speech_api::VoiceForm::new(),
+            conversation: conversation::Form::default(),
             tts_transcript: TextEdit::new(""),
             tts_preset_name: TextEdit::new(""),
             tts_edit_model: String::new(),
@@ -628,6 +631,7 @@ fn refresh_log(st: &mut State) {
 fn refresh_models(st: &mut State) {
     match bridge::get("/api/models") {
         Ok(v) => {
+            st.conversation.status = v["conversation"].clone();
             st.models_valid = v["models"].is_array();
             let rows = v["models"].as_array().cloned().unwrap_or_default();
             st.models = rows.iter().filter_map(|m| {
@@ -2127,7 +2131,7 @@ fn can_download(m: &ModelRow) -> bool {
 }
 
 fn model_action_button(s: &State, key: &str, label: &str, enabled: bool, action: impl Fn(&mut State) + 'static) -> El {
-    let primary=matches!(key,"test-run"|"tts-api-use");
+    let primary=matches!(key,"test-run"|"tts-api-use"|"conversation-use");
     let fg=if primary && enabled {base()} else if enabled {ink()} else {dim()};
     let glyph=match label {
         "Unload"=>Some(&navigation::EJECT),
@@ -2284,7 +2288,8 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         cascade
     } else { !cascade || is_asr || is_embedding || m.id.starts_with("brain-") };
     let routed = matches!(m.role.as_str(), "dialog" | "brain") && voice_roles::shared(s, &m.role);
-    let use_enabled = !routed && ready && actionable && use_label != "Selected" && !busy_job && call_matches
+    let api_routed = m.role=="dialog" && !s.conversation.status["active"].is_null();
+    let use_enabled = !routed && !api_routed && ready && actionable && use_label != "Selected" && !busy_job && call_matches
         && !s.unload_pending && !s.model_switching && s.resident_models["unloadJob"]["running"]!=true;
     let can_benchmark = ready && actionable && !busy_job && !s.joined && !m.id.starts_with("tts-api-") && if is_asr { true } else if is_tts || is_embedding { m.active } else { m.loaded };
     let mut heading = row().w_full().items_start().gap(6.0);
@@ -2369,6 +2374,9 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         }
     } else if m.support != "download-only" && !fish_voice::local_model(&m.id) {
         card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
+    }
+    if api_routed {
+        card = card.child(text("API active · Switch back under Conversation API").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
     if routed {
         card = card.child(text("Shared by the Lab voice · Change voice to use a dedicated model").font(type_::LABEL).color(muted()).w_full().max_lines(4));
@@ -2646,7 +2654,7 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
 /// into one long stack. The backing roster remains the source of all statuses.
 fn component_library(s: &State, columns: usize) -> El {
     // Voice downloads and presets live together under Voices. Routing rows are not downloads.
-    let mut components: Vec<_> = s.models.iter().filter(|m| m.component && role_rank(&m.role)!=3 && !m.id.starts_with("lab-shared-")).collect();
+    let mut components: Vec<_> = s.models.iter().filter(|m| m.component && role_rank(&m.role)!=3 && !m.id.starts_with("lab-shared-") && m.id != "conversation-api").collect();
     components.sort_by(|a, b| role_rank(&a.role).cmp(&role_rank(&b.role)).then_with(|| a.label.cmp(&b.label)));
     let groups = [
         (0, Field::Recognition.label(), "STT", Field::Recognition.glyph("")),
@@ -2875,6 +2883,9 @@ fn test_selected(s: &State, role: usize) -> Option<&ModelRow> {
     let key = test_role_key(role);
     let candidates: Vec<_> = s.models.iter().filter(|m| test_eligible(m, role)).collect();
     // Missing local Fish workers must never reroute a test to an API.
+    if role == 1 && s.models.iter().any(|m|m.id=="conversation-api" && m.active) {
+        return candidates.into_iter().find(|m|m.id=="conversation-api");
+    }
     if role == 3 && let Some(local) = fish_voice::selected_test(s) {
         return candidates.into_iter().find(|m| m.id == local);
     }
@@ -3668,7 +3679,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug"|"persona-preview") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug"|"persona-preview"|"conversation-api") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
@@ -3741,6 +3752,7 @@ fn poll_studio(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= poll_voice_save(s, tx);
     changed |= persona::poll(s, tx);
+    changed |= conversation::poll(s, tx);
     changed |= speech_api::poll(s,tx);
     changed |= waifu::poll(s, tx);
     changed |= drain_brain(s);
@@ -4144,6 +4156,7 @@ fn main() {
             ("test-center", |s| s.tab = Tab::TestCenter),
             ("personality", |s| s.tab = Tab::Personality),
             ("persona-preview", persona::preview),
+            ("conversation-api", conversation::preview),
             ("logs", |s| s.tab = Tab::Logs),
             ("brain-panel", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Controls); }),
             ("brain-filter", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Filter); }),

@@ -299,13 +299,20 @@ function raceTimeout(run, ms, signal) {
   });
 }
 
-function memoryLines(result, limit) {
+function memoryLines(result, limit, listeners, userId, personal) {
   const rows = Array.isArray(result) ? result
     : Array.isArray(result?.memories) ? result.memories
       : Array.isArray(result?.data) ? result.data : [];
   const lines = rows.slice(0, limit).map((row) => {
     if (typeof row === 'string') return clean(row);
-    return clean([row?.predicate, row?.value].filter(Boolean).join(': ') || row?.content || row?.text || '');
+    const fact=clean([row?.predicate, row?.value].filter(Boolean).join(': ') || row?.content || row?.text || '');
+    if(!fact || !row?.subject)return fact;
+    const owner=listeners.find(p=>p.id===String(row.subject));
+    // Keep ID-based attribution until the last step. Display names can collide.
+    if(!owner || (personal && owner.id!==userId))return '';
+    if(listeners.length===1)return fact;
+    const who=owner.id===userId?'Current speaker':'Other participant';
+    return who+' '+JSON.stringify(speakerLabel(owner.name)||'Speaker')+': '+fact;
   }).filter(Boolean);
   return [...new Set(lines)];
 }
@@ -985,7 +992,7 @@ export class Cascade {
           lookup => this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock,savedFacts,recentSpeech,signal:lookup}),
           this.retrievalTimeoutMs, signal,
         );
-        memories = memoryLines(result, this.retrievalLimit);
+        memories = memoryLines(result, this.retrievalLimit, listeners, userId, personalPreference(segment.text));
         if(turn.timing)turn.timing.brainHits=memories.length;
         if ((savedClock||savedFacts) && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
@@ -1250,13 +1257,19 @@ export class Cascade {
   }
 
   async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false, responseFormat }) {
-    const res = await this.fetchImpl(this.dialog.url, {
+    const api = this.dialog.apiRoute?.();
+    const target = api ?? this.dialog;
+    const res = await this.fetchImpl(target.url, {
       method: 'POST',
       redirect:'error',
-      headers: { 'content-type': 'application/json', ...(this.dialog.apiKey ? { authorization: `Bearer ${this.dialog.apiKey}` } : {}) },
-      body: JSON.stringify({ model: this.dialog.model, messages, stream, temperature, max_tokens: maxTokens,
+      headers: { 'content-type': 'application/json', ...(target.apiKey ? { authorization: `Bearer ${target.apiKey}` } : {}) },
+      // TokenRouter may count hidden reasoning against completion limits even
+      // when the gateway requests it off. Keep the spoken sentence cap separate.
+      body: JSON.stringify({ model: target.model, messages, stream, temperature,
+        max_tokens: api?.deepSeekFree ? Math.max(1280,maxTokens) : maxTokens,
+        ...(api?.deepSeekFree ? {reasoning_effort:'none',thinking:{type:'disabled'},reasoning:{effort:'none'}} : {}),
         ...(responseFormat ? { response_format:responseFormat } : {}),
-        ...(stream && returnProgress ? { return_progress:true } : {}), ...(this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
+        ...(!api && stream && returnProgress ? { return_progress:true } : {}), ...(!api && this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
       signal,
     });
     if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);

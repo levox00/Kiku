@@ -57,6 +57,12 @@ Unter **Voices → SSD offloading** fragt Kiku bei einer geeigneten zweiten SSD 
 
 Bei **Conversation** und **Brain building** speichert Kiku **Share if verified** getrennt pro lokaler Fish-Stimme. Die getesteten Checkpoints bestanden die [Textprüfungen](docs/STUDIO.md#fish-text-compatibility) nicht. Die eingestellten Textmodelle bleiben für beide Rollen zuständig. Für S2-Pro gilt weiterhin RAM-Offloading.
 
+## Gesprächsmodell per API
+
+Unter **Models → Conversation API** empfiehlt Kiku **9Router**. Wenn TokenRouter dort eingerichtet ist, kannst du nach `deepseek` suchen, mit **Free only** filtern und die gewünschte Route mit **Use API model** aktivieren. Alternativ nutzt **OpenRouter** den Schlüssel aus **Settings → API keys**. **Use local models** stellt die lokale Auswahl wieder her.
+
+Der Anbieter erhält Gesprächsinhalte, Namen und relevante Erinnerungen. Das gilt auch für das Testtranskript im Test Center. Der Brain-Worker und die Stimme bleiben getrennt konfiguriert. Preise, Kontingente und Weiterleitungen hängen vom Anbieter und vom Gateway ab.
+
 ## Persönlichkeit
 
 Unter **Personality → Character → Persona prompt** kannst du Stichpunkte direkt mit **Save personality** speichern. **Improve with local AI** erstellt bei Leerlauf einen Vorschlag. **Use suggestion** übernimmt ihn zum Bearbeiten, **Discard** verwirft ihn. Erst beim Speichern ändert sich das Profil.
