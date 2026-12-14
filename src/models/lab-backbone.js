@@ -4,20 +4,36 @@ import { createServer } from 'node:http';
 
 const roles = ['dialog','brain'];
 export class LabBackbone {
-  constructor(voices, text, {externalDialog=false, ports={dialog:8081,brain:8082}}={}) {
+  constructor(voices, text, {externalDialog=false, externalBrain=false, ports={dialog:8081,brain:8082}}={}) {
     this.voices=voices;
     this.text=text;
     this.externalDialog=externalDialog;
+    this.externalBrain=externalBrain;
     this.ports=ports;
     this.routes=new Map();
     this.pending=Promise.resolve();
   }
   supported() {
-    return this.voices.labRoles().filter(role=>role!=='dialog' || !this.externalDialog);
+    return this.voices.labRoles().filter(role=>!this.external(role));
+  }
+  external(role) {
+    return role==='dialog' ? this.externalDialog : this.externalBrain;
+  }
+  // Selection is not evidence that a worker can chat. Both the probe and
+  // a live route must succeed before the UI can report a shared role.
+  status() {
+    const wanted=this.supported();
+    return Object.fromEntries(roles.map(role=>{
+      const state=this.external(role) ? 'external' :
+        this.active(role) ? 'shared' :
+        !wanted.includes(role) ? 'dedicated' :
+        this.text.running.has(role) || this.voices.workerDevice ? 'fallback' : 'pending';
+      return [role,state];
+    }));
   }
   active(role) {
     const route=this.routes.get(role);
-    return !!route && route.worker===this.voices.worker && route.server.listening;
+    return !!route && !this.closed && route.worker===this.voices.worker && route.pick===this.voices.state.lab && route.server.listening;
   }
   async release(role) {
     const route=this.routes.get(role);
@@ -37,7 +53,7 @@ export class LabBackbone {
     const id=this.text.selected[role];
     if (id && !this.text.running.has(role)) await this.text.load(id);
   }
-  async route(role, worker) {
+  async route(role, worker, pick) {
     const server=createServer({requestTimeout:10000,headersTimeout:5000}, async(req,res)=>{
       const reply=(status,data)=> {
         if (!res.destroyed) res.writeHead(status,{'content-type':'application/json','connection':'close'}).end(JSON.stringify(data));
@@ -72,8 +88,8 @@ export class LabBackbone {
         server.once('error',reject);
         server.listen(this.ports[role],'127.0.0.1',resolve);
       });
-      if (this.closed || worker!==this.voices.worker) throw new Error('Voice changed.');
-      this.routes.set(role,{worker,server});
+      if (this.closed || worker!==this.voices.worker || pick!==this.voices.state.lab) throw new Error('Voice changed.');
+      this.routes.set(role,{worker,server,pick});
       worker.once('exit',()=>{
         if (this.routes.get(role)?.worker===worker) void this.release(role);
       });
@@ -115,13 +131,13 @@ export class LabBackbone {
             messages:[{role:'user',content:'Reply with the exact JSON object {"ok":true}.'}],
             max_tokens:16,temperature:0,response_format:{type:'json_object'},
           },signal);
-          if (JSON.parse(content)?.ok===true && !signal?.aborted) await this.route(role,worker);
+          if (JSON.parse(content)?.ok===true && !signal?.aborted) await this.route(role,worker,pick);
         } catch { /* Leave incompatible roles on their dedicated local model. */ }
       }
     } finally {
       if (!signal?.aborted && !this.closed) {
         for (const role of roles) {
-          if ((restore || displaced.has(role)) && !(role==='dialog' && this.externalDialog)) await this.restore(role);
+          if ((restore || displaced.has(role)) && !this.external(role)) await this.restore(role);
         }
       }
     }

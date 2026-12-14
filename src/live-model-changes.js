@@ -3,8 +3,8 @@ import { NEMOTRON_BACKEND } from './nemotron.js';
 // Pauses belong to a Discord session. Never carry them into the next call or
 // re-create a session to resume an interrupted model.
 export class LiveModelChanges {
-  constructor({live,cascade,asr,asrModels,tts,textModels,externalDialog=false,sovOmni=false,interrupt=()=>{}}) {
-    Object.assign(this,{live,cascade,asr,asrModels,tts,textModels,externalDialog,sovOmni,interrupt});
+  constructor({live,cascade,asr,asrModels,tts,textModels,labBackbone,externalDialog=false,sovOmni=false,interrupt=()=>{}}) {
+    Object.assign(this,{live,cascade,asr,asrModels,tts,textModels,labBackbone,externalDialog,sovOmni,interrupt});
   }
   get session(){ return this.live.lease.current; }
   check(s) {
@@ -132,7 +132,11 @@ export class LiveModelChanges {
     if(!roles.length)throw new Error('No call models are paused.');
     return this.change(s,roles,async()=>{
       if(roles.includes('tts') && this.tts.configurationIssue())throw new Error(this.tts.configurationIssue());
-      if(roles.includes('dialog') && !this.externalDialog) {
+      if ((roles.includes('tts') || roles.includes('dialog')) && this.labBackbone?.supported().length) {
+        await this.labBackbone.sync(undefined,true);
+        this.check(s);
+      }
+      if(roles.includes('dialog') && !this.externalDialog && !this.labBackbone?.active('dialog')) {
         const id=this.textModels.selected.dialog;
         if(id)await this.textModels.load(id);
         else if(!await this.textModels.healthy(8081))throw new Error('Select a conversation model in Models.');

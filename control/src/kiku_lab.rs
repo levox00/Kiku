@@ -302,9 +302,7 @@ impl Lab {
         !self.items.is_empty()
     }
     pub(super) fn has_presets(&self) -> bool {
-        self.items
-            .iter()
-            .any(|e| e.ready && e.voice && !e.presets.is_empty())
+        self.items.iter().any(in_voice_library)
     }
     pub(super) fn show_tab(&mut self, voices: bool, lab: bool) {
         if voices {
@@ -836,7 +834,17 @@ fn tile(s: &State, e: &Entry) -> El {
         (false,true)=>"Voice + Brain",
         _=>"Voice only · Separate Conversation model",
     }};
-    body=body.child(note(format!("Backbone · {label}")));
+    let routing=&s.tts_view["labRouting"];
+    let caption=if active && routing["dialog"]=="pending" {
+        "Conversation · Check on load".to_owned()
+    } else if active && routing["dialog"]=="fallback" {
+        "Conversation · Dedicated fallback".to_owned()
+    } else if active && routing["dialog"]=="external" {
+        "Conversation · External endpoint".to_owned()
+    } else if !active && e.voice && !e.shared.is_empty() {
+        format!("Check on load · {label}")
+    } else { format!("Backbone · {label}") };
+    body=body.child(note(caption));
     if e.ready || e.stats.is_object() {
         body = body.child(stats(e, &e.stats)).child(note(origin(&e.stats)))
     } else {
@@ -874,12 +882,17 @@ fn tile(s: &State, e: &Entry) -> El {
         s, &format!("lab-select-{id}"), title, l.job.is_none(), move |st| st.lab.edit(&id),
     )))
 }
+// Each build has one home. Keep text experiments and the archive separate
+// from voice models with editable presets.
+fn in_voice_library(e: &Entry) -> bool {
+    e.voice && e.ready && (!e.presets.is_empty() || e.id == "kiku-echo-studio")
+}
 fn groups(l: &Lab, voices: bool) -> Vec<(&str, usize)> {
     let mut groups = Vec::new();
     for e in l
         .items
         .iter()
-        .filter(|e| !voices || (e.voice && e.ready && (!e.presets.is_empty() || e.id == "kiku-echo-studio")))
+        .filter(|e| in_voice_library(e)==voices)
     {
         let name = e.group();
         if let Some((_, count)) = groups.iter_mut().find(|(k, _)| *k == name) {
@@ -919,7 +932,7 @@ fn gallery(s: &State, columns: usize, voices: bool) -> El {
         .items
         .iter()
         .filter(|e| {
-            e.group() == active && (!voices || (e.voice && e.ready && (!e.presets.is_empty() || e.id == "kiku-echo-studio")))
+            e.group() == active && in_voice_library(e)==voices
         })
         .collect();
     let cols = columns.clamp(1, 3).min(entries.len().max(1));
@@ -1197,12 +1210,7 @@ pub(super) fn link(s: &State, voice: &str, from_models: bool) -> Option<El> {
         s.lab.job.is_none(),
         move |st| {
             st.lab.filter.clone_from(&group);
-            (if from_models {
-                Destination::Models(true)
-            } else {
-                Destination::Voices(true)
-            })
-            .visit(st);
+            Destination::Voices(true).visit(st);
             st.lab.edit(&id);
         },
     ))
@@ -1212,10 +1220,10 @@ fn lab_view(s: &State, columns: usize, voices: bool) -> El {
     let l = &s.lab;
     let editing = l.editing
         && l.chosen()
-            .is_some_and(|e| !voices || (e.voice && e.ready && (!e.presets.is_empty() || e.id == "kiku-echo-studio")));
+            .is_some_and(|e| in_voice_library(e)==voices);
     let mut body=col().w_full().gap(12.)
         .child(el().w_full().padding(10.).radius(8.).fill(oklcha(0.60,0.18,26.,0.12)).border(1.,oklcha(0.74,0.17,25.,0.5))
-            .child(warn("Experimental · Not optimized yet. Use selects the voice for Discord and microphone Cascade calls.")));
+            .child(warn(if voices { "Experimental · Not optimized yet. Use selects the voice for Discord and microphone Cascade calls." } else { "Experimental · Text builds and archived models. Open Voices for call presets." })));
     if let Some(active) = s.tts_view["models"]
         .as_array()
         .and_then(|rows| rows.iter().find(|r| r["id"] == s.tts_view["model"]))
@@ -1226,10 +1234,7 @@ fn lab_view(s: &State, columns: usize, voices: bool) -> El {
         )));
     }
     if s.tts_view["model"] == "kiku-lab" {
-        let shared = |role: &str| s.tts_view["sharedLabRoles"].as_array()
-            .is_some_and(|list| list.iter().any(|v| v == role));
-        let status = |role: &str| if shared(role) {"Shared"} else {"Separate"};
-        body = body.child(note(format!("Conversation · {}    Brain · {}",status("dialog"),status("brain"))));
+        body = body.child(voice_roles::note(s));
     }
     if !editing && !s.tts_notice.is_empty() {
         body = body.child(note(s.tts_notice.clone()));
@@ -1244,7 +1249,7 @@ fn lab_view(s: &State, columns: usize, voices: bool) -> El {
             .child(row().w_full().child(model_action_button(
                 s,
                 "lab-back",
-                "Back to models",
+                if voices { "Back to voices" } else { "Back to models" },
                 l.job.is_none(),
                 |st| {
                     st.lab.editing = false;
@@ -1264,15 +1269,11 @@ pub(super) fn voices(s: &State, columns: usize) -> El {
         Tab::Voices,
         "Choose a local voice or speech API and manage voice presets.",
     ));
-    if s.lab
-        .items
-        .iter()
-        .any(|e| e.ready && e.voice && !e.presets.is_empty())
-    {
+    if s.lab.has_presets() {
         let mut tabs = row().w_full().gap(8.).flex_wrap().center_y();
         for (key, name, show) in [
             ("lab-live-voices", "Live voices", false),
-            ("lab-voice-presets", "Kiku Lab", true),
+            ("lab-voice-presets", "Lab voices", true),
         ] {
             tabs = tabs.child(option(s, key, name, s.lab.voices == show, move |st| {
                 Destination::Voices(show).visit(st);
@@ -1286,6 +1287,10 @@ pub(super) fn voices(s: &State, columns: usize) -> El {
                 lab_view(s, columns, true),
             ));
         }
+    }
+    if s.tts_view["model"]=="kiku-lab" && !s.tts_choose &&
+        (s.tts_edit_model.is_empty() || s.tts_edit_model=="kiku-lab") {
+        page=page.child(note("A Lab voice is selected. Choose a local voice or an API here to switch."));
     }
     page.child(tts_card(s))
 }
@@ -1301,40 +1306,36 @@ pub(super) fn page_key(s: &State) -> String {
 pub(super) fn models(s: &State, columns: usize) -> El {
     let mut page = col().w_full().gap(18.).child(page_title(
         Tab::Models,
-        "Browse, download and select models for each part of the voice pipeline.",
+        "Manage speech recognition, conversation, Brain and speech-to-speech models.",
     ));
-    if !s.lab.items.is_empty() {
-        let mut tab = row().w_full().center().gap(8.).flex_wrap();
+    let mut tab = row().w_full().center_y().gap(8.).flex_wrap();
+    let builds=s.lab.items.iter().any(|e|!in_voice_library(e));
+    if builds {
         for (key, title, show) in [
             ("lab-library", "Library", false),
-            ("lab-open", "Kiku Lab", true),
+            ("lab-open", "Lab builds", true),
         ] {
             tab = tab.child(option(s, key, title, s.lab.open == show, move |st| {
                 Destination::Models(show).visit(st);
             }));
         }
-        if !s.lab.open {
-            tab = tab.child(
-                text("Not optimized yet")
-                    .font(type_::LABEL)
-                    .color(oklch(0.76, 0.17, 25.)),
-            )
-        }
-        page = page.child(tab);
-        if s.lab.open {
-            return page.child(card(
-                s,
-                "Kiku Lab  /  Local models",
-                lab_view(s, columns, false),
-            ));
-        }
+    }
+    tab=tab.child(el().grow(1.0))
+        .child(navigation::link(s,"library-voices",Destination::Voices(false)));
+    if s.lab.has_presets() {
+        tab=tab.child(navigation::link(s,"library-lab-voices",Destination::Voices(true)));
+    }
+    page=page.child(tab);
+    if builds && s.lab.open {
+        return page.child(card(s,"Kiku Lab  /  Models and archive",lab_view(s,columns,false)));
     }
     page.child(recommendations_section(s))
         .child(models_card(s, columns))
 }
 pub(super) fn preview(s: &mut State, voice: bool) {
-    s.tab = Tab::Models;
+    s.tab = Tab::Voices;
     s.lab = Lab::default();
+    s.lab.voices = true;
     s.lab.open = true;
     s.lab.editing = voice;
     let presets = json!([{"id":"1","name":"Warm · EN"},{"id":"2","name":"Warm · DE"},{"id":"3","name":"Lively · EN"},{"id":"4","name":"Male · EN"},{"id":"5","name":"Male · DE"},{"id":"6","name":"Bass · EN"}]);
@@ -1540,7 +1541,7 @@ mod tests {
                 let mut rt = rune::Runtime::new(
                     s,
                     |s: &State, cx: &mut Cx<State>| {
-                        lab_view(s, if cx.window_size().0 > 500. { 3 } else { 1 }, false)
+                        lab_view(s, if cx.window_size().0 > 500. { 3 } else { 1 }, true)
                     },
                     (width, 1800.),
                     rune::Env::new(true, 1.0),
@@ -1560,7 +1561,7 @@ mod tests {
                 } else {
                     vec![
                         "lab-filter-Echo",
-                        "lab-filter-Muse",
+                        "lab-filter-Wave",
                         "lab-use-echo",
                         "lab-select-echo",
                         "lab-select-small",
@@ -1606,6 +1607,8 @@ mod tests {
         assert!(link_target(&s, "drama-3").is_some());
         assert!(link_target(&s, "not-fish").is_none());
         assert_eq!(groups(&s.lab, true), vec![("Echo", 3), ("Wave", 1)]);
+        assert!(groups(&s.lab,false).iter().all(|(name,_)| !matches!(*name,"Echo"|"Wave")));
+        assert!(groups(&s.lab,false).iter().any(|(name,_)| *name=="Muse"));
         assert!(origin(&s.lab.items[2].stats).starts_with("Estimate"));
         assert_eq!(memory(&json!([3.6, 7.72])), "3.60–7.72 GiB");
         assert_eq!(memory(&json!([8, 3])), "—");
@@ -1619,9 +1622,33 @@ mod tests {
         assert!(s.lab.voices);
     }
     #[test]
+    fn library_links_to_voice_cards_without_repeating_the_voice_catalog() {
+        let mut s=State::default();
+        preview(&mut s,false);
+        seed_test_center(&mut s);
+        s.lab.open=false;
+        s.lab.voices=false;
+        s.tab=Tab::Models;
+        s.animations=false;
+        let mut rt=rune::Runtime::new(s,view,(1180.,950.),rune::Env::new(true,1.));
+        rt.frame(0.);
+        assert!(rt.presented("cascade-demo-tts-0").is_none());
+        assert!(rt.presented("cascade-demo-dialog-0").is_some());
+        rt.click("lab-open");
+        rt.frame(0.5);
+        assert!(rt.presented("lab-filter-Muse").is_some());
+        assert!(rt.presented("lab-filter-Echo").is_none());
+        rt.click("library-lab-voices");
+        rt.frame(1.);
+        assert!(rt.state.tab==Tab::Voices && rt.state.lab.voices);
+        assert!(rt.presented("lab-select-echo").is_some());
+        assert!(rt.presented("lab-filter-Muse").is_none());
+    }
+    #[test]
     fn api_form_and_live_selection_survive_lab_history() {
         let mut s = State::default();
         preview(&mut s, false);
+        s.lab.voices = false;
         seed_voice_api(&mut s);
         s.brain_ui.dev = true;
         s.animations = false;

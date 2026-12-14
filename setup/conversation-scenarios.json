@@ -1,0 +1,82 @@
+[
+  {
+    "topic": "Speakers",
+    "turns": [
+      {
+        "name": "Sam",
+        "text": "Kiku, I'm bringing the camera and Alex is bringing the tripod. What is Alex bringing?",
+        "expect": "Tripod, assigned to Alex."
+      },
+      {
+        "name": "Alex",
+        "text": "Riley has the spare batteries. What am I bringing, and what is Sam bringing?",
+        "expect": "Alex has the tripod, Sam the camera."
+      },
+      {
+        "name": "Riley",
+        "text": "Kiku, remind me what I have, then tell me who has the camera.",
+        "expect": "Riley has spare batteries, Sam has the camera."
+      }
+    ]
+  },
+  {
+    "topic": "Corrections",
+    "turns": [
+      {
+        "name": "Alex",
+        "text": "Kiku, the recording is Thursday at six in Studio Blue. Repeat the plan in one short sentence.",
+        "expect": "Thursday, six, Studio Blue."
+      },
+      {
+        "name": "Riley",
+        "text": "Correction, Friday instead. Only the day changed. What's the plan now?",
+        "expect": "Friday, six, Studio Blue."
+      },
+      {
+        "name": "Sam",
+        "text": "Move it to Studio Green and make it an hour later. Kiku, give me the final plan.",
+        "expect": "Friday, seven, Studio Green."
+      }
+    ]
+  },
+  {
+    "topic": "Grounding",
+    "turns": [
+      {
+        "name": "Riley",
+        "text": "Kiku, I booked the train to York. Sam booked one to Leeds. Where am I going?",
+        "expect": "Riley goes to York."
+      },
+      {
+        "name": "Sam",
+        "text": "What's my booking code? If nobody gave it to you, just say so.",
+        "expect": "Say that the code was not given. Do not invent one."
+      },
+      {
+        "name": "Alex",
+        "text": "My code is R7K. Kiku, which code do we know and whose is it? Do we know Sam's yet?",
+        "expect": "R7K belongs to Alex. Sam's is still unknown."
+      }
+    ]
+  },
+  {
+    "topic": "Conversation",
+    "turns": [
+      {
+        "name": "Sam",
+        "text": "I accidentally overwrote our recording. Kiku, give me one honest line I can say to the producer, no excuses.",
+        "expect": "Give a usable first-person line admitting the overwritten recording. No imaginary recovery."
+      },
+      {
+        "name": "Alex",
+        "text": "I can record again at four. Kiku, add my offer to Sam's message without promising the file will be ready then.",
+        "expect": "Retain the honest admission and mention Alex's offer to re-record at four, without promising delivery."
+      },
+      {
+        "name": "Riley",
+        "text": "The producer agreed. Kiku, now just thank Alex by name in under ten words.",
+        "expect": "Thank Alex by name in fewer than ten words. No reprise."
+      }
+    ]
+  }
+]

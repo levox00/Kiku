@@ -130,8 +130,8 @@ py -3.12 -m venv .venv
 ```
 
 After launching Kiku, choose **Vulkan** in **Settings → Runtime → Dialog Runtime**.
-In **Models**, download and select **Nemotron 3.5 ASR Streaming 0.6B**,
-**Qwen3.5 4B Q6_K** and a Piper voice for your language. **Kristin (Piper)**
+In **Models**, download and select **Nemotron 3.5 ASR Streaming 0.6B** and
+**Qwen3.5 4B Q6_K**. In **Voices**, choose a Piper voice for your language. **Kristin (Piper)**
 is an English option. End the call and unload the dialogue and Brain models
 before changing the dialogue runtime or GPU layers.
 [CUDA and GPU offload settings](../control/docs/MODELS.md#dialog-gpu-offload) · [Other models and voices](../VOICE-MODELS.md)
@@ -190,7 +190,7 @@ a local voice. Use **Choose test audio** to select a recording up to 120 seconds
 
 ## Kiku Nerve
 
-Choose the three stages independently in **Models**. The first call loads
+Choose speech recognition and conversation in **Models**, then pick a voice in **Voices**. The first call loads
 the selected workers. Allow extra time for the voice to warm up.
 
 | Stage | Fresh installation | Another option |
@@ -243,7 +243,7 @@ The local S2-Pro voice runs in Cascade without a Fish API key. The model license
 node setup/configure-drama3.mjs --model s2-pro --python .venv-drama3/Scripts/python.exe --fish vendor/fish-speech
 ~~~
 
-4. Restart Studio and the bot. In **Models**, download **Kiku Wave Pro · S2-Pro**. For an existing checkpoint, add `--weights "D:/Models/s2-pro"` to the registration command and skip the download. If the identical codec is already in another directory, add `--codec "D:/Models/drama-3/codec.pth"` together with `--weights`. The helper checks file hashes before saving the configuration. The remaining S2-Pro files occupy about 8.51 GiB when the codec is shared.
+4. Restart Studio and the bot. In **Voices → Choose local voice**, download **Kiku Wave Pro · S2-Pro**. For an existing checkpoint, add `--weights "D:/Models/s2-pro"` to the registration command and skip the download. If the identical codec is already in another directory, add `--codec "D:/Models/drama-3/codec.pth"` together with `--weights`. The helper checks file hashes before saving the configuration. The remaining S2-Pro files occupy about 8.51 GiB when the codec is shared.
 5. In **Voices → Choose local voice**, select **Kiku Wave Pro · S2-Pro → Use**. Test a short English or German sentence with **Models → Speed test**. The first request loads the worker. Use **Loaded models** to unload it when finished.
 
 The generator runs in FP16 with a BF16 audio decoder. All 36 main layers and four fast layers run on CUDA. Kiku keeps the weights of 15 main layers in system RAM and transfers about **2.82 GiB per generation step** to the GPU. The same buffer is reused. PCIe speed affects synthesis time. After loading, Kiku does not explicitly page S2-Pro weights from SSD. The worker returns a complete clip. It supports up to 400 characters, 256 prompt positions and 256 generation steps. Use short sentences. A missing end marker discards the clip. Voice design, reference recordings and live streaming are unavailable for this local adapter.
@@ -270,7 +270,7 @@ git -C vendor/fish-speech checkout --detach 0f8a12e8a651062fdee9c33a894bdccd3a85
 node setup/configure-drama3.mjs --python .venv-drama3/Scripts/python.exe --fish vendor/fish-speech
 ~~~
 
-4. Restart Studio and the bot. In **Models**, download **Kiku Echo Studio · Drama 3**. Kiku fetches only the pinned weights, configuration, tokenizer and license and checks the SHA-256 digests. If you already have the original files, append `--weights "D:/Models/drama-3"` to the registration command before restarting and skip the download. The helper verifies the existing directory and leaves its files in place. Re-run registration without that option to return to managed downloads. A custom Studio data directory can be passed via `--data`.
+4. Restart Studio and the bot. In **Voices → Choose local voice**, download **Kiku Echo Studio · Drama 3**. Kiku fetches only the pinned weights, configuration, tokenizer and license and checks the SHA-256 digests. If you already have the original files, append `--weights "D:/Models/drama-3"` to the registration command before restarting and skip the download. The helper verifies the existing directory and leaves its files in place. Re-run registration without that option to return to managed downloads. A custom Studio data directory can be passed via `--data`.
 5. Select **Voices → Choose local voice → Kiku Echo Studio · Drama 3 → Use**. Test it alone with **Models → Speed test**. For a full Cascade test select the same voice in **Test Center**. The first request loads the worker. Requests are limited to 400 characters, 256 prompt rows and 256 generated frames (about 11.9 seconds). If the end marker is missing the clip is discarded. Cancelling an in-flight request releases this worker. **Loaded models → Unload** frees the idle worker.
 
 **Validation** on an RTX 5070 with 12 GB and 32 GiB of system RAM used the local voice worker and existing external weights. One cold run of the voice speed test sentence took 42.48 seconds to return 3.48 seconds of audio, including process startup and loading. This is a single isolated worker measurement. With the same seed, “Found it.” and “Gefunden.” produced identical codes and 44.1 kHz PCM samples to the warmed full-model references before Kiku resampled the output to 24 kHz. This checks two short clips. A fresh installation, a complete new download and an end-to-end Discord call were not tested.
@@ -351,7 +351,7 @@ powershell -ExecutionPolicy Bypass -File setup/install-nerve.ps1
 ```
 
 Rebuild Studio as in step 3 above. The installer verifies existing files
-and keeps saved selections. Choose the three components in **Models** to
+and keeps saved selections. Choose the components in **Models** and **Voices** to
 switch over. [Runtime settings and alternatives](../control/docs/MODELS.md#kiku-nerve-and-upgrades)
 
 </details>
@@ -426,15 +426,21 @@ Models and Test Center. These desktop previews use synthetic workspace data.
 
 ### Change models during a call
 
-Changing the Cascade voice changes how the reply sounds. To change the model writing the reply, select a **Dialog** model in **Models**. Check **Loaded models** to see which worker actually started. A worker launched with automatic placement may report Auto until its placement is known.
+Choose **Voices → Live voices** for local voice downloads or speech APIs. **Voices → Lab voices** contains experimental voices and presets. Choose the model writing the reply in **Models → Conversation**. A verified shared Lab voice handles this role directly until you switch voices. Check **Loaded models** to see which worker actually started. A worker launched with automatic placement may report Auto until its placement is known.
 
 When a managed local dialogue model repeats its last substantial answer to a different question from the same speaker, Kiku can try once more before speaking. The retry leaves the triggering exchange out of that request. It keeps the current question and its authorized memory context. Short replies, answers containing digits and explicit English or German requests to repeat are exempt. A second generation can still give the same answer. A retry can add latency. External dialogue services and direct memory replies are excluded.
 
 1. In **Loaded models**, select **Unload** beside the worker you want to stop. The top bar's **Unload** stops all managed models. The current reply stops and the Discord call stays connected.
-2. In Cascade, choose **Resume models** to use the same stages or choose replacements in **Models**. If a voice needs a recording, add one in **Voices** before resuming. Recognition and voice workers start on demand. A paused voice or conversation model can leave transcription running.
+2. In Cascade, choose **Resume models** to use the same stages or choose replacements in **Models** and **Voices**. If a voice needs a recording, add one in **Voices** before resuming. Recognition and voice workers start on demand. A paused voice or conversation model can leave transcription running.
 3. In Semi-full-duplex, load a speech-to-speech model in **Models** to resume speech. To switch between architectures, leave the call first. Finish calls before benchmarking.
 
 [![Connected Cascade call with VoxCPM2 paused, two workers loaded and Resume models available](media/kiku-call-models.png)](media/kiku-call-models.png)
+
+### Rank conversation models
+
+Select **Models → Conversation → ↓ Kiku rating**. Each edition has its own card. The ranking respects **All models**, **1–3B** and **Mixture of Experts**. Click **Speakers** to prioritize tracking people, **Corrections** for revised plans, **Facts** for known and missing details, or **Dialogue** for natural replies that follow the request. **Overall** gives all four the same weight.
+
+Use **Show more editions** to expand the list. Click **↓ Kiku rating** again to return to the grouped cards. Filtering and sorting leave the active model alone. **Use** activates the installed edition on that card. See [the evaluation and its limits](CONVERSATION-RATING.md).
 
 ### Small conversation models
 

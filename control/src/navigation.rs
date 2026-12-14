@@ -45,10 +45,10 @@ static BACK: Icon = Icon {
 };
 
 pub(super) const GROUPS: &[(&str, &[Tab])] = &[
-    ("WORKSPACE", &[Tab::Overview, Tab::Call]),
+    ("WORKSPACE", &[Tab::Overview, Tab::Call, Tab::Models, Tab::Voices]),
     ("DISCORD", &[Tab::Moderation, Tab::Chat, Tab::Actions, Tab::Gaming, Tab::Events, Tab::Soundboard]),
-    ("COMPANION", &[Tab::Voices, Tab::Brain, Tab::Personality, Tab::Autonomy, Tab::Relationships, Tab::Waifu]),
-    ("TOOLS", &[Tab::Models, Tab::TestCenter]),
+    ("COMPANION", &[Tab::Brain, Tab::Personality, Tab::Autonomy, Tab::Relationships, Tab::Waifu]),
+    ("TOOLS", &[Tab::TestCenter]),
     ("APP", &[Tab::Settings, Tab::Logs]),
 ];
 
@@ -97,9 +97,9 @@ impl Destination {
     pub(super) fn label(self) -> &'static str {
         match self {
             Page(t) => t.label(),
-            Voices(true) => "Kiku Lab presets",
+            Voices(true) => "Lab voices",
             Voices(false) => "Live voices",
-            Models(true) => "Kiku Lab",
+            Models(true) => "Lab builds",
             Models(false) => "Library",
             Rules => "Rules",
             Safety => "Safety",
@@ -451,7 +451,7 @@ pub(super) fn nav_item(tab: Tab, s: &State, rail: bool, height: f32, idle: bool)
     } else {
         mouse::Spot::default()
     };
-    let width = if rail { 42.0 } else { 170.0 };
+    let width = if rail { 48.0 } else { 190.0 };
     let near = spot.proximity([width * 0.5, height * 0.5], [width * 1.2, height * 1.15]);
     let fg = if active {
         ink()
@@ -460,11 +460,11 @@ pub(super) fn nav_item(tab: Tab, s: &State, rail: bool, height: f32, idle: bool)
     };
     body = body
         .key(nav_key.clone())
-        .child(icon(tab_icon(tab), 19.0).color(if active { tint } else { fg }));
+        .child(icon(tab_icon(tab), 22.0).color(if active { tint } else { fg }));
     if !rail {
         body = body.child(
             text(key)
-                .font(TextStyle::new(13.0, if active { 650.0 } else { 520.0 }))
+                .font(TextStyle::new(15.0, if active { 650.0 } else { 520.0 }))
                 .color(fg),
         );
         if tab == Tab::Waifu && s.waifu.camera() {
@@ -622,7 +622,7 @@ mod tests {
             let mut rt = workspace(size);
             let bottom = rt.presented("resident-nav").unwrap().0[1];
             let mut previous = 0.0;
-            for key in ["Overview", "Call", "Moderation", "Settings", "Logs"] {
+            for key in ["Overview", "Call", "Models", "Voices", "Settings", "Logs"] {
                 let [_, y, _, h] = rt
                     .presented(key)
                     .unwrap_or_else(|| panic!("missing {key} at {size:?}"))
@@ -636,7 +636,14 @@ mod tests {
             }
             click(&mut rt, "Logs", 0.1);
             assert!(rt.state.tab == Tab::Logs);
-            click(&mut rt, "Moderation", 0.6);
+            let pinned=rt.presented("Settings").unwrap().0;
+            rt.update(|_,tx|tx.scroll_into_view("Moderation"));
+            rt.frame(0.7);
+            rt.frame(1.2);
+            let [_,y,_,h]=rt.presented("Moderation").unwrap().0;
+            assert!(y>0.0 && y+h<=pinned[1],"{size:?} {y} {h}");
+            assert_eq!(rt.presented("Settings").unwrap().0,pinned);
+            click(&mut rt, "Moderation", 1.4);
             assert!(rt.state.tab == Tab::Moderation);
         }
     }
@@ -717,9 +724,12 @@ mod tests {
     #[test]
     fn narrow_rail_shows_labels_and_keeps_navigation_available() {
         let mut rt = workspace((420., 500.));
+        rt.update(|_, tx| tx.scroll_into_view("Brain"));
+        rt.frame(0.01);
+        rt.frame(0.31);
         let [x, y, w, h] = rt.presented("Brain").unwrap().0;
         rt.pointer_move(x + w / 2.0, y + h / 2.0);
-        rt.frame(0.1);
+        rt.frame(0.41);
         assert!(rt.presented("nav-tip").is_some());
         click(&mut rt, "Brain", 0.5);
         assert!(rt.state.tab == Tab::Brain);

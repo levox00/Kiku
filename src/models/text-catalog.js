@@ -1,6 +1,7 @@
 import moeFamilies from './moe.json' with {type:'json'};
 import lfm3 from './lfm3.json' with {type:'json'};
 import compactFamilies from './compact.json' with {type:'json'};
+import reviews from './conversation-ratings.json' with {type:'json'};
 
 const textModel=(id,label,role,repo,revision,name,size,sha256,vramEstimateMb)=>({id,label,short:label,role,component:true,backend:'llama.cpp',repo,revision,dir:`text/${id}`,files:[{name,size,sha256}],quantization:name.match(/Q(?:4_K_M|6_K|8_0)/)?.[0]??'',license:repo.includes('gemma-3')?'Gemma':'Apache-2.0',languages:['en','de'],pipelines:['cascade'],vramEstimateMb,capabilities:{text:true},support:{status:'experimental',reason:'Local llama.cpp server; model-specific compatibility, speed and VRAM must be tested.'}});
 // One independent directory per edition. Some publishers use identical filenames.
@@ -56,3 +57,12 @@ export const TEXT_MODELS=[
  textModel('brain-gemma3-1b','Gemma 3 1B IT Q8_0','brain','ggml-org/gemma-3-1b-it-GGUF','f9c28bcd85737ffc5aef028638d3341d49869c27','gemma-3-1b-it-Q8_0.gguf',1069306368,'b205840c5dcef55078e37d344677869a714ffd42a4ae448c48dcfb52e4bb10d5',0),
  textModel('brain-smollm3-3b','SmolLM3 3B Q8_0','brain','ggml-org/SmolLM3-3B-GGUF','4965cb60b150737b68a0408c36aeefb65078f894','SmolLM3-Q8_0.gguf',3275574624,'8aa8cc74656137174a1988d993b00828e65a86fd68773412b632a75aa1373248',0),
 ];
+
+// Never assign another quantization's review to an untested download.
+for (const model of TEXT_MODELS) {
+  if (model.role !== 'dialog') continue;
+  const review = reviews.ratings.find(r => r.id === model.id && r.sha256 === model.files[0].sha256);
+  if (!review) continue;
+  const {scores, note} = review;
+  model.resources = {...model.resources, conversationReview:{scores, note}};
+}

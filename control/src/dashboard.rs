@@ -218,7 +218,8 @@ fn stage(s: &State, name: &str, glyph: &'static Icon, model: Option<&ModelRow>, 
         label.to_owned()
     } else if let Some(m) = model {
         match m.vram_estimate_mb {
-            Some(mb) if mb > 0 => format!("{} · ~{:.1} GB VRAM", m.label, mb as f32 / 1024.0),
+            Some(mb) if mb > 0 && m.loaded => format!("{} · ~{:.1} GiB VRAM", m.label, mb as f32 / 1024.0),
+            Some(mb) if mb > 0 => format!("{} · ~{:.1} GiB if loaded", m.label, mb as f32 / 1024.0),
             _ => m.label.clone(),
         }
     } else if !s.models_valid {
@@ -279,7 +280,7 @@ fn pipeline(s: &State) -> El {
                 .child(heading(&ICON_DUPLEX, "Voice pipeline"))
                 .child(el().grow(1.0))
                 .child(
-                    text(pipeline_label(s.uses_duplex()))
+                    text(if voice_roles::shared(s,"dialog") { "2-stage cascade" } else { pipeline_label(s.uses_duplex()) })
                         .font(type_::LABEL)
                         .color(muted()),
                 ),
@@ -333,6 +334,7 @@ fn pipeline(s: &State) -> El {
             .enumerate()
         {
             let rank = field.model_role().unwrap();
+            if rank == 1 && voice_roles::shared(s,"dialog") { continue; }
             let (name, glyph) = (field.label(), field.glyph(""));
             if i > 0 {
                 stages = stages.child(
@@ -348,6 +350,7 @@ fn pipeline(s: &State) -> El {
                 .copied()
                 .find(|m| m.active && role_rank(&m.role) == rank);
             stages = stages.child(stage(s, name, glyph, m, format!("overview-stage-{rank}")));
+            if rank==3 && voice_roles::lab(s).is_some(){ stages=stages.child(voice_roles::note(s)); }
         }
     }
     if !s.local.selected {
@@ -467,6 +470,7 @@ fn graph_card(s: &State) -> El {
     for model in cascade_components(s)
         .into_iter()
         .filter(|m| m.active && !matches!(role_rank(&m.role), 0 | 1 | 3))
+        .filter(|m| !(m.role=="brain" && voice_roles::shared(s,"brain")))
     {
         if first {
             panel = panel.child(rule());

@@ -1,6 +1,6 @@
 # Kiku desktop interface
 
-With a registered local runner, **Models → Kiku Lab** opens [experimental model cards](MODELS.md#kiku-lab). **Voices → Kiku Lab** shares their preset editor. Use **Add reference audio** on a compatible build to save and preview a local recording. Use **Live voices** to return to the active voice. A red text warning marks unfinished builds. Settings persist per Windows account. On compatible voices, **Use** saves the preset or recording for Discord and microphone Cascade calls. **Active** confirms the selection. **Overview → Voice** shows the current voice. Use **Saved references → Edit** to correct the transcript or name, and **Save & use** to activate the result. Choose a different voice under **Live voices** to switch back.
+With a registered local runner, **Voices → Lab voices** opens [experimental voice cards and presets](MODELS.md#kiku-lab). **Models → Lab builds** lists text experiments and the archive. Use **Add reference audio** on a compatible build to save and preview a local recording. Use **Live voices** to return to the active voice. A red text warning marks unfinished builds. Settings persist per Windows account. On compatible voices, **Use** saves the preset or recording for Discord and microphone Cascade calls. **Active** confirms the selection. **Overview → Voice** shows the current voice. Use **Saved references → Edit** to correct the transcript or name, and **Save & use** to activate the result. Choose a different voice under **Live voices** to switch back.
 
 The native Rust app uses Rune and wgpu, a native implementation of WebGPU. WGSL shaders draw the background, navigation highlight, buttons, menus, graph markers and color picker. Open it with `KIKU-CONTROL.cmd` after building the controller.
 
@@ -224,13 +224,13 @@ The icon in a page title matches the one in the sidebar. A vertical mark identif
 
 | Sidebar group | Pages |
 | --- | --- |
-| Workspace | Overview |
-| Discord | Call, [Moderation](#voice-moderation), [Chat](DISCORD.md#chat-and-recaps), [AI Actions](DISCORD-ACTIONS.md), [Gaming](DISCORD-SOCIAL.md#gaming), [Events](DISCORD-SOCIAL.md#events), [Soundboard](DISCORD-SOUNDBOARD.md) |
-| Companion | Voices, Brain, Personality, [Autonomy](AUTONOMY.md), [Relationships](DISCORD-SOCIAL.md#relationships), Kiku Waifu |
-| Tools | Models, Test Center |
+| Workspace | Overview, Call, Models, Voices |
+| Discord | [Moderation](#voice-moderation), [Chat](DISCORD.md#chat-and-recaps), [AI Actions](DISCORD-ACTIONS.md), [Gaming](DISCORD-SOCIAL.md#gaming), [Events](DISCORD-SOCIAL.md#events), [Soundboard](DISCORD-SOUNDBOARD.md) |
+| Companion | Brain, Personality, [Autonomy](AUTONOMY.md), [Relationships](DISCORD-SOCIAL.md#relationships), Kiku Waifu |
+| Tools | Test Center |
 | App | Settings, Logs |
 
-Below 670 px the sidebar becomes an icon rail. Hover over an icon to see its label. The pinned **Loaded models** shortcut opens the worker list in Test Center. The status strip keeps the stack estimate and Unload action visible and adds the model, call status and Refresh when space allows. Downloads remain visible across pages. During a call, unloading a required Cascade worker pauses replies. **Resume models** restores the selected stages and **Models** lets you choose replacements. [Connected call preview](../../docs/STUDIO.md#change-models-during-a-call)
+Scroll the sidebar for more pages. Settings, Logs and Loaded models stay pinned. Below 670 px the sidebar becomes an icon rail. Hover over an icon to see its label. The pinned **Loaded models** shortcut opens the worker list in Test Center. The status strip keeps the stack estimate and Unload action visible and adds the model, call status and Refresh when space allows. Downloads remain visible across pages. During a call, unloading a required Cascade worker pauses replies. **Resume models** restores the selected stages and **Models** lets you choose replacements. [Connected call preview](../../docs/STUDIO.md#change-models-during-a-call)
 
 Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrows beside the logo or press **Alt + Left** and **Alt + Right** to revisit a page or section. History stores up to 32 destinations for this session. Returning to a view does not repeat actions such as joining a call or starting a test. Returning to **Moderation** refreshes server data, preserves drafts for available servers and closes pending confirmations. **Settings** remembers its own last section.
 

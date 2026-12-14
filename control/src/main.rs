@@ -22,6 +22,8 @@ mod api_keys;
 mod channel_debug;
 mod speech_api;
 mod fish_voice;
+mod conversation_rating;
+mod voice_roles;
 use fish_voice::{DRAMA_MODEL, DRAMA_VOICE, S2_MODEL, S2_VOICE};
 mod moderation;
 mod integrations;
@@ -295,6 +297,7 @@ struct State {
     model_action_notice: String,
     model_choices: HashMap<String, String>,
     dialog_filter: DialogFilter,
+    rating_sort: Option<conversation_rating::Metric>,
     model_group_limits: HashMap<String, usize>,
     model_group_info: Option<String>,
     test_choices: HashMap<String, String>,
@@ -427,6 +430,7 @@ impl Default for State {
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
             dialog_filter: DialogFilter::All,
+            rating_sort: None,
             model_group_limits: HashMap::new(),
             model_group_info: None,
             test_choices: HashMap::new(),
@@ -1088,7 +1092,7 @@ fn tts_card(s: &State) -> El {
             }
         }
         for model in models {
-            if s.tts_choose && model["api"].is_object() { continue; }
+            if model["id"]=="kiku-lab" || (s.tts_choose && model["api"].is_object()) { continue; }
             if !s.tts_choose && model["id"].as_str() != Some(edit_model) { continue; }
             let id = model["id"].as_str().unwrap_or("").to_string();
             let selected = s.tts_view["model"].as_str() == Some(id.as_str());
@@ -1134,6 +1138,16 @@ fn tts_card(s: &State) -> El {
             if fish_voice::local_voice(&id) {
                 item = item.child(fish_voice::notice("tts",&id,&model["resources"],model["installed"].as_bool().unwrap_or(available),
                     model["runtimeReady"].as_bool(),model["external"] == true));
+            }
+            if let Some(row)=s.models.iter().find(|m|m.id==format!("tts-{id}")) {
+                if !model["api"].is_object() && !fish_voice::local_voice(&id) && row.vram_estimate_mb.is_some() {
+                    item=item.child(text(model_vram_label(row)).font(micro_tok()).color(muted()));
+                }
+                if row.active && available && !model["api"].is_object() && row.id!="tts-kiku-lab" && row.installed && row.runtime_ready!=Some(false) {
+                    let target=row.id.clone();
+                    item=item.child(model_action_button(s,&format!("voice-speed-{id}"),"Speed test",!s.joined && s.model_job["running"]!=true,
+                        move |st|run_model_job(st,"benchmark",&target)));
+                }
             }
             body = body.child(item.key(format!("voice-item-{id}")).transition(page_transition(!s.animations)));
         }
@@ -1357,6 +1371,9 @@ fn vram_text(s: &State) -> String {
 }
 
 fn model_text(s: &State) -> String {
+    if voice_roles::shared(s,"dialog") && let Some(m)=voice_roles::lab(s) {
+        return m.label.clone();
+    }
     let m = if s.snap.model.is_empty() { s.model } else { s.snap.model.as_str() };
     if m.is_empty() { "none".to_string() } else { m.to_string() }
 }
@@ -1576,6 +1593,8 @@ fn model_state(s: &State) -> (String, bool) {
         ("SWITCHING…".to_string(), true)
     } else if s.model_loading {
         ("LOADING…".to_string(), true)
+    } else if voice_roles::shared(s,"dialog") {
+        ("SHARED".to_string(),true)
     } else if s.model_loaded {
         ("IN VRAM".to_string(), true)
     } else {
@@ -1704,6 +1723,7 @@ fn stack_vram(s: &State) -> StackVram {
     } else {
         let mut rows = Vec::new();
         for role in [0, 1, 3] {
+            if role == 1 && voice_roles::shared(s,"dialog") { continue; }
             let matching: Vec<_> = s.models.iter().filter(|m| m.component && m.active && role_rank(&m.role) == role).collect();
             if matching.len() != 1 { return StackVram::Incomplete; }
             rows.push(matching[0]);
@@ -1863,15 +1883,15 @@ fn tab_icon(tab: Tab) -> &'static Icon {
 }
 
 fn sidebar_width(compact: bool, rail: bool) -> f32 {
-    if rail { 60.0 } else if compact { 172.0 } else { 208.0 }
+    if rail { 66.0 } else if compact { 188.0 } else { 226.0 }
 }
 
 fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El {
     // Keep Settings and Logs reachable even when the middle groups must scroll.
     let short = height < 1080.0;
     let minimal = height < 700.0;
-    let row_height = if height < 790.0 { 27.0 } else if height < 870.0 { 30.0 } else if height < 950.0 { 33.0 } else { 37.0 };
-    let group = || col().w_full().gap(if short { 1.0 } else { 3.0 });
+    let row_height = if minimal { 44.0 } else { 50.0 };
+    let group = || col().w_full().gap(4.0);
     let mut items = group();
     let mut app = group();
     for (index, &(caption, tabs)) in navigation::GROUPS.iter().enumerate() {
@@ -1881,7 +1901,7 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
                 section = section.child(el().w_full().h(1.0).my(if minimal { 1.0 } else { 5.0 }).fill(line()));
             }
         } else {
-            section = section.child(text(caption).font(rune::TextStyle::new(10.0, 650.0)).color(dim())
+            section = section.child(text(caption).font(rune::TextStyle::new(11.5, 650.0)).color(dim())
                 .px(12.0).pt(if short { 4.0 } else { 15.0 }).pb(if short { 1.0 } else { 5.0 }));
         }
         for tab in tabs { section = section.child(nav_item(*tab, s, rail, row_height, idle)); }
@@ -1912,7 +1932,7 @@ fn sidebar(s: &State, compact: bool, rail: bool, height: f32, idle: bool) -> El 
         .fill(panel()).border(1.0, line())
         .child(surface(s, Surface::Navigation, idle, "navigation-texture"))
         .child(if height < 770.0 { el().size(0.0, 0.0) } else { identity })
-        .child(col().key("sidebar-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(items))
+        .child(col().key("sidebar-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).scroll_edge_fade(10.0).child(items.py(6.0)))
         .child(app)
         .child(pressable(el().key("resident-nav").role("button").label("Loaded models").focusable(true).press_on_return().focus_ring(1.0,1.0,s.tint.accent())
             .on_hover_change(move |st:&mut State,inside,_| if rail { navigation::hint(st,"resident-nav",inside) })
@@ -2254,7 +2274,8 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     let call_matches = !s.joined || if s.resident_models["pipeline"].as_str().unwrap_or(pipeline_name(s.uses_duplex()))=="cascade" {
         cascade
     } else { !cascade || is_asr || is_embedding || m.id.starts_with("brain-") };
-    let use_enabled = ready && actionable && use_label != "Selected" && !busy_job && call_matches
+    let routed = matches!(m.role.as_str(), "dialog" | "brain") && voice_roles::shared(s, &m.role);
+    let use_enabled = !routed && ready && actionable && use_label != "Selected" && !busy_job && call_matches
         && !s.unload_pending && !s.model_switching && s.resident_models["unloadJob"]["running"]!=true;
     let can_benchmark = ready && actionable && !busy_job && !s.joined && !m.id.starts_with("tts-api-") && if is_asr { true } else if is_tts || is_embedding { m.active } else { m.loaded };
     let mut heading = row().w_full().items_start().gap(6.0)
@@ -2339,7 +2360,14 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     } else if m.support != "download-only" && !fish_voice::local_model(&m.id) {
         card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
     }
-    if same_download_family(&s.model_job,m) { card=card.child(download_card_status(s,m)); }
+    if routed {
+        card = card.child(text("Shared by the Lab voice · Change voice to use a dedicated model").font(type_::LABEL).color(muted()).w_full().max_lines(4));
+    }
+    let ranked = m.role == "dialog" && s.rating_sort.is_some();
+    if m.role == "dialog" { card = card.child(conversation_rating::card(s, m)); }
+    if same_download_family(&s.model_job,m) && (!ranked || s.model_job["id"] == m.id.as_str()) {
+        card=card.child(download_card_status(s,m));
+    }
     if m.id.starts_with("tts-api-") {
         card = card.child(text("Online speech · Charges may apply").font(micro_tok()).color(muted()).w_full());
     } else if fish_voice::local_model(&m.id) {
@@ -2551,7 +2579,7 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
         if !families.contains(&key) { families.push(key); }
     }
     let limit = *s.model_group_limits.get(title).unwrap_or(&6);
-    let shown: Vec<_> = sorted.into_iter().filter(|m| {
+    let shown: Vec<_> = sorted.iter().copied().filter(|m| {
         let key = model_family(&m.id).map(|(key, _, _)| key).unwrap_or(&m.id);
         families.iter().take(limit).any(|family| family == key)
     }).collect();
@@ -2581,7 +2609,7 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
             .child(pressable(info_button))
             .child(el().grow(1.0))
             .child(text(format!("{installed} installed")).font(micro_tok()).color(dim())));
-    if has_compact || has_moe {
+    if title == "Conversation" {
         let mut filters = row().w_full().gap(6.0).flex_wrap();
         for (key, label, option, visible) in [
             ("dialog-all", "All models", DialogFilter::All, true),
@@ -2594,7 +2622,10 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
                 .label(label).on_press(move |st: &mut State| st.dialog_filter = option)
                 .child(text(label).font(type_::LABEL).color(if active { base() } else { ink() }))));
         }
-        group = group.child(filters);
+        group = group.child(filters.child(el().grow(1.0)).child(conversation_rating::toggle(s)));
+        if let Some(metric) = s.rating_sort {
+            return group.child(conversation_rating::ranking(s, sorted, metric, pipeline, columns));
+        }
     }
     group = group.child(model_grid(s, shown.iter().copied(), cascade, pipeline, columns));
     if families.len() > limit {
@@ -2608,13 +2639,12 @@ fn model_group(s: &State, title: &str, kind: &str, symbol: &'static Icon, models
 /// Group the cascade library by responsibility instead of mixing every model
 /// into one long stack. The backing roster remains the source of all statuses.
 fn component_library(s: &State, columns: usize) -> El {
-    // The library shows every component, including future duplex-only adapters.
-    let mut components: Vec<_> = s.models.iter().filter(|m| m.component).collect();
+    // Voice downloads and presets live together under Voices. Routing rows are not downloads.
+    let mut components: Vec<_> = s.models.iter().filter(|m| m.component && role_rank(&m.role)!=3 && !m.id.starts_with("lab-shared-")).collect();
     components.sort_by(|a, b| role_rank(&a.role).cmp(&role_rank(&b.role)).then_with(|| a.label.cmp(&b.label)));
     let groups = [
         (0, Field::Recognition.label(), "STT", Field::Recognition.glyph("")),
         (1, Field::Conversation.label(), "Text model", Field::Conversation.glyph("")),
-        (3, Field::Voice.label(), "Text to speech", Field::Voice.glyph("")),
         (2, "Brain builder", "Text model", &ICON_BRAIN),
         (4, "Embeddings", "Embedding model", &ICON_EMBED),
         (5, "Other components", "Other", &ICON_MODELS),
@@ -2676,7 +2706,7 @@ fn models_card(s: &State, columns: usize) -> El {
             else { format!("{label} · {phase}…") };
         body=body.child(text(detail).font(type_::LABEL).color(muted()).w_full().max_lines(2).truncate());
     }
-    body=body.child(text(format!("{} · {}",pipeline_label(s.uses_duplex()),pipeline_hint(s.uses_duplex()))).font(type_::LABEL).color(dim()).w_full().max_lines(3))
+    body=body.child(text(if voice_roles::shared(s,"dialog") { "Speech recognition → Lab voice · Shared conversation".to_owned() } else { format!("{} · {}",pipeline_label(s.uses_duplex()),pipeline_hint(s.uses_duplex())) }).font(type_::LABEL).color(dim()).w_full().max_lines(3))
         .child(if s.uses_duplex() {
             card_inner("").child(models_list(s, columns)).child(component_library(s, columns))
         } else {
@@ -3639,7 +3669,7 @@ fn initial() -> State {
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -4144,6 +4174,8 @@ fn main() {
             ("api-keys", api_keys::preview),
             ("channel-debug",channel_debug::preview),
             ("voice-api", seed_voice_api),
+            ("dialog-ratings", conversation_rating::preview),
+            ("lab-routing", voice_roles::preview),
             ("compact-models", seed_compact_models),
             ("lfm3-models", seed_lfm3),
             ("moe-models", |s| {

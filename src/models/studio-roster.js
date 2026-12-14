@@ -61,6 +61,10 @@ export async function studioRoster({manager,power,asrModels,textModels,ttsVoices
   const textRows = textModels.list(bench);
   const labVoice = voices.models.find(m=>m.id==='kiku-lab' && voices.model===m.id);
   if (labVoice) {
+    const row=local.find(m=>m.voiceId==='kiku-lab');
+    if(row && labBackbone?.status) {
+      row.resources={...row.resources,labRouting:labBackbone.status()};
+    }
     for (const role of ['dialog','brain']) {
       if (!labBackbone?.active(role)) continue;
       for (const item of textRows) if (item.role===role) item.active=false;

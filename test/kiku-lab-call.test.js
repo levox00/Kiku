@@ -164,7 +164,9 @@ test('both local roles serve chat on the same warmed voice worker, then return t
     async load(id){loaded.push(id);}};
   const mux=new LabBackbone(voices,text,{ports:{dialog:0,brain:0}});
   t.after(()=>mux.close());
+  assert.deepEqual(mux.status(),{dialog:'fallback',brain:'fallback'});
   await mux.sync();
+  assert.deepEqual(mux.status(),{dialog:'shared',brain:'shared'});
   assert.deepEqual(stopped,['dialog','brain']);
   assert.deepEqual(loaded,[]);
   for(const role of ['dialog','brain']){
@@ -183,6 +185,40 @@ test('both local roles serve chat on the same warmed voice worker, then return t
   await mux.sync(undefined,true);
   assert.deepEqual(loaded,['chat','memory']);
   assert.equal(mux.routes.size,0);
+});
+
+test('failed Lab chat verification restores only the displaced local model',async t=>{
+  const {create}=lab(t,['dialog']);
+  const voices=create();
+  voices.selectLab(selection);
+  voices.labChat=async()=> '{"ok":false}';
+  const actions=[];
+  const text={selected:{dialog:'chat',brain:'memory'},running:new Map([['dialog',{}],['brain',{}]]),
+    async unload(role){actions.push('stop '+role);this.running.delete(role);},
+    async load(id){actions.push('load '+id);this.running.set('dialog',{id});}};
+  const mux=new LabBackbone(voices,text,{ports:{dialog:0,brain:0}});
+  t.after(()=>mux.close());
+  await mux.sync();
+  assert.deepEqual(actions,['stop dialog','load chat']);
+  assert.deepEqual(mux.status(),{dialog:'fallback',brain:'dedicated'});
+  assert.equal(mux.routes.size,0);
+  voices.stopWorker();
+});
+
+test('Lab keeps external roles untouched and detects a stale voice',async t=>{
+  const {create}=lab(t,['dialog','brain']);
+  const voices=create();
+  voices.selectLab(selection);
+  const text={selected:{},running:new Map(),async unload(){assert.fail('External worker');}};
+  const mux=new LabBackbone(voices,text,{externalBrain:true,ports:{dialog:0,brain:0}});
+  t.after(()=>mux.close());
+  assert.deepEqual(mux.status(),{dialog:'pending',brain:'external'});
+  await mux.sync();
+  assert.deepEqual(mux.status(),{dialog:'shared',brain:'external'});
+  assert.equal(mux.routes.size,1);
+  voices.state.lab={...voices.state.lab};
+  assert.equal(mux.active('dialog'),false);
+  voices.stopWorker();
 });
 
 test('a voice without verified roles never displaces a local text model',async t=>{

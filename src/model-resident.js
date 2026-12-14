@@ -87,7 +87,11 @@ export class ResidentModels {
     const current=this.live?.lease?.current, callActive=!!current&&!current.closed;
     const pipeline=current?.pipeline ?? this.pipeline();
     const roles=pipeline==='cascade'?['asr','dialog','tts']:['speech-to-speech'];
-    const requirements=roles.map(role=>{
+    // The text route shares the voice process and cannot be unloaded separately.
+    const sharedLab=models.some(m=>m.active && m.loaded && m.id==='tts-kiku-lab' &&
+      m.resources?.labRouting?.dialog==='shared') &&
+      models.some(m=>m.active && m.loaded && m.id==='lab-shared-dialog');
+    const requirements=roles.filter(role=>role!=='dialog'||!sharedLab).map(role=>{
       const selected=models.filter(m=>roleOf(m)===role&&m.active);
       if(selected.length!==1)return {role,id:null,label:null,state:'missing_selection'};
       const m=selected[0];

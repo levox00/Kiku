@@ -23,6 +23,22 @@ function fixture(){
 }
 const finish=async x=>{for(let n=0;n<100&&x.status().running;n++)await new Promise(r=>setTimeout(r,1));await new Promise(r=>setImmediate(r));return x.status();};
 
+test('a verified Lab dialogue route needs one voice worker and no extra dialogue process',async()=>{
+ const {instance,models,textModels,tts}=fixture();
+ const voice=models.find(m=>m.role==='tts');
+ Object.assign(voice,{id:'tts-kiku-lab',loaded:true,resources:{labRouting:{dialog:'shared'}}});
+ tts.workerModel='kiku-lab';
+ await textModels.unload('dialog');
+ const dialog=models.find(m=>m.role==='dialog');
+ Object.assign(dialog,{id:'lab-shared-dialog',loaded:true,vramEstimateMb:0});
+ const view=await instance.snapshot();
+ assert.deepEqual(view.requirements.map(m=>m.role),['asr','tts']);
+ assert.equal(view.models.filter(m=>m.role==='tts').length,1);
+ assert.ok(!view.models.some(m=>m.role==='dialog'));
+ voice.resources.labRouting.dialog='fallback';
+ assert.deepEqual((await instance.snapshot()).requirements.map(m=>m.role),['asr','dialog','tts']);
+});
+
 test('GPU process parser preserves unknown values and sums only real per-PID values',()=>{
  const m=parseGpuProcesses('100, 2048\n101, [N/A]\n100, 128\n200, N/A\n200, 300\n');
  assert.equal(m.get(100),2176);assert.equal(m.get(101),null);assert.equal(m.get(200),null);assert.equal(m.has(999),false);

@@ -18,7 +18,7 @@
 
 **[Getting started](#getting-started)** · [Setup and upgrades](docs/STUDIO.md#getting-started) · [Models and voices](VOICE-MODELS.md) · [Desktop tour](docs/STUDIO.md#desktop-tour) · [Release](https://github.com/levox00/Kiku/releases/latest)
 
-If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-lab) shows model sizes, memory ranges and speed measurements under **Models**. Open **Voices → Kiku Lab** to try a supported preset or [save your own reference recording](control/docs/MODELS.md#add-a-personal-reference-voice) with a compatible runner. Choose **Use** on a model card or **Save & use** after importing a recording to apply a compatible experimental voice to [Discord and microphone Cascade calls](control/docs/MODELS.md#use-a-lab-voice-in-calls). Previewing a voice leaves your call settings alone. The standard installation includes no research weights or Lab workers.
+If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-lab) lists text experiments and archived builds under **Models → Lab builds**. Open **Voices → Lab voices** to compare size, memory use and speed, try a supported preset or [save your own reference recording](control/docs/MODELS.md#add-a-personal-reference-voice) with a compatible runner. Choose **Use** on a model card or **Save & use** after importing a recording to apply a compatible experimental voice to [Discord and microphone Cascade calls](control/docs/MODELS.md#use-a-lab-voice-in-calls). Previewing a voice leaves your call settings alone. The standard installation includes no research weights or Lab workers.
 
 > **First call**
 >
@@ -43,7 +43,7 @@ cargo build --locked --manifest-path control/Cargo.toml
 
 1. Search for **Kiku Studio** in Windows Start or run `KIKU-CONTROL.cmd`. Without a token, select **Use microphone** on first launch. Studio remembers this choice and keeps the mic off until you start a conversation.
 2. For Discord only, create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak**. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
-3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). In **Models**, check the three stages – Nemotron 3.5 ASR Streaming 0.6B, Qwen3 0.6B and VoxCPM2. Allow extra time for the first reply while the models load.
+3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). Check Nemotron 3.5 ASR Streaming 0.6B and Qwen3 0.6B in **Models**, then VoxCPM2 in **Voices**. Allow extra time for the first reply while the models load.
 4. Choose a [local microphone](docs/STUDIO.md#local-microphone) in **Call**, or join a Discord voice channel and run `/join`. On Discord, use `/leave` to disconnect.
 
 **[Windows updates](control/docs/UI.md#studio-updates)** · Studio checks for stable GitHub releases at startup and hourly. Choose **Update now** to prepare a build, then **Restart and install**. Existing users can register the Start menu shortcut with `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` from the project folder.
@@ -121,6 +121,19 @@ To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model
 <summary>Avatar setup</summary>
 
 [![Kiku Waifu · Desktop tour](docs/media/kiku-waifu.png)](control/docs/KIKU_WAIFU.md#call-view)
+
+</details>
+
+### Compare conversation models
+
+In **Models → Conversation**, click **↓ Kiku rating** to rank individual downloads. Compare the overall score or choose **Speakers**, **Corrections**, **Facts** or **Dialogue**. Each review covers twelve replies across four scripted English group chats. Untested editions stay **Unrated**. [Read the scripts, scoring guide and results](docs/CONVERSATION-RATING.md).
+
+<details>
+<summary>Preview the ranking for 1–3B models</summary>
+
+![Studio ranking individual 1–3B downloads with four skill scores and a short review on each card](docs/media/kiku-ratings.png)
+
+Studio preview with simulated installation status and scores from isolated local model runs.
 
 </details>
 

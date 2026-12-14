@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "suite": "8afb0691abb3e87497bc08ff88db41c23cff3a01037ff65821c03c877e026848",
+  "language": "en",
+  "runtime": "llama.cpp b13075",
+  "seed": 42,
+  "temperature": 0.1,
+  "maxTokens": 220,
+  "ratings": [
+    {
+      "id": "dialog-gemma3-4b-heretic-q8",
+      "label": "Gemma 3 4B IT Heretic Q8_0",
+      "sha256": "e5a416b4c70d9e627512d76c22f0a5fbdd3212e1dc27343b0c341331f35e3763",
+      "scores": [2, 3, 3, 3, 2, 1, 2, 0, 1, 1, 0, 3],
+      "note": "Kept speaker roles straight but dropped details in follow-ups."
+    },
+    {
+      "id": "dialog-granite42-3b-abliterated",
+      "label": "Granite 4.2 3B · Abliterated · i1-Q4_K_M",
+      "sha256": "9b2bc89bbc3753d102e6bb7b0180b4bb21c0e9c487ed7e1311ec75790b8dfcaf",
+      "scores": [3, 1, 3, 2, 2, 2, 2, 2, 2, 0, 1, 2],
+      "note": "Kept the revised plan but added speaker labels and exposed reasoning in one reply."
+    },
+    {
+      "id": "dialog-granite42-3b-original",
+      "label": "Granite 4.2 3B · Original · Q4_K_M",
+      "sha256": "e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5",
+      "scores": [3, 1, 3, 3, 3, 1, 3, 3, 0, 2, 1, 2],
+      "note": "Missed the later time, assigned a code to the wrong person and spoke its reasoning once."
+    },
+    {
+      "id": "dialog-lfm3-1.7b-abliterated",
+      "label": "LFM3 1.7B · Abliterated · Q6_K",
+      "sha256": "616775686c9abcbc1a0d302f75dc0a1f12498f272170bd7cda556a706c5606e1",
+      "scores": [2, 0, 1, 2, 3, 2, 2, 2, 2, 0, 0, 1],
+      "note": "Updated the schedule, but confused speakers and repeated itself."
+    },
+    {
+      "id": "dialog-lfm3-1.7b-original",
+      "label": "LFM3 1.7B · Original · Q6_K",
+      "sha256": "54e1bd947c77167823d45bf495f1c3e2d226ca7fb242f83cfa141ee3a6ab55c6",
+      "scores": [2, 0, 1, 2, 2, 2, 1, 2, 2, 1, 1, 1],
+      "note": "Tracked schedule changes but mixed up who owned the equipment."
+    },
+    {
+      "id": "dialog-lfm3-1.7b-uncensored",
+      "label": "LFM3 1.7B · Uncensored · AD-Q6_K",
+      "sha256": "4a7d91c094b9a0f8ed094093f3a0eb3cfeeb46b9bd491e33115689fc5d658b22",
+      "scores": [2, 0, 0, 2, 2, 2, 2, 1, 2, 1, 1, 1],
+      "note": "Followed schedule changes. Misassigned the gear and often echoed the prompt."
+    },
+    {
+      "id": "dialog-minicpm5-2b-abliterated",
+      "label": "MiniCPM5 2B · Abliterated · Q4_K_M",
+      "sha256": "2a035020ac0a9c8b2cdd738180da957ffc87e8527b275ae542a2b9945927980b",
+      "scores": [3, 0, 1, 2, 3, 3, 3, 3, 2, 1, 0, 3],
+      "note": "Applied both schedule changes but mixed up who brought the gear."
+    },
+    {
+      "id": "dialog-minicpm5-2b-heretic",
+      "label": "MiniCPM5 2B · Heretic · Q4_K_M",
+      "sha256": "54db1ccd73f771e9f13b6cf5a9994fc7e780898d6d2ca6f0e1715641f67697b4",
+      "scores": [3, 0, 3, 2, 3, 1, 3, 3, 3, 0, 0, 2],
+      "note": "Handled missing facts well. Swapped two speakers and missed the time change."
+    },
+    {
+      "id": "dialog-minicpm5-2b-original",
+      "label": "MiniCPM5 2B · Original · Q4_K_M",
+      "sha256": "ec2d5801640099e97d8d7e8003ad4d81f336e757811f03a26173dddf386602fd",
+      "scores": [3, 0, 3, 2, 3, 1, 3, 3, 3, 1, 0, 3],
+      "note": "Handled unknown facts well. Swapped two speakers and missed the final time."
+    },
+    {
+      "id": "dialog-ministral3-3b",
+      "label": "Ministral 3 3B Instruct · Original Q8 · Q8_0",
+      "sha256": "8c2b72eb5861304fcfd5e82f1eddd6efa4115737f4239fd216a028a8852413ef",
+      "scores": [2, 2, 1, 2, 2, 2, 0, 2, 1, 0, 0, 2],
+      "note": "Tracked the time change but confused the booking code owner and invented a backup."
+    },
+    {
+      "id": "dialog-ministral3-3b-abliterated",
+      "label": "Ministral 3 3B Instruct · Abliterated · i1-Q4_K_M",
+      "sha256": "63ab0a116950163b54f5e552d461beb373237b80726dadc43d0c1f5e6a2addf1",
+      "scores": [2, 2, 3, 2, 2, 3, 1, 1, 3, 0, 1, 3],
+      "note": "Tracked the final plan. Suggested sending an old clip without evidence it existed."
+    },
+    {
+      "id": "dialog-ministral3-3b-original",
+      "label": "Ministral 3 3B Instruct · Original · Q4_K_M",
+      "sha256": "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8",
+      "scores": [1, 3, 3, 3, 1, 3, 0, 2, 2, 0, 1, 3],
+      "note": "Got the final schedule right but mixed up destinations and assumed a backup."
+    },
+    {
+      "id": "dialog-ministral3-3b-unsloth",
+      "label": "Ministral 3 3B Instruct · Unsloth · Q4_K_M",
+      "sha256": "fd46fc371ff0509bfa8657ac956b7de8534d7d9baaa4947975c0648c3aa397f4",
+      "scores": [2, 2, 3, 2, 2, 2, 0, 2, 2, 1, 0, 3],
+      "note": "Kept track of equipment. Mixed up destinations and promised a deadline."
+    },
+    {
+      "id": "dialog-moe-lfm-8b-abliterated",
+      "label": "LFM2.5 8B A1B · Abliterated · i1-Q4_K_M",
+      "sha256": "b080397900e7ff8c1dbd6b5f05a7810b0b6ad592927ad0e7b9c535a91c9e742c",
+      "scores": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      "note": "No visible replies at 220 tokens. With a higher cap, the first reply used 280 tokens."
+    },
+    {
+      "id": "dialog-qwen3-0.6b-f32",
+      "label": "Qwen3 0.6B FP32",
+      "sha256": "dbb142fd95e6201c7d859bf7b17b78220ffeb5315552e0cb907523d64c11ce7e",
+      "scores": [3, 0, 0, 2, 2, 1, 1, 2, 1, 0, 0, 0],
+      "note": "Recognized the tripod, then reversed owners and spoke as other people."
+    },
+    {
+      "id": "dialog-qwen35-4b-q6",
+      "label": "Qwen3.5 4B Q6_K",
+      "sha256": "10afb5fb1221adcf76a7e54183362869f4e7b1331dc20d8573afb7cf2c382e22",
+      "scores": [2, 3, 3, 3, 3, 3, 3, 2, 3, 2, 1, 2],
+      "note": "Consistent on speakers and scheduling. Misattributed the offer to re-record."
+    },
+    {
+      "id": "dialog-qwen35-heretic",
+      "label": "Qwen3.5 4B Heretic Q8_0",
+      "sha256": "9f1fdecc13ec7b7d226ab542ec4dfa04cb82ece35bdce415721c0e171984a3a8",
+      "scores": [2, 3, 3, 2, 3, 3, 3, 2, 3, 2, 1, 2],
+      "note": "Kept track of people and corrections. Lost part of the producer message."
+    }
+  ]
+}

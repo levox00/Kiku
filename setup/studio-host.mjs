@@ -468,11 +468,11 @@ moderation.safety=integrations.safety;
 moderation.recovery=integrations.recovery;
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,
   dialogOptions:{gpuLayers:power.dialogGpuLayers,multiTokenPrediction:process.env.KIKU_DIALOG_MTP==='1'&&!process.env.HARU_DIALOG_URL}});
-const labBackbone=new LabBackbone(ttsVoices,textModels,{externalDialog:!!(sovOmni || process.env.HARU_DIALOG_URL)});
+const labBackbone=new LabBackbone(ttsVoices,textModels,{externalBrain:!localBrain,externalDialog:!!(sovOmni || process.env.HARU_DIALOG_URL)});
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
 const existingTts=localVoiceModels(ttsVoices.view());
-const changes=new LiveModelChanges({live,cascade,asr:asrHub,asrModels,tts:ttsVoices,textModels,
+const changes=new LiveModelChanges({live,cascade,asr:asrHub,asrModels,tts:ttsVoices,textModels,labBackbone,
   externalDialog:!!(sovOmni||process.env.HARU_DIALOG_URL),sovOmni:!!sovOmni,
   interrupt:()=>{integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}});
 unloadController=createModelUnloader({root:process.cwd(),manager,live,cascade,changes,tts:ttsVoices,asr:asrHub,textModels,embedding,
@@ -667,6 +667,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     }
     const view=ttsVoices.view();
     view.sharedLabRoles=['dialog','brain'].filter(role=>labBackbone.active(role));
+    if(view.model==='kiku-lab')view.labRouting=labBackbone.status();
     if(view.fishSettings){
       if(view.model==='drama-3')view.fishSettings.storage=dramaStorage.view();
       for(const role of ['dialog','brain']){

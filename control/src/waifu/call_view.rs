@@ -567,6 +567,14 @@ mod tests {
             assert!(rt.state.tab == tab && !mode(&rt.state).detail);
             assert!(rt.presented("preview-avatar").is_none());
             assert!(rt.presented("preview-backdrop").is_none());
+            // The navigation keeps full-size rows during calls, even on short screens.
+            let pinned = rt.presented("Settings").unwrap().0;
+            rt.update(|_, tx| tx.scroll_into_view("Kiku Waifu"));
+            rt.frame(0.1);
+            rt.frame(0.6);
+            let [_, y, _, h] = rt.presented("Kiku Waifu").unwrap().0;
+            assert!(y > 0. && y + h <= pinned[1]);
+            assert_eq!(rt.presented("Settings").unwrap().0,pinned);
             click(&mut rt, "Kiku Waifu", 1.0);
             rt.update(|st, tx| {
                 sync(st, tx);

@@ -2,18 +2,24 @@
 
 ## Kiku Lab
 
-An interactive Windows installation with a trusted local preview runner shows **Models → Kiku Lab**. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Opening the Lab starts no downloads and sends no messages to Discord.
+An interactive Windows installation with a trusted local preview runner shows **Models → Lab builds** for text experiments and the archive. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Opening the Lab starts no downloads and sends no messages to Discord.
 
-Open **Voices → Kiku Lab** to choose a voice. **Models → Kiku Lab** also includes conversation models and an **Archive** for incomplete builds. The family tabs show the number of entries. Both views open the same **Voice presets** editor and remember the preset and GPU budget for each model. **Live voices** returns to the regular voice picker. A lab preview leaves the active voice unchanged. The Echo Studio shortcut opens Echo Tiny, which has its own presets.
+Open **Voices → Lab voices** to choose a voice and open **Voice presets**. The family tabs show the number of entries. Studio remembers the preset and GPU budget for each model. **Live voices** returns to the regular voice picker. A lab preview leaves the active voice unchanged. The Echo Studio shortcut opens Echo Tiny, which has its own presets.
 
-The **Backbone** line lists the roles a build can share. On the active Lab voice it shows the roles currently routed through the worker. **Voice only** means Kiku still needs a Conversation model. A shared role requires a compatible build and a successful runtime check.
+The **Backbone** line lists the roles a build can share. On the active Lab voice it shows the roles currently routed through the worker. **Voice only** means Kiku still needs a Conversation model. A shared role requires a compatible build and a successful runtime check. The voice must declare the role and answer the corresponding chat probe. A shared Conversation route releases the dedicated text worker and keeps the selected model as a fallback. Shared Brain alone still needs Conversation. A saved selection does not indicate allocated VRAM.
+
+**Overview** shows which roles share the voice. **Check on load** means validation is pending. **Dedicated fallback** means a separate worker is needed. **Loaded models** shows running workers. External endpoints are left alone.
+
+![Overview with a simulated Lab worker handling both speech synthesis and conversation](../../docs/media/lab-routing.png)
+
+This preview simulates a verified Conversation route. Tests used a simulated worker and local HTTP requests. It does not certify any installed voice as a chat model.
 
 ![Three Echo model cards comparing disk, memory, first token, first audio and RTF in a demonstration catalog](../../docs/media/kiku-lab.png)
 
 ### Use a Lab voice in calls
 
 1. Choose **Cascade** for a Discord call or a local microphone session.
-2. Open **Voices → Kiku Lab**. Each compatible card has a **Use** button for its last saved preset and GPU budget. To change either, open **Voice presets**. Fixed Echo Studio uses the installed local Drama 3 voice.
+2. Open **Voices → Lab voices**. Each compatible card has a **Use** button for its last saved preset and GPU budget. To change either, open **Voice presets**. Fixed Echo Studio uses the installed local Drama 3 voice.
 3. Read the red warning and select **Use**. The button changes to **Active**. The selection persists across restarts. You can also switch voices during a connected Cascade call. Kiku stops the previous reply and clears its queued audio.
 4. Choose another voice under **Live voices** to switch back. Exploring presets or generating a preview leaves the active voice unchanged. **Overview → Voice** follows the selected voice across both tabs. Conversation and Brain keep their existing models unless the voice worker passes the checks for that specific role.
 
@@ -21,7 +27,7 @@ Experimental workers can take a minute to load, use substantial GPU memory or fa
 
 ### Add a personal reference voice
 
-1. Open **Voices → Kiku Lab** or **Models → Kiku Lab** and choose **Voice presets** on a compatible card.
+1. Open **Voices → Lab voices** and choose **Voice presets** on a compatible card.
 2. Select **Add reference audio** and choose a local recording you have permission to use. Choose a file up to 20 MB. **Start at** accepts seconds, including fractions. **Preview clip** plays up to ten seconds starting there. Choose a section with at least two seconds of clear speech from one speaker. The local Fish runner detects the format from the recording and converts it to mono 44.1 kHz PCM. Common inputs include WAV, MP3, FLAC, M4A and Ogg.
 3. Enter a voice name and the exact words in the selected clip. **Save reference** adds it to **Saved references**. **Save & use** also activates it for calls. The first import can take several seconds. The selected reference becomes available to compatible Lab models on this Windows account.
 4. Type a short sentence and choose **Generate sample**, then **Play sample**. **Play reference** plays the saved recording. Choose a built-in preset to switch back. Each model remembers its choice.
@@ -78,9 +84,15 @@ The local runner reads a single UTF-8 JSON object from standard input with `vers
 
 **Related documentation:** [PIPELINES.md](PIPELINES.md) (`which roles a pipeline needs`), [BRIDGE.md](BRIDGE.md) (`activate endpoint`), [UI.md](UI.md) (`model cards`), [ROADMAP.md](ROADMAP.md).
 
-Open **Models** from Overview or the Tools group in the sidebar to browse the library. In cascade mode, the first three groups match the selectors in Test Center. The microphone marks **Speech recognition**, the speech bubble marks **Conversation** and the speaker marks **Voice**. Brain and embedding components follow those groups.
+Open **Models** from Overview or the Workspace group in the sidebar. In Cascade, the microphone marks **Speech recognition** and the speech bubble marks **Conversation**. Brain and embedding components follow those groups. Open **Voices** to download local voices, configure an API or change the voice preset.
 
 Use **Loaded models** in the library to inspect running workers and available unload actions in Test Center. Use **Models** there to return to the library.
+
+## Conversation ratings
+
+**Models → Conversation → ↓ Kiku rating** orders the current filter by overall score. Choose a skill to rank by its score out of nine. Ties use the overall score, then the model label and ID. A tested zero appears above **Unrated**. Studio matches each review to the catalog ID and GGUF checksum. Other quantizations keep their own results.
+
+The scores ship with the catalog. Opening the ranking starts no inference or downloads. The tests cover English group dialogue with scripted speakers. They do not measure voice quality, latency, memory retrieval or Discord audio. [Review the scenarios and scores](../../docs/CONVERSATION-RATING.md).
 
 ## Small conversation models
 
