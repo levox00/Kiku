@@ -43,7 +43,7 @@ export class AsrHub {
   get chunkBytes() { return (this.chunkMs ?? (this.fastEndpointEnabled ? ASR_FAST_CHUNK_MS : ASR_CHUNK_MS)) * BYTES_PER_MS; }
   get cpuParakeet() {
     return this.backend === 'speech.cpp' && this.device === 'cpu' &&
-      /(?:^|[\\/])parakeet-tdt-0\.6b-v3(?::q8_0|-q8_0\.gguf)$/i.test(this.model);
+      /(?:^|[\\/])parakeet-tdt-0\.6b-v3(?::(?:q8_0|f16)|-(?:q8_0|f16)\.gguf)?$/i.test(this.model);
   }
   cohereConfig(id) {
     if (!this.cpuParakeet) return null;

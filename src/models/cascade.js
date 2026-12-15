@@ -15,15 +15,15 @@ const BRAIN_PORT = 8082;
 
 // Depth-limited walk of the speech.cpp cache: the hash folder is chosen by the
 // runtime, so only the GGUF name is matched.
-export function findAsrGguf(dir, { readdir = readdirSync, exists = existsSync, depth = 4 } = {}) {
+export function findAsrGguf(dir, { readdir = readdirSync, exists = existsSync, match = () => true, depth = 4 } = {}) {
   if (!dir || depth < 0) return null;
   let entries;
-  try { entries = readdir(dir, { withFileTypes: true }); } catch { return exists(dir) ? dir : null; }
+  try { entries = readdir(dir, { withFileTypes: true }); } catch { return exists(dir) && match(dir) ? dir : null; }
   const files = [];
   for (const entry of entries) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) { const found = findAsrGguf(path, { readdir, exists, depth: depth - 1 }); if (found) files.push(found); }
-    else if (/\.gguf$/i.test(entry.name) && /parakeet/i.test(entry.name) && /tdt/i.test(entry.name) && /0\.6b/i.test(entry.name)) files.push(path);
+    if (entry.isDirectory()) { const found = findAsrGguf(path, { readdir, exists, match, depth: depth - 1 }); if (found) files.push(found); }
+    else if (/\.gguf$/i.test(entry.name) && /parakeet/i.test(entry.name) && /tdt/i.test(entry.name) && /0\.6b/i.test(entry.name) && match(path)) files.push(path);
   }
   return files.sort((a, b) => (/q8_0/i.test(b) ? 1 : 0) - (/q8_0/i.test(a) ? 1 : 0))[0] ?? null;
 }
@@ -46,7 +46,8 @@ const sameModel = (configured, name) => {
 export async function cascadeComponents({ root = process.cwd(), env = process.env, settings = {}, exists = existsSync, readdir = readdirSync, fetchImpl = globalThis.fetch, piperExe = '' } = {}) {
   const localAppData = env.LOCALAPPDATA || (env.USERPROFILE ? join(env.USERPROFILE, 'AppData', 'Local') : '');
   const speechModels = localAppData ? join(localAppData, 'speech.cpp', 'models') : '';
-  const asrPath = speechModels ? findAsrGguf(speechModels, { readdir, exists }) : null;
+  const asrPath = speechModels ? findAsrGguf(speechModels, { readdir, exists,
+    match: path => /-q8_0\.gguf$/i.test(path) }) : null;
   const modelsDir = join(root, 'Brain_Cascade_Starter', 'models');
   const dialogPath = join(modelsDir, 'dialog', DIALOG_MODEL + '.gguf');
   const brainPath = join(modelsDir, 'brain', BRAIN_MODEL + '.gguf');

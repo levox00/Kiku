@@ -5,7 +5,7 @@ import {TestStudio} from '../src/test-studio.js';
 import {test} from 'node:test';
 import {ASR_MODELS as speechRecognitionCatalog} from '../src/models/asr-catalog.js';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,truncateSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {AsrModels} from '../src/models/asr-manager.js';
@@ -171,4 +171,32 @@ test('configured benchmark uses the same decoder for a local recording without a
  assert.notEqual(f.calls[0].args.at(-1),source);
  assert.equal(existsSync(f.calls[0].args.at(-1)),false);
  assert.equal(existsSync(source),true);
+});
+
+test('Parakeet v3 F16 and Q8 use distinct cached weights and preserve the selected precision after restart',async t=>{
+  const {root,manager,hub,exe}=fixture(t);
+  const cache=join(root,'speech.cpp','models','hash');
+  mkdirSync(cache,{recursive:true});
+  const reopen=()=>new AsrModels({root,manager,hub,exe,env:{LOCALAPPDATA:root}});
+  const q8='asr-parakeet-v3',f16=q8+'-f16';
+  const spec=id=>speechRecognitionCatalog.find(m=>m.id===id);
+  const add=id=>{
+    const f=spec(id).files[0],file=join(cache,f.name);
+    writeFileSync(file,'');truncateSync(file,f.size);
+    return file;
+  };
+  const full=add(f16),pool=reopen();
+  assert.equal(pool.path(spec(q8)),null);
+  assert.equal(pool.path(spec(f16)),full);
+  assert.equal(spec(f16).quantization,'F16');
+  const quantized=add(q8);
+  assert.equal(pool.path(spec(q8)),quantized);
+  await pool.load(f16);
+  hub.model='';
+  const restored=reopen();
+  assert.equal(hub.model,full);
+  assert.deepEqual(restored.list().filter(m=>m.active).map(m=>m.id),[f16]);
+  truncateSync(full,4);
+  assert.equal(restored.path(spec(f16)),null);
+  assert.equal(restored.path(spec(q8)),quantized);
 });

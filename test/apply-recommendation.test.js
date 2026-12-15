@@ -4,7 +4,7 @@ import {startControlBridge} from '../setup/control-bridge.mjs';
 import {studioRoster} from '../src/models/studio-roster.js';
 import {createRecommendationHandler} from '../src/recommendation-service.js';
 import assert from 'node:assert/strict';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync} from 'node:fs';
+import {truncateSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {AsrHub} from '../src/asr.js';
@@ -27,7 +27,8 @@ function fixture(t) {
   }
   const manager = {dataDir,dirFor:m=>join(root,'models',m.dir)};
   const exe = write('speech.exe');
-  const weights = write('speech.cpp/models/parakeet-tdt-0.6b-q8_0.gguf');
+  const weights = write('speech.cpp/models/parakeet-tdt-0.6b-v3-q8_0.gguf');
+  truncateSync(weights,668107680);
   write('vendor/llama.cpp/llama-server.exe');
   write('data/cascade-text-models.json',JSON.stringify({dialog:'dialog-qwen35-4b-q6',brain:'brain-qwen35-2b-q6'}));
   const reference = write('data/tts-references/authorized.wav');

@@ -3,7 +3,7 @@ import {promisify} from 'node:util';
 import {existsSync,readFileSync,statSync,mkdirSync,writeFileSync,openSync,readSync,closeSync} from 'node:fs';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {checkLocalAudioPath,inspectAudio,normalizeAudio} from '../audio.js';
-import {join,resolve} from 'node:path';
+import {basename,join,resolve} from 'node:path';
 import {ASR_MODELS} from './asr-catalog.js';
 import {safeChildEnv} from '../safe-child-env.js';
 import {findAsrGguf} from './cascade.js';
@@ -86,7 +86,14 @@ export class AsrModels {
       }catch{return null;}
     }
     const local=join(this.manager.dirFor(m),m.files[0].name);try{if(statSync(local).size===m.files[0].size)return local;}catch{}
-    if(m.id==='asr-parakeet-v3'){const base=this.env.LOCALAPPDATA?join(this.env.LOCALAPPDATA,'speech.cpp','models'):'';return findAsrGguf(base)||null;}return null;}
+    if (!this.env.LOCALAPPDATA || !['asr-parakeet-v3','asr-parakeet-v3-f16'].includes(m.id)) return null;
+    const base=join(this.env.LOCALAPPDATA,'speech.cpp','models');
+    const file=m.files[0];
+    return findAsrGguf(base,{match:path=>{
+      if (basename(path).toLowerCase()!==file.name.toLowerCase()) return false;
+      try { return statSync(path).size===file.size; } catch { return false; }
+    }});
+  }
   list(bench={}){
     return ASR_MODELS.map(m=>{
       const path=this.path(m);

@@ -258,7 +258,8 @@ of these optional components.
 - In Semi-full-duplex, load a compatible speech model to switch or resume.
   Change the architecture, run tests and apply entire setups between calls.
 - Native Nemotron accepts a single live microphone. Select Parakeet v3
-  for multiple speakers. The older Nemotron Q8 version uses speech.cpp.
+  for multiple speakers. **Models → Speech recognition** offers [Parakeet v3 for speech.cpp](https://huggingface.co/sakasegawa/parakeet-tdt-0.6b-v3-GGUF) in Q8_0 (668 MB) and F16 (1.26 GB). Both use CPU recognition on speech segments. Download and select the precision you want. Installing another variant leaves your current choice in place. The older Nemotron Q8 version uses speech.cpp.
+- Both Parakeet files passed an isolated CPU transcription check on the same 5.17-second English clip. This check covers loading and transcription. It does not measure live Discord latency or compare recognition accuracy.
 - With native Nemotron, Kiku can privately generate text and prepare the
   first sentence for a solo speaker. It needs a Studio-managed dialogue
   model and a local Brain endpoint. The recognizer considers silence,

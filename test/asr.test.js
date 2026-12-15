@@ -606,3 +606,10 @@ test('caption snapshots replace partial words while deltas append and only the f
   await tick();
   assert.deepEqual(finals,[['a','My band plays jazz.'],['b','On Fridays.']]);
 });
+
+test('CPU Parakeet recognizes both v3 precisions for continuation detection',()=>{
+  for (const model of ['parakeet-tdt-0.6b-v3','parakeet-tdt-0.6b-v3:q8_0','D:/models/parakeet-tdt-0.6B-v3-F16.gguf']) {
+    assert.equal(new AsrHub({model,device:'cpu'}).cpuParakeet,true);
+    assert.equal(new AsrHub({model,device:'vulkan'}).cpuParakeet,false);
+  }
+});
