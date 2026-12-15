@@ -560,3 +560,46 @@ test('cascade playout feeds long generated audio without dropping frames and abo
     assert.equal(await task, false);
   } finally { clearInterval(drain); await f.calls.stop(s,'test'); }
 });
+
+test('server mute pauses a joined guest until allowed, leaving or opting out cancels resume',async t=>{
+  let allowed=true;
+  const f=fixture(t,{canListen:id=>id==='20'||allowed});
+  const guest={...f.i,user:{id:'21'}};
+  const voice={channelId:'30',serverMute:false};
+  f.ch.guildId='10';
+  f.ch.members.set('21',{id:'21',user:{id:'21',bot:false},guild:{id:'10'},voice});
+  f.client.guilds={cache:new Map([['10',{channels:{cache:new Map([['30',f.ch]])}}]])};
+  const update=(serverMute,channelId='30')=>{
+    const old={...voice};
+    Object.assign(voice,{channelId,serverMute});
+    f.client.emit('voiceStateUpdate',old,{...voice,guild:{id:'10'},id:'21'});
+  };
+  await f.calls.handle(f.i);
+  await f.calls.handle(guest);
+  const s=f.calls.lease.current;
+  const first=s.mics.get('21');
+  assert.ok(first);
+  update(true);
+  assert.ok(first.subscription.destroyed);
+  allowed=false;
+  update(false);
+  assert.equal(s.mics.has('21'),false);
+  allowed=true;
+  f.calls.syncProfiles();
+  assert.equal(s.mics.get('21').automatic,false);
+  update(true);
+  update(false);
+  assert.equal(s.mics.get('21').automatic,false);
+  update(true);
+  update(true,null);
+  update(false);
+  assert.equal(s.mics.has('21'),false);
+  await f.calls.handle(guest);
+  update(true);
+  await f.calls.handle({...guest,commandName:'leave'});
+  f.calls.listenEveryone=()=>true;
+  update(false);
+  assert.ok(s.profileOptOut.has('21'));
+  assert.equal(s.mics.has('21'),false);
+  assert.ok(s.mics.has('20'));
+});

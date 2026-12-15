@@ -1,6 +1,7 @@
 // Studio host with opt-in Haru live calls; no recording persistence.
 import { LabBackbone } from '../src/models/lab-backbone.js';
 import { Client, Events, GatewayIntentBits, ChannelType, PermissionFlagsBits, Options, Partials, Status } from 'discord.js';
+import { discordGatewayOptions } from './discord-gateway.mjs';
 import * as voice from '@discordjs/voice';
 import { Opus } from '../src/opus.js';
 const {AudioPlayerStatus, VoiceConnectionStatus, joinVoiceChannel, getVoiceConnection, createAudioPlayer, createAudioResource, StreamType, entersState}=voice;
@@ -156,7 +157,10 @@ const backend={
 const intents=[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates,GatewayIntentBits.GuildMessages,GatewayIntentBits.GuildExpressions];
 if(process.env.KIKU_DISCORD_PRESENCES==='1')intents.push(GatewayIntentBits.GuildPresences);
 if(process.env.KIKU_DISCORD_CONTENT==='1')intents.push(GatewayIntentBits.MessageContent);
-const client=new Client({intents,allowedMentions:{parse:[]},partials:[Partials.Message],
+const client=new Client({intents,...discordGatewayOptions({localOnly,onFailure:()=>{
+  console.error('[Discord] Rust gateway stopped. Reconnect the bot from Studio.');
+  void shutdown(1);
+}}),allowedMentions:{parse:[]},partials:[Partials.Message],
   makeCache:Options.cacheWithLimits({...Options.DefaultMakeCacheSettings,MessageManager:0})});
 const operators=new Set(ids.split(',').map(id=>id.trim()).filter(Boolean));let active=false,closing=false,previewConnection=null,directModelOperations=0;
 async function directModelOperation(run){

@@ -36,6 +36,15 @@ test('Windows launchers handle a fresh checkout and start without a fixed quanti
 const config='DISCORD_TOKEN=fixture.not.a.real.token\nDISCORD_GUILD_ID=123456789012345678\nDISCORD_OPERATOR_IDS=123456789012345679, 123456789012345680\n';
 function fixture(t,content=config){const root=mkdtempSync(join(tmpdir(),'haru-config-test-'));t.after(()=>rmSync(root,{recursive:true,force:true}));mkdirSync(join(root,'setup'));writeFileSync(join(root,'setup','studio-host.mjs'),'');if(content!==null)writeFileSync(join(root,'.env'),content);return root;}
 test('installer config: single .env supports BOM, quotes, spaces in paths and operator IDs',t=>{const root=fixture(t,'\uFEFF'+config+'HF_TOKEN="fixture-hf"\nBOT_ENTRY="my bot.mjs"\n');writeFileSync(join(root,'my bot.mjs'),'');const c=loadConfig(root);assert.equal(c.token,'fixture.not.a.real.token');assert.equal(c.hf,'fixture-hf');assert.equal(c.operators.length,2);assert.equal(c.entry,join(root,'my bot.mjs'));});
+test('Rust gateway is limited to the bundled Discord host',t=>{
+  const env=config+'KIKU_RUST_BOT=1\n';
+  const root=fixture(t,env);
+  assert.equal(loadConfig(root).cascadeOverrides.KIKU_RUST_BOT,'1');
+  assert.equal(loadConfig(root,{local:true}).cascadeOverrides.KIKU_RUST_BOT,undefined);
+  writeFileSync(join(root,'custom.mjs'),'');
+  writeFileSync(join(root,'.env'),env+'BOT_ENTRY=custom.mjs\n');
+  assert.equal(loadConfig(root).cascadeOverrides.KIKU_RUST_BOT,undefined);
+});
 test('installer config: default bundled host resolves without an entry setting',t=>{const root=fixture(t);assert.equal(loadConfig(root).entry,join(root,'setup','studio-host.mjs'));});
 test('Discord options pass only the declared intent and local vision options to the host', t=>{
   const root=fixture(t,config+'KIKU_VISION_MODEL=demo\nKIKU_DISCORD_PRESENCES=1\nKIKU_DISCORD_CONTENT=0\nKIKU_VISION_URL=http://127.0.0.1:8089/v1/chat/completions\nKIKU_DISCORD_EXTRA=unused\n');

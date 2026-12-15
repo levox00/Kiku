@@ -35,13 +35,13 @@ export function liveProfile(snapshot,group=false,callerName=''){
 // Testable, explicit lease: only one live conversation; released after teardown.
 export class LiveLease {
   constructor(){this.current=null;}
-  begin(guildId,owner,channelId,group=false){ensure(!this.current,'Kiku is already in a call.');const s={guildId,owner,channelId,group,mics:new Map(),profileOptOut:new Set(),state:'Connecting',startedAt:Date.now(),closed:false};this.current=s;return s;}
+  begin(guildId,owner,channelId,group=false){ensure(!this.current,'Kiku is already in a call.');const s={guildId,owner,channelId,group,mics:new Map(),profileOptOut:new Set(),pausedGuests:new Set(),state:'Connecting',startedAt:Date.now(),closed:false};this.current=s;return s;}
   release(s){if(this.current===s)this.current=null;}
 }
 export class LiveCalls {
   constructor({client,studio,voice,OpusScript,python,isOperator=()=>false,previewBusy=()=>false,unloadBusy=()=>false,channelFor,spawnImpl=spawn,activateModel=null,asr=null,cascade=null,moderation=null,brainContext=null,ensureCascadeModels=null,ensureSharedBrain=null,canListen=()=>true,listenEveryone=()=>false,channelDebug=null,onConsent=null,onProfilesChanged=null,notifyBrain=null,log=console.log}){
     Object.assign(this,{client,studio,voice,OpusScript,python,isOperator,previewBusy,unloadBusy,channelFor,spawnImpl,activateModel,asr,cascade,moderation,brainContext,ensureCascadeModels,ensureSharedBrain,canListen,listenEveryone,channelDebug,onConsent,onProfilesChanged,notifyBrain,log});this.lease=new LiveLease();this.closing=false;
-    this.onVoiceState=(old,next)=>{const s=this.lease.current;if(!s||s.closed||next.guild.id!==s.guildId)return;
+    this.onVoiceState=(old,next)=>{const s=this.lease.current;if(!s||s.local||s.closed||next.guild.id!==s.guildId)return;
       if(next.id===s.owner&&(next.channelId!==s.channelId||next.serverMute)){this.stop(s,'Caller left or was server-muted.');return;}
       if(next.id===this.client.user.id){
         // Log the raw transition: a stale disconnect echo from an earlier session
@@ -72,7 +72,12 @@ export class LiveCalls {
         this.cascade.beginSession({sessionId:'discord:'+s.guildId+':'+s.startedAt+':group',
           guildId:s.guildId,ownerId:s.owner,group:true,participants:[]});
       }
-      if(s.mics.has(next.id)&&(next.channelId!==s.channelId||next.serverMute))this.detachMic(s,next.id);
+      // A server mute pauses an explicit /join only while the guest stays in this channel.
+      if(next.channelId!==s.channelId)s.pausedGuests.delete(next.id);
+      if(s.mics.has(next.id)&&(next.channelId!==s.channelId||next.serverMute)){
+        if(s.group&&next.channelId===s.channelId&&!s.mics.get(next.id).automatic)s.pausedGuests.add(next.id);
+        this.detachMic(s,next.id);
+      }
       if(s.group&&next.channelId===s.channelId&&!next.serverMute&&
         (old.channelId!==next.channelId||old.serverMute))this.syncProfiles(s,undefined,next.id);
     };
@@ -102,8 +107,9 @@ export class LiveCalls {
           if(mic)mic.profileActive=false;
           continue;
         }
-        if(!mic && auto && id!==s.owner && s.connection?.receiver && !this.studio.store.profileRevoked?.(s.guildId+':'+id,id)){
-          this.attachMic(s,id,true);
+        const resume=s.group&&!this.callerOnlyAsr&&s.pausedGuests?.has(id);
+        if(!mic && (auto||resume) && id!==s.owner && s.connection?.receiver && !this.studio.store.profileRevoked?.(s.guildId+':'+id,id)){
+          this.attachMic(s,id,!resume);
           continue;
         }
         if(mic&&!mic.profileActive)this.activateMicProfile(s,id,mic,true);
@@ -384,6 +390,7 @@ export class LiveCalls {
       const again=this.channelFor(i);
       ensure(this.lease.current===current&&!current.closed&&again?.id===current.channelId&&again.members.has(i.user.id),'The call changed. Use /join again.');
       ensure(!current.swapping,'Wait for the model change to finish, then use /join again.');
+      ensure(!again.members.get(i.user.id)?.voice?.serverMute,'You are server-muted. Try /join after you are unmuted.');
       if(!current.mics.has(i.user.id))this.attachMic(current,i.user.id);
       return 'Kiku can hear you now. Use /leave to stop sharing your microphone.'+moderation;
     }
@@ -399,8 +406,9 @@ export class LiveCalls {
     return 'Kiku is connected. Just talk naturally! Use /leave to disconnect.'+moderation+(group?groupNotice():'')+(warn?' '+warn:'')+(started?.degradedNote?' '+started.degradedNote:'');
   }  async leave(i){
     const s=this.lease.current;if(!s||s.local)return 'Kiku is not in a call.';
-    if(s.guildId===i.guildId&&s.owner!==i.user.id&&(s.mics.has(i.user.id)||
+    if(s.guildId===i.guildId&&s.owner!==i.user.id&&(s.mics.has(i.user.id)||s.pausedGuests.has(i.user.id)||
       (!mayStop(s,i,this.isOperator)&&s.group&&i.member?.voice?.channelId===s.channelId))){
+      s.pausedGuests.delete(i.user.id);
       s.profileOptOut.add(i.user.id);
       this.detachMic(s,i.user.id);
       this.onProfilesChanged?.(s.guildId);
@@ -427,6 +435,7 @@ export class LiveCalls {
     const member=this.client.guilds?.cache?.get(s.guildId)?.members?.cache?.get(user),account=this.client.users?.cache?.get(user),name=member?.displayName||account?.globalName||account?.username||'';
     m.name=name;
     m.automatic=automatic;
+    s.pausedGuests?.delete(user);
     s.profileOptOut?.delete(user);
     try{this.activateMicProfile(s,user,m);}catch{this.log('[Live] Participant profile unavailable.');}
     const failed=()=>{if(s.closed||s.mics.get(user)!==m)return;if(user===s.owner)this.stop(s,'Discord microphone stream failed.');else this.detachMic(s,user);};

@@ -170,6 +170,8 @@ In **Models → Conversation → Mixture of Experts**, choose a family and compa
 
 ### Discord integrations
 
+The [optional Rust gateway](bot/README.md) handles Discord connections and reconnects. Studio keeps the same slash commands, moderation, voice playback and call controls. The default installation needs no extra build.
+
 Describe how Kiku should speak in [Personality → Character](docs/STUDIO.md#persona-prompt). Save your own words or ask an installed Conversation model for a local rewrite. You can compare the suggestion with your draft before saving.
 
 Give the bot a different name and picture in each server under [Personality → Server profile](docs/STUDIO.md#server-profile). Turn on **Use Discord name in conversations** to have the bot introduce itself by that server’s nickname and respond to it in calls. You can keep the same character and voice across servers.
