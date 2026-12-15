@@ -155,6 +155,13 @@ pub fn brain_snapshot(scope: &str, users: &str, limit: usize) -> Result<serde_js
     get_quick(&format!("/api/brain/snapshot?{query}"))
 }
 
+pub fn brain_captions() -> Option<serde_json::Value> {
+    let mut context = String::new();
+    configured_brain_context(&mut context);
+    if !context.is_empty() { return None; }
+    get_quick("/api/brain/live").ok().filter(|v| v["ok"] == true)
+}
+
 pub fn brain_queue() -> Option<String> {
     let mut context = String::new();
     configured_brain_context(&mut context);

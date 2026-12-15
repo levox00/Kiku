@@ -537,6 +537,8 @@ The host removes trace files older than seven days at startup and periodically w
 
 ### Memory folders
 
+During a call, [Live captions](../control/docs/UI.md#live-captions) shows recent speech below the graph. The temporary view is separate from stored memory. A new review proposal can appear several seconds after the speaker finishes. A late result may arrive after the matching caption has expired, in which case the graph can update without a thread.
+
 **Branches** gives each person an area around Kiku. Folders and individual memories expand outwards into that area. When labels compete for space, zoom in or select a node. Use **Graph controls → Layout** to switch views. Pinned nodes keep their position and may still overlap.
 
 Select a person in **Brain** to see their largest topics first. Open a folder

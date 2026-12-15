@@ -33,7 +33,7 @@ fn write_preference(name: &str, value: &str) -> Option<()> {
 }
 
 impl Tint {
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         let trimmed = value.trim();
         let digits = trimmed.strip_prefix('#').unwrap_or(trimmed);
         if digits.len() != 6 || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {

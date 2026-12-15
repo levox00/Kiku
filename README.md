@@ -106,6 +106,10 @@ With **Listen to everyone** on, Kiku automatically processes eligible participan
 
 To investigate missed or repeated replies, open **Settings → Debug**. [Channel debugging](docs/STUDIO.md#channel-debugging) is off by default. It records local text and playback events for participating speakers in Discord Cascade calls.
 
+Open **Brain** during a call to follow live captions and see whether Kiku can access memory for the current audience. A thread links a caption to its speaker when Brain returns matching evidence. [How live captions work](control/docs/UI.md#live-captions) · [Watch the 18-second Studio demo](https://github.com/levox00/Kiku/releases/download/v0.50.0/Kiku-Brain-Live.mp4)
+
+[![Studio demo with a caption connected to Mika and the Interests and Art folders](docs/media/kiku-brain-live.png)](docs/media/kiku-brain-live.png)
+
 In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. The activity bar shows pending or stalled transcripts for the desktop profile. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 
 <details>

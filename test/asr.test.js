@@ -588,3 +588,21 @@ test('worker redelivery is idempotent by stream and item, never by words or spea
   assert.equal(seen.length,6);
   assert.equal(new Set(seen.map(s=>s.externalId)).size,6);
 });
+
+test('caption snapshots replace partial words while deltas append and only the final enters dialogue',async t=>{
+  const spawn=fakeSpawn(),drafts=[],finals=[];
+  const h=hub(null,spawn,{onCaption:r=>drafts.push([r.itemKey,r.text]),onFinal:r=>finals.push([r.itemKey,r.text])});
+  t.after(()=>h.close());
+  h.tap('20',pcm(20),'Alex');
+  const send=msg=>spawn.children[0].stdout.write(line({item_id:'a',...msg}));
+  send({type:'transcription.partial',text:'My'});
+  send({type:'transcription.partial',text:'My band'});
+  send({type:'transcription',delta:' plays'});
+  await tick();
+  assert.deepEqual(drafts,[['a','My'],['a','My band'],['a','My band plays']]);
+  assert.deepEqual(finals,[]);
+  send({type:'transcription.completed',text:'My band plays jazz.'});
+  send({type:'transcription.completed',item_id:'b',text:'On Fridays.'});
+  await tick();
+  assert.deepEqual(finals,[['a','My band plays jazz.'],['b','On Fridays.']]);
+});

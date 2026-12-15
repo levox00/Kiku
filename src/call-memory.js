@@ -79,6 +79,10 @@ export function callMemory({ current, store, client, now = Date.now, liveProcess
   }
 
   return {
+    grantFor(scope,userId) {
+      const mic=microphone(scope,userId);
+      return allowed(scope,userId,mic) ? grants.get(mic) : undefined;
+    },
     onConsent: info => { refresh(info, !!info.resumed).catch(() => {}); },
     async changed(info) {
       if (info.domain !== 'autoMemory') return { applied: false };

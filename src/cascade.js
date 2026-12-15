@@ -363,6 +363,7 @@ export class Cascade {
     dialog = {},                // { url, model, apiKey, temperature, maxTokens }
     tts = null,                 // { sampleRate, synthesize(text, {signal}) -> AsyncIterable<Buffer> }
     play = null,                // async (pcm24kMono, {speaker, name, signal})
+    onSpoken = null,
     finishPlayback = null,      // flush any partial output frame at turn end
     audience = () => [],        // () => [{id,name}] current listeners (host context)
     scopeFor = () => '',        // (userId) => '<guildId>:<userId>'
@@ -392,7 +393,7 @@ export class Cascade {
     now = () => performance.now(),
     log = console.log,
   } = {}) {
-    Object.assign(this, { avatar, brain, personality, tts, play, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, draftVoice, draftIdentity, savedClock, savedFacts, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
+    Object.assign(this, { avatar, brain, personality, tts, play, onSpoken, finishPlayback, audience, scopeFor, language, onBargeIn, setting: enabled, reuseDialogContext, draftDialog, draftVoice, draftIdentity, savedClock, savedFacts, mergeContinuations, historyLimit: clampInt(historyLimit, 2, 100, 16), queueLimit: clampInt(queueLimit, 1, 20, 3), sentenceLimit: clampInt(sentenceLimit, 1, 20, 4), maxSentenceChars, splitOpeningClause, retrievalLimit, retrievalTimeoutMs, requestTimeoutMs, outputRate, log });
     // enable_thinking=false is required for Qwen3.5 on llama-server: with
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
@@ -436,6 +437,7 @@ export class Cascade {
   }
 
   beginSession({ sessionId = '', guildId = '', ownerId = '', group = false, participants = [] } = {}) {
+    this.captionEpoch = Symbol();
     this.pausedByModels = false;
     this.cancel('new session');
     this.cancelDialogDraft();
@@ -464,6 +466,7 @@ export class Cascade {
   }
 
   endSession() {
+    this.captionEpoch = Symbol();
     this.pausedByModels = false;
     this.sessionId = '';
     this.cancel('call ended');
@@ -1402,6 +1405,7 @@ export class Cascade {
   }
 
   async runTts(turn, segment) {
+    const epoch = this.captionEpoch;
     const { signal } = turn.controller;
     const beganAt = segment.utteranceStartedAt ?? segment.startedAt;
     const { transcriptAt, audioEndToTranscriptMs } = turn.timing;
@@ -1446,11 +1450,17 @@ export class Cascade {
               this.avatar?.perform(turn.avatarFilter?.gesture);
             };
           }
-          if(part && segment.trace){
+          if(part && (segment.trace || this.onSpoken)){
             const first=onFirstPlayout;
+            let delivered=false;
             onFirstPlayout=()=>{
+              if(delivered || signal.aborted || this.closed || this.dead || this.captionEpoch!==epoch)return;
+              delivered=true;
               first?.();
-              if(!signal.aborted)segment.trace('playback-start',part,{firstPlayoutMs:Math.round(this.now()-transcriptAt)});
+              if(!signal.aborted){
+                segment.trace?.('playback-start',part,{firstPlayoutMs:Math.round(this.now()-transcriptAt)});
+                try { this.onSpoken?.(part); } catch {}
+              }
             };
           }
           await this.play(pcm, { speaker: segment.userId, name: segment.name ?? '', signal, onFirstPlayout });

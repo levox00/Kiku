@@ -8,6 +8,8 @@
 //! family of preview scenes is marked Demo on the graph.
 
 mod links;
+mod captions;
+pub(super) use captions::preview_live;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
@@ -146,6 +148,7 @@ pub(super) fn preview_queue(s: &mut State) {
 
 /// Everything the Brain workspace keeps besides the reducer and the engine.
 pub struct BrainUi {
+    captions: captions::Feed,
     pub portraits: crate::portraits::Portraits,
     queue: QueueStatus,
     pub view: GraphView,
@@ -219,6 +222,7 @@ impl Default for BrainUi {
         Self {
             portraits: Default::default(),
             queue: Default::default(),
+            captions: Default::default(),
             view: GraphView::new(),
             canvas: [0.0, 0.0],
             pointer: [0.0, 0.0],
@@ -377,6 +381,7 @@ pub fn observe(s: &mut State, ev: &BrainEvent) {
 /// is the shown page: no graph work while it is hidden.
 pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
     s.brain_ui.stream_live = s.brain_live;
+    let captions_changed = captions::tick(s, now, tx, active);
     if !active {
         s.brain_ui.link = None;
         s.brain_ui.view.hover = None;
@@ -401,7 +406,7 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
         let graph = s.brain.graph();
         (graph.revision(), graph.node_count() as u64, graph.edge_count() as u64)
     };
-    let mut changed = search_changed;
+    let mut changed = search_changed || captions_changed;
     let sync = s.brain_ui.graph_signature != Some(signature);
     if sync {
         s.brain_ui.graph_signature = Some(signature);
@@ -545,6 +550,7 @@ pub fn refresh(s: &mut State) {
 /// Do not keep previously authorized graph or detail data on screen after
 /// the service disconnects or announces a scope reset.
 pub fn invalidate_scope(s: &mut State) {
+    s.brain_ui.captions = Default::default();
     s.brain_ui.link = None;
     s.brain.invalidate_scope();
     let camera=s.brain_ui.view.camera;
@@ -926,7 +932,9 @@ pub fn workspace(s: &State, cx: &mut Cx<State>, compact: bool) -> El {
         (height - 58.0 - TOOLBAR_H - ACTIVITY_H - 2.0).max(1.0),
     ]);
     let mut body = row().w_full().grow(1.0).min_h(0.0)
-        .child(graph_area(s, view, s.brain_ui.inspector_open && !docked, system_reduced));
+        .child(col().grow(1.0).min_w(0.0).min_h(0.0).h_full()
+            .child(graph_area(s, view, s.brain_ui.inspector_open && !docked, system_reduced))
+            .child(captions::panel_view(s, view, height, system_reduced)));
     if docked { body = body.child(inspector_dock(s, dock_w, idle_enabled(s, system_reduced)).key("brain-inspector-dock")
         .transition(inspector_transition(s, system_reduced))); }
     col().key("brain-workspace").transition(crate::page_transition(system_reduced || s.brain_ui.reduced_motion))
@@ -1233,7 +1241,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
         connection_layer(&draw_edges, tint, s.brain_ui.speed, intensity, view)
     } else { zero() };
     let shape = move |_size: [f32; 2], _scale: f32| build_shape(&draw_edges, edge_width, intensity, accent);
-    let mut area = el().key("brain-canvas").grow(1.0).min_w(0.0).min_h(0.0).h_full()
+    let mut area = el().key("brain-canvas").grow(1.0).min_w(0.0).min_h(0.0).w_full()
         .fill(oklch(0.085, 0.0, 0.0))
         .clip_rounded(0.0)
         .on_layout(move |st: &mut State, [_, _, w, h]| {
@@ -1291,6 +1299,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     area = area
         .child(el().absolute(0.0, 0.0).w_full().h_full().shape_with(shape))
         .child(reflections)
+        .child(captions::threads(s, view, motion))
         .child(node_layer(&draw_nodes, intensity, motion, s.brain_ui.speed))
         .child(if engine.display.avatars { monogram_layer(s, view) } else { zero() })
         .child(label_overlay)
@@ -1889,7 +1898,7 @@ fn hover_tip(s: &State, view: [f32; 2], hover_labeled: bool) -> El {
 }
 
 fn hint_line(s: &State, view: [f32; 2]) -> El {
-    if s.brain_ui.view.nodes.len() <= 1 || view[0] < 620.0 || s.brain_ui.drawer { return zero(); }
+    if s.brain_ui.captions.visible() || s.brain_ui.view.nodes.len() <= 1 || view[0] < 620.0 || s.brain_ui.drawer { return zero(); }
     let hint = if s.brain_ui.level == FocusLevel::Overview {
         "Select a person, folder or link   ·   Drag to pan   ·   Scroll to zoom"
     } else { "Open a folder or memory   ·   Esc to go back" };

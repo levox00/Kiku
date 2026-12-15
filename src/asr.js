@@ -29,9 +29,9 @@ function candidateKey(start, end) {
 }
 
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', language = 'en', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', language = 'en', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCaption = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
     this.language = language;
-    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCandidate, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCaption, onCandidate, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -425,12 +425,16 @@ export class AsrHub {
         if (sp.cohere.pending.size === 1) this.armCohere(sp, 4500);
       }
     }
-    const text = typeof msg.text === 'string' ? msg.text : typeof msg.transcript === 'string' ? msg.transcript : typeof msg.delta === 'string' ? msg.delta : typeof msg.completed === 'string' ? msg.completed : '';
+    const delta = /delta/.test(type) || typeof msg.delta === 'string';
+    const text = typeof msg.text === 'string' ? msg.text : typeof msg.transcript === 'string' ? msg.transcript : typeof msg.delta === 'string' ? msg.delta : typeof msg.partial === 'string' ? msg.partial : typeof msg.completed === 'string' ? msg.completed : '';
     if (text) {
-      if (/delta|partial/.test(type)) segment.text = (segment.text + text).slice(-ASR_MAX_TRANSCRIPT);
+      if (delta) segment.text = (segment.text + text).slice(-ASR_MAX_TRANSCRIPT);
       else segment.text = (text || segment.text).slice(-ASR_MAX_TRANSCRIPT);
     }
     const final = msg.final === true || msg.is_final === true || typeof msg.completed === 'string' || /completed|final/.test(type) || (!!text && /committed|stopped/.test(type));
+    if (!final && text) {
+      try { this.onCaption?.({userId:sp.userId,streamId:sp.streamId,name:sp.name,itemKey:key,text:segment.text}); } catch {}
+    }
     if (final) {
       if (sp.cohere || sp.nemotron || sp.audio) {
         if (Number.isFinite(msg.audio_start_ms)) segment.startMs=msg.audio_start_ms;
@@ -492,7 +496,7 @@ export class AsrHub {
         userId:sp.userId, name:sp.name, text:said, at:times?.startedAt ?? finalizedAt,
         startedAt:times?.startedAt ?? null, endedAt:times?.endedAt ?? null, finalizedAt,
         timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs,
-        streamId:sp.streamId, continuationProfile:sp.continuationProfile,
+        streamId:sp.streamId, itemKey:key, continuationProfile:sp.continuationProfile,
         ...(key!=='__legacy__' ? {moderationId:`${sp.streamId}:${key}`} : {}),
         ...(cohere ? {asrItemId:key,asrAudioDurationMs,followingSpeech} : {}),
         ...(cohere?.draft || sp.nemotron ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),

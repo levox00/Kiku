@@ -61,6 +61,7 @@ import { reloadSpeechKey } from './studio-discord.mjs';
 import { ChannelDebug } from '../src/channel-debug.js';
 import { spokenReply } from '../src/spoken-reply.js';
 import { speechApiKeys } from '../src/models/api-tts.js';
+import { brainLive } from './brain-live.mjs';
 import { brainBridgeHandlers } from './brain-bridge.mjs';
 import { characterOptions } from '../src/haru.js';
 const { DISCORD_TOKEN:token, DISCORD_GUILD_ID:discordGuild, DISCORD_OPERATOR_IDS:ids='', HARU_PYTHON:python, HARU_SPEECH_EXE:speechExe, HARU_MODEL_DEVICE:modelDevice='gpu', FFMPEG_PATH:ffmpeg='ffmpeg', FFPROBE_PATH:ffprobe='ffprobe', HARU_DATA_DIR, HARU_HF_TOKEN:hfToken='' }=process.env;
@@ -299,14 +300,21 @@ const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSyn
   : resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
 const voiceMemory=callMemory({current:()=>live,store:studio.store,client:brainClient,
   liveProcessing:localBrain,ready:()=>textModels.healthy(8082)});
+const captions=brainLive({current:()=>live,client:brainClient,scopeFor,defaultScope:()=>defaultBrainScope(),
+  grantFor:voiceMemory.grantFor,audience:()=>cascade.audienceList(),assistantName:()=>cascade.assistantName()});
 const cascadeBrain={
   retrieve:createBrainRetrieval(brainClient,embedding),
-  ingest:voiceMemory.ingest,
+  async ingest(args){
+    const call=live?.lease.current;
+    const result=await voiceMemory.ingest(args);
+    captions.ingested(args,result,call);
+    return result;
+  },
 };
 const avatar=new AvatarDrive();
 const cascade=new Cascade({
   avatar,
-  brain:cascadeBrain,
+  brain:cascadeBrain,onSpoken:captions.spoke,
   assistantName:()=>runtime.serverName?.(live?.lease?.current?.guildId) || studio.store.identity().name,
   tts:ttsVoices,
   dialog:sovOmni??{apiRoute:()=>conversationApi.route(),url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
@@ -358,9 +366,14 @@ const cascade=new Cascade({
 delete process.env.HARU_DIALOG_KEY;
 delete process.env.KIKU_SOV_OMNI_KEY;
 const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,
-  scopeFor,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>live.onTranscript(seg),
-  onCandidate:candidate=>cascade.onCandidate(live?.lease.current?.local?candidate:integrations.candidate(candidate)),
+  scopeFor,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>{captions.input(seg);return live.onTranscript(seg);},
+  onCaption:seg=>captions.input(seg,true),
+  onCandidate:candidate=>{
+    captions.input(candidate,true);
+    return cascade.onCandidate(live?.lease.current?.local?candidate:integrations.candidate(candidate));
+  },
   onSpeechStart:userId=>{
+    captions.input({userId,streamId:asrHub.speakers.get(userId)?.streamId},true);
     if(!live?.lease.current?.local){integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}
     cascade.onSpeechStart(userId);
   },log:console.log});
@@ -735,6 +748,10 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   // Brain service proxy for the Rune graph workspace. Mutations go through the
   // bridge's bearer-token check (control-token); the service itself stays on 127.0.0.1.
+  '/api/brain/live':({auth,method,url})=>{
+    if(!auth || method!=='GET'||url.search)throw new Error('Authenticated local call view required.');
+    return {ok:true,...captions.read()};
+  },
   ...brainBridgeHandlers({client:brainClient,defaultScope:defaultBrainScope,avatarFor:discordAvatars(client),
     profilesFor:scope=>live.callProfiles(scope),onProfilesChanged,log:console.log}),
   // Only private local scopes can grant consent from Studio. Never change a

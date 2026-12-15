@@ -80,9 +80,12 @@ export class IntegrationDialog {
     try {
       for await (const pcm of this.tts.synthesize(text.slice(0,500),{signal})) {
         if (signal.aborted || !valid()) return false;
+        const onFirstPlayout = !queued && this.cascade.onSpoken ? () => {
+          if (!signal.aborted && this.live.lease.current===call && !call.closed) this.cascade.onSpoken(text.slice(0,500));
+        } : undefined;
         queued = true;
         const frame = resamplePcm16(Buffer.from(pcm),this.tts.sampleRate ?? 24000,24000);
-        if (!await this.live.playCascade(frame,{signal})) return false;
+        if (!await this.live.playCascade(frame,{signal,onFirstPlayout})) return false;
       }
       if (!queued || signal.aborted || !valid()) return false;
       this.live.finishCascadeOutput();

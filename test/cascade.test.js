@@ -1250,3 +1250,26 @@ test('changing voice permissions also stops frames already waiting behind a bloc
   assert.deepEqual(played,[1]);
   cascade.endSession();
 });
+
+test('assistant captions follow actual playout markers and ignore canceled audio',async t=>{
+  const said=[];
+  const {cascade,played}=setup({onSpoken:text=>said.push(text)});
+  t.after(()=>cascade.close());
+  cascade.beginSession({sessionId:'test',ownerId:'20'});
+  cascade.onTranscript({userId:'20',text:'Hello Kiku.'});
+  await cascade.drain();
+  assert.deepEqual(said,[]);
+  played[0].onFirstPlayout();
+  played[0].onFirstPlayout();
+  assert.deepEqual(said,['Hello there.']);
+  cascade.onTranscript({userId:'20',text:'And then?'});
+  await cascade.drain();
+  cascade.endSession();
+  cascade.beginSession({sessionId:'second',ownerId:'20'});
+  played.at(-1).onFirstPlayout();
+  cascade.onTranscript({userId:'20',text:'Did you hear?'});
+  await cascade.drain();
+  cascade.close();
+  played.at(-1).onFirstPlayout();
+  assert.deepEqual(said,['Hello there.']);
+});
