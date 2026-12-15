@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {newer,latest,clean,prepare,activate,downloadInstaller} from '../setup/studio-update.mjs';
+const services=['bot/target/release/kiku-bot.exe','Brain_Cascade_Starter/target/release/brain-cascade.exe'];
 
 const release={draft:false,prerelease:false,tag_name:'v0.10.0',target_commitish:'1'.repeat(40),
   html_url:'https://github.com/levox00/Kiku/releases/tag/v0.10.0'};
@@ -52,11 +53,19 @@ function fixture(t){
   mkdirSync(join(root,'control/target/debug'),{recursive:true});
   mkdirSync(join(root,'node_modules'));
   write(binary,'old');
+  for(const service of services){
+    mkdirSync(join(root,service,'..'),{recursive:true});
+    write(service,'old');
+  }
   write('.env','private fixture');
   write('untracked.txt','keep');
   const compile=src=>{
     mkdirSync(join(src,'control/target/debug'),{recursive:true});
     writeFileSync(join(src,binary),'new');
+    for(const service of services){
+      mkdirSync(join(src,service,'..'),{recursive:true});
+      writeFileSync(join(src,service),'new');
+    }
   };
   const make=(builder=compile)=>prepare(root,mkdtempSync(join(root,'control/target/update-')),before,target,
     'v1.1.0',()=>{},builder,()=>assert.fail('version change alone must not replace dependencies'));
@@ -71,6 +80,7 @@ test('build stays separate until activation, retains local data and uses one exe
   activate(plan);
   assert.equal(clean(root),target);
   assert.equal(read(binary),'new');
+  for(const service of services)assert.equal(read(service),'new');
   assert.equal(read('.env'),'private fixture');
   assert.equal(read('untracked.txt'),'keep');
 });
@@ -92,6 +102,7 @@ test('a failed fast-forward restores the original executable',t=>{
   const {make,read,binary,root,before}=fixture(t);
   assert.throws(()=>activate({...make(),target:'0'.repeat(40)}),/git/);
   assert.equal(read(binary),'old');
+  for(const service of services)assert.equal(read(service),'old');
   assert.equal(clean(root),before);
 });
 

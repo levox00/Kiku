@@ -39,6 +39,8 @@ Use 64-bit Windows 10 or 11 with an NVIDIA GPU and current Vulkan drivers. Setup
 3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). Check Nemotron 3.5 ASR Streaming 0.6B and Qwen3 0.6B in **Models**, then VoxCPM2 in **Voices**. Allow extra time for the first reply while the models load.
 4. Choose a [local microphone](docs/STUDIO.md#local-microphone) in **Call**, or join a Discord voice channel and run `/join`. On Discord, use `/leave` to disconnect.
 
+Moving an existing profile? [Import a Brain and keep local models](docs/PROFILE-MIGRATION.md). The installer can import a trusted local profile into a new installation. Model directories stay linked to their original locations. Keep those folders in place.
+
 **[Windows updates](control/docs/UI.md#studio-updates)** · Studio checks for stable GitHub releases at startup and hourly. Choose **Update now** to prepare the update, then **Restart and install**. Existing users can register the Start menu shortcut with `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` from the project folder.
 
 <details>
@@ -57,7 +59,7 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 ## Kiku Nerve
 
-For hosted replies, open [Models → Conversation API](docs/STUDIO.md#conversation-api). Choose **9Router** to browse the models on your local gateway, including TokenRouter DeepSeek Free when available. You can also use OpenRouter directly. **Use API model** sends conversation text and relevant memory context to the selected provider. Local models remain the default on new installations.
+For hosted replies, open [Models → Conversation API](docs/STUDIO.md#conversation-api). Choose **9Router** to browse the models on your local gateway, including TokenRouter DeepSeek Free when available. You can also use OpenRouter directly. Where supported, set **Thinking** for the selected route. Studio remembers the choice per model and provider. **Use API model** sends conversation text and relevant memory context to the selected provider. Local models remain the default on new installations.
 
 Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or choose **Reference audio** to import an authorized 1–30 second recording. Both audio pickers detect the format and convert a local copy for the selected model. Examples include WAV, MP3, FLAC, M4A, Opus, WMA and audio-only WebM. [Voice requirements](control/docs/TTS.md) · [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades)
 
@@ -174,6 +176,8 @@ Studio uses English examples and defaults for new Discord settings. Change **Rep
 Under [Discord → AI Actions](control/docs/DISCORD-ACTIONS.md#natural-requests), **Natural requests** lets the dialogue model propose an enabled action from a chat mention or spoken request. Try `@Kiku let everyone vote on what to play tonight: Minecraft, Valorant or Rocket League?` Review the question and choices before confirming. You can also supply nickname roulette entries in the message. Both saved lists are optional.
 
 To invite Kiku from chat, open [Discord → AI Actions](control/docs/DISCORD-ACTIONS.md#join-call) on your command server. Enable **Discord actions**, **Chat mentions** and **Join call**, check **Request access** and save. Enter a voice channel, select the bot’s real mention, type `@Kiku join` and choose **Confirm**. You can also use `/join` directly.
+
+Ask “Who’s in the call?” in a Discord Cascade call. Kiku checks the current voice channel, including silent listeners. For “What is Sam playing?”, Sam can say **Kiku gaming on** followed by **Kiku share game on** with [game activity enabled](control/docs/DISCORD-SOCIAL.md#gaming). [Optional follow-ups](control/docs/AUTONOMY.md#initiative) require everyone’s Events opt-in.
 
 Open [Companion → Autonomy](control/docs/AUTONOMY.md) to choose when Kiku speaks in group calls, tune her humor and set timers for her own server mutes, deafens and moves. Select a server and save. Autonomy starts off.
 

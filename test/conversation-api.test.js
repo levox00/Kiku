@@ -160,3 +160,90 @@ test('refuse a failed settings write before unloading local models',async t=>{
     assert.equal(api.route(),null);
   }finally{rmdirSync(blocked);}
 });
+
+
+test('9Router uses only advertised thinking levels and remembers them per route across restarts',async t=>{
+  const id='oc/deepseek-v4.1-flash-free';
+  const fetchImpl=async()=>Response.json({data:[
+    {id:model,thinking_levels:['none','low','high','medium','xhigh','max','injected)']},
+    {id,thinking_levels:['low','high','max']},
+    {id:'binary',thinking_levels:['none','thinking']},
+    {id:'unknown',capabilities:{reasoning:true}},
+    {id:'mandatory',capabilities:{thinkingCanDisable:false},thinking_levels:['none','minimal','low']},
+  ]});
+  const {api,workers,dataDir,events}=setup(t,{fetchImpl});
+  const {thinking}=await api.catalog(use.provider);
+  assert.deepEqual(thinking[model],{off:true,on:'medium',levels:['low','medium','high','xhigh','max'],saved:'off'});
+  assert.equal(thinking[id].off,false);
+  assert.equal(thinking.unknown,undefined);
+  for(const [name,value] of [[id,'off'],[id,'medium'],[model,'injected)'],['mandatory','off'],['unknown','on'],[model,{}]]){
+    assert.equal((await api.select({...use,model:name,thinking:value},workers)).ok,false);
+  }
+  assert.deepEqual(events,[]);
+  for(const [name,value,suffix] of [[model,'off','(none)'],['binary','on','(thinking)'],[model,'auto',''],[model,'xhigh','(xhigh)'],[id,'low','(low)']]){
+    assert.equal((await api.select({...use,model:name,thinking:value},workers)).ok,true);
+    assert.equal(api.route().model,name+suffix);
+    assert.equal(api.route().deepSeekFree,undefined);
+    assert.equal(api.view().active.thinking,value);
+  }
+  const restart=new ConversationApi({dataDir,fetchImpl});
+  assert.equal(restart.route().model,id+'(low)');
+  await restart.select({action:'local'},workers);
+  const local=new ConversationApi({dataDir,fetchImpl});
+  assert.equal(local.route(),null);
+  const after=(await local.catalog('9router')).thinking;
+  assert.equal(after[id].saved,'low');
+  assert.equal(after[model].saved,'xhigh');
+  assert.equal((await local.catalog('openrouter')).thinking[model],undefined);
+});
+
+test('OpenRouter respects mandatory thinking, exact effort lists and separate token budgets on streams and tools',async t=>{
+  const provider='openrouter';
+  const {api,workers}=setup(t,{openRouterKey:'fixture',fetchImpl:async()=>Response.json({data:[
+    {id:model,reasoning:{mandatory:false,default_effort:'high',supported_efforts:['high','low','none'],supports_max_tokens:true},top_provider:{max_completion_tokens:5000}},
+    {id:'mandatory',reasoning:{mandatory:true,supported_efforts:null}},
+    {id:'simple',reasoning:{mandatory:false}},
+    {id:'openrouter/free',supported_parameters:['reasoning']},
+  ]})});
+  const {thinking}=await api.catalog(provider);
+  assert.equal(thinking['openrouter/free'],undefined);
+  assert.deepEqual(thinking.mandatory.levels,['minimal','low','medium','high','xhigh','max']);
+  assert.deepEqual(thinking[model],{off:true,on:'high',levels:['low','high','tokens:1024','tokens:2048','tokens:4096'],saved:'auto'});
+  const choose=(thinking,id=model)=>api.select({...use,provider,model:id,thinking},workers);
+  assert.equal((await choose('off','mandatory')).ok,false);
+  assert.equal((await choose('tokens:8192')).ok,false);
+  assert.equal((await choose('medium')).ok,false);
+  const requests=[];
+  const cascade=new Cascade({dialog:{apiRoute:()=>api.route()},fetchImpl:async(_,opts)=>{
+    const body=JSON.parse(opts.body);
+    requests.push(body);
+    if(body.stream)return new Response('data: {"choices":[{"delta":{"reasoning":"private"}}]}\n\ndata: {"choices":[{"delta":{"content":"Ready."}}]}\n\ndata: [DONE]\n\n');
+    return Response.json({choices:[{message:{content:'Ready.',reasoning:'private'}}]});
+  }});
+  const tool=new IntegrationDialog({cascade});
+  for(const [mode,expected] of [['on',{enabled:true}],['off',{enabled:false}],['high',{effort:'high'}],['tokens:2048',{max_tokens:2048}],['auto',null]]){
+    assert.equal((await choose(mode,mode==='on'?'simple':model)).ok,true);
+    let spoken='';
+    await cascade.streamDialog([],{controller:new AbortController()},delta=>spoken+=delta);
+    assert.equal(spoken,'Ready.');
+    assert.equal(await tool.ask({system:'test',prompt:'test'}),'Ready.');
+    for(const body of requests.splice(0)){
+      assert.deepEqual(body.reasoning,expected?{...expected,exclude:true}:undefined);
+      assert.equal(body.thinking,undefined);
+      if(mode==='tokens:2048')assert.ok(body.max_tokens>=2448);
+    }
+  }
+});
+
+test('OC DeepSeek reserves hidden tokens on structured calls without requesting an unsupported Off mode',async()=>{
+  const model='oc/deepseek-v4.1-flash-free';
+  const cascade=new Cascade({dialog:{apiRoute:()=>({model,url:'http://localhost'})},fetchImpl:async(_,opts)=>{
+    const body=JSON.parse(opts.body);
+    assert.equal(body.max_tokens,1280);
+    assert.equal(body.thinking,undefined);
+    assert.equal(body.reasoning,undefined);
+    assert.equal(body.reasoning_effort,undefined);
+    return Response.json({choices:[{message:{content:'{"ok":true}'}}]});
+  }});
+  assert.equal(await new IntegrationDialog({cascade}).ask({system:'test',prompt:'test',responseFormat:{type:'json_object'}}),'{"ok":true}');
+});

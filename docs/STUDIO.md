@@ -319,7 +319,11 @@ When natural requests are enabled, Kiku can prepare a preview locally for explic
 2. Opening the page fetches the provider's catalog. Select **Fetch models** to refresh. Search for `tokenrouter` or `deepseek`. **Free only** matches model IDs ending in `-free` or `:free`. This label is a search aid. Check pricing and fallback settings with the gateway or provider.
 3. Choose a row and check the full route under **Selected**. Selecting a row only changes the draft. When idle, choose **Use API model** to save it and release the local conversation worker. **Overview** shows the active route. **Use local models** restores the local selection for the next call.
 
-[![Conversation API with the 9Router provider, free filter and a sample TokenRouter DeepSeek selection](media/kiku-conversation-api.png)](media/kiku-conversation-api.png)
+Under **Selected**, use **Thinking** to configure the draft. **Auto** leaves the choice to the provider. **Off** requests no reasoning where available. **On** shows the available **Strength** options. Some OpenRouter models offer token budgets alongside effort levels. Choose one option. Higher settings can increase latency and cost, including hidden tokens. Routes without reported controls keep their defaults.
+
+Use **Save thinking** to update the active model while idle. Studio remembers the choice for each provider and model, even after switching to local models. Legacy TokenRouter DeepSeek Free profiles keep their fast **Off** request. Select **Auto** to restore the provider default. For provider behavior and limitations, see [Thinking in API conversations](CONVERSATION-API.md#thinking-in-api-conversations).
+
+[![Conversation API with 9Router, Thinking enabled and Low strength selected for a sample DeepSeek model](media/kiku-conversation-api.png)](media/kiku-conversation-api.png)
 
 > [!IMPORTANT]
 > A local gateway can forward text to external services. This includes dialogue, participant names, personality instructions, relevant Brain facts and tool context. The same applies to the transcript in Voice speed test. Check the provider's terms and the consent of participants before using this in a call. Kiku does not switch providers on a request failure. Gateway routing rules still apply.

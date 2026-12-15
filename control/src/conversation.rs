@@ -9,6 +9,8 @@ pub(super) struct Form {
     models: Vec<String>,
     search: TextEdit,
     selected: String,
+    thinking: String,
+    options: Value,
     shown: usize,
     free: bool,
     error: String,
@@ -26,6 +28,22 @@ impl Form {
         let q = self.search.text.trim().to_ascii_lowercase();
         let lower = id.to_ascii_lowercase();
         (!self.free || lower.ends_with("-free") || lower.ends_with(":free")) && lower.contains(&q)
+    }
+    fn choose(&mut self, model: String) {
+        self.selected = model;
+        self.thinking = self.options[&self.selected]["saved"]
+            .as_str()
+            .unwrap_or("auto")
+            .to_owned();
+    }
+    fn changed(&self) -> bool {
+        let active = &self.status["active"];
+        active["model"] != self.selected
+            || active["provider"] != self.provider()
+            || active["thinking"].as_str().unwrap_or("auto") != self.thinking
+    }
+    fn request(&self, action: &str) -> Value {
+        json!({"action":action,"provider":self.provider(),"model":self.selected,"thinking":self.thinking})
     }
     fn receive(&mut self, reply: Result<Value, String>) -> bool {
         let value = match reply {
@@ -49,16 +67,25 @@ impl Form {
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
             let current = value["active"]["model"].as_str().unwrap_or("");
-            self.selected = self
+            self.options = value["thinking"].clone();
+            self.status = json!({"active":value["active"],"locked":value["locked"]});
+            let selected = self
                 .models
                 .iter()
                 .find(|id| id.as_str() == current && value["active"]["provider"] == self.provider())
                 .or_else(|| self.models.first())
                 .cloned()
                 .unwrap_or_default();
+            self.choose(selected);
             self.shown = 8;
             false
         } else {
+            if let Some(id) = value["active"]["model"].as_str()
+                && value["active"]["provider"] == self.provider()
+                && self.options[id].is_object()
+            {
+                self.options[id]["saved"] = value["active"]["thinking"].clone();
+            }
             self.status = value;
             true
         }
@@ -80,7 +107,7 @@ fn start(s: &mut State, action: &str) {
         return;
     }
     let f = &mut s.conversation;
-    let body = json!({"action":action,"provider":f.provider(),"model":f.selected});
+    let body = f.request(action);
     f.error.clear();
     f.job = Some(std::thread::spawn(move || bridge::conversation(&body)));
 }
@@ -123,6 +150,106 @@ fn note(body: impl Into<String>, color: rune::Color) -> El {
         .w_full()
         .wrap_anywhere()
 }
+fn thinking_label(mode: &str) -> String {
+    match mode {
+        "auto" => "Auto".into(),
+        "on" => "On".into(),
+        "off" => "Off".into(),
+        "xhigh" => "Extra high".into(),
+        _ if mode.starts_with("tokens:") => format!("{} tokens", &mode[7..]),
+        _ => {
+            let mut label = mode.to_owned();
+            if let Some(first) = label.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            label
+        }
+    }
+}
+
+fn thinking_choice(s: &State, mode: &str, value: &str, selected: bool) -> El {
+    let label = thinking_label(mode);
+    let value = value.to_owned();
+    let button = el()
+        .h(28.)
+        .px(10.)
+        .center()
+        .radius(7.)
+        .role("button")
+        .label(format!(
+            "Thinking · {label}{}",
+            if selected { " · Selected" } else { "" }
+        ))
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |st: &mut State| {
+            if st.conversation.job.is_none() {
+                st.conversation.thinking = value.clone();
+            }
+        })
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if selected { base() } else { ink() }),
+        );
+    controls::tab(s, &format!("thinking-{mode}"), selected, button)
+}
+
+fn thinking_controls(s: &State) -> El {
+    let f = &s.conversation;
+    let opt = &f.options[&f.selected];
+    let Some(default) = opt["on"].as_str() else {
+        return note("Thinking · No controls reported for this model", muted());
+    };
+    let mode = f.thinking.as_str();
+    let enabled = !matches!(mode, "auto" | "off");
+    let mut modes = row()
+        .key("conversation-thinking-modes")
+        .w_full()
+        .gap(6.)
+        .center_y()
+        .flex_wrap()
+        .child(text("Thinking").font(type_::LABEL).color(ink()))
+        .child(thinking_choice(s, "auto", "auto", mode == "auto"));
+    if opt["off"] == true {
+        modes = modes.child(thinking_choice(s, "off", "off", mode == "off"));
+    }
+    modes = modes.child(thinking_choice(
+        s,
+        "on",
+        if enabled { mode } else { default },
+        enabled,
+    ));
+    let mut body = col().w_full().gap(8.).child(modes);
+    if enabled
+        && let Some(levels) = opt["levels"].as_array()
+        && !levels.is_empty()
+    {
+        let mut choices = row()
+            .key("conversation-thinking-strength")
+            .w_full()
+            .gap(6.)
+            .center_y()
+            .flex_wrap()
+            .child(text("Strength").font(type_::LABEL).color(ink()));
+        if default == "on" {
+            choices = choices.child(thinking_choice(s, "default", "on", mode == "on"));
+        }
+        for level in levels.iter().filter_map(Value::as_str) {
+            choices = choices.child(thinking_choice(s, level, level, mode == level));
+        }
+        body = body.child(choices);
+    }
+    let hint = if opt["off"] != true {
+        "This route offers no Off setting. Auto lets the provider decide."
+    } else if enabled {
+        "More thinking can increase response time and token charges."
+    } else {
+        "Auto uses the provider default. Off requests a faster reply."
+    };
+    body.child(note(hint, muted()).key("conversation-thinking-hint"))
+}
+
 pub(super) fn panel_view(s: &State) -> El {
     let f = &s.conversation;
     let busy = f.job.is_some();
@@ -132,12 +259,13 @@ pub(super) fn panel_view(s: &State) -> El {
         "Managed by environment settings".to_owned()
     } else if let Some(id) = active["model"].as_str() {
         format!(
-            "{} · {id}",
+            "{} · {id} · Thinking {}",
             if active["provider"] == "9router" {
                 "9Router"
             } else {
                 "OpenRouter"
-            }
+            },
+            thinking_label(active["thinking"].as_str().unwrap_or("auto"))
         )
     } else {
         "Local models".to_owned()
@@ -242,17 +370,22 @@ pub(super) fn panel_view(s: &State) -> El {
                 .child(model_action_button(
                     s,
                     "conversation-use",
-                    if same && visible {
+                    if same && visible && f.changed() {
+                        "Save thinking"
+                    } else if same && visible {
                         "Active model"
                     } else {
                         "Use API model"
                     },
-                    !busy && visible && !same && !locked,
+                    !busy && visible && f.changed() && !locked,
                     |st| start(st, "use"),
                 )),
         );
         if visible {
             body = body.child(note(format!("Selected  ·  {}", f.selected), ink()));
+            if !locked {
+                body = body.child(thinking_controls(s));
+            }
         }
         if matches.is_empty() {
             body = body.child(note(
@@ -275,7 +408,11 @@ pub(super) fn panel_view(s: &State) -> El {
                     .label(name.clone())
                     .focusable(true)
                     .press_on_return()
-                    .on_press(move |st: &mut State| st.conversation.selected = id.clone())
+                    .on_press(move |st: &mut State| {
+                        if st.conversation.job.is_none() && st.conversation.selected != id {
+                            st.conversation.choose(id.clone());
+                        }
+                    })
                     .child(note(name, if selected { ink() } else { muted() })),
             ));
         }
@@ -294,7 +431,14 @@ pub(super) fn preview(s: &mut State) {
     seed_workspace(s);
     s.tab = Tab::Models;
     s.conversation.open = true;
-    s.conversation.receive(Ok(json!({"ok":true,"models":["tokenrouter/deepseek/deepseek-v4.1-flash-1017-free","oc/deepseek-v4.1-flash-free","nvidia/deepseek-ai/deepseek-v4.1-flash","cl/deepseek/deepseek-v4-pro"]})));
+    let sample = "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free";
+    s.conversation.receive(Ok(json!({
+        "ok":true,"models":[sample,"oc/deepseek-v4.1-flash-free","nvidia/deepseek-ai/deepseek-v4.1-flash","cl/deepseek/deepseek-v4-pro"],
+        "thinking":{
+            (sample):{"off":true,"on":"medium","levels":["low","medium","high","xhigh","max"],"saved":"low"},
+            "oc/deepseek-v4.1-flash-free":{"off":false,"on":"low","levels":["low","high","max"],"saved":"auto"}
+        }
+    })));
 }
 
 #[cfg(test)]
@@ -317,6 +461,28 @@ mod tests {
         assert_eq!(f.status["active"]["model"], f.selected);
     }
     #[test]
+    fn saving_thinking_does_not_change_the_model_or_activate_a_failed_draft() {
+        let mut s = State::default();
+        preview(&mut s);
+        let f = &mut s.conversation;
+        let model = f.selected.clone();
+        let reply = |mode: &str| {
+            Ok(json!({"ok":true,"active":{"provider":"9router","model":model,"thinking":mode}}))
+        };
+        assert!(f.receive(reply("low")));
+        assert!(!f.changed());
+        f.thinking = "high".into();
+        assert!(f.changed());
+        assert!(!f.receive(Ok(json!({"ok":false,"error":"Busy"}))));
+        assert_eq!(f.status["active"]["thinking"], "low");
+        assert_eq!(f.request("use")["thinking"], "high");
+        assert!(f.receive(reply("high")));
+        assert!(!f.changed());
+        f.choose(model.clone());
+        assert_eq!(f.thinking, "high");
+    }
+
+    #[test]
     fn can_select_a_different_route_without_activating_it() {
         for width in [460., 1180.] {
             let mut s = State::default();
@@ -331,17 +497,39 @@ mod tests {
                 "conversation-row-1",
                 "conversation-fetch",
                 "conversation-search",
+                "thinking-auto",
+                "thinking-off",
+                "thinking-on",
+                "thinking-low",
+                "thinking-max",
             ] {
                 let [x, _, w, _] = rt.presented(key).expect(key).0;
                 assert!(x >= 0. && x + w <= width + 1., "{key} {x} {w}");
             }
+            rt.click("thinking-max");
+            rt.frame(0.5);
+            rt.frame(0.9);
+            assert_eq!(rt.state.conversation.request("use")["thinking"], "max");
+            rt.click("thinking-off");
+            rt.frame(1.0);
+            rt.frame(1.4);
+            assert_eq!(rt.state.conversation.request("use")["thinking"], "off");
+            assert!(rt.presented("thinking-max").is_none());
             rt.click("conversation-row-1");
-            rt.frame(0.1);
+            rt.frame(2.0);
+            rt.frame(2.4);
             assert_eq!(
                 rt.state.conversation.selected,
                 "oc/deepseek-v4.1-flash-free"
             );
             assert!(rt.state.conversation.status["active"].is_null());
+            assert_eq!(rt.state.conversation.thinking, "auto");
+            assert!(rt.presented("thinking-off").is_none());
+            rt.click("thinking-on");
+            rt.frame(3.0);
+            rt.frame(3.4);
+            assert_eq!(rt.state.conversation.thinking, "low");
+            assert!(rt.presented("thinking-medium").is_none());
         }
     }
 }

@@ -51,12 +51,12 @@ export function socialPages({client} = {}) {
       id:'gaming', title:'Gaming', description:'Share a game on request and track your own results on this server.',
       sections:[
         {
-          title:'Game sharing', description:'Say Kiku in voice or mention @Kiku in chat. Only your own game is checked on request.',
+          title:'Game sharing', description:'Say Kiku in voice or mention @Kiku in chat. Your own game is private to your requests unless you enable call sharing.',
           fields:[
             toggle('enabled', 'Gaming commands', 'Kiku gaming on opts in. Kiku game Portal 2 sets the game. Kiku my game shows it. Kiku gaming off deletes game data and stats.'),
             language(),
             toggle('presence', 'Read Discord game activity', (presenceAvailable(client) ? 'Presence intent active. ' : 'Enable Presence Intent in Discord and restart with KIKU_DISCORD_PRESENCES=1. ') +
-              'Each person must also use Kiku presence on. Manual game is the fallback.'),
+              'After Kiku gaming on, Kiku presence on enables personal requests. Kiku share game on also lets people in the same call ask about your live Discord game. Kiku share game off stops sharing. Manual titles stay out of call lookups.'),
             toggle('suggestions', 'Suggest a game', 'Say “Kiku, suggest a game” to pick a title from the list below.'),
             lines('games', 'Game suggestions', 'One title per line, up to 60 characters each.', 'Minecraft\nPortal 2\nStardew Valley\nRocket League'),
           ],

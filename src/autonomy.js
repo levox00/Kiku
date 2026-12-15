@@ -1,4 +1,4 @@
-import { callQuestion } from './call-questions.js';
+import { callQuestion, liveCallQuestion } from './call-questions.js';
 import { words } from './integration-settings.js';
 
 const acknowledgement = /^(?:m+h+m*|h+m+|aha|uh huh|ähm|äh|yep|jep|okay|ok|ach so|alles klar|got it)$/u;
@@ -58,6 +58,28 @@ export class ConversationAutonomy {
     state.focus=userId;
     state.until=this.now()+20000;
   }
+  // Cascade calls this only on first playout of a verified in-room answer.
+  // Keep the topic, never the queried person's name, game or transcript.
+  onCallQuestion({kind,userId,targetId,audience,language}) {
+    const call=this.session();
+    const state=call && this.calls.get(call);
+    if (!state || state.candidate!==userId || !call.group || call.pipeline!=='cascade') return;
+    state.topic=null;
+    const cfg=this.settings(call.guildId,'autonomy');
+    if (!cfg.enabled || !cfg.proactive || !this.settings(call.guildId,'events').enabled ||
+        !['game','roster'].includes(kind)) return;
+    const ids=this.social.eventAudience(call);
+    if (!ids || ids.length<2 || !ids.includes(userId) || (kind==='game' && !ids.includes(targetId)) ||
+        ids.join(',')!==[...audience].sort().join(',')) return;
+    state.topic={cfg,ids,userId,kind,language,at:this.now(),current:this.social.guard(call,ids),isCurrent:()=>true};
+  }
+  followUp(topic, previous) {
+    const de=topic.language==='de';
+    if (topic.kind==='roster') return de?'Was habt ihr heute noch vor?':'What are you all up to today?';
+    const together=de?'Spielt ihr gerade zusammen oder jeder für sich?':'Are you playing together or separately?';
+    const next=de?'Was wollt ihr als Nächstes spielen?':'What do you want to play next?';
+    return previous===together ? next : together;
+  }
   // Returns true only for speech that should be heard without starting a reply.
   listenOnly({session:call,userId,text,isCurrent,trace}) {
     if (call !== this.session() || call.pipeline !== 'cascade') return false;
@@ -75,9 +97,13 @@ export class ConversationAutonomy {
       member.id!==userId && member.id!==this.client.user.id && !member.user?.bot);
     const group=call.group && (!channel?.members || others.length>0);
     const groupFilter=group && cfg.turns!=='all';
+    const liveQuestion=liveCallQuestion(text,this.serverName?.(guild),state.focus===userId && now<state.until);
+    // A name in "Was spielt Kai?" is the subject. "Was spielst du, Kai?"
+    // remains addressed to Kai, even with a question mark.
     const namedOther=group && others.some(member =>
-      [member.displayName,member.user?.globalName,member.user?.username].some(name=>name && callsName(line,words(name),text)));
-    const names=['kiku',this.serverName?.(guild),cfg.enabled && cfg.alias,this.store.identity?.()?.name].filter(Boolean).map(words);
+      [member.displayName,member.user?.globalName,member.user?.username].some(name=>name && words(name)!==liveQuestion?.target &&
+        callsName(line,words(name),text)));
+    const names=['kiku','kiko',this.serverName?.(guild),cfg.enabled && cfg.alias,this.store.identity?.()?.name].filter(Boolean).map(words);
     const explicit=names.some(name=>callsName(line,name,text) ||
       !namedOther && (line.startsWith('du heißt selber '+name+' ') || line==='du heißt selber '+name || line==='your name is '+name));
     // Parakeet sometimes clips the first consonant. Only accept that variant
@@ -87,7 +113,7 @@ export class ConversationAutonomy {
     const filler=acknowledgement.test(normalized) || /^(?:ja|jo|yeah|yes|yup|jap|genau|right|danke|thanks)$/u.test(normalized);
     const follow=state.focus===userId && now<state.until && !other &&
       (secondPerson.test(line) || correction.test(line) || text.trim().endsWith('?'));
-    const check=!namedOther && callQuestion(line);
+    const check=!namedOther && (callQuestion(line) || liveQuestion);
     const ambiguous=secondPerson.test(line) && !follow && !check;
     const serious = cfg.enabled && (this.serious(guild,text,call.channelId) || distress.test(normalized));
     let reason = '';
@@ -173,7 +199,7 @@ export class ConversationAutonomy {
     const valid = () => this.session() === call && topic.isCurrent() && topic.current() &&
       this.settings(guildId,'autonomy') === cfg && this.settings(guildId,'events') === events &&
       this.social.eventAudience(call)?.join(',') === ids.join(',');
-    if (!events.enabled || !valid() || now - topic.at > 3700000 ||
+    if (!events.enabled || !valid() || now - topic.at > (topic.kind ? 120000 : 3700000) ||
         shared.events >= max) {
       state.topic = null;
       return;
@@ -185,11 +211,12 @@ export class ConversationAutonomy {
     shared.busy = true;
     const controller = state.controller = new AbortController();
     try {
-      const joke = !state.usedJoke && this.joke(call,topic,cfg);
+      const joke = !topic.kind && !state.usedJoke && this.joke(call,topic,cfg);
       const isCurrent = () => !controller.signal.aborted && valid() && (!joke || this.joke(call,topic,cfg) === joke);
       const lines = cfg.starters.split(/\r?\n/u).map(s=>s.trim()).filter(s=>s && s !== shared.previous);
-      let text = joke || (lines.length ? lines[Math.floor(this.random()*lines.length)] : '');
-      if (!text && !cfg.starters) {
+      let text = topic.kind ? this.followUp(topic,shared.previous) :
+        joke || (lines.length ? lines[Math.floor(this.random()*lines.length)] : '');
+      if (!topic.kind && !text && !cfg.starters) {
         const style = this.style({guildId,userId,utterance:topic.text});
         text = await this.ask({
           signal:controller.signal,
@@ -204,7 +231,7 @@ export class ConversationAutonomy {
       shared.previous = text;
       shared.events++;
       this.social.lastEvent.set(guildId,this.now());
-      this.report(guildId,'autonomy',joke ? 'Shared an inside joke' : 'Started a conversation');
+      this.report(guildId,'autonomy',topic.kind ? 'Asked a follow-up' : joke ? 'Shared an inside joke' : 'Started a conversation');
     } catch {
       if (!controller.signal.aborted) this.report(guildId,'autonomy','Skipped an unavailable dialogue or voice response.');
     } finally {

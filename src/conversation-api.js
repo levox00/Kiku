@@ -12,9 +12,58 @@ const rank = id => /^tokenrouter\/.*deepseek.*[-:]free$/i.test(id) ? 0
 const failed = error => ({ok:false,error});
 const label = id => providers[id].label;
 
+const strengths=['minimal','low','medium','high','xhigh','max'];
+const budgets=[1024,2048,4096,8192];
+const knownMode=(provider,value)=>['auto','off','on',...strengths].includes(value) ||
+  (provider==='openrouter' && budgets.some(n=>value==='tokens:'+n));
+const freeDeepSeek=(provider,model)=>provider==='9router' && /^tokenrouter\/.*deepseek.*[-:]free$/i.test(model);
+const prefKey=(provider,model)=>provider+':'+model;
+
+// The model list is untrusted. Neither route names nor arbitrary provider
+// parameters are assembled from free-form capability strings.
+function thinkingOptions(provider,row) {
+  const local=provider==='9router';
+  const info=row.reasoning;
+  const levels=local ? row.thinking_levels : info?.supported_efforts;
+  if(local ? !Array.isArray(levels) || row.capabilities?.reasoning===false :
+    !info || typeof info!=='object' || Array.isArray(info) ||
+    !['mandatory','supported_efforts','default_enabled','supports_max_tokens'].some(k=>Object.hasOwn(info,k)))return null;
+  const choices=strengths.filter(v=>levels===null || (Array.isArray(levels) && levels.includes(v)));
+  const off=local ? levels.includes('none') && row.capabilities?.thinkingCanDisable!==false :
+    info.mandatory!==true && (info.mandatory===false || levels===null || (Array.isArray(levels) && levels.includes('none')));
+  if(local && !choices.length && !levels.includes('thinking'))return null;
+  const on=choices.includes(info?.default_effort)?info.default_effort:
+    choices.includes('medium')?'medium':choices[0]??'on';
+  if(!local && info.supports_max_tokens===true){
+    const limit=row.top_provider?.max_completion_tokens;
+    for(const n of budgets)if(!Number.isFinite(limit)||n+400<=limit)choices.push('tokens:'+n);
+  }
+  return {off,on,levels:choices};
+}
+const accepts=(options,value)=>value==='auto' || !!options &&
+  (value===options.on || (value==='off' && options.off) || options.levels.includes(value));
+
+function thinkingRequest(provider,model,mode) {
+  const legacy=freeDeepSeek(provider,model);
+  if(!mode || mode==='auto')return legacy && !mode ? {deepSeekFree:true} : {};
+  // Hidden tokens and the actual reply usually share one completion limit.
+  const budget=mode.startsWith('tokens:')?Number(mode.slice(7)):0;
+  const minTokens=mode==='off' ? (legacy?1280:0) : budget ? budget+400 :
+    ({minimal:1024,low:1536,medium:3072,high:4096,xhigh:6144,max:8192})[mode]??3072;
+  if(provider==='9router'){
+    // 9Router translates catalog suffixes into each upstream's native format.
+    const level=mode==='off'?'none':mode==='on'?'thinking':mode;
+    return {model:model+'('+level+')',minTokens};
+  }
+  const reasoning=budget?{max_tokens:budget}:mode==='off'||mode==='on'?
+    {enabled:mode==='on'}:{effort:mode};
+  return {reasoning:{...reasoning,exclude:true},minTokens};
+}
+
 export class ConversationApi {
   #keys;
   #catalogs = new Map();
+  #preferences = new Map();
   #requests = new Map();
   constructor({dataDir, routerKey='', openRouterKey='', fetchImpl=fetch, locked=false}) {
     this.file=join(dataDir,'conversation-api.json');
@@ -25,8 +74,18 @@ export class ConversationApi {
     this.active=null;
     try {
       const row=JSON.parse(readFileSync(this.file,'utf8'));
-      if (!locked && Object.hasOwn(providers,row.provider) && valid(row.model))
-        this.active={provider:row.provider,model:row.model};
+      for(const saved of Array.isArray(row.preferences)?row.preferences:[]){
+        if(saved && Object.hasOwn(providers,saved.provider) && valid(saved.model) && knownMode(saved.provider,saved.thinking))
+          this.#preferences.set(prefKey(saved.provider,saved.model),saved.thinking);
+      }
+      if (!locked && Object.hasOwn(providers,row.provider) && valid(row.model)) {
+        const {provider,model,thinking}=row;
+        this.active={provider,model};
+        if(knownMode(provider,thinking)){
+          this.active.thinking=thinking;
+          this.#preferences.set(prefKey(provider,model),thinking);
+        }
+      }
     } catch {}
   }
   replaceApiKey(id,value) {
@@ -37,7 +96,8 @@ export class ConversationApi {
     }
   }
   view() {
-    return {active:this.active,locked:this.locked};
+    const a=this.active;
+    return {active:a?{...a,thinking:a.thinking??(freeDeepSeek(a.provider,a.model)?'off':'auto')}:null,locked:this.locked};
   }
   route() {
     if (!this.active) return null;
@@ -45,7 +105,7 @@ export class ConversationApi {
     const apiKey=this.#keys[provider];
     if (provider==='openrouter' && !apiKey) throw Error('Add an OpenRouter key in Settings → API keys.');
     return {url:providers[provider].base+'/chat/completions',model,apiKey,
-      ...(provider==='9router' && /^tokenrouter\/.*deepseek.*[-:]free$/i.test(model)?{deepSeekFree:true}:{})};
+      ...thinkingRequest(provider,model,this.active.thinking)};
   }
   async catalog(provider) {
     if(!Object.hasOwn(providers,provider))return failed('Choose a conversation provider.');
@@ -63,33 +123,58 @@ export class ConversationApi {
       if(!res.ok)return failed(label(provider)+' returned HTTP '+res.status+'. Retry Fetch models.');
       const {data}=await res.json();
       if (this.#requests.get(provider)!==request) return failed('This model list has expired. Use the latest fetch.');
-      const ids=[...new Set((Array.isArray(data)?data:[]).filter(m=>valid(m?.id) &&
+      const filtered=(Array.isArray(data)?data:[]).filter(m=>valid(m?.id) &&
         !Object.values(this.#keys).includes(m.id) &&
         (!Array.isArray(m.architecture?.output_modalities)||m.architecture.output_modalities.includes('text')) &&
         !m.capabilities?.imageOutput && !m.capabilities?.audioOutput && !m.capabilities?.videoOutput &&
-        !['embedding','embeddings','tts','image','audio','speech','transcription','asr','rerank','video'].includes(String(m.type??'').trim().toLowerCase()))
-        .map(m=>m.id))].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
+        !['embedding','embeddings','tts','image','audio','speech','transcription','asr','rerank','video'].includes(String(m.type??'').trim().toLowerCase()));
+      const catalog=new Map(filtered.map(m=>[m.id,thinkingOptions(provider,m)]));
+      const ids=[...catalog.keys()].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
       if(!ids.length)return failed('No conversation models reported. Connect a provider and fetch again.');
-      this.#catalogs.set(provider,new Set(ids));
-      return {ok:true,...this.view(),models:ids};
+      this.#catalogs.set(provider,catalog);
+      const thinking=Object.create(null);
+      for(const [id,options] of catalog){
+        if(!options)continue;
+        const saved=this.#preferences.get(prefKey(provider,id))??(freeDeepSeek(provider,id)?'off':'auto');
+        thinking[id]={...options,saved:accepts(options,saved)?saved:'auto'};
+      }
+      return {ok:true,...this.view(),models:ids,thinking};
     }catch{
       return failed(provider==='9router'?'Start 9Router on localhost:20128 and connect TokenRouter, then fetch again.'
         :'Could not fetch OpenRouter models. Check the connection and retry.');
     }
   }
-  async select({action,provider,model}, {textModels,labBackbone,changes}) {
+  async select({action,provider,model,thinking}, {textModels,labBackbone,changes}) {
     if(this.locked)return failed('An environment override controls conversation. Remove the override and restart first.');
     const local=action==='local';
     if (!local && (action!=='use'||!this.#catalogs.get(provider)?.has(model)))
       return failed('Fetch the models again and select a model from the list.');
     if (!local && provider==='openrouter' && !this.#keys.openrouter)
       return failed('Add an OpenRouter key in Settings → API keys.');
+    const options=this.#catalogs.get(provider)?.get(model);
+    const preferences=new Map(this.#preferences);
     const next=local?null:{provider,model};
+    if(next){
+      const key=prefKey(provider,model);
+      if(thinking===undefined)thinking=preferences.get(key);
+      // Preserve old clients' fast TokenRouter preset. Explicit Auto always
+      // leaves the provider in charge, including on this legacy route.
+      if(thinking===undefined && (!freeDeepSeek(provider,model) || (options && !options.off)))thinking='auto';
+      if(thinking!==undefined){
+        if(!accepts(options,thinking))return failed('Thinking option unavailable. Fetch models and choose again.');
+        next.thinking=thinking;
+        preferences.set(key,thinking);
+      }
+    }
+    const saved=[...preferences].map(([key,thinking])=>{
+      const i=key.indexOf(':');
+      return {provider:key.slice(0,i),model:key.slice(i+1),thinking};
+    });
     const temporary=this.file+'.tmp';
     const catalog=this.#catalogs.get(provider);
     try {
       mkdirSync(this.dataDir,{recursive:true});
-      writeFileSync(temporary,JSON.stringify(next??{}),{mode:0o600});
+      writeFileSync(temporary,JSON.stringify({...next,preferences:saved}),{mode:0o600});
       if(next){
         await textModels.unload('dialog');
         await labBackbone.release('dialog');
@@ -100,6 +185,7 @@ export class ConversationApi {
       try {unlinkSync(temporary)} catch {}
       return failed('Could not switch conversation. Check the running models and Studio data folder.');
     }
+    this.#preferences=preferences;
     this.active=next;
     labBackbone.externalDialog=changes.externalDialog=!!next;
     return {ok:true,...this.view()};

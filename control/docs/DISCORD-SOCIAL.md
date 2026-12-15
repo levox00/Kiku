@@ -37,6 +37,10 @@ Use `gaming on`, then `game Portal 2` or `ich spiele Portal 2`. Use `my game` to
 
 Optional Discord activity lookup needs the bot's Presence Intent, `KIKU_DISCORD_PRESENCES=1` at startup, the server's presence switch and your own `presence on`. When you ask, Kiku checks your current playing activity first and falls back to the manual title. `presence off` stops these lookups.
 
+**Share a live game with the call.** After `Kiku gaming on`, say `Kiku share game on` or `Kiku Spiel teilen an`. This also enables personal presence lookups on that server. A listener can then ask “What’s Sam playing?” or “Was spielt Sam gerade?” in a Cascade call. Kiku checks a single visible, current Discord playing activity in the same room. Hidden activities, expired games, ambiguous names and missing permission cannot provide a reliable title. Manual titles stay out of these lookups.
+
+Say `Kiku share game off` or `Kiku Spiel teilen aus` to stop sharing with the call. `Kiku presence off` also stops personal presence lookups. `Kiku gaming off` deletes the server gaming profile.
+
 Use `win` or `loss` (`gewonnen` or `verloren`) once per match. `stats` shows totals and the current streak. `achievements` shows milestones such as the first win, three consecutive wins, ten rounds and completed challenges. `challenge` starts or checks an additional-wins target. Results are self-reported, with space for 32 titles per person per server. `reset stats` clears the current game's results and goals. `gaming off` deletes your diary and game preferences on this server.
 
 ## Events

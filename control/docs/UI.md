@@ -115,7 +115,7 @@ Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-i
 
 ### Conversation API
 
-Under **Models → Conversation API**, choose a provider, fetch its catalog, and search by model ID. **Selected** is the pending choice. **Use API model** activates it while idle. **Use local models** restores the local route. The [setup and data sharing guide](../../docs/STUDIO.md#conversation-api) covers 9Router and direct OpenRouter.
+Under **Models → Conversation API**, choose a provider, fetch its catalog, and search by model ID. **Selected** is the pending choice. **Use API model** activates it while idle. **Use local models** restores the local route. **Thinking** shows the controls reported for the selected route. Choose **Auto**, **Off** where available, or **On** to reveal **Strength**. Use **Save thinking** when editing the active model. The [setup and data sharing guide](../../docs/STUDIO.md#conversation-api) covers 9Router and direct OpenRouter.
 
 ### Persona prompt
 

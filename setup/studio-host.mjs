@@ -319,6 +319,8 @@ const avatar=new AvatarDrive();
 const cascade=new Cascade({
   avatar,
   brain:cascadeBrain,onSpoken:captions.spoke,
+  callGame:id=>integrations.social.callGame(id),
+  onCallQuestion:event=>integrations.autonomy.onCallQuestion(event),
   assistantName:()=>runtime.serverName?.(live?.lease?.current?.guildId) || studio.store.identity().name,
   tts:ttsVoices,
   dialog:sovOmni??{apiRoute:()=>conversationApi.route(),url:process.env.HARU_DIALOG_URL||'http://127.0.0.1:8081/v1/chat/completions',model:process.env.HARU_DIALOG_MODEL||'local',apiKey:process.env.HARU_DIALOG_KEY||'',timeoutMs:30000,draftProgress:!process.env.HARU_DIALOG_URL},
@@ -338,12 +340,22 @@ const cascade=new Cascade({
   language:()=>sovOmni?'en':power.languageMode,
   scopeFor,
   audience:()=>{
-    // Audience is host context: the people actually opted into this call.
+    // Include every human listener, even if their microphone is not selected.
     const s=live?.lease?.current;if(!s)return [];
     if(s.local)return [{id:s.owner,name:s.mics.get(s.owner)?.name||'You'}];
-    const channel=client.guilds.cache.get(s.guildId)?.channels.cache.get(s.channelId);
-    if(!channel?.members)return []; // Unknown audience must never retrieve private memories.
-    return [...channel.members.entries()].filter(([id,m])=>id!==client.user.id&&!m.user?.bot&&/^\d{17,20}$/.test(String(id))).map(([id,m])=>({id,name:m.displayName||''}));
+    const guild=client.guilds.cache.get(s.guildId);
+    if(!client.isReady() || !guild?.available || guild.shard?.status!==Status.Ready ||
+        guild.voiceStates.cache.get(client.user.id)?.channelId!==s.channelId)return [];
+    // Resolve every voice state or fail closed. Partial rosters could cause
+    // both wrong answers and accidental solo memory retrieval.
+    const people=[];
+    for(const [id,state] of guild.voiceStates.cache){
+      if(state.channelId!==s.channelId || id===client.user.id)continue;
+      const m=state.member;
+      if(!m?.user || !/^\d{17,20}$/.test(id))return [];
+      if(!m.user.bot)people.push({id,name:m.displayName||'',aliases:[m.user.username,m.user.globalName]});
+    }
+    return people.length<=50 ? people : [];
   },
   personality:async({scope,userId,language,utterance,group})=>{
     const p=studio.store.voicePrefs(scope);

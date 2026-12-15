@@ -1,6 +1,7 @@
 // Isolated installer check. The fixture never logs into Discord or starts a microphone.
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,writeFileSync,mkdirSync,existsSync,renameSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,mkdirSync,existsSync,renameSync,readdirSync,realpathSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import {createServer} from 'node:net';
@@ -9,17 +10,20 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {safeEnv} from '../config.mjs';
+import {verifyProfile} from '../studio-profile.mjs';
 
 const exe=resolve(process.argv[2]);
-const dir=join(mkdtempSync(join(tmpdir(),'KikuSetup-')),'Test installation');
+const base=mkdtempSync(join(tmpdir(),'KikuSetup-'));
+const dir=join(base,'Test installation');
 const file=path=>join(dir,path);
-const run=(...options)=>execFileSync(exe,['--dir',dir,'--no-start','--quiet','--no-shortcut',...options],
+const install=(root,...options)=>execFileSync(exe,['--dir',root,'--no-start','--quiet','--no-shortcut',...options],
   {windowsHide:true,timeout:600000,stdio:'inherit'});
-run();
+install(dir);
 const version=JSON.parse(readFileSync(file('package.json'),'utf8')).version;
 const marker=file('setup/installed-package.txt');
 const gateway=file('bot/target/release/kiku-bot.exe');
-for(const name of ['control/target/debug/kiku-studio.exe','Brain_Cascade_Starter/target/release/brain-cascade.exe','setup/tools.json'])
+for(const name of ['control/target/debug/kiku-studio.exe','Brain_Cascade_Starter/target/release/brain-cascade.exe','setup/tools.json',
+  'setup/studio-update.mjs','setup/studio-profile.mjs'])
   assert.ok(existsSync(file(name)),name);
 assert.ok(existsSync(gateway));
 assert.equal(readFileSync(marker,'utf8'),version);
@@ -33,12 +37,53 @@ mkdirSync(file('data'),{recursive:true});
 writeFileSync(file('data/state.txt'),'retained');
 writeFileSync(marker,'0.1.0');
 renameSync(gateway,gateway+'.fixture');
-run('--update');
+const updater=file('setup/studio-update.mjs');
+renameSync(updater,updater+'.fixture');
+install(dir,'--update');
 assert.equal(readFileSync(file('.env'),'utf8'),'KIKU_INSTALL_TEST=yes\n');
 assert.equal(readFileSync(file('data/state.txt'),'utf8'),'retained');
 assert.equal(readFileSync(marker,'utf8'),version);
 assert.ok(existsSync(gateway));
-console.log('PASS upgrade, settings, data, restored gateway');
+assert.deepEqual(readFileSync(updater),readFileSync(updater+'.fixture'));
+console.log('PASS upgrade, settings, data, restored gateway and updater');
+
+const source=join(base,'Fixture checkout'),migrated=join(base,'Migrated Studio');
+const dbName='data/companion-studio/studio.sqlite';
+const weights='Brain_Cascade_Starter/models';
+const engine='Brain_Cascade_Starter/target/release/brain-cascade.exe';
+for(const name of ['data/companion-studio',weights,'Brain_Cascade_Starter/target/release','setup','.git']){
+  mkdirSync(join(source,name),{recursive:true});
+}
+writeFileSync(join(source,'.env'),'KIKU_INSTALL_TEST=migrated\n');
+writeFileSync(join(source,weights,'test.gguf'),'model fixture');
+writeFileSync(join(source,engine),'outdated binary');
+writeFileSync(join(source,'setup/studio-update.mjs'),'outdated updater');
+const db=new DatabaseSync(join(source,dbName));
+try{
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE memories(status TEXT); INSERT INTO memories VALUES('review'),('active');");
+  install(migrated,'--migrate-from',source);
+}finally{db.close();}
+function checkMigration(rows){
+  assert.equal(readFileSync(join(migrated,'.env'),'utf8'),'KIKU_INSTALL_TEST=migrated\n');
+  assert.deepEqual(readFileSync(join(migrated,engine)),readFileSync(file(engine)));
+  assert.deepEqual(readFileSync(join(migrated,'setup/studio-update.mjs')),readFileSync(updater));
+  assert.equal(realpathSync(join(migrated,weights)),realpathSync(join(source,weights)));
+  const active=new DatabaseSync(join(migrated,dbName));
+  try{
+    assert.equal(active.prepare('SELECT count(*) n FROM memories').get().n,rows);
+    assert.equal(active.prepare("SELECT count(*) n FROM memories WHERE status='review'").get().n,1);
+    if(rows===2)active.exec("INSERT INTO memories VALUES('active')");
+  }finally{active.close();}
+}
+checkMigration(2);
+writeFileSync(join(migrated,'setup/installed-package.txt'),'0.1.0');
+install(migrated,'--update');
+checkMigration(3);
+const snapshots=join(migrated,'data/studio-snapshots');
+assert.equal(readdirSync(snapshots).length,2);
+for(const name of readdirSync(snapshots))await verifyProfile(join(snapshots,name));
+console.log('PASS migration, WAL, model junction, independent upgrades, both verified snapshots');
+if(process.argv.includes('--profiles-only'))process.exit(0);
 renameSync(gateway,gateway+'.offline');
 const portProbe=createServer().listen(0,'127.0.0.1');
 await once(portProbe,'listening');

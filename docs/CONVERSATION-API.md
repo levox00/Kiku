@@ -18,6 +18,14 @@ The network tests use invented text. The semantic ranking scores in the first te
 
 A first poll request failed JSON parsing. The adapter now accepts a single fenced JSON object and rejects surrounding prose. The exact cause of the first malformed reply was not captured. Repeated probes also exposed a timeout and missing content when the gateway ran out of tokens. Kiku now requests disabled thinking and allows 1,280 completion tokens on this free TokenRouter DeepSeek route. See [DeepSeek's thinking mode controls](https://api-docs.deepseek.com/guides/thinking_mode/). A gateway can still override these settings. Incomplete structured output is rejected. Hosted decisions have a combined 25-second window for classification and verification, with a 20-second limit on argument extraction. Interrupted or outdated decisions are discarded. Tool-specific schema, evidence, audience and permission checks still apply.
 
+## Thinking in API conversations
+
+The [9Router thinking picker](https://github.com/decolua/9router/releases/tag/v0.5.20) uses model suffixes. Studio reads `thinking_levels` and sends the selected suffix only on the request. The stored model ID stays unchanged. Direct [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses catalog metadata for required reasoning, supported efforts and token budgets. Studio offers 1,024 to 8,192 token presets where supported and reserves room for the visible reply. A hidden response field does not disable reasoning. Hosted speech and Discord tools use the same request settings and ignore separate reasoning fields.
+
+**Auto** sends no override. **On** preselects the reported default strength, then Medium if available, then the lowest reported strength. Toggle-only models use plain On. Some routes only expose strength levels. Check the choices again after **Fetch models** if the upstream provider changes. Gateway policy, model defaults and timeouts can affect the actual result. An accepted request alone does not establish how many tokens a model used internally.
+
+Two isolated synthetic 9Router requests returned the requested word with HTTP 200 on `oc/deepseek-v4.1-flash-free(low)` and `tokenrouter/deepseek/deepseek-v4.1-flash-1214-free(none)`. Direct OpenRouter catalog discovery was live. Direct OpenRouter generation, strength filtering, restart behavior and non-streaming Discord tool requests were tested with fixtures. The OC Flash structured route reserves at least 1,280 completion tokens because hidden reasoning can consume the previous 400-token allowance.
+
 ## Reproduce
 
 Run the offline checks from the repository root with Node.js 22.13 or later and installed dependencies.
@@ -39,5 +47,17 @@ try {
 ```
 
 The Discord fixture disables REST requests, records actions in memory and uses preview mode. One earlier trial timed out while verifying a playful action and skipped it. The final isolated run passed all 11 conversation checks. In a separate end-to-end preview, the paired requests took 8.54 seconds for serious moderation, 3.87 seconds for playful moderation and 3.91 seconds for poll selection and extraction. These are background tool decisions. They do not measure first audio latency or establish provider reliability.
+
+## Discord tool replay in v0.53
+
+The adapter accepts structured proposals and independently checks permissions and evidence before acting. These checks use the app’s JSON workflow. Native provider function calling was not tested. Recognized roster and game questions have a separate local answer path.
+
+The extended replay checks eight outcomes with invented speech. Two English moderation previews and an English poll are followed by a German poll, criticism of a game, casual conversation, quoted speech and an explicit refusal. The refusal is filtered locally. The fixture blocks Discord REST and sends eligible text to the selected gateway.
+
+On `oc/deepseek-v4.1-flash-free` an initial three-case check returned one usable preview. One evidence check rejected the example and one returned no content. With clearer evidence instructions and a larger structured output budget, one run passed 8/8. A repeat passed 6/8 with two HTTP 429 errors. No Discord actions ran. Background tool checks now report a provider limit and pause for a minute on that server. These small runs measure the whole workflow, including local rules and provider availability.
+
+A separate three-scenario preview using `tokenrouter/deepseek/deepseek-v4.1-flash-1017-free` passed both moderation checks and the poll. The paired requests took 12.64 s, 14.92 s and 14.46 s respectively. The 1214 route failed all three checks on an earlier run. Route availability changes over time.
+
+To repeat the extended integration check, set `KIKU_TEST_DEEPSEEK_ROUTE=oc/deepseek-v4.1-flash-free` and `KIKU_TEST_DEEPSEEK_EXTENDED=1` alongside `KIKU_TEST_SYNTHETIC_9ROUTER=1` for the Node test above. A missing requested route fails the check. The separate evaluation script keeps its own selection.
 
 [Configure Conversation API](STUDIO.md#conversation-api)

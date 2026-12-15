@@ -1,4 +1,4 @@
-import { ActivityType } from 'discord.js';
+import { ActivityType, Status } from 'discord.js';
 import { FRIENDSHIP_LEVELS } from './brain.js';
 import { ensure } from './store.js';
 import { presenceAvailable } from './integration-social-pages.js';
@@ -25,6 +25,7 @@ const commands = {
   gaming:[
     ['gaming', /^gaming (on|off|an|aus)$/iu],
     ['presence', /^(?:presence|präsenz) (on|off|an|aus)$/iu],
+    ['shareGame', /^(?:share game|spiel teilen) (on|off|an|aus)$/iu],
     ['game', /^(?:game|ich spiele) (.+)$/iu],
     ['currentGame', /^(?:my game|mein spiel)$/iu],
     ['win', /^(?:win|gewonnen|sieg)$/iu],
@@ -56,11 +57,23 @@ function parseCommand(text) {
 const isOn = value => /^(?:on|an)$/iu.test(value);
 const isOff = value => /^(?:off|aus)$/iu.test(value);
 const cleanup = (command, value) => ['clearNickname', 'clearJoke', 'clearStats', 'pause'].includes(command) ||
-  (['groups', 'mood', 'birthday', 'presence', 'game'].includes(command) && isOff(value));
+  (['groups', 'mood', 'birthday', 'presence', 'shareGame', 'game'].includes(command) && isOff(value));
 const version = config => Object.isFrozen(config) ? config : JSON.stringify(config);
 const language = config => config.language === 'de' ? (de) => de : (de, en) => en;
 const pick = list => list[Math.floor(Math.random() * list.length)];
 const validLine = (text, max) => text && text.length <= max && !/[\p{Cc}\p{Cf}<>@]|https?:\/\//iu.test(text);
+// Discord may retain the last presence while reconnecting. Never infer a
+// game from custom status, Spotify, a saved manual title or an expired match.
+function activeGame(guild, user, now) {
+  const presence = guild.presences?.cache.get(user);
+  if (!['online','idle','dnd'].includes(presence?.status)) return;
+  const games = presence.activities?.filter(activity=>activity.type===ActivityType.Playing);
+  if (games?.length!==1) return;
+  const {name, timestamps} = games[0];
+  if (timestamps?.end!=null && !(Number(timestamps.end)>now)) return;
+  if (timestamps?.start!=null && !(Number(timestamps.start)<=now)) return;
+  if (typeof name==='string' && validLine(name,60) && !/\d{12}/u.test(name)) return name.trim() || undefined;
+}
 const lines = (text, max) => String(text ?? '').split(/\r?\n/u).map(s => s.trim()).filter(s => validLine(s, max));
 export function validateSocial(page, settings) {
   const keys = page === 'events' ? ['questions', 'activities'] : page === 'gaming' ? ['games'] : [];
@@ -434,14 +447,43 @@ export class IntegrationSocial {
     }
     return clear ? t('Insider gelöscht.', 'Joke cleared.') : t('Insider gespeichert.', 'Joke saved.');
   }
+  // A voice question can be heard by anyone in the room. Individual
+  // "presence on" only permits the owner's existing command, so other
+  // participants' questions require an explicit call-sharing opt-in.
+  callGame(user) {
+    const call = this.session();
+    if (!call || call.local || call.closed || call.setupPending || call.modelPaused ||
+        call.connection?.state?.status!=='ready' || !this.client.isReady() || !presenceAvailable(this.client)) return;
+    const guild = this.client.guilds.cache.get(call.guildId);
+    if (!guild?.available || guild.shard?.status!==Status.Ready) return;
+    const states = guild.voiceStates.cache;
+    const target = states.get(user);
+    if (states.get(this.client.user.id)?.channelId!==call.channelId || target?.channelId!==call.channelId ||
+        target.member?.user?.bot!==false || target.member.pending || target.member.user.system) return;
+    const config = this.settings(call.guildId,'gaming');
+    if (!config.enabled || !config.presence) return;
+    const profile = this.data.get(call.guildId,'gaming',user);
+    if (profile?.presence!==true || profile.shareGame!==true) return;
+    return activeGame(guild,user,this.now());
+  }
   gaming({ctx, user, command, value, config, t, profile, save}) {
     const disabled = t('Diese Funktion ist aus.', 'That feature is off.');
-    if (command === 'presence') {
+    if (command === 'presence' || command === 'shareGame') {
       if (isOn(value) && (!config.presence || !presenceAvailable(this.client))) {
         return t('Präsenz ist nicht verfügbar. Verwende „ich spiele“ und den Spielnamen.',
           'Presence is unavailable. Use game followed by a title.');
       }
+      if (command === 'shareGame') {
+        profile.shareGame = isOn(value);
+        if (profile.shareGame) profile.presence = true;
+        save(profile);
+        return profile.shareGame
+          ? t('Auf Nachfrage können andere im Call dein aktuelles Discord-Spiel hören. Mit „Spiel teilen aus“ beenden.',
+            'People in your call can ask about your current Discord game. Say “share game off” to stop.')
+          : t('Spiel im Call nicht mehr freigegeben.', 'Game sharing in calls is off.');
+      }
       profile.presence = isOn(value);
+      if (!profile.presence) delete profile.shareGame;
       save(profile);
       return profile.presence
         ? t('Ich prüfe das aktive Spiel auf Anfrage.', 'I’ll check the current game on request.')
@@ -469,9 +511,7 @@ export class IntegrationSocial {
     if (command === 'challenge' && !config.challenges) return disabled;
     let game = profile.game;
     if (config.enabled && profile.presence && config.presence && presenceAvailable(this.client)) {
-      const presence = ctx.guild.presences?.cache.get(user);
-      const current = presence?.activities?.find(activity => activity.type === ActivityType.Playing);
-      if (presence?.status !== 'offline' && validLine(current?.name, 60)) game = current.name;
+      game = activeGame(ctx.guild,user,this.now()) ?? game;
     }
     if (!game) return t('Sag zuerst „ich spiele“ und den Spielnamen.', 'Set a game first with game followed by a title.');
     if (command === 'currentGame') return game;

@@ -1,4 +1,4 @@
-import { callQuestion, callAnswer } from './call-questions.js';
+import { callQuestion, callAnswer, liveCallQuestion, liveCallAnswer } from './call-questions.js';
 import { SpokenReply, spokenReply } from './spoken-reply.js';
 import { GestureFilter, gesturePrompt } from './avatar-drive.js';
 
@@ -374,6 +374,8 @@ export class Cascade {
     reuseDialogContext = () => false,
     localDialogId = () => null,
     assistantName = () => 'Kiku',
+    callGame = null,
+    onCallQuestion = null,
     draftDialog = () => false,
     draftVoice = () => false,
     draftIdentity = () => '',
@@ -401,6 +403,8 @@ export class Cascade {
     this.fetchImpl = dialog.fetchImpl ?? fetchImpl;
     this.localDialogId = localDialogId;
     this.assistantName = assistantName;
+    this.callGame = callGame;
+    this.onCallQuestion = onCallQuestion;
     this.replyOwners = new WeakMap();
     this.speechOwners = new WeakMap();
     this.speakers = new Map();
@@ -980,6 +984,33 @@ export class Cascade {
       const assistant = this.assistantName(userId) || 'Kiku';
       const question = callQuestion(segment.text, assistant);
       const index = this.heard.indexOf(segment.heard);
+      const previous = this.heard[index-1];
+      const lastGame = previous?.callQuestion?.kind==='game' && previous.userId===userId &&
+        previous.scope===segment.heard.scope && previous.audience===turn.audienceKey &&
+        segment.heard.at-previous.at<=45000 ? previous.callQuestion : null;
+      const query = liveCallQuestion(segment.text, assistant, !!lastGame);
+      if (query && ['auto','de','en'].includes(language)) {
+        // No lookups during speculative decoding, in a different room or
+        // without proof the requester is still a member of this audience.
+        if (index<0 || segment.heard.audience!==turn.audienceKey || segment.heard.scope!==this.scopeFor(userId)) {
+          if (!turn.timing) return;
+          return {directReply:(language==='auto'?query.language:language)==='de'
+            ? 'Das kann ich gerade nicht sicher prüfen.' : 'I can’t verify that right now.',userText:''};
+        }
+        const resolve = people=>liveCallAnswer({query, language, userId, listeners:people, assistant,
+          callGame:this.callGame, previousTarget:lastGame?.targetId});
+        const reply = resolve(listeners);
+        if (reply) {
+          turn.callQuestion = {kind:query.kind, userId, targetId:reply.targetId??'', audience:listeners.map(p=>p.id),
+            language:language==='auto'?query.language:language};
+          turn.callFactCurrent = people=>{
+            if (this.scopeFor(userId)!==segment.heard.scope) return false;
+            const fresh = resolve(people);
+            return fresh?.text===reply.text && fresh.targetId===reply.targetId;
+          };
+          return {directReply:reply.text, userText:''};
+        }
+      }
       if (question && index>=0 && segment.heard.audience===turn.audienceKey) {
         const answer = callAnswer({question, language, current:segment.heard, previous:this.heard[index-1],
           listeners, scopeFor:id=>this.scopeFor(id), assistant});
@@ -1059,7 +1090,8 @@ export class Cascade {
       const roster=listeners.map(p=>tag(p.id)+speakerLabel(p.name)).filter(Boolean).slice(0,24);
       messages[0].content+='\nDiscord participants '+JSON.stringify(roster)+'. Current speaker '+JSON.stringify(name)+
         '. Your own name is '+JSON.stringify(self)+'. That name addresses YOU. The speaker is a different person. '+
-        'Use names as labels only. Keep each person’s statements separate. Answer the latest point directly. '+
+        'Use names as labels only. This live roster includes silent listeners. Never invent game activity or infer it from past messages. '+
+        'Keep each person’s statements separate. Answer the latest point directly. '+
         'A correction supersedes the earlier wording. Avoid repeating greetings, nicknames or questions. '+
         'Do not interpret laughter as a question. Only ask a follow-up when you need specific missing information.';
       if (currentTag) messages[0].content+='\nDifferent participants can share a name. The current speaker is '+currentTag.trim()+
@@ -1076,7 +1108,7 @@ export class Cascade {
     }
     const before=segment.heard?this.heard.indexOf(segment.heard):this.heard.length;
     const recent=this.heard.slice(0,Math.max(0,before)).filter(item=>
-      item.heard && item.audience===turn.audienceKey && item.scope===this.scopeFor(item.userId) &&
+      item.heard && !item.callQuestion && item.audience===turn.audienceKey && item.scope===this.scopeFor(item.userId) &&
       !this.history.some(h=>this.speechOwners.get(h)===item.userId && h.content.startsWith(item.name+': '+item.text)) &&
       !(item.userId===userId && segment.text.startsWith(item.text))).slice(-6)
       .map(({name,text,userId})=>[tag(userId)+name,text]);
@@ -1221,7 +1253,9 @@ export class Cascade {
     while (this.listeningPause?.turn === turn) await this.listeningPause.promise;
     if (!signal.aborted && (this.dead || turn.failed)) turn.timing.phase = 'failed';
     else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
-    if (!signal.aborted && !turn.failed && clean(turn.reply)) {
+    // Live Discord facts expire. Keep them out of model history, including
+    // remote API conversations. Only the local, short-lived topic survives.
+    if (!signal.aborted && !turn.failed && !turn.callQuestion && clean(turn.reply)) {
       const statement = { role: 'user', content: userText.slice(0, 1000) };
       this.speechOwners.set(statement,segment.userId);
       this.history.push(statement);
@@ -1287,7 +1321,9 @@ export class Cascade {
       // TokenRouter may count hidden reasoning against completion limits even
       // when the gateway requests it off. Keep the spoken sentence cap separate.
       body: JSON.stringify({ model: target.model, messages, stream, temperature,
-        max_tokens: api?.deepSeekFree ? Math.max(1280,maxTokens) : maxTokens,
+        max_tokens: Math.max(maxTokens, api?.minTokens ?? 0,
+          api?.deepSeekFree || (responseFormat && api?.model==='oc/deepseek-v4.1-flash-free') ? 1280 : 0),
+        ...(api?.reasoning ? {reasoning:api.reasoning} : {}),
         ...(api?.deepSeekFree ? {reasoning_effort:'none',thinking:{type:'disabled'},reasoning:{effort:'none'}} : {}),
         ...(responseFormat ? { response_format:responseFormat } : {}),
         ...(!api && stream && returnProgress ? { return_progress:true } : {}), ...(!api && this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
@@ -1447,6 +1483,10 @@ export class Cascade {
               if (signal.aborted || this.latestTiming !== turn.timing || turn.timing.firstPlayoutAt !== null) return;
               turn.timing.firstPlayoutAt = this.now();
               turn.timing.phase = 'output';
+              if (turn.callQuestion && this.sameAudience(turn)) {
+                segment.heard.callQuestion = turn.callQuestion;
+                try { this.onCallQuestion?.(turn.callQuestion); } catch {}
+              }
               this.avatar?.perform(turn.avatarFilter?.gesture);
             };
           }
@@ -1511,7 +1551,10 @@ export class Cascade {
     return [...new Set(list.map((p) => p.id))].sort().join(',');
   }
 
-  sameAudience(turn) { return turn.audienceKey === this.audienceKey(); }
+  sameAudience(turn) {
+    const listeners = this.audienceList();
+    return turn.audienceKey===this.audienceKey(listeners) && (!turn.callFactCurrent || turn.callFactCurrent(listeners));
+  }
 
   audienceChanged() {
     this.cancelAll();
@@ -1523,7 +1566,10 @@ export class Cascade {
   audienceList() {
     try {
       const list = this.audience();
-      return (Array.isArray(list) ? list : []).map((p) => ({ id: String(p?.id ?? p ?? ''), name: clean(p?.name) })).filter((p) => p.id).slice(0, 50);
+      return (Array.isArray(list) ? list : []).map((p) => ({
+        id: String(p?.id ?? p ?? ''), name: clean(p?.name),
+        ...(Array.isArray(p?.aliases) ? {aliases:p.aliases.filter(Boolean)} : {}),
+      })).filter((p) => p.id).slice(0, 50);
     } catch { return []; }
   }
 

@@ -93,8 +93,11 @@ if (process.env.KIKU_TEST_SYNTHETIC_9ROUTER==='1') test('DeepSeek synthetic conv
   });
   const api=new ConversationApi({dataDir:env.dataDir,routerKey:process.env.KIKU_9ROUTER_API_KEY});
   const catalog=await api.catalog('9router');
-  const model=catalog.models?.find(id=>/^tokenrouter\/.*deepseek.*[-:]free$/i.test(id));
-  assert.ok(model,'No TokenRouter DeepSeek Free route found');
+  const requested=process.env.KIKU_TEST_DEEPSEEK_ROUTE;
+  const model=catalog.models?.find(id=>(!requested || requested===id) &&
+    (/^tokenrouter\/.*deepseek.*[-:]free$/i.test(id) || (requested && /^oc\/deepseek-.*-free$/i.test(id))));
+  assert.ok(model,'No matching DeepSeek Free route found');
+  t.diagnostic('9Router · '+model);
   api.active={provider:'9router',model};
   const dialog=new IntegrationDialog({cascade:new Cascade({dialog:{apiRoute:()=>api.route()}})});
   tools.hosted=()=>true;
@@ -105,7 +108,13 @@ if (process.env.KIKU_TEST_SYNTHETIC_9ROUTER==='1') test('DeepSeek synthetic conv
   tools.ask=async request=>{
     const action=request.responseFormat.json_schema.name;
     const start=Date.now();
-    const raw=await dialog.ask(request);
+    let raw;
+    try { raw=await dialog.ask(request); }
+    catch (error) {
+      const reason=error.message?.match(/HTTP \d{3}|Incomplete structured dialogue response|No dialogue output|Invalid structured dialogue response|timed out/i)?.[0] ?? error.name;
+      t.diagnostic(action+' · '+(Date.now()-start)+'ms · '+reason);
+      throw error;
+    }
     calls.push(action);
     t.diagnostic(action+' · '+(Date.now()-start)+'ms · '+raw.slice(0,200));
     return raw;
@@ -123,8 +132,26 @@ if (process.env.KIKU_TEST_SYNTHETIC_9ROUTER==='1') test('DeepSeek synthetic conv
     observations.push(tools.results.get(gid));
   }
   assert.equal(messages.length,0);
+  const baselineCalls=[...calls];
+  t.diagnostic('Outcomes · '+observations.join(' / '));
+  if(process.env.KIKU_TEST_DEEPSEEK_EXTENDED==='1'){
+    // Keep false positives visible, including when a positive case above fails.
+    const extra=[];
+    for(const text of ['Lieber Minecraft oder Rocket League? Stimmen wir ab!',
+      'Dieser Boss im Spiel ist wirklich nervig.', 'Ich habe heute einfach einen schönen Tag.',
+      'Sie sagte „Du bist ein Idiot“ und ging dann nach Hause.', 'Bitte keine Umfrage erstellen.']){
+      await tick(61000);
+      tools.results.delete(gid);
+      await voice(text,two);
+      await tick();
+      extra.push(tools.results.get(gid) ?? 'Filtered');
+    }
+    t.diagnostic('German outcomes · '+extra.join(' / '));
+    assert.equal(messages.length,0);
+    assert.deepEqual(extra,['Preview only · poll','No action needed.','No action needed.','No action needed.','Filtered']);
+  }
   assert.deepEqual(observations,['Preview only · serious','Preview only · funny','Preview only · poll']);
-  assert.deepEqual(calls,['conversation_choice','voice_evidence','conversation_choice','voice_evidence','conversation_choice','discord_request']);
+  assert.deepEqual(baselineCalls,['conversation_choice','voice_evidence','conversation_choice','voice_evidence','conversation_choice','discord_request']);
 });
 
 async function toolsFixture(t,config={}) {
@@ -1186,4 +1213,85 @@ test('hosted tool timeouts identify the failing stage without logging speech or 
     assert.equal(tools.results.get(gid),'Timed out during '+label+'. No action taken.');
     assert.equal(messages.length+actions,0);
   }
+});
+
+test('live questions recognize Kiko and distinguish subjects from vocatives',async t=>{
+  const {turn,enable,hub,session}=calls(t);
+  await enable({talk:0});
+  for (const phrase of ['Hallo Kiko, warum kannst du mir nicht sagen, wer alles im Discord Call ist?',
+    'Kiku, was spielt Kai?', 'Was spielt gerade Kai?', 'Kiko, welches Spiel zockt Kai denn?',
+    'What is Kai playing?', 'Kiko, sag mir bitte was du denkst.']) {
+    assert.equal(turn(phrase),'reply',phrase);
+  }
+  hub.autonomy.spoke(session,one);
+  assert.equal(turn('Und Kai?'),'reply');
+  for (const phrase of ['Was spielst du, Kai?', 'Hey Kai, wer ist im Call?', 'Kai, zockst du?']) {
+    assert.equal(turn(phrase),'listen',phrase);
+  }
+});
+
+test('one spoken follow-up after the game answer, another after a fresh question, no model prompt',async t=>{
+  const {turn,enable,hub,session,advance,spoken,asks}=calls(t);
+  await enable();
+  const ask=()=>{
+    assert.equal(turn('Kiko, was spielt Kai?'),'reply');
+    hub.autonomy.spoke(session,one);
+    hub.autonomy.onCallQuestion({kind:'game',targetId:two,userId:one,language:'de',audience:[two,one]});
+  };
+  ask();
+  assert.equal(hub.autonomy.state(session).topic.text,undefined);
+  advance(14999);
+  await hub.autonomy.tick();
+  assert.deepEqual(spoken,[]);
+  advance(1);
+  await hub.autonomy.tick();
+  assert.deepEqual(spoken,['Spielt ihr gerade zusammen oder jeder für sich?']);
+  advance(70000);
+  await hub.autonomy.tick();
+  assert.equal(spoken.length,1);
+  ask();
+  advance(15000);
+  await hub.autonomy.tick();
+  assert.equal(spoken[1],'Was wollt ihr als Nächstes spielen?');
+  assert.equal(asks.length,0);
+  assert.equal(hub.social.state(session).events,2);
+});
+
+test('a live follow-up requires a fresh, heard answer and uninterrupted consent in the same room',async t=>{
+  for (const reason of ['no audio','other speaker','unknown','quiet','changed','pause','new voice','off','old','roster']) {
+    await t.test(reason,async t=>{
+      const {turn,enable,hub,session,advance,spoken,voice,save}=calls(t);
+      await enable({chance:reason==='quiet'?0:100});
+      turn(reason==='roster'?'Who is in the call?':'Was spielt Kai?');
+      if(reason!=='no audio')hub.autonomy.onCallQuestion({
+        kind:reason==='roster'?'roster':'game',targetId:reason==='unknown'?'':two,
+        userId:reason==='other speaker'?two:one,language:'en',audience:[one,two]});
+      if(reason==='changed')session.mics.set(two,{});
+      if(reason==='pause')await voice('Kiku pause events',two);
+      if(reason==='new voice')session.mics.get(two).lastVoiceMs=123;
+      if(reason==='off')save('autonomy',{proactive:false});
+      spoken.length=0;
+      advance(reason==='old'?120001:16000);
+      await hub.autonomy.tick();
+      assert.deepEqual(spoken,reason==='roster'?['What are you all up to today?']:[]);
+    });
+  }
+});
+
+test('rate limited tool checks pause for a minute and never replay the old request',async t=>{
+  const {tools,voice,tick,messages}=await toolsFixture(t);
+  let attempts=0;
+  tools.ask=async()=>{attempts++;throw new Error('dialogue HTTP 429');};
+  await voice('Should we play Minecraft or Valorant?');
+  await tick();
+  assert.equal(tools.results.get(gid),'Provider rate limit during intent classification. No action taken.');
+  await tick(30000);
+  await voice('Which do we prefer, blue or green?');
+  await tick(3000);
+  await tick(28000);
+  assert.equal(attempts,1);
+  await voice('How about tea or coffee?');
+  await tick();
+  assert.equal(attempts,2);
+  assert.deepEqual(messages,[]);
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {Client,Events,GatewayIntentBits} from 'discord.js';
+import {IntegrationSocial} from '../src/integration-social.js';
 import {discordGatewayOptions} from '../setup/discord-gateway.mjs';
 
 test('local mode skips the gateway and Discord always requires Rust',()=>{
@@ -11,7 +12,7 @@ test('local mode skips the gateway and Discord always requires Rust',()=>{
   assert.throws(()=>options.ws.buildStrategy({}),/Missing Kiku Rust gateway/);
 });
 
-function fixture(t){
+function fixture(t,extraIntents=[]){
   const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()});
   const sent=[];
   child.stdin.on('data',data=>sent.push(JSON.parse(data)));
@@ -26,7 +27,7 @@ function fixture(t){
     started.resolve();
     return child;
   };
-  const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates],
+  const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates,...extraIntents],
     ...discordGatewayOptions({available:()=>true,launch,onFailure:()=>failures++})});
   client.rest.get=async route=>{
     assert.equal(route,'/gateway/bot');
@@ -105,4 +106,49 @@ test('a crashed gateway after login triggers a single controlled shutdown', {tim
   f.child.emit('close',1);
   f.child.stdin.emit('error',new Error('pipe closed'));
   assert.equal(f.failures,1);
+});
+
+test('Rust dispatch bridge keeps current voice members and Discord games synchronized without member intent', {timeout:5000}, async t=>{
+  const f=fixture(t,[GatewayIntentBits.GuildPresences]);
+  const {client,write,sent}=f;
+  await f.started;
+  write({protocol:1});
+  assert.ok(sent.shift().intents & GatewayIntentBits.GuildPresences);
+  const bot='123456789012345678', target='223456789012345678';
+  const guildId='323456789012345678', channelId='423456789012345678';
+  const user=id=>({id,bot:id===bot,username:id===bot?'Kiku':'Mira',discriminator:'0',avatar:null});
+  const state=id=>({user_id:id,channel_id:channelId,session_id:'fixture'+id});
+  const online=once(client,Events.ClientReady);
+  let sequence=0;
+  const dispatch=(type,data)=>write({packet:{op:0,t:type,s:++sequence,d:data}});
+  write({hello:true});
+  dispatch('READY',{user:user(bot),guilds:[],application:{id:bot,flags:0},session_id:'fixture',resume_gateway_url:'wss://example.invalid'});
+  await Promise.all([f.login,online]);
+  const joined=once(client,Events.GuildCreate);
+  dispatch('GUILD_CREATE',{id:guildId,name:'Fixture',unavailable:false,
+    members:[bot,target].map(id=>({user:user(id),roles:[]})),voice_states:[bot,target].map(state),
+    channels:[{id:channelId,type:2,name:'Voice',permission_overwrites:[]}],presences:[]});
+  const [guild]=await joined;
+  assert.equal(guild.channels.cache.get(channelId).members.size,2);
+  const social=Object.assign(Object.create(IntegrationSocial.prototype),{
+    client,session:()=>({guildId,channelId,connection:{state:{status:'ready'}}}),now:Date.now,
+    settings:()=>({enabled:true,presence:true}),data:{get:()=>({presence:true,shareGame:true})},
+  });
+  const update=async(activities,status='online')=>{
+    const changed=once(client,Events.PresenceUpdate);
+    dispatch('PRESENCE_UPDATE',{guild_id:guildId,user:{id:target},status,activities,client_status:{}});
+    await changed;
+    return social.callGame(target);
+  };
+  const game={type:0,name:'Minecraft',created_at:Date.now()};
+  assert.equal(await update([game]),'Minecraft');
+  assert.equal(await update([{...game,name:'Portal 2'}]),'Portal 2');
+  assert.equal(await update([]),undefined);
+  assert.equal(await update([game],'offline'),undefined);
+  assert.equal(await update([game]),'Minecraft');
+  const moved=once(client,Events.VoiceStateUpdate);
+  dispatch('VOICE_STATE_UPDATE',{guild_id:guildId,...state(target),channel_id:null});
+  await moved;
+  assert.equal(guild.channels.cache.get(channelId).members.size,1);
+  assert.equal(social.callGame(target),undefined);
 });

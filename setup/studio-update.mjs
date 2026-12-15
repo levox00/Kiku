@@ -9,11 +9,13 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createInterface} from 'node:readline';
 import {safeEnv} from './config.mjs';
 import {acquireLauncherLock} from './studio-session.mjs';
+import {backupProfile} from './studio-profile.mjs';
 
 const repo='levox00/Kiku';
 const remote='https://github.com/'+repo+'.git';
 const binary='control/target/debug/kiku-studio.exe';
 const gateway='bot/target/release/kiku-bot.exe';
+const brain='Brain_Cascade_Starter/target/release/brain-cascade.exe';
 const packaged=join('setup','installed-package.txt');
 const project=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const sha=/^[a-f0-9]{40}$/;
@@ -84,13 +86,15 @@ export function clean(root){
 
 export function build(root){
   const rustup=win && join(process.env.USERPROFILE,'.cargo','bin','rustup.exe');
-  const args=['build','--locked','--manifest-path','control/Cargo.toml','--target-dir','control/target'];
-  if(rustup && existsSync(rustup))run(root,rustup,['run','stable','cargo',...args],'build',1800000);
-  else run(root,'cargo',args,'build',1800000);
-  const rustBot=['build','--release','--locked','--manifest-path','bot/Cargo.toml'];
-  if(rustup && existsSync(rustup))run(root,rustup,['run','stable','cargo',...rustBot],'build',1800000);
-  else run(root,'cargo',rustBot,'build',1800000);
-  for(const name of [binary,gateway])if(!statSync(join(root,name)).isFile())fail('build');
+  for(const crate of ['control','bot','Brain_Cascade_Starter']){
+    const args=['build','--locked','--manifest-path',crate+'/Cargo.toml','--target-dir',crate+'/target'];
+    if(crate!=='control')args.push('--release');
+    if(rustup && existsSync(rustup))run(root,rustup,['run','stable','cargo',...args],'build',1800000);
+    else run(root,'cargo',args,'build',1800000);
+  }
+  for(const name of [binary,gateway,brain,'setup/studio-update.mjs','setup/studio-profile.mjs']){
+    if(!statSync(join(root,name)).isFile())fail('build');
+  }
 }
 
 function dependencies(dir){
@@ -137,8 +141,8 @@ export function activate({root,dir,src,before,target,modules}){
   if(clean(root)!==before)fail('changes');
   const restore=[];
   try {
-    const names=modules?['node_modules',binary]:[binary];
-    if(existsSync(join(src,gateway)))names.push(gateway);
+    const names=[binary,gateway,brain];
+    if(modules)names.unshift('node_modules');
     for(const name of names){
       const live=join(root,name), fresh=join(src,name), backup=join(dir,'old-'+restore.length);
       mkdirSync(dirname(live),{recursive:true});
@@ -190,7 +194,10 @@ async function switchVersion(plan,pid){
       const {path,digest}=plan.installer;
       if('sha256:'+createHash('sha256').update(readFileSync(path)).digest('hex')!==digest)fail('release');
       run(plan.root,path,['--dir',plan.root,'--quiet','--update','--no-start'],'install',1200000);
-    }else activate(plan);
+    }else{
+      await backupProfile(plan.root);
+      activate(plan);
+    }
   } finally {unlock();}
 }
 

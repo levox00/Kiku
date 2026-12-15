@@ -55,7 +55,7 @@ export function autonomyPage() {
       {
         title:'Initiative', description:'Needs Events enabled and “Kiku events on” from every listener. Shared Events limits still apply.',
         fields:[
-          toggle('proactive','Start conversations','After a quiet spell, try one short line about the last remark using the configured dialogue model.'),
+          toggle('proactive','Start conversations','After a pause, ask about a recent game or call question in groups, or let the dialogue model respond to the last remark.'),
           number('quiet','Silence before speaking (s)','Wait after the latest audible activity. The longer Events wait wins.',45,15,3600),
           number('cooldown','Minimum interval (s)','Time between spontaneous lines. The longer Events cooldown wins.',300,60,86400),
           number('limit','Maximum per call','Counts all spontaneous lines, including Events. The smaller limit wins.',3,1,20),

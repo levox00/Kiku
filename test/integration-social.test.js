@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ActivityType, GatewayIntentBits } from 'discord.js';
+import { ActivityType, GatewayIntentBits, Status } from 'discord.js';
 import { Store } from '../src/store.js';
 import { IntegrationSocial, socialPages, validateSocial } from '../src/integration-social.js';
 import { IntegrationDialog } from '../src/integration-dialog.js';
@@ -447,4 +447,65 @@ test('desktop schema persists each page per server, rejects invalid lines and hi
   assert.match(x.persona(), /Bluebird/);
   const ui = editor.control({method:'GET'});
   assert.doesNotMatch(JSON.stringify(ui), /Bluebird|300000000000/);
+});
+
+test('game sharing requires separate call consent and a live, unambiguous in-channel playing activity', async t=>{
+  const x = fixture(t);
+  Object.assign(x.cfg.gaming, {enabled:true, presence:true});
+  x.client.isReady = ()=>true;
+  x.guild.shard = {status:Status.Ready};
+  x.connect([a]); // b listens without an ASR microphone
+  const member = {channelId:channel,member:{user:{bot:false}}};
+  x.guild.voiceStates.cache.set(b,member);
+  const title = {type:ActivityType.Playing,name:'Stardew Valley'};
+  const presence = {status:'online',activities:[title]};
+  x.guild.presences.cache.set(b,presence);
+  const current = ()=>x.social.callGame(b);
+  assert.match(await x.send('Spiel teilen an',b),/Opt in/);
+  await x.send('Gaming an',b);
+  assert.match(await x.send('share game on',b),/unavailable/);
+  x.client.options.intents.add(GatewayIntentBits.GuildPresences);
+  await x.send('presence on',b);
+  await x.send('game Another Title',b);
+  assert.equal(current(),undefined,'personal requests are not call sharing');
+  assert.match(await x.send('Spiel teilen an',b),/People in your call/);
+  assert.equal(current(),title.name);
+  for (const status of ['offline','invisible',undefined]) {
+    presence.status = status;
+    assert.equal(current(),undefined,status);
+  }
+  presence.status = 'idle';
+  for (const activities of [
+    [], [title,title], [{...title,type:ActivityType.Listening}], [{...title,type:ActivityType.Custom}],
+    [{...title,timestamps:{end:new Date(x.now)}}], [{...title,timestamps:{start:new Date(x.now+1)}}],
+    ...['@everyone','https://example.invalid','<@1234>','123456789012345678','\n',' '].map(name=>[{...title,name}])
+  ]) {
+    presence.activities = activities;
+    assert.equal(current(),undefined);
+  }
+  presence.activities = [title];
+  for (const [object,key,value] of [
+    [x.cfg.gaming,'enabled',false],[x.cfg.gaming,'presence',false],[x.guild,'available',false],
+    [x.guild.shard,'status',Status.Reconnecting],[x.client,'isReady',()=>false],[x.call,'closed',true],
+    [x.call.connection.state,'status','connecting'],[member,'channelId',other],[member.member.user,'bot',true],
+    [x.guild.voiceStates.cache.get(bot),'channelId',other],
+  ]) {
+    const before = object[key];
+    object[key] = value;
+    assert.equal(current(),undefined,key);
+    object[key] = before;
+    assert.equal(current(),title.name,key);
+  }
+  await x.send('Präsenz aus',b);
+  await x.send('Präsenz an',b);
+  assert.equal(current(),undefined,'presence opt-in alone cannot restore sharing');
+  await x.send('share game on',b);
+  x.cfg.gaming.enabled = false;
+  await x.send('share game off',b);
+  x.cfg.gaming.enabled = true;
+  assert.equal(current(),undefined,'withdrawal works while disabled');
+  await x.send('share game on',b);
+  await x.send('gaming off',b);
+  assert.equal(current(),undefined);
+  assert.equal(x.guild.presences.cache.get(b).activities[0],title);
 });
