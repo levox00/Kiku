@@ -28,16 +28,9 @@
 
 ## Erste Schritte
 
-Du brauchst Windows 10 oder 11 (64 Bit), eine dedizierte NVIDIA-Grafikkarte mit aktuellem Vulkan-Treiber, Git, Rust und die MSVC-Buildtools für C++. Plane **9,9 GB für Modelle** sowie Platz für zwei Python-Umgebungen und CUDA-Bibliotheken ein. VoxCPM2 erfordert CUDA mit BF16-Unterstützung.
+Lade unter [GitHub Releases](https://github.com/levox00/Kiku/releases/latest) die Datei **Kiku-Studio-Setup-vX.Y.Z.exe** herunter. Der Installer enthält Kiku Studio, den Rust-Bot und den Brain-Dienst. Du brauchst weder Git noch eine Rust-Entwicklungsumgebung. Starte die App danach über **Kiku Studio** im Windows-Startmenü.
 
-Das Setup kann Node.js ab 22.13, FFmpeg und Python 3.12 x64 über WinGet installieren. Um den automatischen Modelldownload zu überspringen, setze vor der Installation in PowerShell `$env:KIKU_INSTALL_NERVE='0'`. [Bestehende Installationen und Alternativen](../../docs/STUDIO.md#getting-started).
-
-~~~powershell
-git clone https://github.com/levox00/Kiku.git
-cd Kiku
-.\INSTALL.cmd
-cargo build --locked --manifest-path control/Cargo.toml
-~~~
+Für Windows 10 oder 11 (64 Bit) brauchst du eine NVIDIA-Grafikkarte mit aktuellem Vulkan-Treiber und eine Internetverbindung. Das Setup kann Node.js und FFmpeg über WinGet installieren. Wähle **Yes** für das Sprachpaket mit etwa 9,9 GB Modellen zuzüglich Python und CUDA oder **No** für die spätere Auswahl. [Hinweise für bestehende Installationen und Entwickler](../../docs/STUDIO.md#getting-started).
 
 **Ohne Discord** startest du `KIKU-CONTROL.cmd` und wählst beim ersten Start **Use microphone**. Unter **Call → Local microphone** wählst du dein Mikrofon aus. **Start conversation** öffnet es, **Leave call** schließt es. Unter **Playback device** wählst du den Windows-Standard oder ein bestimmtes Ausgabegerät.
 

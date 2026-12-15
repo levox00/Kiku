@@ -1,20 +1,14 @@
-# Optional Rust gateway for the Kiku Discord bot
+# Kiku Discord gateway
 
-Studio can connect to Discord through Twilight in a Rust process. This preview ports the Discord Gateway transport. The built-in JavaScript gateway stays enabled by default.
+Kiku Studio uses the Rust gateway for every bundled Discord session. The Windows installer includes it. Your existing local DISCORD_TOKEN, guild and operator configuration still work. Discord's READY event supplies the bot ID. Local microphone mode does not start the gateway.
 
-## Try it
-
-1. Set up Kiku and the Discord bot as usual. Keep your existing local DISCORD_TOKEN, server ID and operator configuration. The authenticated READY event supplies the bot ID.
-2. With a current stable Rust toolchain, run the following command at the repository root.
+For a developer checkout, build with a current stable Rust toolchain from the repository root.
 
 ~~~sh
 cargo build --locked --release --manifest-path bot/Cargo.toml
 ~~~
 
-3. Set KIKU_RUST_BOT=1 in the local .env file or the environment used to launch Studio. Start the bundled Discord bot from Studio. Leave the local microphone mode and custom BOT_ENTRY settings as they are.
-4. To switch back, remove the flag or set it to 0 and restart the bot after the call ends. Rebuild the binary after gateway updates.
-
-If the binary is absent, Studio warns and uses the built-in gateway before logging in. An incompatible protocol, a rejected login or a terminal process failure ends the connection. Check the build, token and enabled Discord intents before reconnecting. Studio never launches a second gateway to take over an active session.
+If the binary is missing, Discord startup stops. Reinstall Studio or rebuild the gateway. The previous optional JavaScript gateway is archived on [legacy/javascript-bot](https://github.com/levox00/Kiku/tree/legacy/javascript-bot).
 
 ## What runs where
 
@@ -30,7 +24,7 @@ cargo test --locked --manifest-path bot/Cargo.toml
 node --test test/discord-gateway.test.js test/live.test.js test/setup.test.js test/studio-session.test.js
 ~~~
 
-Offline tests use a loopback WebSocket and simulated Discord events. Before adopting this preview for live calls, verify the following in a private test guild with consenting participants.
+Offline tests use a loopback WebSocket and simulated Discord events. For a live check, verify the following in a private test guild with consenting participants.
 
 1. Connect once. Check bot identity, existing slash commands and Studio connection status.
 2. Join from Studio and confirm two-way audio. Change the listening list during the call. Check server mute, unmute and guest opt-out.

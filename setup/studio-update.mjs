@@ -1,7 +1,8 @@
 // The menu shortcut, KIKU-CONTROL.cmd and the audio worker share this path.
 // Build away from the live installation. Only a confirmed restart may switch it.
 import {spawn, spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {writeFileSync,existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -12,6 +13,8 @@ import {acquireLauncherLock} from './studio-session.mjs';
 const repo='levox00/Kiku';
 const remote='https://github.com/'+repo+'.git';
 const binary='control/target/debug/kiku-studio.exe';
+const gateway='bot/target/release/kiku-bot.exe';
+const packaged=join('setup','installed-package.txt');
 const project=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const sha=/^[a-f0-9]{40}$/;
 const version=/^v(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/;
@@ -35,7 +38,33 @@ export async function latest(current,request=fetch){
   const r=await res.json();
   if(r.draft!==false || r.prerelease!==false || r.html_url!=='https://github.com/'+repo+'/releases/tag/'+r.tag_name)fail('release');
   if(!newer(r.tag_name,current))return null;
-  return {tag:r.tag_name,commit:sha.test(r.target_commitish)?r.target_commitish:null};
+  const name='Kiku-Studio-Setup-'+r.tag_name+'.exe';
+  const installer=r.assets?.find(asset=>asset.name===name);
+  return {tag:r.tag_name,commit:sha.test(r.target_commitish)?r.target_commitish:null,installer};
+}
+
+export async function downloadInstaller(dir,release,request=fetch){
+  const {tag,installer}=release;
+  const name='Kiku-Studio-Setup-'+tag+'.exe';
+  const url='https://github.com/'+repo+'/releases/download/'+tag+'/'+name;
+  if(!version.test(tag)||installer?.name!==name||installer.browser_download_url!==url||
+    !Number.isSafeInteger(installer.size)||installer.size<2||installer.size>256*1024*1024||
+    !/^sha256:[a-f0-9]{64}$/.test(installer.digest))fail('release');
+  const res=await request(url,{signal:AbortSignal.timeout(180000)}).catch(()=>fail('network'));
+  if(!res.ok||!res.body)fail('network');
+  const hash=createHash('sha256'),parts=[];
+  let total=0;
+  for await(const part of res.body){
+    total+=part.length;
+    if(total>installer.size)fail('release');
+    hash.update(part);parts.push(part);
+  }
+  if(total!==installer.size||'sha256:'+hash.digest('hex')!==installer.digest)fail('release');
+  const bytes=Buffer.concat(parts);
+  if(bytes[0]!==77||bytes[1]!==90)fail('release');
+  const path=join(dir,name);
+  writeFileSync(path,bytes,{flag:'wx'});
+  return {path,digest:installer.digest};
 }
 
 function run(cwd,exe,args,code,timeout=90000){
@@ -58,7 +87,10 @@ export function build(root){
   const args=['build','--locked','--manifest-path','control/Cargo.toml','--target-dir','control/target'];
   if(rustup && existsSync(rustup))run(root,rustup,['run','stable','cargo',...args],'build',1800000);
   else run(root,'cargo',args,'build',1800000);
-  if(!statSync(join(root,binary)).isFile())fail('build');
+  const rustBot=['build','--release','--locked','--manifest-path','bot/Cargo.toml'];
+  if(rustup && existsSync(rustup))run(root,rustup,['run','stable','cargo',...rustBot],'build',1800000);
+  else run(root,'cargo',rustBot,'build',1800000);
+  for(const name of [binary,gateway])if(!statSync(join(root,name)).isFile())fail('build');
 }
 
 function dependencies(dir){
@@ -105,8 +137,11 @@ export function activate({root,dir,src,before,target,modules}){
   if(clean(root)!==before)fail('changes');
   const restore=[];
   try {
-    for(const name of modules?['node_modules',binary]:[binary]){
+    const names=modules?['node_modules',binary]:[binary];
+    if(existsSync(join(src,gateway)))names.push(gateway);
+    for(const name of names){
       const live=join(root,name), fresh=join(src,name), backup=join(dir,'old-'+restore.length);
+      mkdirSync(dirname(live),{recursive:true});
       if(existsSync(live)){
         renameSync(live,backup);
         restore.push(()=>renameSync(backup,live));
@@ -150,7 +185,13 @@ async function switchVersion(plan,pid){
     await delay(150);
   }
   if(!unlock)fail('busy');
-  try {activate(plan);} finally {unlock();}
+  try {
+    if(plan.installer){
+      const {path,digest}=plan.installer;
+      if('sha256:'+createHash('sha256').update(readFileSync(path)).digest('hex')!==digest)fail('release');
+      run(plan.root,path,['--dir',plan.root,'--quiet','--update','--no-start'],'install',1200000);
+    }else activate(plan);
+  } finally {unlock();}
 }
 
 const send=(event,extras={})=>process.stdout.write(JSON.stringify({event,...extras})+'\n');
@@ -162,7 +203,11 @@ async function main([action,current,tag,pid]){
   const dir=mkdtempSync(join(project,'control','target','update-'));
   let installing=false,done=false;
   try {
-    const plan=stage(project,dir,await resolveTag(release),event=>send(event));
+    let plan;
+    if(existsSync(join(project,packaged))){
+      send('fetch');
+      plan={root:project,installer:await downloadInstaller(dir,release)};
+    }else plan=stage(project,dir,await resolveTag(release),event=>send(event));
     const input=createInterface({input:process.stdin});
     send('ready');
     for await(const line of input){

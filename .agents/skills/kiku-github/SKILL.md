@@ -20,3 +20,9 @@ The project is `levox00/Kiku`; verify `git remote -v` and the current branch bef
 - Check existing tags and releases before choosing the next meaningful version. Verify the tested commit is on the remote `main` branch and target that exact commit. Preserve existing tags and releases. Keep the README and any version badge accurate.
 - Write concise notes covering changes, setup or migration steps and known limitations. Attach only artifacts that were built and checked for that commit. Exclude credentials, personal data and model weights. Verify the published release, tag target and attached files, then provide the release URL. Report any blocked step explicitly.
 - Keep pushes, releases and other external changes within the user's instructions and any applicable approval or automation review requirements. Report blocked work and do not claim a push, release, visual check or test succeeded without evidence.
+
+## Installer required for Windows releases
+
+- Build the Windows installer using `setup/windows/build.ps1` from the exact tested commit. Use the same version in package metadata, the tag and `Kiku-Studio-Setup-vX.Y.Z.exe`. Include the compiled Studio, Rust Discord gateway and Brain service. Never package personal settings, tokens, recordings, model weights, Git metadata or development checkouts.
+- Validate a clean installation and an upgrade in an isolated folder. Confirm the local microphone mode works independently, the Discord path requires the Rust gateway and user data survives an upgrade.
+- Create a draft release, upload the EXE, download it into a fresh directory, and compare its SHA-256 to the local build and GitHub asset digest. Lead the release notes with the direct Windows download and hash. Publish only after verification. GitHub generates source links automatically. A source-only release is incomplete.

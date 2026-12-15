@@ -4,6 +4,14 @@
 
 ## Getting started
 
+### Windows installer
+
+Download **Kiku-Studio-Setup-vX.Y.Z.exe** from [GitHub Releases](https://github.com/levox00/Kiku/releases/latest). Open it to install Studio, Brain and the Rust Discord gateway for the current Windows user. Choose **Yes** for the default voice models or **No** to select models later. Setup uses Node.js, npm and FFmpeg and needs internet access. Installation is separate from Git checkouts. Open **Kiku Studio** in Windows Start. The app installs under `%LOCALAPPDATA%\Programs\Kiku Studio`.
+
+If your checkout reports local edits, keep it intact. Close the old Studio and its bot before starting the installed copy. A fresh installation has its own profile. Do not copy an open database or run two bots on the same token. Installed copies update via the verified Windows asset.
+
+### Developer checkout
+
 Use 64-bit Windows 10 or 11 with a discrete NVIDIA GPU and a current driver
 with Vulkan support. Install Git, Rust and the Windows C++ build tools. Keep
 room for **9.9 GB of model files** plus two Python environments and their CUDA

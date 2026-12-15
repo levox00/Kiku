@@ -4,7 +4,8 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {newer,latest,clean,prepare,activate} from '../setup/studio-update.mjs';
+import {createHash} from 'node:crypto';
+import {newer,latest,clean,prepare,activate,downloadInstaller} from '../setup/studio-update.mjs';
 
 const release={draft:false,prerelease:false,tag_name:'v0.10.0',target_commitish:'1'.repeat(40),
   html_url:'https://github.com/levox00/Kiku/releases/tag/v0.10.0'};
@@ -92,4 +93,20 @@ test('a failed fast-forward restores the original executable',t=>{
   assert.throws(()=>activate({...make(),target:'0'.repeat(40)}),/git/);
   assert.equal(read(binary),'old');
   assert.equal(clean(root),before);
+});
+
+test('installed Studio verifies the exact installer asset and its digest before writing',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'kiku-setup-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const tag='v0.52.0',name='Kiku-Studio-Setup-'+tag+'.exe';
+  const bytes=Buffer.from('MZmock');
+  const installer={name,size:bytes.length,digest:'sha256:'+createHash('sha256').update(bytes).digest('hex'),
+    browser_download_url:'https://github.com/levox00/Kiku/releases/download/'+tag+'/'+name};
+  const get=async url=>{assert.equal(url,installer.browser_download_url);return new Response(bytes);};
+  for(const change of [{size:5},{size:7},{digest:'sha256:'+'0'.repeat(64)},{browser_download_url:'https://example.com'},{name:'source.zip'}]){
+    await assert.rejects(downloadInstaller(dir,{tag,installer:{...installer,...change}},get),/release/);
+  }
+  await assert.rejects(downloadInstaller(dir,{tag},get),/release/);
+  const {path}=await downloadInstaller(dir,{tag,installer},get);
+  assert.deepEqual(readFileSync(path),bytes);
 });

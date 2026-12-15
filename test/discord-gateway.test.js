@@ -5,13 +5,10 @@ import {PassThrough} from 'node:stream';
 import {Client,Events,GatewayIntentBits} from 'discord.js';
 import {discordGatewayOptions} from '../setup/discord-gateway.mjs';
 
-test('local and default calls never probe a binary, missing opt-in falls back before login',()=>{
-  const available=()=>assert.fail();
-  assert.deepEqual(discordGatewayOptions({localOnly:true,enabled:true,available}),{});
-  assert.deepEqual(discordGatewayOptions({enabled:false,available}),{});
-  let warnings=0;
-  assert.deepEqual(discordGatewayOptions({enabled:true,available:()=>false,warn:()=>warnings++}),{});
-  assert.equal(warnings,1);
+test('local mode skips the gateway and Discord always requires Rust',()=>{
+  assert.deepEqual(discordGatewayOptions({localOnly:true,available:()=>assert.fail()}),{});
+  const options=discordGatewayOptions({available:()=>false});
+  assert.throws(()=>options.ws.buildStrategy({}),/Missing Kiku Rust gateway/);
 });
 
 function fixture(t){
@@ -30,7 +27,7 @@ function fixture(t){
     return child;
   };
   const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildVoiceStates],
-    ...discordGatewayOptions({enabled:true,available:()=>true,launch,onFailure:()=>failures++})});
+    ...discordGatewayOptions({available:()=>true,launch,onFailure:()=>failures++})});
   client.rest.get=async route=>{
     assert.equal(route,'/gateway/bot');
     return {url:'wss://example.invalid',shards:1,session_start_limit:{total:100,remaining:100,max_concurrency:1,reset_after:60000}};

@@ -7,14 +7,12 @@ import {safeEnv} from './config.mjs';
 const binary=fileURLToPath(new URL('../bot/target/release/kiku-bot'+(process.platform==='win32'?'.exe':''),import.meta.url));
 const idle=0, connecting=1, resuming=2, ready=3;
 
-export function discordGatewayOptions({localOnly,onFailure,enabled=process.env.KIKU_RUST_BOT==='1',
-  available=existsSync,launch=spawn,warn=console.warn}){
-  if(localOnly||!enabled)return {};
-  if(!available(binary)){
-    warn('[Discord] Rust gateway binary missing. Using the built-in gateway.');
-    return {};
-  }
-  return {ws:{buildStrategy:manager=>new RustGateway(manager,launch,onFailure)}};
+export function discordGatewayOptions({localOnly,onFailure,available=existsSync,launch=spawn}){
+  if(localOnly)return {};
+  return {ws:{buildStrategy:manager=>{
+    if(!available(binary))throw Error('Missing Kiku Rust gateway. Run the Kiku Studio installer again.');
+    return new RustGateway(manager,launch,onFailure);
+  }}};
 }
 
 class RustGateway {

@@ -100,7 +100,7 @@ fn error(code: &str) -> &'static str {
         "checkout" => {
             "Update from the official Kiku repository on main. Keep local commits on a separate branch."
         }
-        "changes" => "Local edits detected. Save them in Git or move them aside before updating.",
+        "changes" => "Local edits detected. Install Kiku Studio separately using the Windows installer on GitHub.",
         "release" => "The release changed or could not be verified. Check for updates again.",
         "build" => "Build failed. Check Rust, the Windows SDK, C++ tools and free disk space.",
         "dependencies" => "Could not install dependencies. Check Node.js, npm and your network.",
@@ -130,7 +130,7 @@ impl Updates {
             "ready" => {
                 self.ready = true;
                 self.show = true;
-                "The new build is ready. Restart to finish installing it."
+                "The update is ready. Restart to finish installing it."
             }
             _ => {
                 self.events = None;
@@ -330,7 +330,7 @@ pub(super) fn overlay(s: &State, root: El, width: f32, height: f32) -> El {
     if !u.tag.is_empty() {
         body=body.child(caption(if u.ready {"Save your work before restarting Studio."}
             else if u.preparing {"You can keep working. Studio will ask before restarting."}
-            else {"Studio will build the update in a separate folder. Your models, memories and settings stay in place."}));
+            else {"Studio prepares the update separately. Your models, memories and settings stay in place."}));
     }
     let mut buttons = row()
         .w_full()

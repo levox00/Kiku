@@ -65,7 +65,6 @@ export function loadConfig(root,{local=false}={}) {
   }
   const overrides = cascadeOverrides(c);
   if (entry === resolve(root,'setup/studio-host.mjs')) {
-    if (!local && (process.env.KIKU_RUST_BOT ?? c.KIKU_RUST_BOT)?.trim() === '1') overrides.KIKU_RUST_BOT='1';
     Object.assign(overrides,speechApiKeys(c));
     const key=(process.env.KIKU_9ROUTER_API_KEY??c.KIKU_9ROUTER_API_KEY??'').trim();
     if(key)overrides.KIKU_9ROUTER_API_KEY=key;

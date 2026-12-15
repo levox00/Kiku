@@ -1,4 +1,5 @@
 # Windows 10/11 x64, local NVIDIA CUDA installation. No credentials required.
+param([switch]$Packaged, [switch]$NoShortcut, [switch]$ModelsOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
@@ -74,7 +75,7 @@ try {
     # The separate Haru backend has optional Python tools. Reuse .venv or opt in
     # with HARU_INSTALL_TORCH=1; never reinstall or clone over an existing setup.
     $venv = Join-Path $root '.venv\Scripts\python.exe'
-    $withTorch = ($env:HARU_INSTALL_TORCH -eq '1') -or (Test-Path -LiteralPath $venv)
+    $withTorch = (-not $Packaged) -and (($env:HARU_INSTALL_TORCH -eq '1') -or (Test-Path -LiteralPath $venv))
     $python = $null
     $git = $null
     if ($withTorch) {
@@ -136,9 +137,14 @@ try {
         & $venv -m pip freeze | Set-Content -Encoding Ascii setup/python-freeze.txt
         if ($LASTEXITCODE -ne 0) { throw 'pip freeze failed.' }
     }
-    if (Test-Path -LiteralPath 'package-lock.json') { Run $npm @('ci','--no-audit','--no-fund') } else { Run $npm @('install','--no-audit','--no-fund') }
-    Run $node @('setup/check-node.mjs','deps')
-    Run $npm @('test')
+    if (-not $ModelsOnly) {
+        if (Test-Path -LiteralPath 'package-lock.json') { Run $npm @('ci','--no-audit','--no-fund') } else { Run $npm @('install','--no-audit','--no-fund') }
+        Run $node @('setup/check-node.mjs','deps')
+        if (-not $Packaged) {
+            Run $npm @('test')
+            Run 'rustup.exe' @('run','stable','cargo','build','--release','--locked','--manifest-path','bot/Cargo.toml')
+        } elseif (-not (Test-Path -LiteralPath 'bot/target/release/kiku-bot.exe')) { throw 'Rust gateway missing from installer.' }
+    }
     # Only a fresh setup opts into the default voice stack. Never replace
     # selections during an upgrade. A failed transfer can be resumed on retry.
     $profile = & $node 'setup/nerve-models.mjs' '--fresh'
@@ -156,9 +162,9 @@ try {
     if (Test-Path -LiteralPath $venv) { $toolsPython = $venv }
     $tools = @{node=$node;python=$toolsPython;ffmpeg=$ffmpeg;ffprobe=$ffprobe}
     $tools | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 setup/tools.json
-    try { & (Join-Path $PSScriptRoot 'start-menu.ps1') }
+    try { if (-not $NoShortcut) { & (Join-Path $PSScriptRoot 'start-menu.ps1') } }
     catch { Write-Warning 'Start menu registration failed. You can still use KIKU-CONTROL.cmd.' }
-    Write-Host 'Installation successful. After building the desktop, open Kiku Studio from Start or run KIKU-CONTROL.cmd.' -ForegroundColor Green
+    Write-Host 'Installation successful. Open the installed Kiku Studio from Start or run KIKU-CONTROL.cmd.' -ForegroundColor Green
     Write-Host 'For a manual start, fill in .env and run START.cmd. Choose voice models in Models.'
 } catch {
     Write-Host 'Installation failed. Full PowerShell diagnostic:' -ForegroundColor Red

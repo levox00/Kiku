@@ -30,23 +30,16 @@ If you maintain local research builds, [Kiku Lab](control/docs/MODELS.md#kiku-la
 
 ## Getting started
 
-Use Windows 10 or 11 (64-bit), a dedicated NVIDIA GPU with a current Vulkan driver, Git, Rust and MSVC C++ build tools. A fresh setup needs **9.9 GB for models** plus two Python environments and CUDA libraries. VoxCPM2 requires CUDA with BF16 support.
+Download **Kiku-Studio-Setup-vX.Y.Z.exe** from the [latest Windows release](https://github.com/levox00/Kiku/releases/latest). Open it and choose whether to download the voice models now. The installer includes Studio, the Rust Discord gateway and the Brain service. No Git checkout or Rust compiler is required.
 
-Setup can install Node.js 22.13+, FFmpeg and Python 3.12 x64 via WinGet. To skip the default model download, set `$env:KIKU_INSTALL_NERVE='0'` in PowerShell before running the installer. [Existing installations and alternatives](docs/STUDIO.md#getting-started).
-
-~~~powershell
-git clone https://github.com/levox00/Kiku.git
-cd Kiku
-.\INSTALL.cmd
-cargo build --locked --manifest-path control/Cargo.toml
-~~~
+Use 64-bit Windows 10 or 11 with an NVIDIA GPU and current Vulkan drivers. Setup needs internet access and can install Node.js 22.13+ and FFmpeg via WinGet. The optional Kiku Nerve setup adds about 9.9 GB of models plus Python 3.12 and CUDA runtimes. VoxCPM2 requires BF16 support. [Developer checkout and alternatives](docs/STUDIO.md#getting-started).
 
 1. Search for **Kiku Studio** in Windows Start or run `KIKU-CONTROL.cmd`. Without a token, select **Use microphone** on first launch. Studio remembers this choice and keeps the mic off until you start a conversation.
 2. For Discord only, create a bot in the [Discord Developer Portal](https://discord.com/developers/applications) and invite it with `bot` and `applications.commands`. Grant **View Channel**, **Connect** and **Speak**. Paste the token into **Connect Discord** and choose **Save and connect**. If the bot is on several servers, fill in **Server ID**. Keep `.env` private. It stores the token in plain text.
 3. New installations use [Kiku Nerve](docs/STUDIO.md#kiku-nerve). Check Nemotron 3.5 ASR Streaming 0.6B and Qwen3 0.6B in **Models**, then VoxCPM2 in **Voices**. Allow extra time for the first reply while the models load.
 4. Choose a [local microphone](docs/STUDIO.md#local-microphone) in **Call**, or join a Discord voice channel and run `/join`. On Discord, use `/leave` to disconnect.
 
-**[Windows updates](control/docs/UI.md#studio-updates)** · Studio checks for stable GitHub releases at startup and hourly. Choose **Update now** to prepare a build, then **Restart and install**. Existing users can register the Start menu shortcut with `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` from the project folder.
+**[Windows updates](control/docs/UI.md#studio-updates)** · Studio checks for stable GitHub releases at startup and hourly. Choose **Update now** to prepare the update, then **Restart and install**. Existing users can register the Start menu shortcut with `powershell -NoProfile -ExecutionPolicy Bypass -File .\setup\start-menu.ps1` from the project folder.
 
 <details>
 <summary>The bot stops before connecting on v0.15.0 or v0.16.0</summary>
@@ -170,7 +163,7 @@ In **Models → Conversation → Mixture of Experts**, choose a family and compa
 
 ### Discord integrations
 
-The [optional Rust gateway](bot/README.md) handles Discord connections and reconnects. Studio keeps the same slash commands, moderation, voice playback and call controls. The default installation needs no extra build.
+The [Rust gateway](bot/README.md) handles all bundled Discord connections and reconnects. Studio keeps the same slash commands, moderation, voice playback and call controls. The installer includes the gateway. The previous default is archived on [legacy/javascript-bot](https://github.com/levox00/Kiku/tree/legacy/javascript-bot).
 
 Describe how Kiku should speak in [Personality → Character](docs/STUDIO.md#persona-prompt). Save your own words or ask an installed Conversation model for a local rewrite. You can compare the suggestion with your draft before saving.
 
