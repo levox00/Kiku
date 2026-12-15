@@ -1214,6 +1214,25 @@ pub(super) fn link(s: &State, voice: &str, from_models: bool) -> Option<El> {
     ))
 }
 
+// Inspect compatible builds without selecting a voice or assuming a probe passed.
+pub(super) fn shared_options(s:&State,role:&str) -> Option<El> {
+    let mut choices=row().w_full().flex_wrap().gap(7.);
+    let mut found=false;
+    for entry in s.lab.items.iter().filter(|e|in_voice_library(e) && e.calls && e.shared.iter().any(|r|r==role)) {
+        let id=entry.id.clone();
+        let group=entry.group().to_owned();
+        found=true;
+        choices=choices.child(model_action_button(s,&format!("inspect-shared-{id}"),&entry.name,s.lab.job.is_none(),move |st|{
+            st.lab.filter.clone_from(&group);
+            Destination::Voices(true).visit(st);
+            st.lab.edit(&id);
+        }));
+    }
+    found.then(||col().w_full().gap(8.)
+        .child(note("These Lab voices can share this task after a successful check on load. Open a voice to inspect it."))
+        .child(choices))
+}
+
 fn lab_view(s: &State, columns: usize, voices: bool) -> El {
     let l = &s.lab;
     let editing = l.editing
@@ -1294,7 +1313,10 @@ pub(super) fn voices(s: &State, columns: usize) -> El {
 }
 
 pub(super) fn page_key(s: &State) -> String {
-    let open = (s.tab == Tab::Models && s.lab.open) || (s.tab == Tab::Voices && s.lab.voices);
+    if s.tab == Tab::Models {
+        return format!("models-{}-{}", Destination::page(s,s.tab).label(), s.lab.open && s.lab.editing);
+    }
+    let open = s.tab == Tab::Voices && s.lab.voices;
     if open {
         format!("page-{}-lab-{}", s.tab.label(), s.lab.editing)
     } else {
@@ -1302,33 +1324,38 @@ pub(super) fn page_key(s: &State) -> String {
     }
 }
 pub(super) fn models(s: &State, columns: usize) -> El {
-    let mut page = col().w_full().gap(18.).child(page_title(
+    use model_tasks::Task;
+    let mut page = col().w_full().gap(16.).child(page_title(
         Tab::Models,
-        "Manage speech recognition, conversation, Brain and speech-to-speech models.",
+        if s.model_task == Some(Task::Overview) && !s.conversation.open {
+            "Choose a task to see its models and change how Kiku handles it."
+        } else { "" },
     ));
     let mut tab = row().w_full().center_y().gap(8.).flex_wrap();
     let builds=s.lab.items.iter().any(|e|!in_voice_library(e));
-    {
-        for (key, title, show) in [
-            ("lab-library", "Library", false),
-            ("lab-open", "Lab builds", true),
-        ] {
-            if show && !builds {continue;}
-            tab = tab.child(option(s, key, title, !s.conversation.open && (s.lab.open && builds) == show, move |st| {
-                Destination::Models(show).visit(st);
-            }));
-        }
+    let current=Destination::page(s,Tab::Models);
+    for (key, dest) in [
+        ("models-by-task", Destination::ModelTask(Task::Overview)),
+        ("lab-library", Destination::Models(false)),
+        ("conversation-tab", Destination::ConversationApi),
+        ("lab-open", Destination::Models(true)),
+    ] {
+        if dest == Destination::Models(true) && !builds {continue;}
+        tab = tab.child(option(s, key, dest.label(), current == dest, move |st| dest.visit(st)));
     }
-    tab=tab.child(option(s,"conversation-tab","Conversation API",s.conversation.open,|st|Destination::ConversationApi.visit(st)));
-    tab=tab.child(el().grow(1.0))
-        .child(navigation::link(s,"library-voices",Destination::Voices(false)));
-    if s.lab.has_presets() {
-        tab=tab.child(navigation::link(s,"library-lab-voices",Destination::Voices(true)));
+    tab=tab.child(el().grow(1.0));
+    if current==Destination::ModelTask(Task::Overview) {
+        tab=tab.child(navigation::link(s,"library-loaded-models",Destination::Tests(TestCenterView::LoadedModels)));
+    } else if s.model_task.is_none() && !s.conversation.open {
+        tab=tab.child(model_tasks::voice_links(s));
     }
     page=page.child(tab);
     if s.conversation.open {return page.child(conversation::panel_view(s));}
     if builds && s.lab.open {
         return page.child(card(s,"Kiku Lab  /  Models and archive",lab_view(s,columns,false)));
+    }
+    if let Some(task) = s.model_task {
+        return page.child(model_tasks::body(s,task,columns));
     }
     page.child(recommendations_section(s))
         .child(models_card(s, columns))
@@ -1630,6 +1657,7 @@ mod tests {
         s.lab.open=false;
         s.lab.voices=false;
         s.tab=Tab::Models;
+        s.model_task=None;
         s.animations=false;
         let mut rt=rune::Runtime::new(s,view,(1180.,950.),rune::Env::new(true,1.));
         rt.frame(0.);

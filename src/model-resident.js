@@ -63,7 +63,7 @@ export class ResidentModels {
     if (this.tts?.workerModel && alive(this.tts?.worker)) add('tts-'+this.tts.workerModel,[this.tts.worker],this.tts.workerDevice ?? 'unknown');
     if (this.tts?.transientWorkerModel && alive(this.tts?.transientWorker)) add('tts-'+this.tts.transientWorkerModel,[this.tts.transientWorker],'cpu');
     const asrChildren=[...this.asr?.speakers?.values?.() ?? []].map(s=>s.child).concat([...this.asr?.retiring ?? []]).filter(alive);
-    if(asrChildren.length){const selected=models.find(m=>m.component&&m.role==='asr'&&m.active);add(selected?.id ?? 'asr-worker',asrChildren,this.asr?.backend==='transcribe.cpp'?'cpu':this.asr?.device ?? 'unknown');}
+    if(asrChildren.length){const selected=models.find(m=>m.component&&m.role==='asr'&&m.active);add(selected?.id ?? 'asr-worker',asrChildren,this.asr?.backend==='transcribe.cpp'?'cpu':this.asr?.parakeetPool?.device ?? this.asr?.device ?? 'unknown');}
     if(alive(this.embedding?.worker)) add('embedding-e5-small',[this.embedding.worker],'cpu');
     for(const [id,rec] of this.retiring) if(alive(rec.child)) { const existing=entries.find(x=>x.id===id); if(existing) { if(!existing._children.includes(rec.child))existing._children.push(rec.child); existing.reason='Stopping; termination not yet confirmed.'; } else add(id,[rec.child],rec.device,'Stopping; termination not yet confirmed.'); }
     return entries;

@@ -321,3 +321,23 @@ head. Choose one of these profiles under **Settings → Runtime → Dialog Runti
   there is room for the main context alone. The local replay measured
   about 228 MiB of additional dedicated VRAM at startup.
 [Matched voice-loop benchmark](../../docs/BENCHMARKS.md#q6-multi-token-prediction-at-26-cuda-layers)
+
+## Parakeet for Discord groups
+
+Open **Models → By task → Speech recognition**. Run `.\setup\install-parakeet.ps1` from the installation folder if prompted. It reuses Studio's isolated Python 3.12 Nemotron environment. Download and select the desired checkpoint separately. Switching from an older Parakeet is optional. Kiku verifies downloaded files against pinned SHA-256 digests.
+
+| Checkpoint | Speech in Studio | Files | Estimated GPU budget | During a call |
+| --- | --- | --- | --- | --- |
+| [Moondream Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) | German and English | 1.26 GB | 2,400 MiB | Final transcript after a pause |
+| [NVIDIA Parakeet RNNT 1.1B](https://huggingface.co/nvidia/parakeet-rnnt-1.1b) | English | 4.28 GB | 3,400 MiB | Larger English recognizer |
+| [NVIDIA Multitalker Parakeet Streaming 0.6B v1](https://huggingface.co/nvidia/multitalker-parakeet-streaming-0.6b-v1) | English | 2.49 GB | 2,400 MiB | Interim text during speech and a final transcript after a pause |
+
+These experimental adapters use CUDA when available and CPU otherwise. Set `KIKU_PARAKEET_DEVICE` to `cpu` or `cuda` to override automatic selection. For a CPU-only environment, run the installer with `-CpuOnly`. CUDA uses BF16 where supported and FP16 otherwise. CPU inference uses FP32. Allow additional memory for the conversation and voice models. The estimates cover one shared recognizer and vary with hardware and utterance length.
+
+Discord supplies separate streams. Kiku keeps the audio, timing and transcript of each eligible microphone separate, up to eight, with one shared copy of the weights. This allows overlapping utterances. Each contributes its own final result. Group reply policy still controls when Kiku answers. **Listen to everyone**, personal opt-outs and existing memory permissions still apply. Tell participants before enabling speech recognition.
+
+For Multitalker, Kiku reads the pinned NeMo checkpoint locally, maps its FastConformer and RNNT weights into the Transformers streaming architecture and applies both speaker kernels in single-speaker mode per isolated input. Kiku refreshes provisional text on bounded audio windows during speech. It does not use a separate diarization model, cache-aware NeMo inference or identify different people sharing one mic. All three adapters use a microphone level threshold, a 460 ms silence boundary and a 20-second utterance limit. Noise and quiet speech can affect segmentation. Cold start and overlapping speakers can add latency.
+
+Ultra and RNNT weights are distributed under CC BY 4.0. Multitalker weights are subject to the NVIDIA Open Model License. No weights are bundled with Studio.
+
+On an RTX 5070, all three checkpoints recognized the two distinct English phrases on the correct input streams in an isolated two-speaker test using synthetic speech. Multitalker also emitted partial hypotheses. Ultra separately transcribed a German sample. These checks cover model loading, stream routing and transcription. They do not measure conversational accuracy or establish a speaker limit for a given GPU.

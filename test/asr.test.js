@@ -625,3 +625,50 @@ test('empty ASR finals clear the matching speech indicator without starting a tu
   await tick();
   assert.deepEqual(events,[['20','a'],['a',true]]);
 });
+
+test('shared Parakeet isolates overlapping microphones, detach and late results without duplicating weights',async t=>{
+  const spawn=fakeSpawn(),events=[],partial=[];
+  const h=hub(null,spawn,{onFinal:x=>events.push([x.userId,x.text]),onCaption:x=>partial.push([x.userId,x.text])});
+  h.backend='parakeet-torch';
+  h.parakeet={python:'python',worker:'parakeet_asr.py',device:'auto'};
+  h.model='asr-multitalker-parakeet';
+  t.after(()=>h.close());
+  h.tap('a',pcm(80),'Alex');
+  h.tap('b',pcm(80),'Alex');
+  assert.equal(spawn.children.length,1);
+  const c=spawn.children[0], frames=c.stdin.received;
+  assert.deepEqual(frames.map(f=>[f.readUInt32LE(),f.readUInt32LE(4)]),[[1,3840],[2,3840]]);
+  const event=(stream,text,type='transcription.completed')=>c.stdout.write(line({stream,item_id:'0',type,text}));
+  c.stdout.write(line({type:'ready',device:'cuda'}));
+  event(2,'blue','transcription.partial');
+  event(1,'train');
+  event(2,'pizza');
+  await tick();
+  assert.equal(h.parakeetPool.device,'cuda');
+  assert.deepEqual(partial,[['b','blue']]);
+  assert.deepEqual(events,[['a','train'],['b','pizza']]);
+  h.detach('a');
+  assert.equal(c.killed,false);
+  assert.equal(frames.at(-1).readUInt32LE(4),0);
+  h.tap('a',pcm(80),'Alex');
+  event(1,'stale');
+  event(3,'current');
+  await tick();
+  assert.deepEqual(events.slice(2),[['a','current']]);
+  h.detach('b');
+  h.detach('a');
+  assert.equal(c.killed,true);
+  assert.equal(h.parakeetPool,null);
+});
+
+test('a lost shared Parakeet worker marks only attached streams as failed',async t=>{
+  const spawn=fakeSpawn();
+  const h=hub(null,spawn);
+  h.backend='parakeet-torch';
+  h.parakeet={python:'python',worker:'parakeet_asr.py',device:'auto'};
+  t.after(()=>h.close());
+  for(const id of ['a','b'])h.tap(id,pcm(20));
+  spawn.children[0].emit('exit',1);
+  assert.equal(h.parakeetPool,null);
+  assert.ok([...h.speakers.values()].every(s=>s.dead));
+});

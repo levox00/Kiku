@@ -61,6 +61,12 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 For hosted replies, open [Models → Conversation API](docs/STUDIO.md#conversation-api). Choose **9Router** to browse the models on your local gateway, including TokenRouter DeepSeek Free when available. You can also use OpenRouter directly. Where supported, set **Thinking** for the selected route. Studio remembers the choice per model and provider. **Use API model** sends conversation text and relevant memory context to the selected provider. Local models remain the default on new installations.
 
+Start in [Models → By task](control/docs/UI.md). Check which model handles speech recognition, conversation, voice, memory building and Discord tools. Studio distinguishes a selected model from a loaded worker and shows verified sharing with a Lab voice. Conversation can use available memories. The Brain builder organizes memories separately.
+
+[![Models by task in a synthetic setup with local speech, reply, voice and memory models](docs/media/kiku-model-tasks.png)](docs/media/kiku-model-tasks.png)
+
+For group calls, [Parakeet Ultra, RNNT 1.1B and Multitalker](control/docs/MODELS.md#parakeet-for-discord-groups) use one local worker with separate audio per participant. Choose Ultra for German. Multitalker shows interim English captions.
+
 Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3** in **Models → Speech recognition**. Q8_0 uses a smaller file (668 MB). F16 provides 16-bit weights (1.26 GB). In **Voices**, describe a voice or choose **Reference audio** to import an authorized 1–30 second recording. Both audio pickers detect the format and convert a local copy for the selected model. Examples include WAV, MP3, FLAC, M4A, Opus, WMA and audio-only WebM. [Voice requirements](control/docs/TTS.md) · [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades)
 
 **During a Discord call**, open **Loaded models** to unload a worker and free memory. Choose **Resume models** for paused Cascade stages or load a compatible replacement in **Models**. Switching interrupts the current reply and keeps the call connected. [See the controls](docs/STUDIO.md#change-models-during-a-call).

@@ -57,6 +57,7 @@ pub(super) enum Destination {
     Page(Tab),
     Voices(bool),
     Models(bool),
+    ModelTask(model_tasks::Task),
     ConversationApi,
     Rules,
     Safety,
@@ -77,7 +78,8 @@ impl Destination {
             Tab::Personality => Character,
             Tab::Voices if s.lab.has_presets() => Voices(s.lab.voices),
             Tab::Models if s.conversation.open => ConversationApi,
-            Tab::Models if s.lab.installed() => Models(s.lab.open),
+            Tab::Models if s.lab.open && s.lab.installed() => Models(true),
+            Tab::Models => s.model_task.map(ModelTask).unwrap_or(Models(false)),
             Tab::Settings => Settings(s.settings_section),
             Tab::TestCenter => Tests(s.test_center_view),
             _ => Page(tab),
@@ -88,7 +90,7 @@ impl Destination {
         match self {
             Page(tab) => tab,
             Voices(_) => Tab::Voices,
-            Models(_) | ConversationApi => Tab::Models,
+            Models(_) | ConversationApi | ModelTask(_) => Tab::Models,
             Rules | Safety => Tab::Moderation,
             Character | ServerProfile => Tab::Personality,
             Settings(_) => Tab::Settings,
@@ -104,6 +106,7 @@ impl Destination {
             ConversationApi => "Conversation API",
             Models(true) => "Lab builds",
             Models(false) => "Library",
+            ModelTask(task) => task.label(),
             Rules => "Rules",
             Safety => "Safety",
             Character => "Character",
@@ -124,6 +127,7 @@ impl Destination {
             Page(t) => tab_icon(t),
             Voices(_) => tab_icon(Tab::Voices),
             Models(_) | ConversationApi => tab_icon(Tab::Models),
+            ModelTask(task) => task.icon(),
             Rules => &moderation::SHIELD,
             Safety => &integrations::SAFETY,
             Character => &ICON_PERSONALITY,
@@ -149,7 +153,8 @@ impl Destination {
         channel_debug::navigate(s,self==Settings(SettingsSection::Debug));
         match self {
             Voices(lab) => s.lab.show_tab(true,lab),
-            Models(lab) => { s.conversation.open=false; s.lab.show_tab(false,lab); }
+            Models(lab) => { s.conversation.open=false; s.model_task=None; s.lab.show_tab(false,lab); }
+            ModelTask(task) => { s.conversation.open=false; s.lab.show_tab(false,false); s.model_task=Some(task); }
             ConversationApi => conversation::open(s),
             Settings(section) => s.settings_section = section,
             Tests(view) => s.test_center_view = view,

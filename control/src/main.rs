@@ -11,6 +11,7 @@ mod brain_ui;
 mod graph;
 mod controls;
 mod model_selection;
+mod model_tasks;
 #[cfg(windows)]
 mod caption;
 mod recommendations;
@@ -166,6 +167,7 @@ struct ModelRow {
     active: bool,
     loaded: bool,
     installed: bool,
+    languages: String,
     /// Whether the local adapter needed to run installed weights is ready.
     runtime_ready: Option<bool>,
     /// Architectures this model supports; empty means the bridge did not say (show all).
@@ -307,6 +309,8 @@ struct State {
     advisor: recommendations::Advisor,
     model_action_notice: String,
     model_choices: HashMap<String, String>,
+    model_task: Option<model_tasks::Task>,
+    model_routing: serde_json::Value,
     dialog_filter: DialogFilter,
     rating_sort: Option<conversation_rating::Metric>,
     model_group_limits: HashMap<String, usize>,
@@ -442,6 +446,8 @@ impl Default for State {
             advisor: recommendations::Advisor::default(),
             model_action_notice: String::new(),
             model_choices: HashMap::new(),
+            model_task: Some(model_tasks::Task::Overview),
+            model_routing: serde_json::Value::Null,
             dialog_filter: DialogFilter::All,
             rating_sort: None,
             model_group_limits: HashMap::new(),
@@ -632,6 +638,7 @@ fn refresh_models(st: &mut State) {
     match bridge::get("/api/models") {
         Ok(v) => {
             st.conversation.status = v["conversation"].clone();
+            st.model_routing = v["routing"].clone();
             st.conversation.persona_model = v["personaModel"].clone();
             st.models_valid = v["models"].is_array();
             let rows = v["models"].as_array().cloned().unwrap_or_default();
@@ -642,6 +649,7 @@ fn refresh_models(st: &mut State) {
                     id,
                     label: m["label"].as_str().unwrap_or("?").to_string(),
                     detail: format!("{} · {}{}{}{}", m["backend"].as_str().unwrap_or("-"), m["quantization"].as_str().unwrap_or("-"), if langs.is_empty() { String::new() } else { format!(" · {langs}") }, if m["support"]["status"].as_str() == Some("experimental") { " · experimental" } else { "" }, m["license"].as_str().map(|license| format!(" · {license}")).unwrap_or_default()),
+                    languages: langs,
                     active: m["active"].as_bool().unwrap_or(false),
                     loaded: m["loaded"].as_bool().unwrap_or(false),
                     installed: m["installed"].as_bool().unwrap_or(false),
@@ -2290,7 +2298,9 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     } else { !cascade || is_asr || is_embedding || m.id.starts_with("brain-") };
     let routed = matches!(m.role.as_str(), "dialog" | "brain") && voice_roles::shared(s, &m.role);
     let api_routed = m.role=="dialog" && !s.conversation.status["active"].is_null();
-    let use_enabled = !routed && !api_routed && ready && actionable && use_label != "Selected" && !busy_job && call_matches
+    let managed = (m.role=="dialog" && s.conversation.status["locked"]==true)
+        || (m.role=="brain" && s.model_routing["externalBrain"]==true);
+    let use_enabled = !managed && !routed && !api_routed && ready && actionable && use_label != "Selected" && !busy_job && call_matches
         && !s.unload_pending && !s.model_switching && s.resident_models["unloadJob"]["running"]!=true;
     let can_benchmark = ready && actionable && !busy_job && !s.joined && !m.id.starts_with("tts-api-") && if is_asr { true } else if is_tts || is_embedding { m.active } else { m.loaded };
     let mut heading = row().w_full().items_start().gap(6.0);
@@ -2379,6 +2389,9 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     if api_routed {
         card = card.child(text("API active · Switch back under Conversation API").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
+    if managed {
+        card = card.child(text("An external endpoint manages this task. Change the endpoint settings to use a local model.").font(type_::LABEL).color(muted()).w_full().max_lines(4));
+    }
     if routed {
         card = card.child(text("Shared by the Lab voice · Change voice to use a dedicated model").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
@@ -2393,6 +2406,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         card = card.child(fish_voice::notice("model",m.id.trim_start_matches("tts-"),&m.resources,m.installed,m.runtime_ready,m.external));
     } else if m.runtime_ready == Some(false) {
         let hint = if m.id == "asr-parakeet-redux" { "Runtime missing · run setup/install-redux.ps1" }
+            else if model_tasks::parakeet(&m.id) { "Run setup/install-parakeet.ps1" }
             else if m.id == "asr-nemotron35-stream" { "Run setup/install-nemotron.ps1" }
             else if m.id == "tts-voxcpm2" { "Run setup/install-voxcpm2.ps1" }
             else if is_text { text_runtime_hint(&s.dialog_backend) }
@@ -2411,6 +2425,15 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         card = card.child(text(m.support_reason.clone()).font(micro_tok()).color(dim()).w_full().max_lines(2).truncate());
     } else if !m.installed && !can_download(m) {
         card = card.child(text("Files or runtime missing").font(micro_tok()).color(dim()));
+    }
+    if is_asr && !m.languages.is_empty() {
+        let language = match m.languages.as_str() {
+            "en" => "English", "de" => "German", "de,en"|"en,de" => "English and German", other => other,
+        };
+        card = card.child(text(language.to_owned()).font(type_::LABEL).color(muted()).w_full());
+    }
+    if model_tasks::parakeet(&m.id) && m.support != "blocked" && !m.support_reason.is_empty() {
+        card = card.child(text(m.support_reason.clone()).font(type_::LABEL).color(muted()).w_full().wrap_anywhere());
     }
     if m.active && !m.configuration_issue.is_empty() {
         card = card.child(text(m.configuration_issue.clone()).font(type_::LABEL).color(muted()).w_full().max_lines(3).truncate());
@@ -2667,6 +2690,7 @@ fn component_library(s: &State, columns: usize) -> El {
     let mut list = col().w_full().gap(16.0);
     let mut count = 0;
     for (rank, title, kind, symbol) in groups {
+        if s.model_task.is_some_and(|task| !task.includes(rank)) { continue; }
         let rows: Vec<_> = components.iter().copied().filter(|m| role_rank(&m.role) == rank).collect();
         if !rows.is_empty() {
             count += rows.len();
@@ -2680,6 +2704,7 @@ fn component_library(s: &State, columns: usize) -> El {
 }
 
 fn models_list(s: &State, columns: usize) -> El {
+    if s.model_task.is_some() { return el().size(0.,0.); }
     let pipeline = pipeline_name(s.uses_duplex());
     let rows: Vec<_> = s.models.iter().filter(|m| !m.component && m.support != "download-only").collect();
     let external: Vec<_> = s.models.iter().filter(|m| m.support == "download-only").collect();
@@ -2727,7 +2752,7 @@ fn models_card(s: &State, columns: usize) -> El {
         } else {
             card_inner("").child(component_library(s, columns)).child(models_list(s, columns))
         });
-    card(s,"MODEL LIBRARY",body).key("model-library-card")
+    card(s,if s.model_task.is_some() { "LOCAL MODELS" } else { "MODEL LIBRARY" },body).key("model-library-card")
 }
 
 fn refresh_resident(st: &mut State) {
@@ -3680,6 +3705,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
+        if arg == "--scene" && matches!(scene.as_str(),"model-tasks"|"model-shared"|"model-dialog") { return true; }
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug"|"persona-preview"|"conversation-api") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-live" | "brain-live-mono" | "brain-folder-detail") { return true; }
@@ -3968,6 +3994,7 @@ fn seed_moe(s: &mut State) {
     s.tab = Tab::Models;
     s.duplex = false;
     s.dialog_filter = DialogFilter::Moe;
+    s.model_task = None;
     s.models.clear();
     let catalog: serde_json::Value = serde_json::from_str(include_str!("../../src/models/moe.json")).unwrap();
     for group in catalog.as_array().unwrap() { seed_dialog_family(s, group); }
@@ -4158,6 +4185,9 @@ fn main() {
             ("personality", |s| s.tab = Tab::Personality),
             ("persona-preview", persona::preview),
             ("conversation-api", conversation::preview),
+            ("model-tasks", model_tasks::preview),
+            ("model-dialog", |s| { conversation_rating::qwen_preview(s); s.model_task = Some(model_tasks::Task::Conversation); }),
+            ("model-shared", model_tasks::preview_shared),
             ("logs", |s| s.tab = Tab::Logs),
             ("brain-panel", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Controls); }),
             ("brain-filter", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Filter); }),

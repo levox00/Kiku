@@ -462,6 +462,16 @@ const ensureCascadeModels=async({name,signal})=>{
     }
   }
   await voiceWarm;
+  if (asrHub.backend==='parakeet-torch' && asrHub.speakers.has(session?.owner)) {
+    const speaker=asrHub.speakers.get(session.owner);
+    const deadline=Date.now()+90000;
+    while (!speaker.parakeet?.ready && !speaker.dead && Date.now()<deadline) {
+      await delay(100,undefined,{signal});
+    }
+    if (!speaker.parakeet?.ready || speaker.dead) {
+      throw new UserError('Parakeet could not start. Check its runtime and available memory in Models.');
+    }
+  }
   if (!signal.aborted && [VOXCPM2.voiceId,'kiku-lab'].includes(ttsVoices.state.model)) {
     // A native recognizer can still be loading into the same CUDA device.
     // Wait for this call's worker before the voice checks the remaining VRAM.
@@ -598,7 +608,8 @@ testStudio=new TestStudio({
   prepare:async({asrId,dialogId,ttsId})=>{
     const asr=ASR_MODELS.find(m=>m.id===asrId),dialog=TEXT_MODELS.find(m=>m.id===dialogId&&m.role==='dialog');
     const asrExe=asr?.backend==='transcribe.cpp'?asrHub.reduxExe:speechExe;
-    if(asr?.backend==='nemotron-stream'){
+    if(asr?.backend==='parakeet-torch')asrModels.runtime(asr);
+    else if(asr?.backend==='nemotron-stream'){
       if(!asrModels.list().find(m=>m.id===asrId)?.runtimeReady)throw new Error('Install Nemotron with setup/install-nemotron.ps1.');
     } else if(!asrExe || !existsSync(asrExe))throw new Error(asr?.backend==='transcribe.cpp'?'Install the Redux runtime: run setup/install-redux.ps1.':'speech.cpp runtime is unavailable.');
     const voiceId=ttsId.startsWith('tts-')?ttsId.slice(4):'';
@@ -1027,7 +1038,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
   '/api/models/recommend':modelRecommendations,
-  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,conversation:conversationApi.view(),personaModel:personaTarget(textModels,{conversationApi,labBackbone,cascade}),models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
+  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,routing:{externalBrain:!localBrain,audioDialog:!!sovOmni},conversation:conversationApi.view(),personaModel:personaTarget(textModels,{conversationApi,labBackbone,cascade}),models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{
     const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));
     let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}

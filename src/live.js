@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { callMemoryOn, ensure, scope, UserError } from './store.js';
 import { createVoicePlayout, downsample, PcmQueue, FRAME_BYTES, mixFrames, trackParticipation } from './live-audio.js';
 import { EPHEMERAL, IS_COMPONENTS_V2, render, renderNote } from './ui.js';
+import { PARAKEET_BACKEND } from './parakeet.js';
 import { NEMOTRON_BACKEND } from './nemotron.js';
 import { LOCAL_SPEAKER } from './local-call.js';
 const script=fileURLToPath(new URL('../bridge/live_audio.py',import.meta.url));
@@ -499,7 +500,7 @@ export class LiveCalls {
       // Freeze architecture for the lifetime of this session; settings
       // changed during the call take effect for the next one.
       s.pipeline=cascade?'cascade':'semi-full-duplex';
-      if(cascade&&!s.group){
+      if(cascade&&(!s.group||this.asr?.backend===PARAKEET_BACKEND)){
         try{if(this.canListen(s.owner)!==false)this.asr?.prewarmCohere?.(s.owner,s.setupAbort.signal);}catch{}
       }
       if(cascade&&this.ensureCascadeModels){await this.ensureCascadeModels({name:callerName,signal:s.setupAbort.signal});check();}

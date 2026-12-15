@@ -198,7 +198,9 @@ a local voice. Use **Choose test audio** to select a recording up to 120 seconds
 
 ## Kiku Nerve
 
-Choose speech recognition and conversation in **Models**, then pick a voice in **Voices**. The first call loads
+Under **Models → By task**, choose what you want to change. **Speech recognition** listens, **Conversation** answers, and **Voice** reads the reply. Choose **Brain builder** for organizing memories. A conversation model can answer with retrieved memories without being the builder. **Discord tools** shows which conversation route interprets requests and where to configure permissions. Tool execution depends on structured output and server settings. **Library** opens the full catalog.
+
+For multiple people in Discord, [compare Parakeet models](../control/docs/MODELS.md#parakeet-for-discord-groups) and tell participants before enabling recognition. The first call loads
 the selected workers. Allow extra time for the voice to warm up.
 
 | Stage | Fresh installation | Another option |
@@ -735,9 +737,9 @@ conversation and voice. This preview uses demo models.
 [![Test Center with Choose test audio below the three model selectors](media/kiku-test-center.png)](media/kiku-test-center.png)
 
 <details>
-<summary>Model library</summary>
+<summary>Models by task</summary>
 
-[![Model library with the three voice stages and a shortcut to Loaded models](media/kiku-models.png)](media/kiku-models.png)
+[![Models by task with local recognition, conversation, voice, Brain builder and Discord tools](media/kiku-model-tasks.png)](media/kiku-model-tasks.png)
 
 </details>
 

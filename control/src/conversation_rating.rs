@@ -235,6 +235,7 @@ pub(super) fn preview(s: &mut State) {
 pub(super) fn qwen_preview(s: &mut State) {
     seed_workspace(s);
     s.tab = Tab::Models;
+    s.model_task = None;
     s.duplex = false;
     s.models.clear();
     let data: serde_json::Value =

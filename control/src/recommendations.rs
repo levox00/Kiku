@@ -785,6 +785,7 @@ pub(super) fn seed(s: &mut State) {
     seed_workspace(s);
     s.identity_name = "Kiku".into();
     s.tab = Tab::Models;
+    s.model_task = None;
     s.duplex = false;
     s.offline = false;
     s.recommendations_open = true;

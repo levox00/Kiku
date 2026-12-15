@@ -252,6 +252,20 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 
 ### Voice and models
 
+**Models → By task** shows the current choice for each job. Select a row to inspect alternatives. Opening a task leaves your call and model selections unchanged. Use **By task** or **Alt + Left** to return. **Library** keeps the full catalog, including speech-to-speech models. **Loaded models** shows running workers.
+
+![Studio’s By task view with separate recognition, reply, voice and memory models. Discord tools use the conversation model. Synthetic setup.](../../docs/media/kiku-model-tasks.png)
+
+| Task | What to choose |
+| --- | --- |
+| Speech recognition | Pick a recognizer for the language and number of speakers. Check the runtime instructions on the card. |
+| Conversation | Choose a local model or open **Conversation API**. Either can use relevant memories. To return from an API, choose **Use local models** in the API editor. |
+| Voice | Open **Choose local voice**, a speech API or **Lab voices** where available. Speech providers read replies aloud. |
+| Brain builder | Choose a separate model to extract memories and optionally add embeddings for search. Changing Conversation API leaves this choice intact. |
+| Discord tools | Model-assisted actions use the Conversation text model. The row shows which model is consulted. It must return valid structured output. Check **AI Actions**, **Events** and **Autonomy** for server permissions and participant consent. |
+
+**Selected** indicates a saved choice. **Loaded** indicates a running model. When a Lab voice declares a compatible role, open it from Conversation or Brain builder to inspect it. Studio shows **Shared with Voice** only after the running worker passes the role check. A missing runtime or a preferred sharing setting alone cannot confirm sharing. [See the narrow layout with a simulated shared voice](../../docs/media/kiku-model-shared.png).
+
 In **Overview**, the **Semi-full-duplex** switch sits above the pipeline. Turn it off to use the three-stage cascade. The microphone represents speech recognition, the speech bubble represents conversation and the speaker represents voice output. **Models** uses those same symbols in its library. **Test Center → Voice speed test** uses them on its selectors. **Voices** manages reference recordings and voice descriptions. For VoxCPM2, switch between **Voice Design** and **Reference audio**. The active label shows the choice used for synthesis. Select or save a preset to activate it. Use **Choose test audio** to select a separate recording for the speed test. Both file pickers detect the format and convert audio locally.
 
 For [local S2-Pro](../../docs/STUDIO.md#local-s2-pro) or [local Drama 3](../../docs/STUDIO.md#local-drama-3), open **Voices → Choose local voice**. Studio shows the model download separately from the Fish Speech runtime. **Use** becomes available when both are present. Check the required free VRAM and RAM before loading. S2-Pro moves weights from RAM to the GPU. Drama 3 also reads weights from SSD as it speaks. The estimated read volume counts requests to the file system, including those served from cache. **Models** offers a speed test after selection. The hosted option stays under **Fish Audio API**.
@@ -352,7 +366,9 @@ In an isolated Windows run, the sidebar opened Moderation from Settings, saved p
 
 The `moderation` scene uses synthetic rules, channels and speakers. Rust tests exercised the editor, confirmations and control access at widths of 420, 710 and 1100 pixels. Tests with local SQLite and simulated Discord requests covered warnings, escalation, duplicate recognition events, protections, resets and separate servers. Dialogue tests inspected prompts with simulated model responses. No live Discord moderation was performed.
 
-The Overview, Call, Models and Test Center screenshots use the isolated `workspace-preview` scene with simulated channels, GPU readings and model states. The Runtime screenshots use `appearance`. No live call, voice test or model switch was performed for these captures. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
+The **By task** screenshots use the isolated `model-tasks` and `model-shared` scenes. The local and shared routes, GPU values and model states are synthetic. Tests exercise keyboard selection, back navigation, API voice inspection and separate Brain and tool routing.
+
+The Overview, Call and Test Center screenshots use the isolated `workspace-preview` scene with simulated channels, GPU readings and model states. The Runtime screenshots use `appearance`. No live call, voice test or model switch was performed for these captures. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
 
 The screenshots come from the Windows debug build with synthetic data and six fictional illustrated portraits. The inspector preview uses the fourth swatch, lavender. The picture menu was captured separately using the isolated bridge to exercise the Discord person actions.
 

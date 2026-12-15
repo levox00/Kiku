@@ -31,12 +31,13 @@ test('switching across all ASR entries routes the selected model to exactly one 
   const {root,hub,models,exe}=fixture(t);
   hub.reduxExe=exe;
   models.path=m=>join(root,m.id,m.files[0].name);
-  models.runtime=m=>m.backend==='nemotron-stream'?{device:'cpu'}:null;
+  models.runtime=m=>['nemotron-stream','parakeet-torch'].includes(m.backend)?{device:'cpu'}:null;
   for(const entry of [...speechRecognitionCatalog,speechRecognitionCatalog[0]]){
     await models.load(entry.id);
     assert.equal(hub.backend,entry.backend);
     assert.equal(hub.model,models.path(entry));
     assert.equal(!!hub.nemotron,entry.backend==='nemotron-stream');
+    assert.equal(!!hub.parakeet,entry.backend==='parakeet-torch');
     assert.deepEqual(models.list().filter(m=>m.active).map(m=>m.id),[entry.id]);
   }
 });
@@ -199,4 +200,29 @@ test('Parakeet v3 F16 and Q8 use distinct cached weights and preserve the select
   truncateSync(full,4);
   assert.equal(restored.path(spec(f16)),null);
   assert.equal(restored.path(spec(q8)),quantized);
+});
+
+test('Parakeet uses the shared offline Python runtime for all three real catalog entries',async t=>{
+  const {root,models,calls,hub}=fixture(t);
+  const entries=speechRecognitionCatalog.filter(m=>m.backend==='parakeet-torch');
+  assert.equal(entries.length,3);
+  assert.deepEqual(entries.filter(m=>m.languages.includes('de')).map(m=>m.id),['asr-parakeet-ultra']);
+  await assert.rejects(models.load(entries[0].id),/install-parakeet/);
+  const dir=join(root,'.venv-nemotron');
+  mkdirSync(join(dir,'Scripts'),{recursive:true});
+  mkdirSync(join(root,'setup'));
+  writeFileSync(join(dir,'kiku-runtime.txt'),'nemotron-1');
+  writeFileSync(join(dir,'Scripts','python.exe'),'');
+  writeFileSync(join(root,'setup','parakeet_asr.py'),'');
+  models.path=m=>join(root,m.dir);
+  for(const m of entries){
+    await models.load(m.id);
+    assert.ok(hub.parakeet);
+    assert.equal(models.list().find(row=>row.id===m.id).runtimeReady,true);
+    await models.transcribeTest(m.id,{prepared:{wav:'fixture.wav',audioSec:1}});
+    const {file,args}=calls.at(-1);
+    assert.equal(file,hub.parakeet.python);
+    assert.equal(args[args.indexOf('--model')+1],models.path(m));
+    assert.deepEqual(args.slice(-2),['--wav','fixture.wav']);
+  }
 });

@@ -1,7 +1,7 @@
 // ASR side channel (control/docs/ASR-SIDECHANNEL.md, M1-M3).
 // Per-speaker audio is tapped AFTER downsample (24 kHz mono s16le) and copied
-// into bounded in-memory rings. One `speech asr` child per active speaker turns
-// small chunks into transcripts for the brain. Nothing here blocks, throws into
+// into bounded in-memory rings. Workers run per speaker or share the Parakeet
+// weights while keeping streams isolated. Nothing here blocks, throws into
 // the voice path, or writes audio to disk.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -9,6 +9,7 @@ import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import { safeChildEnv } from './safe-child-env.js';
 import { CaptureTimeline } from './asr-timeline.js';
+import { PARAKEET_BACKEND, ParakeetPool } from './parakeet.js';
 import { StreamingVad } from './streaming-vad.js';
 import { NEMOTRON_BACKEND, NEMOTRON_GAP_LIMIT_MS, nemotronArgs, observeNemotronAudio } from './nemotron.js';
 
@@ -53,6 +54,10 @@ export class AsrHub {
     const id = String(userId ?? '');
     if (!id || !signal || signal.aborted || !this.enabled || this.speakers.has(id) ||
         this.speakers.size >= this.maxSpeakers) return false;
+    if (this.backend === PARAKEET_BACKEND) {
+      if (!this.parakeet || this.retiring.size) return false;
+      return !this.open(id, null, signal).dead;
+    }
     if (this.backend === NEMOTRON_BACKEND) {
       if (!this.nemotron || this.speakers.size || this.retiring.size) return false;
       return !this.open(id, null, signal).dead;
@@ -171,6 +176,15 @@ export class AsrHub {
     return sp;
   }
   start(sp, cohere = null) {
+    if (this.backend === PARAKEET_BACKEND) {
+      try {
+        sp.chunkBytes = 80 * BYTES_PER_MS;
+        this.parakeetPool ??= new ParakeetPool(this);
+        this.parakeetPool.attach(sp);
+        this.arm(sp);
+      } catch { this.fail(sp,'could not start'); }
+      return;
+    }
     const redux = this.backend === 'transcribe.cpp';
     const native = this.backend === NEMOTRON_BACKEND;
     let continuationVad;
@@ -292,16 +306,22 @@ export class AsrHub {
     const pcm = Buffer.concat(parts);
     return pcm.length === end - start ? pcm : null;
   }
+  sendAudio(sp, size) {
+    const data = this.take(sp, size);
+    if (sp.parakeet) sp.parakeet.write(sp, data);
+    else sp.child.stdin.write(data);
+    sp.sent += data.length;
+  }
   pump(sp) {
     if (sp.dead || !sp.child?.stdin?.writable) return;
     const chunkBytes = sp.chunkBytes;
     while (sp.buffered >= chunkBytes) {
       // Child is behind: keep the audio in the bounded ring and let it drop.
       if (sp.child.stdin.writableLength > ASR_MAX_STDIN_BYTES) return;
-      try { const data = this.take(sp, chunkBytes); sp.child.stdin.write(data); sp.sent += data.length; } catch { return; }
+      try { this.sendAudio(sp, chunkBytes); } catch { return; }
     }
     if (sp.flushPending && sp.buffered && sp.child.stdin.writableLength <= ASR_MAX_STDIN_BYTES) {
-      try { const data = this.take(sp, sp.buffered); sp.child.stdin.write(data); sp.sent += data.length; } catch { return; }
+      try { this.sendAudio(sp, sp.buffered); } catch { return; }
     }
     if (!sp.buffered) sp.flushPending = false;
   }
@@ -534,7 +554,10 @@ export class AsrHub {
     if (sp.dead || sp.releasePreparation) return;
     sp.timer = setTimeout(() => {
       if (sp.dead) return;
-      if (Date.now() - (sp.lastAudioAt ?? 0) > this.idleTimeoutMs) this.fail(sp, 'timed out');
+      if (Date.now() - (sp.lastAudioAt ?? 0) > this.idleTimeoutMs) {
+        if (sp.parakeet && this.speakers.get(sp.userId) === sp) this.detach(sp.userId);
+        else this.fail(sp, 'timed out');
+      }
       else this.arm(sp);
     }, this.idleTimeoutMs);
     sp.timer.unref?.();
@@ -587,6 +610,7 @@ export class AsrHub {
     clearTimeout(sp.flushTimer);
     clearTimeout(sp.cohereTimer);
     this.stopEarlyVad(sp);
+    sp.parakeet?.detach(sp);
     if (sp.cohere) {
       this.trackRetiring(sp.child);
       sp.cohere = null;
@@ -605,6 +629,7 @@ export class AsrHub {
     sp.releasePreparation = null;
     sp.dead = true;
     this.stopEarlyVad(sp);
+    sp.parakeet?.detach(sp);
     if (sp.cohere) {
       this.trackRetiring(sp.child);
       sp.cohere = null;

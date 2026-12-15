@@ -268,6 +268,12 @@ py -3.11 -m venv .venv-chatterbox
 
 Das Paket installiert eigene große Abhängigkeiten; ob PyTorch auf der lokalen GPU läuft, hängt von der installierten Torch-/CUDA-Kombination ab. Eine Windows-Installation oder GPU-Synthese wurde hier nicht überprüft.
 
+## Parakeet für mehrere Discord-Mikrofone
+
+Unter **Models → By task → Speech recognition** lassen sich drei weitere lokale Modelle wählen. [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) eignet sich für Deutsch und Englisch. [Parakeet RNNT 1.1B](https://huggingface.co/nvidia/parakeet-rnnt-1.1b) und [Multitalker Parakeet](https://huggingface.co/nvidia/multitalker-parakeet-streaming-0.6b-v1) sind hier für Englisch vorgesehen. Multitalker zeigt vorläufige Untertitel während des Sprechens. Alle drei nutzen die getrennten Discord-Audiospuren und laden die Gewichte einmal für bis zu acht Mikrofone. Mehrere Personen vor demselben Mikrofon trennt Kiku dabei nicht.
+
+Die Laufzeit verwendet die vorhandene Python-Umgebung von Nemotron. Bei Bedarf im Installationsordner `.\setup\install-parakeet.ps1` ausführen. Modellgewichte sind separate Downloads. [Einrichtung, Speicherbedarf und Grenzen](control/docs/MODELS.md#parakeet-for-discord-groups)
+
 ## Parakeet Redux (experimentell)
 
 Parakeet Redux 0.6B ist eine ternäre Variante von Moondream. Die verwendete

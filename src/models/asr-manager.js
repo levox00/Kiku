@@ -7,6 +7,7 @@ import {basename,join,resolve} from 'node:path';
 import {ASR_MODELS} from './asr-catalog.js';
 import {safeChildEnv} from '../safe-child-env.js';
 import {findAsrGguf} from './cascade.js';
+import {PARAKEET_BACKEND,parakeetRuntime,parakeetArgs} from '../parakeet.js';
 import {NEMOTRON_BACKEND,NEMOTRON_ID,nemotronRuntime,nemotronArgs} from '../nemotron.js';
 const execFileAsync=promisify(execFile);
 // Read only the RIFF headers, not the audio payload. This works for files with
@@ -66,17 +67,19 @@ export class AsrModels {
     }
     const m=ASR_MODELS.find(x=>x.id===id);
     if(!this.env.HARU_ASR_MODEL&&m&&this.path(m)){
-      const runtime=m.backend===NEMOTRON_BACKEND?nemotronRuntime(root,env):null;
-      if(m.backend!==NEMOTRON_BACKEND||runtime)this.select(m,this.path(m),runtime);
+      const runtime=m.backend===NEMOTRON_BACKEND?nemotronRuntime(root,env):
+        m.backend===PARAKEET_BACKEND?parakeetRuntime(root,env):null;
+      if(![NEMOTRON_BACKEND,PARAKEET_BACKEND].includes(m.backend)||runtime)this.select(m,this.path(m),runtime);
     }
   }
   select(m,path,runtime){
     this.hub.model=path;
     this.hub.backend=m.backend;
-    this.hub.nemotron=runtime;
+    this.hub.nemotron=m.backend===NEMOTRON_BACKEND?runtime:null;
+    this.hub.parakeet=m.backend===PARAKEET_BACKEND?runtime:null;
   }
   path(m){
-    if(m.backend===NEMOTRON_BACKEND){
+    if(m.backend===NEMOTRON_BACKEND||m.backend===PARAKEET_BACKEND){
       const dir=this.manager.dirFor(m);
       try{
         return m.files.every(f=>{
@@ -95,18 +98,28 @@ export class AsrModels {
     }});
   }
   list(bench={}){
+    const parakeet=parakeetRuntime(this.root,this.env);
     return ASR_MODELS.map(m=>{
       const path=this.path(m);
-      const runtimeReady=m.backend===NEMOTRON_BACKEND?!!nemotronRuntime(this.root,this.env):
+      const torch=m.backend===PARAKEET_BACKEND;
+      const runtimeReady=torch?!!parakeet:m.backend===NEMOTRON_BACKEND?!!nemotronRuntime(this.root,this.env):
         m.backend==='transcribe.cpp'?!!this.hub.reduxExe&&existsSync(this.hub.reduxExe):undefined;
       const active=!!((path&&this.hub.model===path)||(m.speechName&&this.hub.model===m.speechName));
       const loaded=active&&[...this.hub.speakers.values()].some(s=>s.child&&!s.dead&&!s.cohere&&
-        (m.backend!==NEMOTRON_BACKEND||s.nemotron?.ready));
+        (!torch||s.parakeet?.ready)&&(m.backend!==NEMOTRON_BACKEND||s.nemotron?.ready));
+      const device=torch && (loaded?this.hub.parakeetPool?.device:parakeet?.device);
+      const deviceLabel=device==='cpu'?'CPU':device==='cuda'?'CUDA':'Auto · CUDA budget';
       return {...m,files:undefined,path:path??'',installed:!!path,
+        ...(torch?{deviceLabel,vramEstimateMb:device==='cpu'?0:m.vramEstimateMb}:{}),
         ...(runtimeReady===undefined?{}:{runtimeReady}),active,loaded,benchmark:bench[m.id]??null};
     });
   }
   runtime(m){
+    if(m.backend===PARAKEET_BACKEND){
+      const value=parakeetRuntime(this.root,this.env);
+      if(!value)throw new Error('Run setup/install-parakeet.ps1. KIKU_PARAKEET_DEVICE must be auto, cuda or cpu.');
+      return value;
+    }
     if(m.backend!==NEMOTRON_BACKEND)return null;
     const value=nemotronRuntime(this.root,this.env);
     if(!value)throw new Error('Install the Nemotron runtime with setup/install-nemotron.ps1. KIKU_NEMOTRON_DEVICE must be auto, cuda or cpu.');
@@ -173,12 +186,12 @@ export class AsrModels {
     if(!path)throw new Error('Download this ASR model first.');
     const redux=m.backend==='transcribe.cpp';
     const native=this.runtime(m);
-    if(native&&(this.hub.speakers.size||this.hub.retiring.size))throw new Error('End the active call before testing Nemotron.');
+    if(native&&(this.hub.speakers.size||this.hub.retiring.size))throw new Error('End the active call before testing this speech model.');
     const exe=native?.python??(redux?this.hub.reduxExe:this.exe);
     if(!exe||!existsSync(exe))throw new Error(redux?'Install the Redux runtime: run setup/install-redux.ps1.':'speech.cpp runtime is unavailable.');
     const run=async({wav,audioSec})=>{
       const start=Date.now();
-      const args=native?nemotronArgs(native,path,this.hub.language,wav):
+      const args=m.backend===PARAKEET_BACKEND?parakeetArgs(native,path,wav):native?nemotronArgs(native,path,this.hub.language,wav):
         redux?[path,'--wav',wav]:['asr',path,'--format','json','--device','cpu','--threads','4',wav];
       const {stdout}=await this.exec(exe,args,{windowsHide:true,timeout:120000,maxBuffer:65536,env:safeChildEnv(this.env)});
       let parsed;try{parsed=JSON.parse(stdout.trim().split(/\r?\n/).at(-1));}catch{throw new Error('ASR returned invalid benchmark output.');}
