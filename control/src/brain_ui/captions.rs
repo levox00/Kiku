@@ -880,6 +880,24 @@ fn halo(pos: [f32; 2], radius: f32, color: rune::Color) -> El {
         .border(1.6, color)
 }
 
+// Ease the whole trip once. Equal time per edge would make the tip jump
+// in speed at short folder links and rush through a long final branch.
+fn thread_progress(age: f32, start: f32, length: f32, total: f32) -> f32 {
+    if age >= TRAVEL {
+        return 1.;
+    }
+    let distance = smooth(age / TRAVEL) * total;
+    // Keep the arrival halo on the exact same clock as the new point.
+    ((distance - start) / length).clamp(
+        0.,
+        if start + length >= total {
+            1. - f32::EPSILON
+        } else {
+            1.
+        },
+    )
+}
+
 pub(super) fn threads(s: &State, view: [f32; 2], motion: bool) -> El {
     let f = &s.brain_ui.captions;
     if !f.visible() || f.collapsed || s.brain_ui.drawer {
@@ -920,12 +938,22 @@ pub(super) fn threads(s: &State, view: [f32; 2], motion: bool) -> El {
                 continue;
             }
             let route = branch(s, r, link);
-            let total = route.len().saturating_sub(1) as f32;
-            let progress = if motion && animated(s) {
-                (age / TRAVEL).clamp(0., 1.)
-            } else {
-                1.
-            };
+            let travel_age = if motion && animated(s) { age } else { TRAVEL };
+            let mut last = at;
+            let mut total = 0.;
+            let segments: Vec<_> = route
+                .iter()
+                .skip(1)
+                .map_while(|id| {
+                    let j = graph.node_index(id)?;
+                    let b = cam.screen(graph.nodes[j].pos);
+                    let length = (b[0] - last[0]).hypot(b[1] - last[1]).max(0.001);
+                    last = b;
+                    let start = total;
+                    total += length;
+                    Some((j, b, start, length))
+                })
+                .collect();
             let alpha = if motion {
                 ((4. - age) * 1.25).clamp(0., 1.)
             } else {
@@ -957,14 +985,12 @@ pub(super) fn threads(s: &State, view: [f32; 2], motion: bool) -> El {
                         ),
                 );
             }
-            for (i, id) in route.iter().skip(1).enumerate() {
-                let Some(j) = graph.node_index(id) else { break };
+            for (j, b, start, length) in segments {
                 if graph.layout_alpha(j) < 0.05 {
                     break;
                 }
-                let b = cam.screen(graph.nodes[j].pos);
                 let d = links::control(a, b);
-                let t = (progress * total - i as f32).clamp(0., 1.);
+                let t = thread_progress(travel_age, start, length, total);
                 let ctrl = lerp(a, d, t);
                 tip = lerp(ctrl, lerp(d, b, t), t);
                 let path = rune::Path::new().move_to(a).quad_to(ctrl, tip);
@@ -982,7 +1008,7 @@ pub(super) fn threads(s: &State, view: [f32; 2], motion: bool) -> El {
                 a = b;
             }
             layer = layer.child(el().absolute(0., 0.).w_full().h_full().shape(shape));
-            if progress < 1. && route.len() > 1 {
+            if travel_age < TRAVEL && route.len() > 1 {
                 layer = layer
                     .child(
                         el().absolute(tip[0] - 8., tip[1] - 8.)
@@ -1134,6 +1160,19 @@ mod tests {
         demo_tick(&mut s, 4.);
         project(&mut s);
         s
+    }
+
+    #[test]
+    fn thread_eases_across_the_whole_path_and_lands_on_time() {
+        // A 20px branch followed by 80px. Half-time is 50px from the speaker.
+        let second = |time| thread_progress(time, 20., 80., 100.);
+        assert_eq!(thread_progress(0., 0., 20., 100.), 0.);
+        assert_eq!(thread_progress(TRAVEL * 0.5, 0., 20., 100.), 1.);
+        assert_eq!(second(TRAVEL * 0.5), 0.375);
+        assert!(thread_progress(TRAVEL * 0.25, 0., 100., 100.) < 0.2);
+        assert!(thread_progress(TRAVEL * 0.75, 0., 100., 100.) > 0.8);
+        assert!(second(TRAVEL - 0.00001) < 1.);
+        assert_eq!(second(TRAVEL), 1.);
     }
 
     #[test]
