@@ -75,6 +75,7 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | GET | `/api/settings` | Runtime settings (descriptors + current values) | [x] |
 | GET | `/api/power` | Idle unload / call idle minutes, call idle time, model loaded | [x] |
 | POST | `/api/power` | Set idle unload / call idle minutes (0–240, bearer token) | [x] |
+| GET | `/api/brain/live` | Authenticated current-call captions, evidence links and transient `reply` status (phase, input, model label, elapsedMs and coarse notice). No raw exceptions or generated text in `reply`. | [x] |
 | GET | `/api/brain/avatars?ids=ID1,ID2&scope=S` | Static Discord pictures for up to four people in the scoped graph | [x] |
 | GET | `/api/brain/events?since=N&limit=M&scope=S` | Durable brain event stream (seq, type, payload) | [x] |
 | GET | `/api/brain/events/stream?since=N` | SSE push of the same events (replay + live; `Last-Event-ID` also honoured) | [x] |

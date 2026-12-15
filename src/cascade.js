@@ -464,6 +464,7 @@ export class Cascade {
     this.history = [];
     this.heard = [];
     this.latestTiming = null;
+    this.replyNotice = null;
     this.speakers.clear();
     this.active = null;
     return this;
@@ -474,6 +475,7 @@ export class Cascade {
     this.pausedByModels = false;
     this.sessionId = '';
     this.cancel('call ended');
+    this.latestTiming = this.replyNotice = null;
     this.cancelDialogDraft();
     this.cancelDialogPrefill();
     this.prefilledHistory = null;
@@ -619,6 +621,7 @@ export class Cascade {
       try {
         if (this.onBargeIn?.(reason)) {
           this.latestTiming.phase = 'interrupted';
+          this.markReplyIssue('interrupted');
           return true;
         }
       } catch {}
@@ -627,6 +630,7 @@ export class Cascade {
     this.cancelDialogDraft();
     if (turn.controller.signal.aborted) return true;
     if (turn.timing) turn.timing.phase = 'interrupted';
+    if (!turn.failed) this.markReplyIssue('interrupted');
     try { turn.controller.abort(new Error(reason)); } catch {}
     turn.sentences?.clear();
     try { this.onBargeIn?.(reason); } catch {}
@@ -753,8 +757,11 @@ export class Cascade {
     this.latestTiming = timing;
     this.active = turn;
     const run = this.runTurn(turn, value)
-      .catch((e) => this.noteFailure('turn', e))
+      .catch((e) => {
+        if (this.active === turn && !turn.controller.signal.aborted) this.noteFailure('turn', e);
+      })
       .finally(() => {
+        timing.finishedAt = this.now();
         if(value.trace){
           const t=turn.timing;
           const elapsed=at=>Number.isFinite(at)?Math.max(0,Math.round(at-t.transcriptAt)):undefined;
@@ -771,6 +778,32 @@ export class Cascade {
   }
 
   async drain() { while (this.running.size) await Promise.allSettled([...this.running]); }
+
+  // A short-lived notice survives a fast barge-in and the start of the next
+  // request. Never expose the reason string, request body or provider response.
+  markReplyIssue(code) {
+    this.replyNotice = {code, until:this.now() + 8000};
+  }
+
+  replyStatus(buffered = false) {
+    const now = this.now(), t = this.latestTiming;
+    const notice = this.replyNotice?.until > now ? this.replyNotice.code : '';
+    const turn = this.active;
+    let phase = 'listening';
+    if (this.pausedByModels || (this.dead && Date.now() < this.disabledUntil)) phase = 'paused';
+    else if (this.listeningPause) phase = 'held';
+    else if (turn && !turn.controller.signal.aborted && !turn.failed && t) {
+      if (!t.requested && !t.direct) phase = 'preparing';
+      else if (!t.dialogDone) phase = t.receiving || t.firstTokenAt !== null ? 'generating' : 'waiting';
+      else phase = t.firstPlayoutAt !== null ? 'speaking' : 'voice';
+    } else if (this.dialogDraft && !this.dialogDraft.error) phase = 'drafting';
+    else if (buffered && t && t.phase !== 'interrupted') phase = t.firstPlayoutAt !== null ? 'speaking' : 'voice';
+    else if (t && !turn && t.firstPlayoutAt !== null && t.phase === 'output' &&
+        now - Math.max(t.finishedAt, t.firstPlayoutAt) < 2200) phase = 'complete';
+    const busy = ['preparing','waiting','generating','voice','speaking','held'].includes(phase);
+    return {phase, notice, direct:!!t?.direct && (busy || phase === 'complete'),
+      elapsedMs:busy ? Math.max(0, Math.round(now - t.turnStartAt)) : 0};
+  }
 
   // Process-local latency only. Audio timing is a packet-arrival estimate,
   // and remains absent when the adapter cannot map offsets reliably.
@@ -801,8 +834,17 @@ export class Cascade {
   noteFailure(kind, error) {
     this.active?.segment?.trace?.('error-'+kind);
     const message = clean(error?.message ?? error).slice(0, 160);
-    if (kind === 'dialog' || kind === 'tts') {
+    if (kind === 'dialog' || kind === 'tts' || kind === 'turn') {
       if (this.active) { this.active.failed = true; this.active.timing.phase = 'failed'; }
+      const code = kind !== 'dialog' ? kind
+        : /timeout|timed out|HTTP (408|504)/i.test(message) ? 'timeout'
+        : /HTTP 429/.test(message) ? 'limit'
+        : /HTTP (401|403)|OpenRouter key/.test(message) ? 'auth'
+        : /fetch failed|ECONNREFUSED|HTTP 50[023]/i.test(message) ? 'unavailable'
+        : /incomplete|no speakable|no reply/i.test(message) ? 'incomplete' : 'dialog';
+      this.markReplyIssue(code);
+    }
+    if (kind === 'dialog' || kind === 'tts') {
       const count = (this.failureCounts.get(kind) ?? 0) + 1;
       this.failureCounts.set(kind, count);
       if (count >= 3) {
@@ -1184,6 +1226,7 @@ export class Cascade {
     try {
       if (directReply) {
         this.cancelDialogDraft();
+        turn.timing.direct = true;
         turn.reply = directReply;
         queueChunks(verifiedParts);
       } else {
@@ -1202,6 +1245,7 @@ export class Cascade {
           if (turn.timing.firstTokenAt === null) turn.timing.firstTokenAt = this.now();
           receive(turn.avatarFilter ? turn.avatarFilter.push(delta) : delta);
         };
+        turn.timing.requested = true;
         await this.streamConfirmedDialog(messages, turn, deltaIn);
         if (comparing && turn.avatarFilter) receive(turn.avatarFilter.push('',true));
         if (comparing && !signal.aborted && !this.dead) {
@@ -1245,6 +1289,7 @@ export class Cascade {
         queueChunks(chunker.flush());
       }
       if (turn.timing.duplicatesSkipped || turn.repairedAddress) turn.reply = accepted.join(' ');
+      turn.timing.dialogDone = true;
       turn.sentences.close();
     }
     await ttsRun;
@@ -1374,6 +1419,10 @@ export class Cascade {
         catch { throw Error('Invalid dialogue stream data.'); }
         const choice=check(json);
         const delta=choice?.delta?.content ?? choice?.text;
+        // API replies may be held for validation before any text reaches TTS.
+        if (turn.timing && (delta || choice?.delta?.reasoning || choice?.delta?.reasoning_content)) {
+          turn.timing.receiving = true;
+        }
         if (typeof delta!=='string') return;
         if (hold) { full+=delta; return; }
         const audible=speech.push(delta);

@@ -524,10 +524,136 @@ fn card_w(width: f32) -> f32 {
     ((width - 24. + 10.) / capacity(width) as f32 - 10.).max(1.)
 }
 
+fn reply_phase(phase: &str) -> &'static str {
+    match phase {
+        "listening" => "Listening",
+        "mic" => "Mic active",
+        "hearing" => "Speech detected",
+        "transcribing" => "Transcribing",
+        "drafting" => "Drafting reply",
+        "preparing" => "Preparing reply",
+        "waiting" => "Waiting for response",
+        "generating" => "Generating reply",
+        "voice" => "Preparing voice",
+        "speaking" => "Speaking",
+        "complete" => "Reply complete",
+        "held" => "Playback paused",
+        "paused" => "Replies paused",
+        "asr-off" => "Recognition off",
+        _ => "Status unavailable",
+    }
+}
+
+fn reply_notice(code: &str) -> &'static str {
+    match code {
+        "" => "",
+        "interrupted" => "Reply interrupted",
+        "timeout" => "Response timed out",
+        "limit" => "Rate limit reached",
+        "auth" => "Access denied",
+        "unavailable" => "Model unavailable",
+        "incomplete" => "Incomplete reply",
+        "dialog" => "Model error",
+        "tts" => "Voice output failed",
+        "asr" => "Recognition failed",
+        _ => "Reply failed",
+    }
+}
+
+fn reply_bar(s: &State, width: f32) -> El {
+    let f = &s.brain_ui.captions;
+    let reply = &f.data["reply"];
+    let phase = if s.offline && !f.demo {
+        "Studio offline"
+    } else if f.data["paused"] == true {
+        "Replies paused"
+    } else if f.data["active"] == false || (!f.visible() && f.sampled == 0.) {
+        "Waiting for call"
+    } else {
+        reply_phase(string(&reply["phase"]))
+    };
+    let code = string(&reply["notice"]);
+    let notice = reply_notice(code);
+    let accent = s.tint.accent();
+    let warning = if code == "interrupted" {
+        oklch(0.82, 0.13, 80.)
+    } else {
+        oklch(0.78, 0.15, 30.)
+    };
+    let mut title = phase.to_owned();
+    if !string(&reply["input"]).is_empty() {
+        title.push_str(" · ");
+        title.push_str(reply_phase(string(&reply["input"])));
+    }
+    let elapsed = num(&reply["elapsedMs"]);
+    if elapsed > 0 && width >= 580. {
+        title.push_str(&format!("  {:.1} s", elapsed as f64 / 1000.));
+    }
+    let model = string(&reply["model"]);
+    let compact = width < 900.;
+    let mut status = row()
+        .h(24.)
+        .w_full()
+        .center_y()
+        .gap(9.)
+        .child(
+            el().size(7., 7.)
+                .radius(4.)
+                .fill(if f.visible() { accent } else { muted() }),
+        )
+        .child(
+            text(title.clone())
+                .help(title)
+                .font(TextStyle::new(13., 600.))
+                .color(ink())
+                .min_w(0.)
+                .max_lines(1)
+                .truncate(),
+        );
+    let source = text(model.to_owned())
+        .help(model.to_owned())
+        .font(type_::LABEL)
+        .color(muted())
+        .grow(1.)
+        .min_w(0.)
+        .max_lines(1)
+        .truncate();
+    let issue = text(notice)
+        .font(type_::LABEL)
+        .color(warning)
+        .help(notice)
+        .max_lines(1)
+        .truncate();
+    let mut bar = col().key("reply-status").min_w(0.).grow(1.);
+    if compact {
+        let mut detail = row().w_full().h(20.).center_y().gap(8.);
+        if !notice.is_empty() {
+            detail = detail.child(issue);
+        }
+        bar = bar.child(status).child(detail.child(source));
+    } else {
+        status = status.child(el().size(1., 13.).fill(line())).child(source);
+        if !notice.is_empty() {
+            status = status.child(issue);
+        }
+        bar = bar.child(status.h(36.));
+    }
+    bar
+}
+
 pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) -> El {
     let f = &s.brain_ui.captions;
     if !f.visible() {
-        return zero();
+        return if s.joined || s.local.active {
+            row()
+                .w_full()
+                .h(52.)
+                .center_y()
+                .px(12.)
+                .child(reply_bar(s, view[0]))
+        } else {
+            zero()
+        };
     }
     let w = view[0];
     let h = if height < 660. { 99. } else { 121. };
@@ -560,8 +686,14 @@ pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) 
         }
         strip = strip.child(group);
     }
-    let mut bar = row().h(42.).w_full().center_y().gap(8.).px(12.);
-    if w >= 450. {
+    let mut bar = row()
+        .h(if w < 900. { 54. } else { 46. })
+        .w_full()
+        .center_y()
+        .gap(8.)
+        .px(12.)
+        .child(reply_bar(s, w));
+    if w >= 1080. {
         bar = bar.child(icon(&crate::ICON_MIC, 15.).color(ink())).child(
             text("Live captions")
                 .font(TextStyle::new(13., 600.))
@@ -573,18 +705,18 @@ pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) 
     } else {
         muted()
     };
-    bar = bar.child(el().size(6., 6.).radius(3.).fill(color)).child(
-        text(status(&f.data))
-            .font(type_::LABEL)
-            .color(color)
-            .min_w(0.)
-            .grow(1.)
-            .max_lines(1)
-            .truncate(),
+    bar = bar.child(
+        el().size(6., 6.)
+            .radius(3.)
+            .fill(color)
+            .help(status(&f.data)),
     );
+    if w >= 600. {
+        bar = bar.child(text(status(&f.data)).font(type_::LABEL).color(color));
+    }
     if f.history && f.rows().len() > n {
         let end = f.rows().len().saturating_sub(f.offset);
-        if w > 405. {
+        if w >= 700. {
             bar = bar.child(
                 text(if f.offset == 0 {
                     "Latest".to_string()
@@ -1138,12 +1270,49 @@ fn demo_tick(s: &mut State, now: f64) {
     }
     let f = &mut s.brain_ui.captions;
     f.now = now;
-    f.apply(json!({"active":true,"id":"demo","rows":rows,"links":links,"asr":true,"access":"available"}));
+    let (phase, start) = match now {
+        t if t < 2.4 => ("hearing", 0.),
+        t if t < 3.4 => ("generating", 2.4),
+        t if t < 5.2 => ("speaking", 2.4),
+        t if t < 8.2 => ("listening", 0.),
+        t if t < 10.6 => ("hearing", 0.),
+        t if t < 11. => ("generating", 10.6),
+        t if t < 12.8 => ("speaking", 10.6),
+        t if t < 16.1 => ("listening", 0.),
+        _ => ("generating", 16.1),
+    };
+    let elapsed = if start > 0. {
+        ((now - start) * 1000.) as u64
+    } else {
+        0
+    };
+    f.apply(
+        json!({"active":true,"id":"demo","rows":rows,"links":links,"asr":true,"access":"available",
+        "reply":{"phase":phase,"model":"Local · Qwen3.5 4B","elapsedMs":elapsed}}),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_status_survives_hidden_captions_and_never_renders_raw_errors() {
+        let mut s = State::default();
+        s.brain_ui.captions.collapsed = true;
+        demo_tick(&mut s, 2.8);
+        let f = &s.brain_ui.captions;
+        assert!(f.collapsed && f.visible());
+        assert_eq!(
+            reply_phase(string(&f.data["reply"]["phase"])),
+            "Generating reply"
+        );
+        assert_eq!(reply_notice("interrupted"), "Reply interrupted");
+        assert_eq!(reply_notice("provider body"), "Reply failed");
+        assert_eq!(reply_phase("private"), "Status unavailable");
+        let _ = reply_bar(&s, 330.);
+        let _ = reply_bar(&s, 900.);
+    }
 
     fn project(s: &mut State) {
         let data = s.brain.graph().data();
@@ -1410,6 +1579,11 @@ mod tests {
             rt.frame(0.6);
             assert!(rt.presented("graph-space").unwrap().0[3] > 540.);
             assert!(rt.presented("caption-4").is_none());
+            let [x, _, w, h] = rt.presented("reply-status").unwrap().0;
+            assert!(
+                x >= 0. && w > 150. && x + w <= width && h > 20.,
+                "{width}: {x} {w} {h}"
+            );
         }
     }
 }

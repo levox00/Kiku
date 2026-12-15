@@ -613,3 +613,15 @@ test('CPU Parakeet recognizes both v3 precisions for continuation detection',()=
     assert.equal(new AsrHub({model,device:'vulkan'}).cpuParakeet,false);
   }
 });
+
+test('empty ASR finals clear the matching speech indicator without starting a turn',async t=>{
+  const spawn=fakeSpawn(),events=[];
+  const h=hub(null,spawn,{onSpeechStart:(id,key)=>events.push([id,key]),
+    onCaption:r=>events.push([r.itemKey,r.emptyFinal]),onFinal:()=>events.push('unexpected')});
+  t.after(()=>h.close());
+  h.tap('20',pcm(20),'Alex');
+  for(const type of ['speech_started','transcription.completed'])
+    spawn.children[0].stdout.write(line({type,item_id:'a'}));
+  await tick();
+  assert.deepEqual(events,[['20','a'],['a',true]]);
+});

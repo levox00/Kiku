@@ -1273,3 +1273,74 @@ test('assistant captions follow actual playout markers and ignore canceled audio
   played.at(-1).onFirstPlayout();
   assert.deepEqual(said,['Hello there.']);
 });
+
+test('Brain status tracks actual streamed data before speech filtering, then voice and playback',async()=>{
+  for(const api of [false,true]){
+    const wait=deferred(),stream=deferred(),voice=deferred();
+    let time=0;
+    const {cascade,played}=setup({now:()=>time,dialog:{
+      apiRoute:()=>api?{model:'example',url:'https://example.invalid',apiKey:'secret'}:null,
+      fetchImpl:dialogFetch(async()=>{
+        await wait.promise;
+        return sseResponse([delta('An answer'),()=>stream.promise,delta(' for you.')]);
+      })},tts:{async *synthesize(){await voice.promise;yield Buffer.alloc(20,1);}}});
+    const status=()=>cascade.replyStatus();
+    assert.equal(status().phase,'listening');
+    cascade.onTranscript({userId:'20',text:'Hi there'});
+    assert.equal(status().phase,'preparing');
+    await waitFor(()=>status().phase==='waiting');
+    time=431;
+    wait.resolve();
+    await waitFor(()=>status().phase==='generating');
+    assert.equal(status().elapsedMs,431);
+    if(api)assert.equal(cascade.liveTiming().transcriptToFirstTokenMs,null);
+    assert.doesNotMatch(JSON.stringify(status()),/secret|answer|example|Hi there/);
+    stream.resolve();
+    await waitFor(()=>status().phase==='voice');
+    voice.resolve();
+    await cascade.drain();
+    assert.equal(cascade.replyStatus(true).phase,'voice');
+    played[0].onFirstPlayout();
+    assert.equal(cascade.replyStatus(true).phase,'speaking');
+    assert.equal(status().phase,'complete');
+    time+=3000;
+    assert.equal(status().phase,'listening');
+  }
+});
+
+test('Brain notices survive immediate interruption and expire, including queued playback',async()=>{
+  let time=0;
+  const {cascade}=setup({now:()=>time,onBargeIn:()=>true});
+  cascade.onTranscript({userId:'20',text:'First message'});
+  cascade.onSpeechStart('20');
+  assert.equal(cascade.replyStatus().notice,'interrupted');
+  await cascade.drain();
+  cascade.onTranscript({userId:'20',text:'Second message'});
+  assert.equal(cascade.replyStatus().phase,'preparing');
+  assert.equal(cascade.replyStatus().notice,'interrupted');
+  await cascade.drain();
+  time+=8100;
+  assert.equal(cascade.replyStatus().notice,'');
+  cascade.cancel('sensitive reason');
+  assert.equal(cascade.replyStatus().notice,'interrupted');
+  cascade.endSession();
+  assert.equal(cascade.replyStatus().notice,'');
+  assert.equal(cascade.replyStatus().phase,'listening');
+});
+
+test('Brain only reports coarse model and voice failures and indicates automatic pause',async()=>{
+  for(const [cause,expected] of [['dialogue HTTP 401','auth'],['dialogue HTTP 429','limit'],
+    ['fetch failed','unavailable'],['dialogue timeout','timeout'],['private error','dialog'],['voice','tts']]){
+    const {cascade}=setup(cause==='voice'?{tts:fakeTts({fail:true})}:
+      {dialog:{fetchImpl:async()=>{throw Error(cause+' SECRET');}}});
+    for(let i=0;i<3;i++){
+      cascade.onTranscript({userId:'20',text:'Hello again'});
+      await cascade.drain();
+      assert.equal(cascade.replyStatus().notice,expected);
+      assert.doesNotMatch(JSON.stringify(cascade.replyStatus()),/SECRET|Hello again/);
+    }
+    assert.equal(cascade.replyStatus().phase,'paused');
+    cascade.beginSession({sessionId:'new'});
+    assert.equal(cascade.replyStatus().notice,'');
+  }
+});

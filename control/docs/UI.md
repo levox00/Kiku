@@ -280,6 +280,13 @@ The **Brain** summary shows people, memories and items in review, along with sel
 
 Open **Brain** during a Discord or local microphone call. Captions fade in under the speaker’s name in the graph. They stay visible while the recognizer updates the text and for three seconds after the final result. For Kiku, the three seconds start after the last audio reaches playback. Reduced motion skips the fades.
 
+The status beside the colored dot at the bottom stays visible with **CC** off. It follows the conversation model, including the provider and model ID for a Studio API selection. Custom servers show **Configured endpoint**. Hover over a shortened name to see it in full.
+
+- **Mic active** indicates input level alone. **Speech detected** and **Transcribing** depend on recognizer events. A final-only recognizer can skip these steps.
+- **Preparing reply** covers context assembly. **Waiting for response** lasts until the first response data. **Generating reply** can overlap voice playback and includes streamed data held for validation. A non-streaming response can go straight to **Preparing voice**. **Speaking** follows playback. Wider views show elapsed time since the reply started.
+- **Reply interrupted** and brief errors such as **Rate limit reached**, **Response timed out** or **Voice output failed** stay visible for eight seconds, even if a new turn starts. A stopped recognizer can show **Recognition failed** while that stream remains in the call. The bar clears when the call ends.
+- Direct replies skip the model stage. Speech-to-speech mode shows input and playback activity where available. It has no separate text generation stream.
+
 Select the up arrow beside **CC** to open transcript history below the graph. Use **Earlier captions** to read recent turns and **Latest captions** to return to the newest. Scroll inside a long history entry to read the full text. **CC** hides or shows captions without changing the call.
 
 - A waveform next to the name marks speech in progress. Live text can change until the recognizer finishes. Final-only recognizers provide the completed line. An audio-only backend without recognition cannot provide user captions.

@@ -6,7 +6,7 @@ const clean=(text,max=2048)=>String(text??'').replace(/[\u0000-\u001f\u007f\u202
 const titles={fact:'Profile',interest:'Interests',project:'Projects',preference:'Preferences',
   relationship:'Relationships',experience:'Experiences',goal:'Goals',communication:'Communication'};
 
-export function brainLive({current,client,scopeFor,defaultScope,audience,grantFor,assistantName,now=Date.now}){
+export function brainLive({current,client,scopeFor,defaultScope,audience,grantFor,assistantName,replyModel=()=>'',now=Date.now}){
   const calls=new WeakMap();
   function active(){
     const call=current()?.lease.current;
@@ -124,9 +124,45 @@ export function brainLive({current,client,scopeFor,defaultScope,audience,grantFo
     }catch{ /* No evidence, no animation. */ }
     finally{w.running=false;w.next=now()+1800}
   }
+  function reply(call,s){
+    const live=current(),asr=live.asr;
+    const buffered=!!call.output?.buffer?.length;
+    const partial=s.rows.findLast(r=>r.partial && !asr.speakers.get(r.userId)?.dead);
+    const segment=partial && asr.speakers.get(partial.userId)?.utterances?.get(partial.key);
+    let input=!partial?'':Number.isFinite(segment?.endMs)?'transcribing':'hearing';
+    // Final-only workers may not signal the start of speech. The existing
+    // level meter can establish microphone activity, not what caused it.
+    if(!input && asr.enabled){
+      const mono=performance.now();
+      for(const [userId,mic] of call.mics){
+        const sp=asr.speakers.get(userId);
+        if(sp && !sp.dead && mono-mic.lastVoiceMs<350 && valid(call,{userId,streamId:sp.streamId})){
+          input='mic';
+          break;
+        }
+      }
+    }
+    const failed=asr.enabled && [...asr.speakers].some(([userId,sp])=>
+      sp.dead && valid(call,{userId,streamId:sp.streamId}));
+    const cascade=call.pipeline==='cascade';
+    const status=cascade?live.cascade?.replyStatus?.(buffered):null;
+    let phase=status?.phase??(buffered || now()-(call.lastOutput??-Infinity)<350?'speaking':'listening');
+    if(phase==='listening'||phase==='complete'){
+      if(input)phase=input;
+      else if(cascade && !asr.enabled)phase='asr-off';
+    }
+    const model=!cascade?'Speech to speech':status?.direct?'Direct reply':clean(replyModel(),120);
+    return {phase,model,notice:status?.notice||(failed?'asr':''),
+      input:phase===input?'':input,elapsedMs:status?.elapsedMs??0};
+  }
+
   function read(){
     const call=active();
-    if(!call)return {active:false};
+    if(!call){
+      const session=current()?.lease.current;
+      if(session && !session.closed && session.modelPaused)return {active:false,paused:true};
+      return {active:false};
+    }
     const s=state(call);
     prune(call,s);
     for(const w of s.watch.values())void checkLinks(call,s,w);
@@ -154,7 +190,7 @@ export function brainLive({current,client,scopeFor,defaultScope,audience,grantFo
     const rows=s.rows.map(r=>({id:r.id,name:r.name,text:r.text,bot:!!r.bot,partial:!!r.partial,
       person:r.bot?'self':'person:'+r.userId,sinceStart:Math.max(0,stamp-(r.began??r.at)),
       age:Math.max(0,stamp-(r===lastBot?Math.max(r.at,call.lastOutput??0):r.at))}));
-    return {active:true,id:s.id,access:s.access,asr:!!current().asr.enabled,rows,
+    return {active:true,id:s.id,reply:reply(call,s),access:s.access,asr:!!current().asr.enabled,rows,
       links:s.links.map(l=>({id:l.id,row:l.row.id,category:l.category,review:l.review,
         node:l.watch.scope===home?'memory:'+l.memory:''}))};
   }

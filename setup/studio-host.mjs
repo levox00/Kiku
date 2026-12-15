@@ -305,7 +305,16 @@ const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSyn
 const voiceMemory=callMemory({current:()=>live,store:studio.store,client:brainClient,
   liveProcessing:localBrain,ready:()=>textModels.healthy(8082)});
 const captions=brainLive({current:()=>live,client:brainClient,scopeFor,defaultScope:()=>defaultBrainScope(),
-  grantFor:voiceMemory.grantFor,audience:()=>cascade.audienceList(),assistantName:()=>cascade.assistantName()});
+  grantFor:voiceMemory.grantFor,audience:()=>cascade.audienceList(),assistantName:()=>cascade.assistantName(),
+  replyModel:()=>{
+    if(sovOmni)return 'API · SOV-Omni';
+    if(conversationApi.locked)return 'Configured endpoint';
+    if(conversationApi.active)return 'API · '+personaTarget(textModels,{conversationApi}).label;
+    if(labBackbone.active('dialog'))return 'Local · Kiku Lab';
+    const id=textModels.running.get('dialog')?.id;
+    const label=textModels.spec(id)?.label;
+    return label?'Local · '+label:'Local model';
+  }});
 const cascadeBrain={
   retrieve:createBrainRetrieval(brainClient,embedding),
   async ingest(args){
@@ -383,13 +392,13 @@ delete process.env.HARU_DIALOG_KEY;
 delete process.env.KIKU_SOV_OMNI_KEY;
 const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuationVadFor,cohereFor,captureTurnAudio:()=>!!sovOmni&&live?.lease?.current?.pipeline==='cascade',model:process.env.HARU_ASR_MODEL||'parakeet-tdt-0.6b-v3:q8_0',device:process.env.HARU_ASR_DEVICE||'cpu',store:studio.store,
   scopeFor,enabled:()=>cascadeOn()||!!power.asrSidecar,onFinal:seg=>{captions.input(seg);return live.onTranscript(seg);},
-  onCaption:seg=>captions.input(seg,true),
+  onCaption:seg=>captions.input(seg,!seg.emptyFinal),
   onCandidate:candidate=>{
     captions.input(candidate,true);
     return cascade.onCandidate(live?.lease.current?.local?candidate:integrations.candidate(candidate));
   },
-  onSpeechStart:userId=>{
-    captions.input({userId,streamId:asrHub.speakers.get(userId)?.streamId},true);
+  onSpeechStart:(userId,itemKey)=>{
+    captions.input({userId,itemKey,streamId:asrHub.speakers.get(userId)?.streamId},true);
     if(!live?.lease.current?.local){integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}
     cascade.onSpeechStart(userId);
   },log:console.log});

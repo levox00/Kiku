@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {brainLive} from '../setup/brain-live.mjs';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(){
+function fixture(replyModel){
   const mics=new Map([['a',{name:'Alex'}],['b',{name:'Alex'}]]);
   const call={owner:'a',pipeline:'cascade',mics};
   const speakers=new Map([['a',{streamId:'one'}],['b',{streamId:'two'}]]);
@@ -11,7 +11,7 @@ function fixture(){
   const grants=new Map([['a',{}],['b',{}]]);
   const client={snapshot:async()=>({revision:7}),events:async()=>({events:[]})};
   let time=0;
-  const feed=brainLive({current:()=>live,client,now:()=>time,assistantName:()=>'Kiku',
+  const feed=brainLive({replyModel,current:()=>live,client,now:()=>time,assistantName:()=>'Kiku',
     audience:()=>[...mics.keys()].map(id=>({id})),scopeFor:id=>'g:'+id,defaultScope:()=>'g:a',
     grantFor:(_,id)=>grants.get(id)});
   const a={userId:'a',streamId:'one',externalId:'a1',text:'I play piano.'};
@@ -118,4 +118,34 @@ test('caption age follows the final ASR update and the last played audio, not ge
   assert.deepEqual(rows.map(r=>r.age),[9000,9000,0]);
   advance(3400);
   assert.equal(feed.read().rows.at(-1).age,3400);
+});
+
+test('reply strip follows permitted speech, transcribing, errors and duplex without stale model labels',()=>{
+  const {feed,a,live,call}=fixture(()=>'API · OpenRouter · test-model');
+  const reply=()=>feed.read().reply;
+  const sp=live.asr.speakers.get('a');
+  assert.equal(reply().phase,'listening');
+  call.mics.get('a').lastVoiceMs=performance.now();
+  assert.equal(reply().phase,'mic');
+  delete call.mics.get('a').lastVoiceMs;
+  feed.input({...a,itemKey:'first',text:''},true);
+  assert.equal(reply().phase,'hearing');
+  sp.utterances=new Map([['first',{endMs:200}]]);
+  assert.equal(reply().phase,'transcribing');
+  live.cascade={replyStatus:()=>({phase:'generating',notice:'interrupted',elapsedMs:720})};
+  assert.deepEqual(reply(),{phase:'generating',input:'transcribing',notice:'interrupted',
+    elapsedMs:720,model:'API · OpenRouter · test-model'});
+  feed.input(a);
+  assert.equal(reply().input,'');
+  live.cascade=null;
+  sp.dead=true;
+  assert.equal(reply().notice,'asr');
+  call.profileOptOut=new Set(['a']);
+  assert.equal(reply().notice,'');
+  call.pipeline='duplex';
+  call.output={buffer:Buffer.alloc(10)};
+  assert.equal(reply().model,'Speech to speech');
+  assert.equal(reply().phase,'speaking');
+  call.modelPaused=true;
+  assert.deepEqual(feed.read(),{active:false,paused:true});
 });

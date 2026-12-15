@@ -417,7 +417,7 @@ export class AsrHub {
     if (!segment) { segment = {text:'', startMs:null, endMs:null}; sp.utterances.set(key, segment); }
     // Bound incomplete or malformed worker events; never mix different IDs.
     if (sp.utterances.size > 64) sp.utterances.delete(sp.utterances.keys().next().value);
-    if (type === 'speech_started' || type.endsWith('.speech_started')) { segment.text = ''; if(Number.isFinite(msg.audio_start_ms))segment.startMs=msg.audio_start_ms; try { this.onSpeechStart?.(sp.userId); } catch {} this.arm(sp); return; }
+    if (type === 'speech_started' || type.endsWith('.speech_started')) { segment.text = ''; if(Number.isFinite(msg.audio_start_ms))segment.startMs=msg.audio_start_ms; try { this.onSpeechStart?.(sp.userId, key); } catch {} this.arm(sp); return; }
     if ((type === 'speech_stopped' || type.endsWith('.speech_stopped')) && Number.isFinite(msg.audio_end_ms)) {
       segment.endMs=msg.audio_end_ms;
       if (sp.cohere) {
@@ -459,7 +459,10 @@ export class AsrHub {
     const said = segment.text.replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
     const cohere = sp.cohere;
     const wasAwaited = cohere?.awaitedItem === key;
-    if (!said && !wasAwaited) return;
+    if (!said && !wasAwaited) {
+      try { this.onCaption?.({userId:sp.userId,streamId:sp.streamId,itemKey:key,emptyFinal:true}); } catch {}
+      return;
+    }
     if (key !== '__legacy__') {
       // Some workers reuse an item ID for a corrected final. Only suppress a
       // replay of the same (stream, item, words), without retaining raw speech.
