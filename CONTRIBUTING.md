@@ -32,9 +32,14 @@ From the repository root:
 ```powershell
 npm ci
 npm test
+cargo test --manifest-path bot/Cargo.toml -j 2
 cargo test --locked --manifest-path control/Cargo.toml
 cargo test --locked --manifest-path Brain_Cascade_Starter/Cargo.toml
 ```
+
+The Rust Discord bot is opt-in while it is reviewed: set `KIKU_RUST_BOT=1`
+before `START.cmd` in Discord mode. Local microphone mode and Studio keep using
+the existing JavaScript host. The CI workflow runs the bot tests and build.
 
 JavaScript host code lives in `src/` and `setup/`. The Rust desktop interface is
 in `control/` and the memory service is in `Brain_Cascade_Starter/`. See the local

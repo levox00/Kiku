@@ -97,8 +97,7 @@ async function main(){
   if(stopping)return;
   // From here the host owns cancellation and can check calls and jobs.
   parent.close();
-  console.log(local?'[Studio] Starting microphone mode.':'[Discord] Starting the JavaScript bot. The selected voice architecture controls which models are loaded.');
-  const bot=child(t.node,[c.entry],{...env,DISCORD_TOKEN:c.token,DISCORD_GUILD_ID:c.guild,DISCORD_OPERATOR_IDS:c.operators.join(','),HARU_PYTHON:t.python,HARU_SPEECH_EXE:process.env.HARU_SPEECH_EXE||'',HARU_MODEL_DEVICE:process.env.HARU_MODEL_DEVICE||'gpu',FFMPEG_PATH:t.ffmpeg,FFPROBE_PATH:t.ffprobe,HARU_DATA_DIR:dataDir,HARU_HF_TOKEN:c.hf,HARU_BRAIN_URL:process.env.HARU_BRAIN_URL||'',HARU_BRAIN_TOKEN:process.env.HARU_BRAIN_TOKEN||'',KIKU_VOICE_ENDPOINT:process.env.KIKU_VOICE_ENDPOINT??c.voiceEndpoint,KIKU_VOICE_SENTENCE:process.env.KIKU_VOICE_SENTENCE??c.voiceSentence,KIKU_VOICE_DIALOG_DRAFT:process.env.KIKU_VOICE_DIALOG_DRAFT??c.voiceDialogDraft,KIKU_DIALOG_MTP:process.env.KIKU_DIALOG_MTP??c.dialogMtp,
+  const botEnv={...env,DISCORD_TOKEN:c.token,DISCORD_GUILD_ID:c.guild,DISCORD_OPERATOR_IDS:c.operators.join(','),HARU_PYTHON:t.python,HARU_SPEECH_EXE:process.env.HARU_SPEECH_EXE||'',HARU_MODEL_DEVICE:process.env.HARU_MODEL_DEVICE||'gpu',FFMPEG_PATH:t.ffmpeg,FFPROBE_PATH:t.ffprobe,HARU_DATA_DIR:dataDir,HARU_HF_TOKEN:c.hf,HARU_BRAIN_URL:process.env.HARU_BRAIN_URL||'',HARU_BRAIN_TOKEN:process.env.HARU_BRAIN_TOKEN||'',KIKU_VOICE_ENDPOINT:process.env.KIKU_VOICE_ENDPOINT??c.voiceEndpoint,KIKU_VOICE_SENTENCE:process.env.KIKU_VOICE_SENTENCE??c.voiceSentence,KIKU_VOICE_DIALOG_DRAFT:process.env.KIKU_VOICE_DIALOG_DRAFT??c.voiceDialogDraft,KIKU_DIALOG_MTP:process.env.KIKU_DIALOG_MTP??c.dialogMtp,
     KIKU_SOV_OMNI_URL:c.sovOmniUrl,KIKU_SOV_OMNI_KEY:c.sovOmniKey,
     ...c.discordOptions,
     ...c.cascadeOverrides,
@@ -108,7 +107,20 @@ async function main(){
     KIKU_NERVE_DRAFT:process.env.KIKU_NERVE_DRAFT??c.nerveDraft,
     KIKU_NEMOTRON_DEVICE:process.env.KIKU_NEMOTRON_DEVICE??c.nemotronDevice,
     KIKU_VOICE_SAVED_CLOCK:process.env.KIKU_VOICE_SAVED_CLOCK??c.voiceSavedClock,
-    KIKU_VOICE_DIRECT_MEMORY:process.env.KIKU_VOICE_DIRECT_MEMORY??c.voiceDirectMemory});
+    KIKU_VOICE_DIRECT_MEMORY:process.env.KIKU_VOICE_DIRECT_MEMORY??c.voiceDirectMemory};
+  const rustBot=!local&&process.env.KIKU_RUST_BOT==='1';
+  let bot;
+  if(rustBot){
+    const release=resolve(root,'bot/target/release/kiku-bot.exe');
+    const debug=resolve(root,'bot/target/debug/kiku-bot.exe');
+    const exe=existsSync(release)?release:debug;
+    if(!existsSync(exe))throw new Error('The Rust bot is not built. Run cargo build --release --manifest-path bot/Cargo.toml.');
+    console.log('[Discord] Starting the Rust bot (KIKU_RUST_BOT=1).');
+    bot=child(exe,['run'],botEnv);
+  }else{
+    console.log(local?'[Studio] Starting microphone mode.':'[Discord] Starting the JavaScript bot. The selected voice architecture controls which models are loaded.');
+    bot=child(t.node,[c.entry],botEnv);
+  }
   const r=await bot.result;
   hostExited=true;
   if(!stopping&&r.code!==0)throw new Error('Discord bot stopped unexpectedly ('+(r.code??r.signal)+'). See the output above.');
