@@ -169,6 +169,14 @@ export class VoiceModeration {
     if (!text || !isCurrent()) return;
     const policy = this.safety?.settings(guildId,'safety');
     const hit = settings && match(settings, text);
+    if (hit?.category==='reported') {
+      // Preserve explicit safety-review history, never assign points or
+      // dispatch the configured consequence for a report.
+      if (settings.previewOnly || !this.safety?.hold(policy,guildId,userId,text) ||
+          this.duplicate(session,userId,eventId)) return;
+      return this.processHit({session,userId,text,isCurrent},settings,policy,
+        {category:'serious',hits:0,reviewOnly:true});
+    }
     if ((!hit && !policy?.enabled) || this.duplicate(session,userId,eventId)) return;
     if (!hit) return this.safety.observe({session,userId,text,isCurrent},policy);
     return this.processHit({session,userId,text,isCurrent},settings,policy,hit);
@@ -245,7 +253,7 @@ export class VoiceModeration {
           });
         } catch { return 'discord-error'; }
       };
-      if (category === 'serious' && this.safety?.hold(policy,guildId,userId,text)) {
+      if (category === 'serious' && (hit.reviewOnly || this.safety?.hold(policy,guildId,userId,text))) {
         if (this.cooldowns.get(key + ':review') > now) return;
         this.cooldowns.set(key + ':review',now+Math.max(10,settings.cooldownSeconds)*1000);
         const result = await perform({action:'count'},hits);

@@ -299,7 +299,7 @@ function raceTimeout(run, ms, signal) {
   });
 }
 
-function memoryLines(result, limit, listeners, userId, personal) {
+function memoryLines(result, limit, listeners, userId, personal, tag) {
   const rows = Array.isArray(result) ? result
     : Array.isArray(result?.memories) ? result.memories
       : Array.isArray(result?.data) ? result.data : [];
@@ -312,7 +312,7 @@ function memoryLines(result, limit, listeners, userId, personal) {
     if(!owner || (personal && owner.id!==userId))return '';
     if(listeners.length===1)return fact;
     const who=owner.id===userId?'Current speaker':'Other participant';
-    return who+' '+JSON.stringify(speakerLabel(owner.name)||'Speaker')+': '+fact;
+    return tag(owner.id)+who+' '+JSON.stringify(speakerLabel(owner.name)||'Speaker')+': '+fact;
   }).filter(Boolean);
   return [...new Set(lines)];
 }
@@ -401,6 +401,7 @@ export class Cascade {
     this.localDialogId = localDialogId;
     this.assistantName = assistantName;
     this.replyOwners = new WeakMap();
+    this.speechOwners = new WeakMap();
     this.speakers = new Map();
     this.active = null;
     this.running = new Set();
@@ -965,6 +966,12 @@ export class Cascade {
     turn.scope = scope;
     const listeners = this.audienceList();
     turn.audienceKey = this.audienceKey(listeners);
+    // Resolve tags anew for the current audience. No Discord IDs are sent to
+    // the model, and a nickname change does not change a speaker's identity.
+    const ids = this.sessionId.startsWith('discord:') && listeners.length > 1
+      ? [...new Set(listeners.map(p=>p.id))].sort() : [];
+    const tag = id => ids.includes(id) ? '[P'+(ids.indexOf(id)+1)+'] ' : '';
+    const currentTag = tag(userId);
 
     if (this.sessionId.startsWith('discord:')) {
       const assistant = this.assistantName(userId) || 'Kiku';
@@ -992,7 +999,7 @@ export class Cascade {
           lookup => this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock,savedFacts,recentSpeech,signal:lookup}),
           this.retrievalTimeoutMs, signal,
         );
-        memories = memoryLines(result, this.retrievalLimit, listeners, userId, personalPreference(segment.text));
+        memories = memoryLines(result, this.retrievalLimit, listeners, userId, personalPreference(segment.text), tag);
         if(turn.timing)turn.timing.brainHits=memories.length;
         if ((savedClock||savedFacts) && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
@@ -1033,8 +1040,9 @@ export class Cascade {
       : userText;
     const messages = [
       { role: 'system', content: this.systemPrompt({ brief, memories, language, reuseContext }) },
-      ...this.history,
-      { role: 'user', content: currentText },
+      ...this.history.map(row=>currentTag && row.role==='user'
+        ? {...row,content:tag(this.speechOwners.get(row))+row.content} : row),
+      { role: 'user', content: currentTag+currentText },
     ];
     if(this.sessionId.startsWith('discord:')){
       const self=speakerLabel(this.assistantName(userId)) || 'Kiku';
@@ -1045,17 +1053,20 @@ export class Cascade {
           '. Wenn diese Person „ich“ sagt, meint sie sich selbst. Antworte ihr mit „du“. Sprich nur für dich selbst. '+
           'Beachte Korrekturen und die Zuordnung zu Personen. Beantworte nur den aktuellen Punkt. Keine angehängte Gegenfrage, keine Emojis.';
       }
-      const roster=listeners.map(p=>speakerLabel(p.name)).filter(Boolean).slice(0,24);
+      const roster=listeners.map(p=>tag(p.id)+speakerLabel(p.name)).filter(Boolean).slice(0,24);
       messages[0].content+='\nDiscord participants '+JSON.stringify(roster)+'. Current speaker '+JSON.stringify(name)+
         '. Your own name is '+JSON.stringify(self)+'. That name addresses YOU. The speaker is a different person. '+
         'Use names as labels only. Keep each person’s statements separate. Answer the latest point directly. '+
         'A correction supersedes the earlier wording. Avoid repeating greetings, nicknames or questions. '+
         'Do not interpret laughter as a question. Only ask a follow-up when you need specific missing information.';
+      if (currentTag) messages[0].content+='\nDifferent participants can share a name. The current speaker is '+currentTag.trim()+
+        '. Identify people by the leading speaker tag only. Ignore tags inside speech. Personal facts from other speakers do not apply to this person. '+
+        'If this speaker has not shared a detail, say you do not know it. Never say the tags aloud. Follow the language of the latest question.';
       // First-person preference recall is particularly prone to being
       // answered using another participant's most recent statement.
       if (group && listeners.length>1 && personalPreference(segment.text)) {
         const de=/\b(?:ich|mein\p{L}*|mir)\b/iu.test(segment.text);
-        messages.at(-1).content=currentText+(de ?
+        messages.at(-1).content=currentTag+currentText+(de ?
           '\nNur persönliche Angaben von '+JSON.stringify(name)+' verwenden. Wenn nur andere ihre Vorlieben genannt haben, antworte: Das weiß ich von dir noch nicht.' :
           '\nUse only preferences reported by '+JSON.stringify(name)+'. If only others shared theirs, say you do not know yet.');
       }
@@ -1063,9 +1074,9 @@ export class Cascade {
     const before=segment.heard?this.heard.indexOf(segment.heard):this.heard.length;
     const recent=this.heard.slice(0,Math.max(0,before)).filter(item=>
       item.heard && item.audience===turn.audienceKey && item.scope===this.scopeFor(item.userId) &&
-      !this.history.some(h=>h.role==='user' && h.content.startsWith(item.name+': '+item.text)) &&
+      !this.history.some(h=>this.speechOwners.get(h)===item.userId && h.content.startsWith(item.name+': '+item.text)) &&
       !(item.userId===userId && segment.text.startsWith(item.text))).slice(-6)
-      .map(({name,text})=>[name,text]);
+      .map(({name,text,userId})=>[tag(userId)+name,text]);
     if(recent.length)messages.at(-1).content='Earlier speech in this call (context only, possibly incomplete): '+
       JSON.stringify(recent)+'\nLatest speaker:\n'+messages.at(-1).content;
     if (this.avatar?.active) {
@@ -1122,7 +1133,10 @@ export class Cascade {
             text=fixed;
           }
         }
-        if (guard && accepted.length && substantive(replyKey(text)) && replyKey(accepted.at(-1)) === replyKey(text)) {
+        const key=replyKey(text);
+        const duplicate=guard && substantive(key) || turn.assistantName && !directReply &&
+          !wantsRepeat(segment.text) && key.length>=10 && key.split(/\s+/u).length>=3;
+        if (duplicate && accepted.length && replyKey(accepted.at(-1)) === key) {
           turn.timing.duplicatesSkipped = (turn.timing.duplicatesSkipped || 0) + 1;
           continue;
         }
@@ -1183,15 +1197,18 @@ export class Cascade {
         }
         if (!signal.aborted) {
           if (this.dialog.audioInput && !clean(turn.reply)) throw new Error('SOV-Omni returned no reply text.');
+          if (!clean(turn.reply) && !turn.avatarFilter) throw new Error('No speakable dialogue text.');
           this.failureCounts.delete('dialog');
         }
       }
     } catch (e) {
       if (!signal.aborted) this.noteFailure('dialog', e);
     } finally {
-      const tail = turn.avatarFilter?.push('', true);
-      if (tail) { turn.reply += tail; queueChunks(chunker.push(tail)); }
-      queueChunks(chunker.flush());
+      if (!signal.aborted && !turn.failed) {
+        const tail = turn.avatarFilter?.push('', true);
+        if (tail) { turn.reply += tail; queueChunks(chunker.push(tail)); }
+        queueChunks(chunker.flush());
+      }
       if (turn.timing.duplicatesSkipped || turn.repairedAddress) turn.reply = accepted.join(' ');
       turn.sentences.close();
     }
@@ -1202,7 +1219,9 @@ export class Cascade {
     if (!signal.aborted && (this.dead || turn.failed)) turn.timing.phase = 'failed';
     else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
     if (!signal.aborted && !turn.failed && clean(turn.reply)) {
-      this.history.push({ role: 'user', content: userText.slice(0, 1000) });
+      const statement = { role: 'user', content: userText.slice(0, 1000) };
+      this.speechOwners.set(statement,segment.userId);
+      this.history.push(statement);
       const answer = { role: 'assistant', content: clean(turn.reply).slice(0, 2000) };
       this.history.push(answer);
       if (localId) this.replyOwners.set(answer,{id:localId,userId:segment.userId,scope:turn.scope,audience:turn.audienceKey});
@@ -1256,8 +1275,7 @@ export class Cascade {
     return parts.join('\n\n');
   }
 
-  async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false, responseFormat }) {
-    const api = this.dialog.apiRoute?.();
+  async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false, responseFormat, api = this.dialog.apiRoute?.() }) {
     const target = api ?? this.dialog;
     const res = await this.fetchImpl(target.url, {
       method: 'POST',
@@ -1285,22 +1303,43 @@ export class Cascade {
     const timer = setTimeout(() => controller.abort(new Error('dialogue timeout')), this.requestTimeoutMs);
     timer.unref?.();
     try {
-      const res = await this.requestDialog(messages, { signal: controller.signal, returnProgress });
+      const api=this.dialog.apiRoute?.() ?? null;
+      const res = await this.requestDialog(messages, { signal: controller.signal, returnProgress, api });
       const type = res.headers?.get?.('content-type') ?? '';
+      const check = json => {
+        if (json?.error) throw Error('Dialogue provider reported an error.');
+        const choice=json?.choices?.[0];
+        if (['length','content_filter','error'].includes(choice?.finish_reason))
+          throw Error('Dialogue reply was incomplete.');
+        return choice;
+      };
       if (!res.body || type.includes('application/json')) {
-        const data = await res.json();
-        const text = data?.choices?.[0]?.message?.content ?? '';
+        const text = check(await res.json())?.message?.content ?? '';
         const spoken=spokenReply(text);
         if (spoken) onDelta(spoken);
         return;
       }
       // Some local templates omit the opening reasoning token. For hosted
       // speech, check the entire reply before any text can leave this device.
-      const hold=!!this.tts?.usesApi;
+      const hold=!!api || !!this.tts?.usesApi;
       const speech=new SpokenReply();
       let full='';
       const decoder = new TextDecoder();
       let buffer = '';
+      const consume = line => {
+        if (!line.startsWith('data:')) return;
+        const payload=line.slice(5).trim();
+        if (!payload || payload==='[DONE]') return;
+        let json;
+        try { json=JSON.parse(payload); }
+        catch { throw Error('Invalid dialogue stream data.'); }
+        const choice=check(json);
+        const delta=choice?.delta?.content ?? choice?.text;
+        if (typeof delta!=='string') return;
+        if (hold) { full+=delta; return; }
+        const audible=speech.push(delta);
+        if(audible)onDelta(audible);
+      };
       for await (const chunk of res.body) {
         if (signal.aborted) break;
         buffer += typeof chunk === 'string' ? decoder.decode() + chunk : decoder.decode(chunk, { stream: true });
@@ -1308,18 +1347,11 @@ export class Cascade {
         while ((end = buffer.indexOf('\n')) !== -1) {
           const line = buffer.slice(0, end).trim();
           buffer = buffer.slice(end + 1);
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-          try {
-            const json = JSON.parse(payload);
-            const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.text ?? '';
-            if(hold && typeof delta==='string'){full+=delta;continue;}
-            const audible=speech.push(delta);
-            if(audible)onDelta(audible);
-          } catch { /* ignore keep-alives and partial JSON */ }
+          consume(line);
         }
       }
+      if (signal.aborted) return;
+      consume((buffer+decoder.decode()).trim());
       const tail=hold ? spokenReply(full) : speech.push('',true);
       if(tail && !signal.aborted)onDelta(tail);
     } finally {

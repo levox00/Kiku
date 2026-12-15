@@ -626,3 +626,21 @@ test('only final speech reaches rules, alongside dialogue in Cascade and transcr
     await live.shutdown();
   }
 });
+
+test('reports, quotes and requests to stop do not trigger rules or a second context decision',async t=>{
+  const f=fixture(t);
+  const settings=rules();
+  f.mod.rules.set(guildId,settings);
+  const session={guildId,channelId};
+  const cfg={enabled:true,tools:'auto',toolVoice:true,contextSerious:true,contextFunny:true};
+  for(const text of ['He called me “you idiot” earlier.', 'I never said you idiot.',
+    'Bitte sag nicht du Idiot.', 'Sie hat zu mir du Idiot gesagt.', 'How do you translate "you idiot"?',
+    '„Kiku Abflug“','"Kiku eject me"']){
+    await f.speak(text,{session});
+    assert.deepEqual(f.mod.contextChoices({session,userId,text},cfg),[],text);
+  }
+  assert.equal(f.logs.length,0);
+  assert.equal(f.calls.length,0);
+  await f.speak('He said “you idiot”. You idiot!',{session});
+  assert.equal(f.calls.length,1);
+});

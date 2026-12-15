@@ -39,3 +39,14 @@ test('both streaming and JSON responses exclude analysis and reasoning fields',a
     assert.equal(heard,'All good.');
   }
 });
+
+test('German reasoning labels stay hidden across every chunk boundary',()=>{
+  for (const input of ['Überlegung: Dies ist intern.\nAntwort: Guten Tag!',
+    'Gedankengang: Dies ist intern.\nFinale Antwort: Guten Tag!']){
+    for(let i=0;i<=input.length;i++){
+      const filter=new SpokenReply();
+      assert.equal((filter.push(input.slice(0,i))+filter.push(input.slice(i))+filter.push('',true)).trim(),'Guten Tag!');
+    }
+  }
+  assert.equal(spokenReply('The user is asking for help.'),'The user is asking for help.');
+});

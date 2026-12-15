@@ -4,7 +4,7 @@
 // small chunks into transcripts for the brain. Nothing here blocks, throws into
 // the voice path, or writes audio to disk.
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import { safeChildEnv } from './safe-child-env.js';
@@ -456,6 +456,15 @@ export class AsrHub {
     const cohere = sp.cohere;
     const wasAwaited = cohere?.awaitedItem === key;
     if (!said && !wasAwaited) return;
+    if (key !== '__legacy__') {
+      // Some workers reuse an item ID for a corrected final. Only suppress a
+      // replay of the same (stream, item, words), without retaining raw speech.
+      const recent = sp.completedItems ??= new Set();
+      const signature = createHash('sha256').update(JSON.stringify([key,said])).digest('base64');
+      if (recent.has(signature)) return;
+      recent.add(signature);
+      if (recent.size > 256) recent.delete(recent.values().next().value);
+    }
     let followingSpeech;
     if (cohere) {
       // The decoder can finish an older region after Silero reports the
@@ -545,6 +554,7 @@ export class AsrHub {
     sp.cohere = null;
     sp.utterances.clear();
     sp.streamId = randomUUID();
+    sp.completedItems?.clear();
     sp.timeline = new CaptureTimeline();
     sp.sent = 0;
     if (sp.audio) sp.audio.length = 0;

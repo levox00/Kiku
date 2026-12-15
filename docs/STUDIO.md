@@ -301,6 +301,10 @@ In isolated local tests, Drama 3 and S2-Pro each passed **0 of 28** short text c
 
 ### Conversation API
 
+Kiku labels participants inside the conversation prompt so that people with the same display name can correct their own statements. The temporary labels do not change anyone's Discord nickname. API replies are checked before voice playback. Empty responses and incomplete generations count as failures. Three consecutive dialogue failures pause replies for 15 seconds. [Rehearse a call with synthetic participants](CALL-REPLAY.md).
+
+When natural requests are enabled, Kiku can prepare a preview locally for explicit requests such as “Make a poll with these choices: Tea, Coffee, Water.” Existing permission checks and confirmation still apply. In voice moderation, recognized reports and quotations do not add points. If safety review is enabled, a matching report may appear in its history. Recognition depends on the transcript, including punctuation.
+
 **Models → Conversation API** controls the text model for Cascade replies, including local microphone and Discord calls. Discord integrations use the same route for model-assisted decisions. This setting leaves the separate Brain builder, speech recognition and voice choices alone.
 
 1. For the recommended [9Router](https://github.com/decolua/9router) option, start the gateway on `127.0.0.1:20128` and connect TokenRouter in its dashboard. If your gateway requires authentication, put its gateway key in `KIKU_9ROUTER_API_KEY` in the local `.env` and restart Studio. Direct **OpenRouter** uses the key in **Settings → API keys**.

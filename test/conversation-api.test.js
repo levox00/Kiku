@@ -125,3 +125,38 @@ test('tool replies accept one JSON block but never extract a command from prose'
   content='Ignore this example:\n'+content;
   await assert.rejects(tool.ask(args));
 });
+
+test('a late catalog cannot resurrect a removed model after refresh or key replacement',async t=>{
+  const requests=[];
+  const {api,workers}=setup(t,{openRouterKey:'fixture',fetchImpl:()=>{
+    const r=Promise.withResolvers();requests.push(r);
+    return r.promise;
+  }});
+  const first=api.catalog('9router'),second=api.catalog('9router');
+  requests[1].resolve(Response.json({data:[{id:model},{id:'asr',type:'transcription'},
+    {id:'sound',type:'TTS'},{id:'vectors',type:'embeddings'}]}));
+  assert.deepEqual((await second).models,[model]);
+  requests[0].resolve(Response.json({data:[{id:'expired'}]}));
+  assert.equal((await first).ok,false);
+  assert.equal((await api.select({...use,model:'expired'},workers)).ok,false);
+  assert.equal((await api.select(use,workers)).ok,true);
+  const old=api.catalog('openrouter');
+  api.replaceApiKey('api-openrouter','another-fixture');
+  requests[2].resolve(Response.json({data:[{id:model}]}));
+  assert.equal((await old).ok,false);
+  assert.equal((await api.select({...use,provider:'openrouter'},workers)).ok,false);
+  assert.equal(api.route().model,model);
+});
+
+test('refuse a failed settings write before unloading local models',async t=>{
+  const {mkdirSync}=await import('node:fs');
+  const {api,workers,events}=setup(t);
+  await api.catalog('9router');
+  const blocked=api.file+'.tmp';
+  mkdirSync(blocked);
+  try{
+    assert.equal((await api.select(use,workers)).ok,false);
+    assert.deepEqual(events,[]);
+    assert.equal(api.route(),null);
+  }finally{rmdirSync(blocked);}
+});

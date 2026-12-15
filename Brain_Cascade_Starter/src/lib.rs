@@ -518,16 +518,31 @@ impl Store {
             }
             let value = c.value.trim();
             let key = memory_policy::duplicate_key(value);
+            // A repeated self-report can move between fact and interest. Only
+            // reuse across these two labels for the same complete utterance.
             let existing = {
                 let mut stmt = tx.prepare_cached(
-                    "SELECT id,value,status FROM memories WHERE scope=?1 AND subject=?2 AND kind=?3 AND predicate=?4 AND object_user=?5 ORDER BY status='historical',id"
+                    "SELECT m.id,m.value,m.status FROM memories m
+                     WHERE m.scope=?1 AND m.subject=?2 AND m.predicate=?4 AND m.object_user=?5
+                     AND (m.kind=?3 OR (
+                        m.kind IN ('fact','interest') AND ?3 IN ('fact','interest')
+                        AND ?6=?7 AND EXISTS (
+                            SELECT 1 FROM evidence e JOIN transcripts t
+                              ON t.scope=e.scope AND t.id=e.transcript_id
+                            WHERE e.scope=m.scope AND e.memory_id=m.id AND t.speaker=m.subject
+                              AND e.quote=?6 AND t.text=?6
+                        )
+                     ))
+                     ORDER BY m.status='historical',m.kind<>?3,m.id",
                 )?;
                 let mut rows = stmt.query(params![
                     b.scope,
                     c.subject,
                     c.kind,
                     c.predicate,
-                    c.object_user
+                    c.object_user,
+                    c.quote,
+                    text
                 ])?;
                 let mut found = None;
                 while let Some(row) = rows.next()? {

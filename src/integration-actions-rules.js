@@ -114,6 +114,9 @@ function reminder(input, now) {
   return date > now && date.getHours() === hour ? { due: date.getTime(), text: message } : null;
 }
 
+// A single confirmation must never silently select one of two requests.
+export const compoundRequest = text => /\b(?:and (?:also |then )?|und (?:auch |dann )?)(?:please |bitte )?(?:set|change|make|create|move|split|remind|rename|start|ändere|erstelle?|mach(?:e)?|erinnere?|verschiebe?)\b/iu.test(text);
+
 // Match the entire request. Never infer a destination from a name, link or model output.
 const target = '(?:(?:den|dem|meinen|meinem|unseren|unserem|the|my|our) )?(?:voice[ -]?(?:call|chat|channel)|call|voice|vc|sprachkanal|sprachchat|anruf)';
 const destination = '(?:(?:in|zum|zu|into|to) )?' + target;
@@ -133,7 +136,7 @@ function joinRequest(input) {
 
 // Explicit commands also work without a running dialogue model.
 export function parseAction(text, now) {
-  if (typeof text !== 'string' || text.length > 900) return;
+  if (typeof text !== 'string' || text.length > 900 || compoundRequest(text)) return;
   const input = text.normalize('NFC').replace(/\s+/g, ' ').trim().replace(/^(?:bitte|please)\s+/i, '').replace(/[.!?]+$/, '').trim();
   if (joinRequest(input)) return { kind: 'join' };
   let m = /^(?:erstell(?:e)?|mach(?:e)?) (uns|mir) (?:einen? )?privaten? (?:([\p{L}\p{N} _-]{1,40}?)[ -])?(?:sprachkanal|voice[ -]?channel|channel|kanal)$/iu.exec(input);

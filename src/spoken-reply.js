@@ -2,9 +2,10 @@
 // Delimiters can straddle any two SSE deltas. An unfinished hidden block is
 // discarded, even if it already contains punctuation or several sentences.
 const labels=['analysis:', 'reasoning:', 'thinking:', 'thinking process:', 'internal monologue:',
-  'okay, the user ', 'the user is asking ', 'the user wants me to ', 'user asks me to '];
+  'überlegung:', 'überlegungen:', 'gedankengang:', 'analyse:', 'interne notiz:',
+  'okay, the user ', 'the user wants me to ', 'user asks me to '];
 const tag=/<\s*(\/?)\s*(think(?:ing)?|analysis|reasoning|thought|final|answer)\b[^>]*>|<\|channel\|>\s*(analysis|commentary|final)\s*<\|message\|>|<\|(?:start|end|return)\|>(?:assistant)?/i;
-const finalLine=/(?:^|\n)\s*(?:\*\*)?(?:final(?: answer)?|answer|response)(?:\*\*)?\s*:\s*(?:\*\*)?/i;
+const finalLine=/(?:^|\n)\s*(?:\*\*)?(?:final(?: answer)?|answer|response|(?:finale )?antwort)(?:\*\*)?\s*:\s*(?:\*\*)?/i;
 
 export class SpokenReply {
   pending='';

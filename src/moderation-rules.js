@@ -118,24 +118,42 @@ export function activeActions({ serious, funny }) {
   return [...new Set(actions)];
 }
 
+// Preserve the distinction between reporting a phrase and directing it at
+// someone. Keep a reported match out of the secondary AI moderation path too.
+const reportPrefix = /\b(?:quote|quoted|called me|called him|called her|said|say|saying|translate|the phrase|the expression|zitat|zitiere|sagte|sagt|sag(?: bitte)?(?: nicht)?|gesagt|nannte mich|der ausdruck|übersetze|übersetzt man)$/u;
+const reportSuffix = /^(?:gesagt|genannt|zitiert|zu mir gesagt|zu ihm gesagt|zu ihr gesagt)\b/u;
+const quotedText = /"[^"\n]+"|„[^“”\n]+[“”]|“[^”\n]+”|«[^»\n]+»|‘[^’\n]+’|(?<!\p{L})'[^'\n]+'(?!\p{L})/gu;
+
 // Each spoken occurrence counts once. At the same position, "du Idiot"
 // takes precedence over "du" or "Idiot", even if configured in reverse.
 export function match({ serious, funny }, text) {
   if (!serious.enabled && !funny.enabled) return null;
   const said = words(text);
+  const outside = text.split(quotedText);
+  let reported=false;
   if (serious.enabled) {
     const tokens = said.split(' ');
+    const direct = outside.flatMap((part,i)=>i ? [null,...words(part).split(' ')] : words(part).split(' '));
     const phrases = serious.phrases.map(p => words(p).split(' ')).sort((a,b) => b.length - a.length);
     let hits = 0;
-    for (let i = 0; i < tokens.length;) {
-      const found = phrases.find(p => p.every((word,j) => tokens[i+j] === word));
-      if (found) hits++;
+    for (let i = 0; i < direct.length;) {
+      const found = phrases.find(p => p.every((word,j) => direct[i+j] === word));
+      if (found) {
+        const before=direct.slice(Math.max(0,i-5),i).join(' ');
+        const after=direct.slice(i+found.length,i+found.length+4).join(' ');
+        if (reportPrefix.test(before)||reportSuffix.test(after)) reported=true;
+        else hits++;
+      }
       i += found?.length ?? 1;
     }
     if (hits) return { category: 'serious', hits };
+    if (outside.length>1 && tokens.some((_,i)=>phrases.some(p=>p.every((word,j)=>tokens[i+j]===word)))) reported=true;
   }
-  if (funny.enabled && funny.phrases.some(p => words(p) === said)) return { category: 'funny', hits: 1 };
-  return null;
+  if (funny.enabled && funny.phrases.some(p => words(p) === said)) {
+    if (outside.length===1 && !reported) return { category: 'funny', hits: 1 };
+    reported=true;
+  }
+  return reported ? {category:'reported',hits:0} : null;
 }
 
 export function escalation(rule, before, hits) {

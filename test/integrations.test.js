@@ -1136,3 +1136,54 @@ test('safety preview and live estimates use actual PCM thresholds, repeated fina
   save('safety',{history:false});
   assert.equal(hub.safety.recent.all(gid).length,0);
 });
+
+test('group vocatives, third-person mentions and collisions with the server name',async t=>{
+  const {hub,save,turn,session}=calls(t);
+  for(const turns of ['direct','balanced']){
+    save('autonomy',{enabled:true,turns,talk:0,alias:'Kai'});
+    for(const text of ['Also Kiku, wie geht es dir?', 'Could you, Kiku, check that?', 'Guten Morgen Kiku, bist du da?']){
+      assert.equal(turn(text),'reply',text);
+    }
+    hub.autonomy.spoke(session,one);
+    for(const text of ['Kai, magst du Kiku?', 'Kai, can you ask Kiku?', 'Kai, kommst du mit?',
+      'Kiku hat dich gerade gefragt.', 'Kiku is your bot.', 'Kiku sagt, du bist gleich dran.',
+      'Ich zitiere Kiku.', 'Was meinst du, Kai, dazu?']){
+      assert.equal(turn(text),'listen',text);
+    }
+  }
+});
+
+test('distress supersedes the earlier relationship and cheerful mood for teasing',async t=>{
+  const {hub,env,save}=calls(t);
+  env.store.friendship=()=>({score:80,banter:true});
+  hub.social.mood=()=> 'happy';
+  save('autonomy',{enabled:true,teasing:'gentle'});
+  assert.equal(hub.autonomy.allowBanter(gid,one,'That was funny.'),true);
+  for(const text of ['Lass das bitte.', 'Das ist nicht lustig.', 'Ich habe gerade echt Angst.',
+    'Stop making fun of me.', 'I’m really upset.', 'I am exhausted.']){
+    assert.equal(hub.autonomy.allowBanter(gid,one,text),false,text);
+  }
+});
+
+test('hosted tool timeouts identify the failing stage without logging speech or executing a proposal',async t=>{
+  for(const [stage,kind,label] of [
+    ['conversation_choice','poll','intent classification'],
+    ['voice_evidence','serious','moderation evidence check'],
+    ['discord_request','poll','action planning'],
+  ]){
+    const {tools,voice,mod,tick,messages}=await toolsFixture(t,{contextSerious:true,contextLive:true});
+    const rules=defaults();rules.serious.enabled=true;rules.previewOnly=false;
+    mod.rules.set(gid,rules);
+    let actions=0;
+    mod.apply=async()=>{actions++;return 'applied'};
+    tools.hosted=()=>true;
+    tools.ask=async request=>{
+      if(request.responseFormat.json_schema.name===stage)throw new DOMException('private-marker','TimeoutError');
+      return JSON.stringify({action:kind});
+    };
+    await voice(kind==='poll'?'Should we play Minecraft or Valorant?':'You absolute clown!',one);
+    await tick();
+    assert.equal(tools.results.get(gid),'Timed out during '+label+'. No action taken.');
+    assert.equal(messages.length+actions,0);
+  }
+});

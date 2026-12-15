@@ -409,3 +409,49 @@ test('temporary nickname restores survive restart and respect later manual edits
   assert.equal(f.members[1].nick, 'Changed by me');
   assert.deepEqual(actions.rows('10'), []);
 });
+
+test('explicit natural voice proposals avoid remote inference without bypassing review',async t=>{
+  const f=fixture(t,{pollEnabled:true,naturalRequests:true});
+  let asks=0;
+  f.actions.ask=async()=>{asks++;throw Error('offline')};
+  await f.ask('Make a poll with these choices: Tea, Coffee, Water.');
+  assert.equal(asks,0);
+  assert.match(f.cards.at(-1).content,/Tea · Coffee · Water/);
+  assert.equal(f.calls.some(c=>c.body?.poll),false);
+  await f.click('Confirm');
+  assert.equal(f.calls.filter(c=>c.body?.poll).length,1);
+});
+
+test('direct proposals handle named choices and reject quotes, multiple actions and hypothetical speech',async()=>{
+  const {proposeAction,possibleTools}=await import('../src/integration-action-tools.js');
+  const policy={naturalRequests:true};
+  for(const name of ['nickname','private','teams','reminder','poll','roulette','move'])policy[name+'Enabled']=true;
+  let asks=0;
+  const ask=async()=>{asks++;return '{"action":"none"}'};
+  for(const [text,kind] of [
+    ['Please split the current call into two teams.','teams'],
+    ['Teile diesen Anruf in zwei Teams ein.','teams'],
+    ['Bitte ändere meinen Spitznamen zu Berg.','nickname'],
+    ['Please change my nickname to Maple.','nickname'],
+    ['Make a poll with these choices: Tea, Coffee, Water.','poll'],
+    ['Erstelle eine Umfrage mit folgenden Optionen: Rot, Grün, Blau.','poll'],
+    ['Remind me in 15 minutes to check the oven.','reminder'],
+    ['Pick a random nickname for me from Sky, Ocean and Leaf.','roulette'],
+    ['Please create a private voice room called Orchard for our group.','private'],
+    ['Offer everyone a move to the Lounge voice channel.','move'],
+    ['Make a poll and also set my nickname to Mango.',undefined],
+    ['If I asked you to make two teams, what would happen?',undefined],
+    ['Alex said “change my nickname to River”.',undefined],
+    ['Do not change my nickname.',undefined],
+  ]){
+    const allowed=possibleTools(text,policy,'voice');
+    const result=await proposeAction({text,allowed,ask,hosted:true,now:0});
+    assert.equal(result?.kind,kind,text);
+    if(kind==='reminder')assert.equal(result.due,900000);
+    if(kind==='private')assert.equal(result.group,true);
+  }
+  assert.equal(asks,0);
+  assert.equal(parseAction('Make a poll and also set my nickname to Mango.',0),undefined);
+  await proposeAction({text:'Please change my nickname to Maple.',allowed:['nickname'],ask,context:true,now:0});
+  assert.equal(asks,1,'ambient tools still require their separate assessment');
+});

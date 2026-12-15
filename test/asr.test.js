@@ -569,3 +569,22 @@ test('SOV-Omni skips a turn when its full sample range is unavailable', async t 
   assert.equal(requested,false);
   assert.equal(cascade.liveTiming().phase,'failed');
 });
+
+test('worker redelivery is idempotent by stream and item, never by words or speaker name',async t=>{
+  const spawn=fakeSpawn(),seen=[];
+  const h=hub(null,spawn,{onFinal:segment=>seen.push(segment)});
+  t.after(()=>h.close());
+  function send(index,key){
+    spawn.children[index].stdout.write(line({type:'transcription.final',item_id:key,text:'Same words'}));
+  }
+  h.tap('20',pcm(20),'Alex');
+  h.tap('21',pcm(20),'Alex');
+  send(0,'first');send(1,'first');send(0,'second');send(0,'first');
+  await tick();
+  assert.deepEqual(seen.map(s=>s.userId).sort(),['20','20','21']);
+  h.detach('20');h.tap('20',pcm(20),'Alex');
+  send(0,'stale');send(2,'first');send(2);send(2);
+  await tick();
+  assert.equal(seen.length,6);
+  assert.equal(new Set(seen.map(s=>s.externalId)).size,6);
+});

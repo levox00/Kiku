@@ -173,11 +173,14 @@ export class ConversationTools {
       this.busy=true;
       usage.attempt=now+3000;
       const controller=state.controller=new AbortController();
+      turn.stage='intent classification';
       try {
         await this.decide(state,turn,allowed,usage,controller);
       } catch (error) {
-        if (!controller.signal.aborted) this.note(g,error?.name==='TimeoutError' ?
-          'Skipped a timed-out decision. No action taken.' : 'Skipped an unavailable model or invalid decision.');
+        if (!controller.signal.aborted) {
+          const reason=error?.name==='TimeoutError'?'Timed out during ':'Could not complete ';
+          this.note(g,reason+turn.stage+'.'+(turn.stage==='action delivery'?' Check Discord before retrying.':' No action taken.'));
+        }
       } finally {
         state.controller=null;
         this.busy=false;
@@ -227,6 +230,7 @@ export class ConversationTools {
     const rule=kind==='serious' || kind==='funny';
     let command;
     if (rule) {
+      turn.stage='moderation evidence check';
       // A separate assessment sees only the current utterance, never a
       // previous speaker, relationship or model-selected Discord identifier.
       const evidence=await this.ask({signal,
@@ -236,6 +240,7 @@ export class ConversationTools {
       const proof=JSON.parse(evidence);
       if (proof?.verdict!=='match' || proof.evidence!==final.text || Object.keys(proof).length!==2) return this.note(g,'Skipped uncertain moderation evidence.');
     } else if (kind!=='game' && !kind.startsWith('sound')) {
+      turn.stage='action planning';
       const text=kind==='poll' ? state.lines.map(l=>l.text).join('\n') : ctx.text;
       command=['join','teams'].includes(kind) ? {kind} :
         await proposeAction({text,allowed:[kind],ask:this.ask,signal,now:hub.now(),context:true,hosted});
@@ -250,6 +255,7 @@ export class ConversationTools {
       hub.autonomy.interrupt();
     } else usage.chat.push(now);
     if (cfg.tools==='preview') return this.note(g,'Preview only · '+kind);
+    turn.stage='action delivery';
     if (rule) {
       const detail=await this.moderation.onContext({...final,isCurrent:valid},kind,cfg,turn.rules);
       return this.note(g,detail || 'Context match skipped.');

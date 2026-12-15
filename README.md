@@ -126,6 +126,10 @@ To add an avatar, link [Kiku Model Viewer](https://github.com/levox00/Kiku-Model
 
 </details>
 
+### Rehearse a group call
+
+[Call replay](docs/CALL-REPLAY.md) simulates group conversations, speaker changes and provider outages without joining Discord. Filter the local report by speaker and outcome, or run the optional DeepSeek test through 9Router to check whether Kiku keeps three people named Alex apart.
+
 ### Compare conversation models
 
 In **Models → Conversation**, click **↓ Kiku rating** to rank individual downloads. Compare the overall score or choose **Speakers**, **Corrections**, **Facts** or **Dialogue**. Each review covers twelve replies across four scripted English group chats. Untested editions stay **Unrated**. [Read the scripts, scoring guide and results](docs/CONVERSATION-RATING.md).

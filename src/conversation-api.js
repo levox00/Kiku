@@ -1,4 +1,4 @@
-import {readFileSync, writeFileSync, renameSync, mkdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, renameSync, mkdirSync, unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 
 const providers = {
@@ -15,6 +15,7 @@ const label = id => providers[id].label;
 export class ConversationApi {
   #keys;
   #catalogs = new Map();
+  #requests = new Map();
   constructor({dataDir, routerKey='', openRouterKey='', fetchImpl=fetch, locked=false}) {
     this.file=join(dataDir,'conversation-api.json');
     this.dataDir=dataDir;
@@ -31,6 +32,7 @@ export class ConversationApi {
   replaceApiKey(id,value) {
     if(id==='api-openrouter'){
       this.#keys.openrouter=value;
+      this.#requests.delete('openrouter');
       this.#catalogs.delete('openrouter');
     }
   }
@@ -48,6 +50,8 @@ export class ConversationApi {
   async catalog(provider) {
     if(!Object.hasOwn(providers,provider))return failed('Choose a conversation provider.');
     const key=this.#keys[provider];
+    const request=Symbol();
+    this.#requests.set(provider,request);
     this.#catalogs.delete(provider);
     try {
       const res=await this.fetch(providers[provider].base+'/models',{
@@ -58,11 +62,12 @@ export class ConversationApi {
         : 'Check your OpenRouter key in Settings → API keys.');
       if(!res.ok)return failed(label(provider)+' returned HTTP '+res.status+'. Retry Fetch models.');
       const {data}=await res.json();
+      if (this.#requests.get(provider)!==request) return failed('This model list has expired. Use the latest fetch.');
       const ids=[...new Set((Array.isArray(data)?data:[]).filter(m=>valid(m?.id) &&
         !Object.values(this.#keys).includes(m.id) &&
         (!Array.isArray(m.architecture?.output_modalities)||m.architecture.output_modalities.includes('text')) &&
         !m.capabilities?.imageOutput && !m.capabilities?.audioOutput && !m.capabilities?.videoOutput &&
-        (!m.type || !['embedding','tts','image','audio','speech','rerank','video'].includes(m.type)))
+        !['embedding','embeddings','tts','image','audio','speech','transcription','asr','rerank','video'].includes(String(m.type??'').trim().toLowerCase()))
         .map(m=>m.id))].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
       if(!ids.length)return failed('No conversation models reported. Connect a provider and fetch again.');
       this.#catalogs.set(provider,new Set(ids));
@@ -80,15 +85,21 @@ export class ConversationApi {
     if (!local && provider==='openrouter' && !this.#keys.openrouter)
       return failed('Add an OpenRouter key in Settings → API keys.');
     const next=local?null:{provider,model};
+    const temporary=this.file+'.tmp';
+    const catalog=this.#catalogs.get(provider);
     try {
       mkdirSync(this.dataDir,{recursive:true});
+      writeFileSync(temporary,JSON.stringify(next??{}),{mode:0o600});
       if(next){
         await textModels.unload('dialog');
         await labBackbone.release('dialog');
+        if(this.#catalogs.get(provider)!==catalog)throw Error('Model list changed');
       }
-      writeFileSync(this.file+'.tmp',JSON.stringify(next??{}),{mode:0o600});
-      renameSync(this.file+'.tmp',this.file);
-    }catch{return failed('Could not switch conversation. Check the running models and Studio data folder.');}
+      renameSync(temporary,this.file);
+    }catch{
+      try {unlinkSync(temporary)} catch {}
+      return failed('Could not switch conversation. Check the running models and Studio data folder.');
+    }
     this.active=next;
     labBackbone.externalDialog=changes.externalDialog=!!next;
     return {ok:true,...this.view()};
