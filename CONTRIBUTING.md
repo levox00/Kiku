@@ -30,15 +30,20 @@ logs or synthetic data for screenshots and examples.
 From the repository root:
 
 ```powershell
-npm ci
-npm test
-cargo test --locked --manifest-path control/Cargo.toml
-cargo test --locked --manifest-path Brain_Cascade_Starter/Cargo.toml
+cargo test --manifest-path bot/Cargo.toml -j 2
+cargo build --manifest-path bot/Cargo.toml --bin kiku-bot -j 2
+cargo build --locked --manifest-path control/Cargo.toml -j 2
+cargo test --locked --manifest-path Brain_Cascade_Starter/Cargo.toml -j 2
 ```
 
-JavaScript host code lives in `src/` and `setup/`. The Rust desktop interface is
-in `control/` and the memory service is in `Brain_Cascade_Starter/`. See the local
-`AGENTS.md` for component-specific guidance.
+The same commands run in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+on pushes and pull requests to `main`. The runtime job reports `bot/` as absent
+on branches that predate the Rust runtime and skips instead of failing; stacked
+pull requests are expected to stay unmerged until the runtime PR lands.
+
+The bot runtime is in `bot/`, the Rust desktop interface in `control/` and the
+memory service in `Brain_Cascade_Starter/`. See the local `AGENTS.md` for
+component-specific guidance.
 
 For desktop changes, use the [UI hierarchy checklist](control/docs/UI_HIERARCHY.md)
 (German). Compare the same action across views and check that its icon, label

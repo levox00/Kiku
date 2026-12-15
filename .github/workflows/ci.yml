@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-runtime:
+    name: Rust runtime (bot)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect the Rust runtime crate
+        id: detect
+        shell: pwsh
+        run: |
+          if (Test-Path 'bot/Cargo.toml') {
+            'present=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            'present=false' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Write-Host 'bot/ is not present on this branch. This stacked PR is waiting for the runtime PR.'
+          }
+      - uses: actions/cache@v4
+        if: steps.detect.outputs.present == 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            bot/target
+          key: bot-${{ runner.os }}-${{ hashFiles('bot/Cargo.lock') }}
+          restore-keys: |
+            bot-${{ runner.os }}-
+      - name: Test the runtime
+        if: steps.detect.outputs.present == 'true'
+        run: cargo test --manifest-path bot/Cargo.toml -j 2
+      - name: Build the runtime binary
+        if: steps.detect.outputs.present == 'true'
+        run: cargo build --manifest-path bot/Cargo.toml --bin kiku-bot -j 2
+
+  desktop:
+    name: Rust desktop (control)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            control/target
+          key: control-${{ runner.os }}-${{ hashFiles('control/Cargo.lock') }}
+          restore-keys: |
+            control-${{ runner.os }}-
+      - name: Build the desktop app
+        run: cargo build --locked --manifest-path control/Cargo.toml -j 2
+
+  brain:
+    name: Brain service
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Brain_Cascade_Starter/target
+          key: brain-${{ runner.os }}-${{ hashFiles('Brain_Cascade_Starter/Cargo.lock') }}
+          restore-keys: |
+            brain-${{ runner.os }}-
+      - name: Test the Brain service
+        run: cargo test --locked --manifest-path Brain_Cascade_Starter/Cargo.toml -j 2
