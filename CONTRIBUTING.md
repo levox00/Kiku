@@ -37,9 +37,9 @@ cargo test --locked --manifest-path Brain_Cascade_Starter/Cargo.toml -j 2
 ```
 
 The same commands run in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
-on pushes and pull requests to `main`. The runtime job reports `bot/` as absent
-on branches that predate the Rust runtime and skips instead of failing; stacked
-pull requests are expected to stay unmerged until the runtime PR lands.
+on pushes and pull requests to `main`. A runtime gate fails when `bot/` is
+absent, so stacked pull requests stay unmerged until the Rust runtime PR lands;
+after that PR is merged the gate passes and the runtime jobs run normally.
 
 The bot runtime is in `bot/`, the Rust desktop interface in `control/` and the
 memory service in `Brain_Cascade_Starter/`. See the local `AGENTS.md` for

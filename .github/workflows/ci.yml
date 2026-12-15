@@ -14,6 +14,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runtime-gate:
+    name: Runtime PR dependency gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the Rust runtime crate
+        shell: bash
+        run: |
+          if [ ! -f bot/Cargo.toml ]; then
+            echo "::error::This stacked change must stay unmerged until the Rust runtime PR (bot/) lands. Merge that PR first, then re-run these checks."
+            exit 1
+          fi
+
   rust-runtime:
     name: Rust runtime (bot)
     runs-on: windows-latest
