@@ -383,6 +383,8 @@ pub struct GraphView {
     pub dragging: Option<String>,
     pub panning: bool,
     pub last_step: f64,
+    /// Laid out for an incoming thread, but not yet drawn or interactive.
+    pub deferred: HashSet<String>,
     pub data_revision: u64,
     primed: bool,
     /// The most recently added node, for the opt-in "follow new memories".
@@ -427,6 +429,7 @@ impl GraphView {
             dragging: None,
             panning: false,
             last_step: 0.0,
+            deferred: HashSet::new(),
             data_revision: 0,
             primed: false,
             last_added: None,
@@ -1318,7 +1321,7 @@ impl GraphView {
                 let Some(bucket) = self.grid.get(&(gx, gy)) else { continue };
                 for &i in bucket {
                     let node = &self.nodes[i];
-                    if !self.filter.node_ok(node) || self.subgraph.as_ref().is_some_and(|group| !group.ids.contains(&node.id)) {
+                    if self.deferred.contains(&node.id) || !self.filter.node_ok(node) || self.subgraph.as_ref().is_some_and(|group| !group.ids.contains(&node.id)) {
                         continue;
                     }
                     let hit_radius = (self.radius_at(i, camera.zoom).max(8.0) / camera.zoom).max(4.0);
@@ -1372,6 +1375,12 @@ impl GraphView {
 
     /// Drawable alpha for a node after filter/focus/animation.
     pub fn node_alpha(&self, i: usize) -> f32 {
+        if self.deferred.contains(&self.nodes[i].id) { return 0.0; }
+        self.layout_alpha(i)
+    }
+
+    /// The moving tip needs the destination's geometry, still respecting filters.
+    pub fn layout_alpha(&self, i: usize) -> f32 {
         let node = &self.nodes[i];
         if !self.filter.node_ok(node) {
             return 0.0;

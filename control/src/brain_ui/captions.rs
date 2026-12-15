@@ -10,8 +10,12 @@ pub(super) struct Feed {
     now: f64,
     data: Value,
     started: HashMap<u64, f64>,
+    arrivals: HashMap<String, Arrival>,
     offset: usize,
     collapsed: bool,
+    history: bool,
+    appeared: HashMap<u64, f64>,
+    sampled: f64,
     demo: bool,
     demo_step: usize,
 }
@@ -46,6 +50,9 @@ impl Feed {
         if v["id"] != self.data["id"] {
             self.offset = 0;
             self.started.clear();
+            self.arrivals.clear();
+            self.appeared.clear();
+            self.history = false;
         }
         let links = list(&v["links"]);
         self.started
@@ -62,6 +69,13 @@ impl Feed {
                     .unwrap_or(0);
             }
         }
+        let rows = list(&v["rows"]);
+        self.appeared
+            .retain(|id, _| rows.iter().any(|r| num(&r["id"]) == *id));
+        for row in rows {
+            self.appeared.entry(num(&row["id"])).or_insert(self.now);
+        }
+        self.sampled = self.now;
         self.data = v;
     }
     fn cards(&self, width: f32) -> Vec<&Value> {
@@ -135,13 +149,16 @@ pub(super) fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
             f.job = Some(std::thread::spawn(crate::bridge::brain_captions));
         }
     }
-    let moving = s.animations
-        && !s.brain_ui.paused
-        && !s.brain_ui.system_reduced_motion
-        && !s.brain_ui.reduced_motion
-        && !f.collapsed
-        && (f.rows().iter().any(|r| r["partial"] == true)
-            || f.started.values().any(|t| now - t < 4.2));
+    let moving =
+        s.animations
+            && !s.brain_ui.paused
+            && !s.brain_ui.system_reduced_motion
+            && !s.brain_ui.reduced_motion
+            && !f.collapsed
+            && (f.rows().iter().any(|r| {
+                r["partial"] == true || (HOLD - 0.2..HOLD + EXIT + 0.1).contains(&f.age(r))
+            }) || f.appeared.values().any(|t| now - t < 0.3)
+                || f.started.values().any(|t| now - t < 4.2));
     tx.wake_after(Duration::from_millis(if moving || f.demo {
         24
     } else if f.job.is_some() {
@@ -151,6 +168,12 @@ pub(super) fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
     }));
     changed || moving
 }
+
+const CC: Icon = Icon {
+    name: "closed-captions",
+    view: 20.,
+    body: r#"<rect x="1.5" y="3.5" width="17" height="13" rx="3" fill="none" stroke="currentColor"/><path d="M8.5 8a2.5 2.5 0 1 0 0 4M15 8a2.5 2.5 0 1 0 0 4" stroke="currentColor" fill="none"/>"#,
+};
 
 const NEXT: Icon = Icon {
     name: "next-caption",
@@ -190,11 +213,23 @@ fn subject_id(s: &State, r: &Value) -> String {
 // A path is useful only when its graph branch really ends at the speaker.
 // A private profile never borrows a same-numbered memory from another scope.
 fn branch(s: &State, r: &Value, l: &Value) -> Vec<String> {
-    let graph = &s.brain_ui.view;
     let person = subject_id(s, r);
-    let mut id = string(&l["node"]).to_owned();
+    let route = owner_path(&s.brain_ui.view, string(&l["node"]));
+    if route.first() == Some(&person) {
+        route
+    } else {
+        vec![person]
+    }
+}
+
+fn owner_path(graph: &GraphView, node: &str) -> Vec<String> {
+    let mut id = node.to_owned();
     let mut route = vec![];
-    while !id.is_empty() && route.len() < 4 && id != person {
+    while !id.is_empty()
+        && route.len() < 4
+        && !id.starts_with("person:")
+        && !id.starts_with("profile:")
+    {
         let Some(edge) = graph.edges.iter().find(|edge| {
             edge.to == id
                 && matches!(
@@ -207,12 +242,130 @@ fn branch(s: &State, r: &Value, l: &Value) -> Vec<String> {
         route.push(id);
         id = edge.from.clone();
     }
-    if id != person {
-        route.clear()
-    }
-    route.push(person);
+    route.push(id);
     route.reverse();
     route
+}
+
+// The graph snapshot and the evidence receipt are independent. Reserve the
+// layout slot immediately, but start the flight only once both are present.
+const TRAVEL: f32 = 2.1;
+const RECEIPT_WAIT: f64 = 3.0; // one 1.8 s poll plus local IPC
+
+struct Arrival {
+    path: Vec<String>,
+    deadline: f64,
+    link: Option<u64>,
+}
+
+fn animated(s: &State) -> bool {
+    let ui = &s.brain_ui;
+    idle_enabled(s, ui.system_reduced_motion)
+        && ui.animate_new
+        && ui.animate_edges
+        && !ui.drawer
+        && ui.captions.visible()
+        && !ui.captions.collapsed
+}
+
+pub(super) fn new_memories(s: &State, data: &graph::GraphData) -> Vec<String> {
+    let graph = &s.brain_ui.view;
+    if !animated(s) || graph.nodes.is_empty() || s.brain_ui.captions.rows().is_empty() {
+        return Vec::new();
+    }
+    data.nodes
+        .iter()
+        .filter(|n| {
+            matches!(n.kind, NodeKind::Memory | NodeKind::Candidate)
+                && n.id.starts_with("memory:")
+                && !graph.has_node(&n.id)
+        })
+        .map(|n| n.id.clone())
+        .collect()
+}
+
+pub(super) fn prepare(s: &mut State, incoming: Vec<String>) {
+    for id in incoming {
+        let path = owner_path(&s.brain_ui.view, &id);
+        if path.len() < 2
+            || !s
+                .brain_ui
+                .captions
+                .rows()
+                .iter()
+                .any(|r| r["bot"] != true && string(&r["person"]) == path[0])
+        {
+            continue;
+        }
+        let f = &mut s.brain_ui.captions;
+        f.arrivals.insert(
+            id,
+            Arrival {
+                path,
+                deadline: f.now + RECEIPT_WAIT,
+                link: None,
+            },
+        );
+    }
+}
+
+// Expiry, deletion, loss of a receipt or disabling motion must never leave a
+// point invisible. No changes are made to Brain's data or review status.
+pub(super) fn advance(s: &mut State) -> bool {
+    let animate = animated(s);
+    let ui = &mut s.brain_ui;
+    let f = &mut ui.captions;
+    let graph = &mut ui.view;
+    if !animate {
+        f.arrivals.clear();
+    }
+    if f.arrivals.is_empty() && graph.deferred.is_empty() {
+        return false;
+    }
+    let links = list(&f.data["links"]);
+    let rows = list(&f.data["rows"]);
+    f.arrivals.retain(|id, a| {
+        if !graph.has_node(id) {
+            return false;
+        }
+        let matching = links.iter().find(|l| {
+            string(&l["node"]) == id
+                && a.link.is_none_or(|key| num(&l["id"]) == key)
+                && rows
+                    .iter()
+                    .any(|r| r["id"] == l["row"] && string(&r["person"]) == a.path[0])
+        });
+        if let Some(l) = matching {
+            let key = num(&l["id"]);
+            if a.link.is_none() {
+                a.link = Some(key);
+                f.started.insert(key, f.now);
+            }
+            return f
+                .started
+                .get(&key)
+                .is_some_and(|t| ((f.now - t) as f32) < TRAVEL);
+        }
+        a.link.is_none() && f.now < a.deadline
+    });
+    let changed = graph.deferred.len() != f.arrivals.len()
+        || f.arrivals.keys().any(|id| !graph.deferred.contains(id));
+    if changed {
+        graph.deferred.clear();
+        graph.deferred.extend(f.arrivals.keys().cloned());
+    }
+    changed
+}
+
+impl Feed {
+    pub(super) fn folder_count(&self, id: &str, total: u32) -> u32 {
+        total.saturating_sub(
+            self.arrivals
+                .values()
+                .filter(|a| a.path.iter().any(|p| p == id))
+                .count() as u32,
+        )
+    }
 }
 
 fn label(s: &State, r: &Value, l: &Value) -> String {
@@ -384,7 +537,7 @@ pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) 
         .w_full()
         .fill(panel())
         .clip_rounded(0.);
-    if !f.collapsed {
+    if f.history && !f.collapsed {
         let mut group = row().w_full().h(h).px(12.).gap(10.);
         let rows = f.cards(w);
         if rows.is_empty() {
@@ -429,7 +582,7 @@ pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) 
             .max_lines(1)
             .truncate(),
     );
-    if f.rows().len() > n {
+    if f.history && f.rows().len() > n {
         let end = f.rows().len().saturating_sub(f.offset);
         if w > 405. {
             bar = bar.child(
@@ -459,21 +612,262 @@ pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) 
                 st.brain_ui.captions.collapsed = false;
             }));
     }
+    if !f.collapsed {
+        bar = bar.child(tool_button(
+            s,
+            if f.history {
+                &ICON_CHEVRON_DOWN
+            } else {
+                &ICON_CHEVRON_UP
+            },
+            if f.history {
+                "Close transcript history"
+            } else {
+                "Open transcript history"
+            },
+            f.history,
+            |st| {
+                let f = &mut st.brain_ui.captions;
+                f.history ^= true;
+                f.offset = 0;
+            },
+        ));
+    }
     strip.child(bar.child(tool_button(
         s,
-        if f.collapsed {
-            &ICON_CHEVRON_UP
-        } else {
-            &ICON_CHEVRON_DOWN
-        },
+        &CC,
         if f.collapsed {
             "Show captions"
         } else {
             "Hide captions"
         },
-        false,
-        |st| st.brain_ui.captions.collapsed ^= true,
+        !f.collapsed,
+        |st| {
+            let f = &mut st.brain_ui.captions;
+            f.collapsed ^= true;
+            f.history = false;
+            f.offset = 0;
+        },
     )))
+}
+
+// Elapsed time since the last final transcript or audible output frame.
+// Between host snapshots, use the Studio clock for continuous fades.
+const HOLD: f32 = 3.0;
+const EXIT: f32 = 0.48;
+const ENTER: f32 = 0.22;
+
+fn smooth(x: f32) -> f32 {
+    let u = x.clamp(0., 1.);
+    u * u * (3. - 2. * u)
+}
+
+impl Feed {
+    fn age(&self, r: &Value) -> f32 {
+        num(&r["age"]) as f32 / 1000. + (self.now - self.sampled).max(0.) as f32
+    }
+    fn opacity(&self, r: &Value, motion: bool) -> f32 {
+        let age = self.age(r);
+        let partial = r["partial"] == true;
+        if !motion {
+            return if partial || age < HOLD { 1. } else { 0. };
+        }
+        let born = self
+            .appeared
+            .get(&num(&r["id"]))
+            .copied()
+            .unwrap_or(self.now);
+        let enter = smooth(((self.now - born).max(0.) as f32 + 0.016) / ENTER);
+        enter
+            * if partial {
+                1.
+            } else {
+                1. - smooth((age - HOLD) / EXIT)
+            }
+    }
+    fn active_rows(&self) -> Vec<&Value> {
+        let mut speakers = HashSet::new();
+        let mut rows = self
+            .rows()
+            .iter()
+            .rev()
+            .filter(|r| speakers.insert(string(&r["person"])))
+            .filter(|r| r["partial"] == true || self.age(r) < HOLD + EXIT)
+            .collect::<Vec<_>>();
+        rows.reverse();
+        rows
+    }
+}
+
+// Reserve the speaker's name together with their text before lower-priority
+// topic labels are placed. A side placement keeps the next portrait clear.
+fn position(
+    space: &LabelSpace,
+    view: [f32; 2],
+    p: [f32; 2],
+    radius: f32,
+    w: f32,
+    h: f32,
+    bot: bool,
+) -> Option<[f32; 4]> {
+    let x = (p[0] - w * 0.5).clamp(4., (view[0] - w - 4.).max(4.));
+    let below = p[1] + radius + 9.;
+    let right = p[0] + radius + 13.;
+    let left = p[0] - radius - w - 13.;
+    let above = p[1] - radius - h - 9.;
+    let mid = p[1] - h * 0.5;
+    // Reserve opposing sides for a pair of speakers near the graph centre.
+    // Tiny layout shifts across the centre line must not flip the preference.
+    let sides = if bot { [right, left] } else { [left, right] };
+    let alternatives = [
+        if bot { [right, mid] } else { [x, below] },
+        if bot { [x, below] } else { [left, mid] },
+        [sides[1], mid],
+        [x, above],
+        [sides[0], below],
+        [sides[1], below],
+        [sides[0], above],
+        [sides[1], above],
+    ];
+    alternatives
+        .into_iter()
+        .map(|[a, b]| [a, b, w, h])
+        .find(|rect| space.fits(*rect, view, 3.))
+}
+
+pub(super) fn bubbles(
+    s: &State,
+    view: [f32; 2],
+    space: &mut LabelSpace,
+    motion: bool,
+) -> (El, HashSet<String>) {
+    let f = &s.brain_ui.captions;
+    let mut layer = el().absolute(0., 0.).w_full().h_full();
+    let mut named = HashSet::new();
+    if !f.visible() || f.collapsed || s.brain_ui.drawer || view[0] < 120. {
+        return (layer, named);
+    }
+    let graph = &s.brain_ui.view;
+    let cam = graph.camera_at(view);
+    for r in f.active_rows() {
+        let alpha = f.opacity(r, motion);
+        if alpha <= 0.001 {
+            continue;
+        }
+        let id = subject_id(s, r);
+        let idx = graph.node_index(&id);
+        let (p, radius) = if let Some(i) = idx {
+            if graph.node_alpha(i) < 0.1 {
+                continue;
+            }
+            let at = cam.screen(graph.nodes[i].pos);
+            if at[0] < 0. || at[0] > view[0] || at[1] < 0. || at[1] > view[1] {
+                continue;
+            }
+            (at, graph.radius_at(i, cam.zoom))
+        } else {
+            // A participant can speak before the first profile snapshot.
+            ([view[0] * 0.5, 4.], 0.)
+        };
+        let said = string(&r["text"]);
+        let partial = r["partial"] == true;
+        let bot = r["bot"] == true;
+        let cap: f32 = if view[0] < 590. { 184. } else { 244. };
+        let w = cap.min(view[0] - 10.);
+        let h = if view[1] < 360. { 65. } else { 82. };
+        let mut spot = position(space, view, p, radius, w, h, bot);
+        if spot.is_none() {
+            // On dense graphs search outwards for the nearest free area.
+            let small = w.min(166.);
+            let mut best = f32::MAX;
+            let mut y = 5.;
+            while y + 65. < view[1] {
+                let mut x = 5.;
+                while x + small < view[0] {
+                    let rect = [x, y, small, 65.];
+                    let score = (x + small / 2. - p[0]).powi(2) + (y + 32. - p[1]).powi(2);
+                    if score < best && space.fits(rect, view, 1.) {
+                        spot = Some(rect);
+                        best = score
+                    }
+                    x += 20.;
+                }
+                y += 17.;
+            }
+        }
+        let Some([x, y, width, height]) = spot else {
+            continue;
+        };
+        space.reserve([x, y, width, height]);
+        named.insert(id.clone());
+        let color = if partial || bot {
+            s.tint.accent()
+        } else {
+            ink()
+        };
+        let name = if bot {
+            format!("AI · {}", string(&r["name"]))
+        } else {
+            string(&r["name"]).to_string()
+        };
+        let mut header = row().center().gap(6.).w_full().h(17.);
+        if partial {
+            header = header.child(wave(color, if motion { f.now as f32 * 7. } else { 0. }));
+        }
+        header = header.child(
+            text(name)
+                .font(TextStyle::new(12., 650.))
+                .color(color)
+                .max_lines(1)
+                .truncate(),
+        );
+        let lines = if height > 70. { 3 } else { 2 };
+        let content = if said.is_empty() {
+            "Listening…".to_string()
+        } else {
+            said.to_string()
+        };
+        let end = [
+            p[0].clamp(x + 8., x + width - 8.),
+            p[1].clamp(y + 4., y + height - 4.),
+        ];
+        if idx.is_some() {
+            let dist = (p[0] - end[0]).hypot(p[1] - end[1]).max(1.);
+            let path = rune::Path::new()
+                .move_to(lerp(p, end, (radius / dist).min(1.)))
+                .line_to(end);
+            layer = layer.child(el().absolute(0., 0.).w_full().h_full().shape(
+                Shape::new().stroke_path(&path, 1.3, LineCap::Round, color.alpha(0.54 * alpha)),
+            ));
+        }
+        let bubble = col()
+            .key(format!("speech-{}", num(&r["id"])))
+            .absolute(x, y)
+            .size(width, height)
+            .center()
+            .px(10.)
+            .py(6.)
+            .gap(3.)
+            .radius(10.)
+            .clip_rounded(10.)
+            .opacity(alpha)
+            .fill(panel().mix(color, 0.015).alpha(0.98))
+            .border(1., color.alpha(0.36))
+            .child(header)
+            .child(
+                el().w_full().center().child(
+                    text(content)
+                        .key(format!("spoken-text-{}", num(&r["id"])))
+                        .w(width - 24.)
+                        .font(TextStyle::new(13., 470.))
+                        .color(ink())
+                        .max_lines(lines)
+                        .elide_head(),
+                ),
+            );
+        layer = layer.child(bubble);
+    }
+    (layer, named)
 }
 
 fn lerp(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
@@ -494,9 +888,9 @@ pub(super) fn threads(s: &State, view: [f32; 2], motion: bool) -> El {
     let mut layer = el().absolute(0., 0.).w_full().h_full();
     let graph = &s.brain_ui.view;
     let cam = graph.camera_at(view);
-    let cw = card_w(view[0]);
-    for (col, r) in f.cards(view[0]).iter().enumerate() {
-        let receipt = f.receipt(r);
+    let mut latest = HashSet::new();
+    for r in f.rows().iter().rev() {
+        let current = latest.insert(string(&r["person"]));
         let who = subject_id(s, r);
         let Some(idx) = graph.node_index(&who) else {
             continue;
@@ -505,7 +899,7 @@ pub(super) fn threads(s: &State, view: [f32; 2], motion: bool) -> El {
             continue;
         }
         let at = cam.screen(graph.nodes[idx].pos);
-        if r["partial"] == true || (r["bot"] == true && num(&r["age"]) < 2100) {
+        if current && (r["partial"] == true || (r["bot"] == true && f.age(r) < 0.35)) {
             let radius = graph.radius_at(idx, cam.zoom) + 7.;
             layer = layer.child(halo(at, radius, s.tint.accent()));
             if motion {
@@ -517,93 +911,92 @@ pub(super) fn threads(s: &State, view: [f32; 2], motion: bool) -> El {
                 ));
             }
         }
-        let Some(link) = receipt else { continue };
-        let age = f.elapsed(link);
-        if age >= 4.0 {
-            continue;
-        }
-        let route = branch(s, r, link);
-        let total = route.len() as f32;
-        let progress = if motion {
-            (age / 2.1).clamp(0., 1.)
-        } else {
-            1.
-        };
-        let alpha = if motion {
-            ((4. - age) * 1.25).clamp(0., 1.)
-        } else {
-            1.
-        };
-        let tone = review_color(s);
-        let mut shape = Shape::new();
-        let mut a = [12. + (cw + 10.) * col as f32 + cw * 0.5, view[1]];
-        let mut tip = a;
-        // Participants outside the inspected scope have a profile, but no
-        // visible branch. End at their own root and show only the category.
-        if route.len() == 1 && at[0] > 82. && at[0] < view[0] - 82. && at[1] > 72. {
-            layer = layer.child(
-                el().absolute(at[0] - 76., at[1] - 65.)
-                    .size(152., 24.)
-                    .radius(12.)
-                    .center()
-                    .fill(panel())
-                    .border(1., tone.alpha(alpha * 0.6))
-                    .child(
-                        text(string(&link["category"]).to_string())
-                            .font(micro())
-                            .color(tone.alpha(alpha)),
-                    ),
-            );
-        }
-        for (i, id) in route.iter().enumerate() {
-            let Some(j) = graph.node_index(id) else { break };
-            if graph.node_alpha(j) < 0.05 {
-                break;
+        for link in list(&f.data["links"])
+            .iter()
+            .filter(|l| l["row"] == r["id"])
+        {
+            let age = f.elapsed(link);
+            if age >= 4.0 {
+                continue;
             }
-            let b = cam.screen(graph.nodes[j].pos);
-            let d = if i == 0 {
-                [a[0], b[1] + (a[1] - b[1]) * 0.35]
+            let route = branch(s, r, link);
+            let total = route.len().saturating_sub(1) as f32;
+            let progress = if motion && animated(s) {
+                (age / TRAVEL).clamp(0., 1.)
             } else {
-                links::control(a, b)
+                1.
             };
-            let t = if total == 1. {
-                (progress * 1.7).min(1.)
-            } else if i == 0 {
-                (progress * 2.).min(1.)
+            let alpha = if motion {
+                ((4. - age) * 1.25).clamp(0., 1.)
             } else {
-                ((progress - 0.5) * 2. * (total - 1.) - (i - 1) as f32).clamp(0., 1.)
+                1.
             };
-            let ctrl = lerp(a, d, t);
-            tip = lerp(ctrl, lerp(d, b, t), t);
-            let path = rune::Path::new().move_to(a).quad_to(ctrl, tip);
-            shape = shape
-                .stroke_path(&path, 7., LineCap::Round, tone.alpha(alpha * 0.10))
-                .stroke_path(&path, 1.65, LineCap::Round, tone.alpha(alpha * 0.9));
-            if t < 1. {
-                break;
-            }
+            let tone = review_color(s);
+            let mut shape = Shape::new();
+            let mut a = at;
             layer = layer.child(halo(
-                b,
-                graph.radius_at(j, cam.zoom) + 4.,
+                at,
+                graph.radius_at(idx, cam.zoom) + 4.,
                 tone.alpha(alpha),
             ));
-            a = b;
-        }
-        layer = layer.child(el().absolute(0., 0.).w_full().h_full().shape(shape));
-        if progress < 1. {
-            layer = layer
-                .child(
-                    el().absolute(tip[0] - 8., tip[1] - 8.)
-                        .size(16., 16.)
-                        .radius(8.)
-                        .fill(tone.alpha(0.25)),
-                )
-                .child(
-                    el().absolute(tip[0] - 3., tip[1] - 3.)
-                        .size(6., 6.)
-                        .radius(3.)
-                        .fill(ink()),
+            let mut tip = a;
+            // Participants outside the inspected scope have a profile, but no
+            // visible branch. End at their own root and show only the category.
+            if route.len() == 1 && at[0] > 82. && at[0] < view[0] - 82. && at[1] > 72. {
+                layer = layer.child(
+                    el().absolute(at[0] - 76., at[1] - 65.)
+                        .size(152., 24.)
+                        .radius(12.)
+                        .center()
+                        .fill(panel())
+                        .border(1., tone.alpha(alpha * 0.6))
+                        .child(
+                            text(string(&link["category"]).to_string())
+                                .font(micro())
+                                .color(tone.alpha(alpha)),
+                        ),
                 );
+            }
+            for (i, id) in route.iter().skip(1).enumerate() {
+                let Some(j) = graph.node_index(id) else { break };
+                if graph.layout_alpha(j) < 0.05 {
+                    break;
+                }
+                let b = cam.screen(graph.nodes[j].pos);
+                let d = links::control(a, b);
+                let t = (progress * total - i as f32).clamp(0., 1.);
+                let ctrl = lerp(a, d, t);
+                tip = lerp(ctrl, lerp(d, b, t), t);
+                let path = rune::Path::new().move_to(a).quad_to(ctrl, tip);
+                shape = shape
+                    .stroke_path(&path, 7., LineCap::Round, tone.alpha(alpha * 0.10))
+                    .stroke_path(&path, 1.65, LineCap::Round, tone.alpha(alpha * 0.9));
+                if t < 1. {
+                    break;
+                }
+                layer = layer.child(halo(
+                    b,
+                    graph.radius_at(j, cam.zoom) + 4.,
+                    tone.alpha(alpha),
+                ));
+                a = b;
+            }
+            layer = layer.child(el().absolute(0., 0.).w_full().h_full().shape(shape));
+            if progress < 1. && route.len() > 1 {
+                layer = layer
+                    .child(
+                        el().absolute(tip[0] - 8., tip[1] - 8.)
+                            .size(16., 16.)
+                            .radius(8.)
+                            .fill(tone.alpha(0.25)),
+                    )
+                    .child(
+                        el().absolute(tip[0] - 3., tip[1] - 3.)
+                            .size(6., 6.)
+                            .radius(3.)
+                            .fill(ink()),
+                    );
+            }
         }
     }
     layer
@@ -707,7 +1100,7 @@ fn demo_tick(s: &mut State, now: f64) {
         } else {
             format!("person:{name}")
         };
-        rows.push(json!({"id":i+1,"name":name,"text":content,"bot":bot,"partial":part,"person":person,"age":(age*1000.) as u64}));
+        rows.push(json!({"id":i+1,"name":name,"text":content,"bot":bot,"partial":part,"person":person,"age":((age-if *stream {2.4}else if bot{1.8}else{0.}).max(0.)*1000.) as u64}));
     }
     if step >= 2 {
         links.push(
@@ -725,6 +1118,185 @@ fn demo_tick(s: &mut State, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project(s: &mut State) {
+        let data = s.brain.graph().data();
+        let incoming = new_memories(s, &data);
+        s.brain_ui.view.sync(&data);
+        prepare(s, incoming);
+        advance(s);
+        s.brain_ui.view.finish_animations();
+    }
+
+    fn session() -> State {
+        let mut s = State::default();
+        s.animations = true;
+        demo_tick(&mut s, 4.);
+        project(&mut s);
+        s
+    }
+
+    #[test]
+    fn only_a_new_point_and_its_edge_wait_for_the_tip() {
+        let mut s = session();
+        demo_tick(&mut s, 5.6);
+        project(&mut s);
+        let id = "memory:Piano";
+        let view = [1200., 900.];
+        let i = s.brain_ui.view.node_index(id).unwrap();
+        demo_tick(&mut s, 7.69);
+        advance(&mut s);
+        let g = &s.brain_ui.view;
+        let pos = g.camera_at(view).screen(g.nodes[i].pos);
+        assert!(g.layout_alpha(i) > 0.9);
+        assert!(!g.visible_nodes(view).contains(&i));
+        assert_ne!(g.hit(pos, view), Some(i));
+        assert_eq!(
+            g.edge_alpha(g.edges.iter().find(|e| e.to == id).unwrap()),
+            0.
+        );
+        assert_eq!(s.brain_ui.captions.folder_count("folder:Music", 3), 2);
+        assert!(g.node_alpha(g.node_index("memory:Jazz").unwrap()) > 0.);
+        demo_tick(&mut s, 7.70);
+        assert!(advance(&mut s));
+        let g = &s.brain_ui.view;
+        assert!(g.node_alpha(i) > 0.9);
+        assert_eq!(g.hit(pos, view), Some(i));
+        assert!(g.edge_alpha(g.edges.iter().find(|e| e.to == id).unwrap()) > 0.);
+        assert_eq!(s.brain_ui.captions.folder_count("folder:Music", 3), 3);
+        // New evidence for an existing point must not hide it again.
+        s.brain_ui.captions.data["links"][0]["id"] = json!(99);
+        project(&mut s);
+        assert!(s.brain_ui.view.deferred.is_empty());
+    }
+
+    #[test]
+    fn either_delivery_order_starts_a_full_flight_when_both_inputs_exist() {
+        for snapshot_first in [true, false] {
+            let mut s = session();
+            demo_tick(&mut s, 5.6);
+            if snapshot_first {
+                s.brain_ui.captions.data["links"] = json!([]);
+                project(&mut s);
+                assert!(s.brain_ui.view.deferred.contains("memory:Piano"));
+            }
+            demo_tick(&mut s, 7.5);
+            project(&mut s);
+            assert_eq!(s.brain_ui.captions.started[&10], 7.5);
+            demo_tick(&mut s, 9.59);
+            advance(&mut s);
+            assert!(s.brain_ui.view.deferred.contains("memory:Piano"));
+            demo_tick(&mut s, 9.61);
+            advance(&mut s);
+            assert!(s.brain_ui.view.deferred.is_empty());
+        }
+    }
+
+    #[test]
+    fn missing_receipts_reduced_motion_and_initial_snapshots_never_strand_dots() {
+        let mut s = session();
+        demo_tick(&mut s, 5.6);
+        s.brain_ui.captions.data["links"] = json!([]);
+        project(&mut s);
+        s.brain_ui.captions.now += RECEIPT_WAIT + 0.01;
+        assert!(advance(&mut s));
+        assert!(s.brain_ui.view.deferred.is_empty());
+        demo_tick(&mut s, 12.3);
+        project(&mut s);
+        assert!(s.brain_ui.view.deferred.contains("memory:Watercolor"));
+        s.brain_ui.reduced_motion = true;
+        advance(&mut s);
+        assert!(s.brain_ui.view.deferred.is_empty());
+        s.brain_ui.reduced_motion = false;
+        s.brain_ui.view = GraphView::new();
+        project(&mut s);
+        assert!(s.brain_ui.view.deferred.is_empty());
+    }
+
+    #[test]
+    fn clock_follows_final_audio_and_live_updates_do_not_restart_the_fade() {
+        let mut f = Feed::default();
+        let data = |partial, age| json!({"id":"call","active":true,"rows":[{"id":1,"person":"self","age":age,"partial":partial}]});
+        f.apply(data(true, 0));
+        assert!(f.opacity(&f.rows()[0], true) < 0.1);
+        f.now = 0.25;
+        assert_eq!(f.opacity(&f.rows()[0], true), 1.);
+        f.now = 12.;
+        assert_eq!(f.opacity(&f.rows()[0], true), 1.);
+        f.apply(data(false, 0));
+        assert_eq!(f.opacity(&f.rows()[0], true), 1.);
+        f.now = 15.24;
+        assert!((f.opacity(&f.rows()[0], true) - 0.5).abs() < 0.01);
+        assert_eq!(f.opacity(&f.rows()[0], false), 0.);
+        f.now = 15.5;
+        assert!(f.active_rows().is_empty());
+        assert_eq!(f.rows().len(), 1);
+    }
+
+    #[test]
+    fn same_name_profiles_have_separate_captions_and_never_resurrect_old_lines() {
+        let mut f = Feed::default();
+        f.apply(json!({"active":true,"id":"call","rows":[
+            {"id":1,"person":"person:a","name":"Alex","partial":true,"age":0},
+            {"id":2,"person":"person:b","name":"Alex","partial":true,"age":0},
+            {"id":3,"person":"person:a","name":"Alex","age":100}
+        ]}));
+        assert_eq!(
+            f.active_rows()
+                .iter()
+                .map(|r| num(&r["id"]))
+                .collect::<Vec<_>>(),
+            [2, 3]
+        );
+        f.now = 5.;
+        assert_eq!(f.active_rows().len(), 1);
+        assert_eq!(f.active_rows()[0]["id"], 2);
+    }
+
+    #[test]
+    fn assistant_stays_in_place_as_another_caption_fades() {
+        let view = [980., 540.];
+        let mut space = LabelSpace::default();
+        space.reserve([473., 252., 36., 36.]);
+        space.reserve([471., 142., 36., 36.]);
+        let kiku =
+            |space: &LabelSpace| position(space, view, [491., 270.], 18., 244., 82., true).unwrap();
+        let alone = kiku(&space);
+        let other = position(&space, view, [489., 160.], 18., 244., 82., false).unwrap();
+        space.reserve(other);
+        assert_eq!(alone, kiku(&space));
+    }
+
+    #[test]
+    fn live_names_and_text_fit_without_opening_history() {
+        fn scene(s: &State, cx: &mut Cx<State>) -> El {
+            let (w, h) = cx.window_size();
+            col()
+                .w_full()
+                .h_full()
+                .child(graph_area(s, [w, h - 42.], false, true))
+                .child(panel_view(s, [w, h - 42.], h, true))
+        }
+        for (w, h) in [(580., 480.), (1050., 760.)] {
+            let mut s = State::default();
+            demo_tick(&mut s, 12.);
+            s.brain_ui.view.sync(&s.brain.graph().data());
+            s.brain_ui.view.finish_animations();
+            let mut rt = rune::Runtime::new(s, scene, (w, h), rune::Env::new(true, 1.));
+            rt.frame(0.);
+            let a = rt.presented("speech-3").unwrap().0;
+            let b = rt.presented("speech-4").unwrap().0;
+            assert!(!overlap(&a, &b, 0.));
+            for (id, [x, y, width, height]) in [(3, a), (4, b)] {
+                let [tx, ty, tw, th] = rt.presented(&format!("spoken-text-{id}")).unwrap().0;
+                assert!(
+                    tx >= x && ty >= y && tx + tw <= x + width + 0.5 && ty + th <= y + height + 0.5
+                );
+                assert!(x >= 0. && y >= 0. && x + width <= w + 0.5 && y + height <= h - 41.);
+            }
+            assert!(rt.presented("caption-4").is_none());
+        }
+    }
     #[test]
     fn late_evidence_has_an_origin_but_never_moves_the_history_reader() {
         let mut f = Feed::default();
@@ -780,6 +1352,7 @@ mod tests {
         for (width, count) in [(360., 1), (630., 2), (970., 3)] {
             let mut s = State::default();
             demo_tick(&mut s, 14.4);
+            s.brain_ui.captions.history = true;
             let mut rt = rune::Runtime::new(s, scene, (width, 600.), rune::Env::new(true, 1.));
             rt.frame(0.);
             let mut prev = 0.;

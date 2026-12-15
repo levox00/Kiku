@@ -411,7 +411,9 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
     if sync {
         s.brain_ui.graph_signature = Some(signature);
         let data = s.brain.graph().data();
-        changed = s.brain_ui.view.sync(&data);
+        let incoming = captions::new_memories(s, &data);
+        changed |= s.brain_ui.view.sync(&data);
+        captions::prepare(s, incoming);
         s.brain_ui.node_colors = graph_node_colors(&s.brain_ui.view);
         // A callback can remove the last member and thus its whole branch.
         // Walk up to a surviving parent without keeping old detail text.
@@ -435,6 +437,7 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
             }
         }
     }
+    changed |= captions::advance(s);
     if (sync || search_changed) && s.brain_ui.link.as_ref().is_some_and(|link| {
         !s.brain_ui.view.edges.iter().any(|e| link.matches(e) && s.brain_ui.view.edge_alpha(e) > 0.15)
     }) {
@@ -472,7 +475,7 @@ pub fn tick(s: &mut State, now: f64, tx: &mut Tx, active: bool) -> bool {
     // Follow new memories is opt-in: the camera never moves by itself otherwise.
     if changed && s.brain_ui.follow_new && s.brain_ui.canvas[0] > 1.0 {
         if let Some(id) = s.brain_ui.view.last_added.clone() {
-            s.brain_ui.view.center_on_node(&id, s.brain_ui.canvas);
+            if !s.brain_ui.view.deferred.contains(&id) { s.brain_ui.view.center_on_node(&id, s.brain_ui.canvas); }
         }
     }
     if reduced {
@@ -1295,7 +1298,7 @@ fn graph_area(s: &State, view: [f32; 2], overlay: bool, system_reduced_motion: b
     if engine.display.grid {
         area = area.child(el().key("brain-grid").absolute(0.0, 0.0).w_full().h_full().shader(grid_shader(camera, spot, tint)));
     }
-    let (label_overlay, hover_labeled) = label_layer(s, view, &labels, &visible);
+    let (label_overlay, hover_labeled) = label_layer(s, view, &labels, &visible, motion);
     area = area
         .child(el().absolute(0.0, 0.0).w_full().h_full().shape_with(shape))
         .child(reflections)
@@ -1710,7 +1713,7 @@ impl LabelSpace {
     }
 }
 
-fn label_layer(s: &State, view: [f32; 2], ids: &[usize], visible: &[usize]) -> (El, bool) {
+fn label_layer(s: &State, view: [f32; 2], ids: &[usize], visible: &[usize], motion:bool) -> (El, bool) {
     let engine = &s.brain_ui.view;
     let camera = engine.camera_at(view);
     let mut hover_labeled = false;
@@ -1727,8 +1730,10 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize], visible: &[usize]) -> (
         let r = radius + if compact { 1.0 } else { 3.0 };
         placed.reserve([at[0] - r, at[1] - r, 2.0 * r, 2.0 * r]);
     }
+    let (bubbles,named)=captions::bubbles(s,view,&mut placed,motion);
     for &i in ids {
         let node = &engine.nodes[i];
+        if named.contains(&node.id) {continue}
         if s.brain_ui.memory_focus.as_deref() == Some(node.id.as_str()) { continue; }
         let screen = camera.screen(node.pos);
         if screen[0] < 0.0 || screen[0] > view[0] || screen[1] < 0.0 || screen[1] > view[1] { continue; }
@@ -1774,7 +1779,7 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize], visible: &[usize]) -> (
         hover_labeled |= engine.hover.as_deref() == Some(&node.id);
         let cap = if category_level && node.kind == NodeKind::Memory { 160 } else { 40 };
         let name = if node.kind==NodeKind::Topic && node.id.starts_with("folder:") {
-            format!("{} · {}", node.label, node.weight)
+            format!("{} · {}", node.label, s.brain_ui.captions.folder_count(&node.id, node.weight))
         } else if category_level && node.kind==NodeKind::Memory && node.status=="review" {
             format!("In review · {}", node.label)
         } else { graph_label(&node.label, node.kind) };
@@ -1786,7 +1791,7 @@ fn label_layer(s: &State, view: [f32; 2], ids: &[usize], visible: &[usize]) -> (
                     .px(3.0).radius(4.0).fill(base().alpha(0.82))),
         );
     }
-    (layer, hover_labeled)
+    (layer.child(bubbles), hover_labeled)
 }
 
 /// Rune's line box for Inter is 1.25 em.

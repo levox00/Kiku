@@ -278,15 +278,17 @@ The **Brain** summary shows people, memories and items in review, along with sel
 
 ### Live captions
 
-Open **Brain** during a Discord or local microphone call. Captions appear below the graph. Use **Earlier captions** to read recent turns, **Latest captions** to resume following the call and **Hide captions** to give the graph more space. The controls affect the display only. Scroll within a long caption to read the rest.
+Open **Brain** during a Discord or local microphone call. Captions fade in under the speaker’s name in the graph. They stay visible while the recognizer updates the text and for three seconds after the final result. For Kiku, the three seconds start after the last audio reaches playback. Reduced motion skips the fades.
 
-- **Speaking** marks an onset reported by the recognizer. **Live** text can change until the recognizer finishes. Final-only recognizers provide the completed line. An audio-only backend without recognition cannot provide user captions.
+Select the up arrow beside **CC** to open transcript history below the graph. Use **Earlier captions** to read recent turns and **Latest captions** to return to the newest. Scroll inside a long history entry to read the full text. **CC** hides or shows captions without changing the call.
+
+- A waveform next to the name marks speech in progress. Live text can change until the recognizer finishes. Final-only recognizers provide the completed line. An audio-only backend without recognition cannot provide user captions.
 - **Voice** shows a Cascade sentence or clause when its first audio reaches the output queue's playback marker. An interruption can cut off the rest of the displayed sentence. Direct speech-to-speech audio without a text track has no assistant captions.
 - **Brain available** means a recent read check succeeded for the latest speaker and the current audience. **Recall restricted** indicates that the full group cannot use this scope. **Brain unavailable** means the service check failed. A successful read says nothing about whether a particular fact was found or the extraction model is running.
-- A thread appears only for a matching transcript ID, speaker and active memory permission. It follows the visible graph branch when one exists. For a profile outside the inspected scope, it ends at the speaker and shows a category. **In review** means the proposal is awaiting approval. With reduced motion the link appears without traveling.
+- A thread appears only for a matching transcript ID, speaker and active memory permission. It follows the visible graph branch when one exists. A new point, its label and its connection appear together when the thread reaches the destination. Existing points stay visible when a speaker adds evidence. For a profile outside the inspected scope, it ends at the speaker and shows a category. **In review** means the proposal is awaiting approval. With reduced motion the link appears without traveling.
 - Tell participants before enabling recognition. The local view holds up to 40 recent turns for about two minutes per call. Leaving the call clears the view. Brain evidence storage and optional channel debugging have their own settings. Hiding captions does not disable either.
 
-[Watch the synthetic Studio demo](https://github.com/levox00/Kiku/releases/download/v0.50.0/Kiku-Brain-Live.mp4). The timeline and memories in this silent recording are staged. To reproduce it with a debug build, run the following command from the project root.
+[Watch the synthetic Studio demo](https://github.com/levox00/Kiku/releases/download/v0.50.1/Kiku-Brain-Captions.mp4). The timeline and memories in this silent recording are staged. To reproduce it with a debug build, run the following command from the project root.
 
 ```powershell
 .\control\target\debug\kiku-studio.exe --scene brain-live --size 1440x1010 --scale 1 --video brain-live.mp4 --fps 30 --duration 18

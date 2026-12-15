@@ -29,7 +29,10 @@ export function createVoicePlayout(session, onError, onFrame){
       const result=session.output.takeFrame();
       session.audio.pulls=(session.audio.pulls??0)+1;
       if(result.kind==='underrun')session.audio.underrunFrames++;
-      if(result.kind==='audio'&&result.rms>=AUDIBLE_RMS&&!session.audio.firstAt)session.audio.firstAt=Date.now();
+      if(result.kind==='audio'&&result.rms>=AUDIBLE_RMS){
+        session.lastOutput=Date.now();
+        session.audio.firstAt ||= session.lastOutput;
+      }
       const packet=Buffer.from(session.encoder.encode(upsample(result.frame),960));
       onFrame?.(result,packet);
       this.push(packet);

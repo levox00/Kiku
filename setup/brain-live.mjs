@@ -57,7 +57,7 @@ export function brainLive({current,client,scopeFor,defaultScope,audience,grantFo
       if(prev)s.rows.splice(s.rows.indexOf(prev),1);
       return;
     }
-    const row=prev??{id:++s.seq,userId,streamId};
+    const row=prev??{id:++s.seq,userId,streamId,began:now()};
     const name=clean(call.mics.get(userId)?.name||seg.name,64)||'Speaker';
     Object.assign(row,{text,partial,name,key:key||row.key,externalId:seg.externalId,at:now()});
     if(!prev)s.rows.push(row);
@@ -148,8 +148,12 @@ export function brainLive({current,client,scopeFor,defaultScope,audience,grantFo
       }).finally(()=>{s.busy=false;s.next=s.key===key?now()+3500:0});
     }
     const home=defaultScope();
+    // Both output queues timestamp actual playback. Keep only the latest
+    // assistant segment visible while audio drains, including long replies.
+    const lastBot=s.rows.findLast(r=>r.bot),stamp=now();
     const rows=s.rows.map(r=>({id:r.id,name:r.name,text:r.text,bot:!!r.bot,partial:!!r.partial,
-      person:r.bot?'self':'person:'+r.userId,age:Math.max(0,now()-r.at)}));
+      person:r.bot?'self':'person:'+r.userId,sinceStart:Math.max(0,stamp-(r.began??r.at)),
+      age:Math.max(0,stamp-(r===lastBot?Math.max(r.at,call.lastOutput??0):r.at))}));
     return {active:true,id:s.id,access:s.access,asr:!!current().asr.enabled,rows,
       links:s.links.map(l=>({id:l.id,row:l.row.id,category:l.category,review:l.review,
         node:l.watch.scope===home?'memory:'+l.memory:''}))};

@@ -102,3 +102,20 @@ test('an unrelated proposal or a grant revoked in flight cannot attach to a capt
   await tick();
   assert.deepEqual(feed.read().links,[]);
 });
+
+test('caption age follows the final ASR update and the last played audio, not generation time',()=>{
+  const {feed,a,call,advance}=fixture();
+  feed.input(a,true);
+  advance(6000);
+  feed.input(a);
+  feed.spoke('First sentence.');
+  advance(2000);
+  feed.spoke('Long second sentence.');
+  advance(7000);
+  call.lastOutput=15000;
+  const rows=feed.read().rows;
+  assert.deepEqual(rows.map(r=>r.sinceStart),[15000,9000,7000]);
+  assert.deepEqual(rows.map(r=>r.age),[9000,9000,0]);
+  advance(3400);
+  assert.equal(feed.read().rows.at(-1).age,3400);
+});
