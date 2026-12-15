@@ -83,7 +83,7 @@ Authenticated POST requests to `/api/waifu/drive` return only `inCall`, `mouth` 
 | GET | `/api/memory/stats` | Memory counts, bond, mood, personality summary | [ ] |
 | GET, POST | `/api/personality` | Read personality or update mode, stable traits and mood | [x] |
 | POST | `/api/conversation` | Authenticated `fetch`, `use` or `local`. Activation requires a fetched provider/model pair and an idle session. GET `/api/models` includes the active route without credentials. | [x] |
-| POST | `/api/personality/improve` | Authenticated local rewrite of `{text}` while idle. Returns `{ok,text,model}` or `{ok:false,code,error}` without saving | [x] |
+| POST | `/api/personality/improve` | Authenticated rewrite of `{text,modelKey}` while idle. Use `personaModel.key` from `GET /api/models`. The host checks it against the current selection before sending the draft to that model. Returns `{ok,text,model}` or `{ok:false,code,error}` without saving | [x] |
 | GET | `/api/log` | Tail of `data/run.log` (bounded, no secrets) | [x] |
 | POST | `/api/bot/restart` | Restart the host (explicit confirmation) | [ ] |
 

@@ -119,7 +119,7 @@ Under **Models → Conversation API**, choose a provider, fetch its catalog, and
 
 ### Persona prompt
 
-**Personality → Character** starts with a [plain-text prompt](../../docs/STUDIO.md#persona-prompt). **Improve with local AI** shows a separate suggestion. **Use suggestion** changes the editor, **Discard** dismisses the suggestion and **Save personality** writes the profile. A missing model warning points to **Models → Conversation**. Manual editing stays available. A late reply cannot replace a changed draft.
+**Personality → Character** starts with a [plain-text prompt](../../docs/STUDIO.md#persona-prompt). **Improve prompt** shows the selected conversation model alongside the action. With a provider selected, the editor explains what will leave the computer before you click. A separate suggestion appears below the original draft. **Use suggestion** changes the editor, **Discard** dismisses the suggestion and **Save personality** writes the profile. A missing model warning points to **Models → Conversation**. Manual editing stays available. A late reply cannot replace a changed draft.
 
 ### Server profile
 

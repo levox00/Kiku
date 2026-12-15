@@ -632,6 +632,7 @@ fn refresh_models(st: &mut State) {
     match bridge::get("/api/models") {
         Ok(v) => {
             st.conversation.status = v["conversation"].clone();
+            st.conversation.persona_model = v["personaModel"].clone();
             st.models_valid = v["models"].is_array();
             let rows = v["models"].as_array().cloned().unwrap_or_default();
             st.models = rows.iter().filter_map(|m| {

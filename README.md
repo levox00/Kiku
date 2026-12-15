@@ -61,7 +61,7 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 For hosted replies, open [Models → Conversation API](docs/STUDIO.md#conversation-api). Choose **9Router** to browse the models on your local gateway, including TokenRouter DeepSeek Free when available. You can also use OpenRouter directly. Where supported, set **Thinking** for the selected route. Studio remembers the choice per model and provider. **Use API model** sends conversation text and relevant memory context to the selected provider. Local models remain the default on new installations.
 
-Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3**. In **Voices**, describe a voice or choose **Reference audio** to import an authorized 1–30 second recording. Both audio pickers detect the format and convert a local copy for the selected model. Examples include WAV, MP3, FLAC, M4A, Opus, WMA and audio-only WebM. [Voice requirements](control/docs/TTS.md) · [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades)
+Native Nemotron listens to one speaker in English or German. For several microphones, choose **Parakeet v3** in **Models → Speech recognition**. Q8_0 uses a smaller file (668 MB). F16 provides 16-bit weights (1.26 GB). In **Voices**, describe a voice or choose **Reference audio** to import an authorized 1–30 second recording. Both audio pickers detect the format and convert a local copy for the selected model. Examples include WAV, MP3, FLAC, M4A, Opus, WMA and audio-only WebM. [Voice requirements](control/docs/TTS.md) · [Model settings and upgrades](control/docs/MODELS.md#kiku-nerve-and-upgrades)
 
 **During a Discord call**, open **Loaded models** to unload a worker and free memory. Choose **Resume models** for paused Cascade stages or load a compatible replacement in **Models**. Switching interrupts the current reply and keeps the call connected. [See the controls](docs/STUDIO.md#change-models-during-a-call).
 
@@ -167,7 +167,7 @@ In **Models → Conversation → Mixture of Experts**, choose a family and compa
 
 The [Rust gateway](bot/README.md) handles all bundled Discord connections and reconnects. Studio keeps the same slash commands, moderation, voice playback and call controls. The installer includes the gateway. The previous default is archived on [legacy/javascript-bot](https://github.com/levox00/Kiku/tree/legacy/javascript-bot).
 
-Describe how Kiku should speak in [Personality → Character](docs/STUDIO.md#persona-prompt). Save your own words or ask an installed Conversation model for a local rewrite. You can compare the suggestion with your draft before saving.
+Describe how Kiku should speak in [Personality → Character](docs/STUDIO.md#persona-prompt). The model next to **Improve prompt** rewrites your draft. If you select an API, the provider receives the draft and editing instructions when you click. Compare the suggestion before saving. To edit a Discord character’s biography, open `/character` in that server.
 
 Give the bot a different name and picture in each server under [Personality → Server profile](docs/STUDIO.md#server-profile). Turn on **Use Discord name in conversations** to have the bot introduce itself by that server’s nickname and respond to it in calls. You can keep the same character and voice across servers.
 

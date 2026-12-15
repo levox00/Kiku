@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, rmdirSync, unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {improvePersona, editorModel} from '../src/persona-editor.js';
+import {Cascade} from '../src/cascade.js';
+import {ConversationApi} from '../src/conversation-api.js';
+import {improvePersona, editorModel, personaTarget} from '../src/persona-editor.js';
 import {Store} from '../src/store.js';
 import {applyPersonality, revertPersonality, personalityView} from '../src/control-api.js';
 import {characterOptions} from '../src/haru.js';
@@ -34,8 +36,8 @@ test('missing weights and invalid drafts never start inference',async()=>{
   assert.equal(calls,0);
 });
 
-test('an owned local conversation worker takes precedence and receives only the draft',async()=>{
-  const pool = models([id,other],other);
+test('the selected local conversation worker receives only the draft',async()=>{
+  const pool = models([id,other],id);
   const draft = 'locker, aber höflich';
   const result = await improvePersona(pool,draft,{
     request:async(url,opts)=>{
@@ -49,23 +51,23 @@ test('an owned local conversation worker takes precedence and receives only the 
       return completion('<think>not a prompt</think> Sprich locker und höflich.');
     },
   });
-  assert.equal(editorModel(pool).id,other);
+  assert.equal(editorModel(pool).id,id);
   assert.deepEqual(result,{ok:true,text:'Sprich locker und höflich.',model:editorModel(pool).label});
   assert.equal(pool.selected.dialog,id);
 });
 
-test('cold drafts can use another installed model without changing selection',async()=>{
-  const pool = models([other],null);
+test('cold drafts use only the selected model even when another model is running',async()=>{
+  const pool = models([id,other],other);
   const result = await improvePersona(pool,'short replies',{
     temporary:async(original,model,run)=>{
       assert.equal(original,pool);
-      assert.equal(model.id,other);
-      return run(models([other],other));
+      assert.equal(model.id,id);
+      return run(models([id],id));
     },
     request:async()=>completion('Keep replies short.'),
   });
   assert.equal(result.ok,true);
-  assert.equal(pool.running.size,0);
+  assert.equal(pool.running.get("dialog").id,other);
   assert.equal(pool.selected.dialog,id);
 });
 
@@ -106,4 +108,62 @@ test('saved prompt reaches microphone and Discord calls without modifying user p
   const [last] = personalityView(store).history;
   revertPersonality(store,last.id);
   assert.equal(store.voicePrefs('3:4').stable.traits,'Keep replies short.');
+});
+
+test('missing selection never falls back to another installed worker',async()=>{
+  const pool=models([other],other);
+  assert.equal((await improvePersona(pool,'brief')).code,'no-model');
+  assert.equal(personaTarget(pool).missing,true);
+});
+
+test('API rewrites pin the displayed model and send only editing instructions and draft',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'kiku-editor-api-'));
+  t.after(()=>rmdirSync(dir));
+  const api=new ConversationApi({dataDir:dir,routerKey:'router-test',openRouterKey:'direct-test'});
+  const calls=[];
+  const cascade=new Cascade({fetchImpl:async(url,opts)=>{
+    calls.push({url,opts,body:JSON.parse(opts.body)});
+    return completion('Be concise.');
+  }});
+  const options={cascade,conversationApi:api};
+  for(const provider of ['9router','openrouter']){
+    api.active={provider,model:'demo/selected',thinking:'off'};
+    const target=personaTarget(null,options);
+    assert.ok(target.external);
+    assert.match(target.label,/demo\/selected/);
+    assert.doesNotMatch(JSON.stringify(target),/-test/);
+    const before=calls.length;
+    for(const expected of [undefined,'local:stale',target.key+'other']){
+      assert.equal((await improvePersona(null,'brief',{...options,expected})).code,'changed');
+    }
+    assert.equal(calls.length,before);
+    const result=await improvePersona(null,'brief',{...options,expected:target.key});
+    assert.deepEqual(result,{ok:true,model:target.label,text:'Be concise.'});
+    const {url,opts,body}=calls.at(-1);
+    assert.equal(url,api.route().url);
+    assert.equal(opts.headers.authorization,'Bearer '+api.route().apiKey);
+    assert.equal(body.model,provider==='9router' ? api.active.model+'(none)' : api.active.model);
+    assert.equal(body.stream,false);
+    assert.equal(body.messages.length,2);
+    assert.deepEqual(body.messages[1],{role:'user',content:'brief'});
+    assert.equal(body.messages[0].role,'system');
+    assert.equal(opts.redirect,'error');
+  }
+  api.replaceApiKey('api-openrouter','');
+  const expected=personaTarget(null,options).key;
+  assert.equal((await improvePersona(null,'brief',{...options,expected})).code,'unavailable');
+  assert.equal(calls.length,2);
+});
+
+test('a shared Lab selection uses the verified voice worker',async()=>{
+  const voices={worker:{},labInfo:()=>({revision:'1',label:'Example'}),labChat:async(worker,role,body)=>{
+    assert.equal(worker,voices.worker);
+    assert.equal(role,'dialog');
+    assert.equal(body.messages[1].content,'friendly');
+    return 'Be kind.';
+  }};
+  const labBackbone={active:role=>role==='dialog',voices};
+  const target=personaTarget(null,{labBackbone});
+  assert.deepEqual(await improvePersona(null,'friendly',{labBackbone,expected:target.key}),
+    {ok:true,model:'Example · Shared',text:'Be kind.'});
 });

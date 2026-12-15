@@ -65,9 +65,11 @@ Der Anbieter erhält Gesprächsinhalte, Namen und relevante Erinnerungen. Das gi
 
 ## Persönlichkeit
 
-Unter **Personality → Character → Persona prompt** kannst du Stichpunkte direkt mit **Save personality** speichern. **Improve with local AI** erstellt bei Leerlauf einen Vorschlag. **Use suggestion** übernimmt ihn zum Bearbeiten, **Discard** verwirft ihn. Erst beim Speichern ändert sich das Profil.
+Unter **Personality → Character → Persona prompt** kannst du Stichpunkte direkt mit **Save personality** speichern. **Improve prompt** zeigt daneben das gewählte Gesprächsmodell und erstellt bei Leerlauf einen Vorschlag. **Use suggestion** übernimmt ihn zum Bearbeiten, **Discard** verwirft ihn. Erst beim Speichern ändert sich das Profil.
 
-Für die Überarbeitung verwendet Kiku ein geladenes lokales Gesprächsmodell oder lädt vorübergehend ein installiertes Modell auf der CPU. Fehlt ein Modell, zeigt Kiku einen Hinweis auf **Models → Conversation**. Die manuelle Eingabe bleibt verfügbar. Der gespeicherte Text gilt als Standard für Mikrofon und Discord. Eigene Vorgaben im Profil einer Person haben Vorrang.
+Für die Überarbeitung verwendet Kiku das ausgewählte Gesprächsmodell. Ein installiertes lokales Modell kann vorübergehend auf der CPU starten. Bei einer API-Auswahl erhält der Anbieter nach dem Klick den Entwurf und die Anweisung zur Überarbeitung. Dabei können Kosten entstehen. Fehlt ein Modell, zeigt Kiku einen Hinweis auf **Models → Conversation**. Die manuelle Eingabe bleibt verfügbar. Der gespeicherte Text gilt als Standard für Mikrofon und Discord. Eigene Vorgaben im Profil einer Person haben Vorrang.
+
+Die Beschreibung einer Discord-Figur ergänzt die Vorgaben. Öffne auf dem betreffenden Server **`/character` → Open saved profile**, wähle das aktive Profil und dann **Profile actions → Edit profile fields → Description**.
 
 ## Gesprächsdiagnose
 
@@ -148,7 +150,7 @@ Mit **Qwen3.5 4B Q6_K** kann Cascade den Dialog bei kurzen Sprechpausen
 vorbereiten. Die experimentelle Option nutzt lokale Modelle und das
 Cohere-Profil. [Dialogentwurf aktivieren](control/docs/ASR-SIDECHANNEL.md#experimental-local-dialogue-draft)
 
-- Die native Nemotron-Variante erzeugt während des Sprechens Zwischenergebnisse. Kiku kann damit im Einzelgespräch die erste Antwort vorbereiten. Für Parakeet TDT 0.6B v3, Nemotron 3.5 ASR 0.6B und Qwen3-ASR 0.6B oder 1.7B in Q8 verwendet Kiku speech.cpp.
+- Die native Nemotron-Variante erzeugt während des Sprechens Zwischenergebnisse. Kiku kann damit im Einzelgespräch die erste Antwort vorbereiten. Für Parakeet TDT 0.6B v3 stehen unter **Models → Speech recognition** die Varianten Q8_0 (668 MB) und F16 (1,26 GB) zur Wahl. Beide verwenden speech.cpp auf der CPU, ebenso wie Nemotron 3.5 ASR 0.6B und Qwen3-ASR 0.6B oder 1.7B in Q8.
 - Für den Dialog bietet Kiku neben Qwen3 0.6B FP32 auch Qwen3.5 4B Q6_K / Q8_0, Qwen3.5 9B Q4_K_M, Qwen3 4B Instruct 2507, Gemma 3 4B IT, Ministral 3 3B Instruct und Qwen3.5 4B Heretic über llama.cpp an. Die Ergebnisse variieren je nach Modell und Backend.
 - Brain: Qwen3.5 2B Q6_K / Q8_0, Qwen3.5 0.8B, Qwen3 1.7B und 0.6B, Gemma 3 1B IT und SmolLM3 3B via llama.cpp und CPU. Nur Qwen3.5 2B Q6 wurde bisher mit echten Gewichten getestet. Der Brain-Dienst verarbeitet neue Transkripte zeitversetzt und speichert Vorschläge zunächst zur Prüfung.
 - Neben VoxCPM2 stehen Qwen3-TTS Base 0.6B / 1.7B (Referenzaufnahme plus Transkript), lokale Piper-Stimmen, ZipVoice und MOSS zur Wahl, sofern deren jeweilige Dateien und Laufzeiten installiert sind. Qwen unterstützt laut [offiziellem Modellprojekt](https://github.com/QwenLM/Qwen3-TTS) mehrere Sprachen; die aktuelle App-Auswahl umfasst unter anderem Deutsch und Englisch. Die vorhandene deutsche Piper-Stimme Thorsten und englische Piper-Stimmen sind separat auswählbar. Eine explizit eingestellte Sprache muss zur Stimme passen; bei Auto hängt die Ausgabe von der gewählten Stimme ab. Qwen bevorzugt die GPU und fällt bei zu wenig freiem VRAM auf CPU zurück. Die deutsche Piper-Ausgabe wurde isoliert mit synthetischem Text geprüft; die mehrsprachige Qwen-Laufzeit und ein Discord-Call wurden für diese Änderung noch nicht real getestet.

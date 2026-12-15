@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 pub(super) struct Form {
     pub open: bool,
     pub status: Value,
+    pub persona_model: Value,
     provider: String,
     models: Vec<String>,
     search: TextEdit,

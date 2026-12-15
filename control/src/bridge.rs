@@ -208,13 +208,13 @@ pub(super) fn conversation(body:&serde_json::Value)->Result<serde_json::Value,St
     request_at(&endpoint(),"POST","/api/conversation",Some(&body.to_string()),Some(&token()?),Duration::from_secs(22))
 }
 
-pub(super) fn improve_persona(text: &str) -> Result<serde_json::Value, String> {
+pub(super) fn improve_persona(text: &str, model_key: &str) -> Result<serde_json::Value, String> {
     let base = endpoint();
     let host = base.trim_start_matches("http://").trim_end_matches('/');
     let local = host.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip().is_loopback())
         || host.strip_prefix("localhost:").is_some_and(|port| port.parse::<u16>().is_ok());
     if !local { return Err("Connect Studio to a local bridge to improve this prompt.".into()); }
-    let body = serde_json::json!({"text": text}).to_string();
+    let body = serde_json::json!({"text": text, "modelKey": model_key}).to_string();
     request_at(&base, "POST", "/api/personality/improve", Some(&body), Some(&token()?), Duration::from_secs(225))
 }
 

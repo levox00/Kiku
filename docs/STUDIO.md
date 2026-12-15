@@ -328,7 +328,7 @@ Use **Save thinking** to update the active model while idle. Studio remembers th
 > [!IMPORTANT]
 > A local gateway can forward text to external services. This includes dialogue, participant names, personality instructions, relevant Brain facts and tool context. The same applies to the transcript in Voice speed test. Check the provider's terms and the consent of participants before using this in a call. Kiku does not switch providers on a request failure. Gateway routing rules still apply.
 
-Model support for streaming and structured replies varies. A configured SOV-Omni or external dialogue endpoint takes precedence. The persona editor continues to use only installed local models. The screenshot uses a small synthetic catalog. See the [isolated conversation checks](CONVERSATION-API.md) for what was tested.
+Model support for streaming and structured replies varies. A configured SOV-Omni or external dialogue endpoint takes precedence. The [persona editor](#persona-prompt) shows the current conversation route, including the provider when one is selected. The screenshot uses a small synthetic catalog. See the [isolated conversation checks](CONVERSATION-API.md) for what was tested.
 
 ### Speech APIs
 
@@ -598,12 +598,14 @@ video. Right-clicking a name in the inspector opens the picker directly.
 Open **Personality → Character** and type a few notes under **Persona prompt**. For example, try “friendly, a little sarcastic, short replies, no jokes when things get serious.” The counter uses the existing 350-unit traits limit. Some emoji take two units.
 
 - Select **Save personality** to keep your own wording. This works without a downloaded model.
-- For a second draft, select **Improve with local AI** while no call or model job is running. Compare the suggestion with your original. **Use suggestion** puts it into the editor for further changes. **Discard** keeps the original. Only **Save personality** updates the saved profile.
-- If no local model is installed, download one in **Models → Conversation**. The editor reuses the running Kiku Conversation model or temporarily loads the selected installed model on CPU. If the selection is unavailable, it uses the smallest installed Conversation model. The suggestion names the model. The editor sends only the draft and rewriting instructions to the local worker. It never uses an external provider.
+- For a second draft, check the model shown beside **Improve prompt** and click the button while no call or model job is running. Compare the suggestion with your original. **Use suggestion** puts it into the editor for further changes. **Discard** keeps the original. Only **Save personality** updates the saved profile.
+- Choose a model under **Models → Conversation**. The editor uses the selected local model, starting a temporary CPU worker if needed. A verified shared Lab model can also handle the draft. If the selection changes or is unavailable, check the selection and retry. Manual editing stays available.
+- With an API or configured endpoint selected, clicking **Improve prompt** sends the draft and editing instructions to that endpoint. Provider charges may apply. The editor leaves call history, Brain memories and separate character descriptions out of the request. Provider routing was tested with simulated responses.
+- A Discord character can supply a separate biography. In that server, run `/character`, choose **Open saved profile**, select the active character and open **Profile actions → Edit profile fields → Description**. Edit or clear the text there.
 
 The prompt uses the existing stable traits field. It supplies the default for local microphone and Discord voice sessions. A speaker's explicit traits take precedence. Clear the prompt and save to remove the default, or use **History → Revert** to restore an earlier personality.
 
-[![Persona prompt with the original notes, a sample suggestion and the options to use or discard it](media/kiku-personality.png)](media/kiku-personality.png)
+[![Persona prompt with Qwen3.5 4B selected, a sample suggestion and directions for editing a Discord character](media/kiku-personality.png)](media/kiku-personality.png)
 
 The screenshot uses synthetic examples. Local generation was tested with German and English notes on Qwen3.5 4B Q6_K. Profile persistence and voice prompt assembly were checked with an isolated database, without a live call.
 

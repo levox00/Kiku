@@ -68,13 +68,23 @@ impl PersonalityForm {
             }
             Ok((
                 proposed.to_owned(),
-                v["model"].as_str().unwrap_or("Local model").to_owned(),
+                v["model"].as_str().unwrap_or("Conversation model").to_owned(),
             ))
         }));
     }
 }
 
+fn selection(s: &State) -> Option<(&str, &str)> {
+    let model = &s.conversation.persona_model;
+    if !s.models_valid || model["missing"] == true {
+        return None;
+    }
+    Some((model["key"].as_str()?, model["label"].as_str()?))
+}
+
 fn improve(s: &mut State) {
+    let Some((key, _)) = selection(s) else { return };
+    let key = key.to_owned();
     let form = &mut s.personality;
     let source = form.prompt().to_owned();
     if s.brain_ui.dev
@@ -87,7 +97,7 @@ fn improve(s: &mut State) {
     let input = source.clone();
     form.rewrite = Rewrite {
         source,
-        job: Some(std::thread::spawn(move || bridge::improve_persona(&input))),
+        job: Some(std::thread::spawn(move || bridge::improve_persona(&input, &key))),
         result: None,
     };
 }
@@ -107,7 +117,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .take()
         .unwrap()
         .join()
-        .unwrap_or_else(|_| Err("The local model stopped responding. Try again.".into()));
+        .unwrap_or_else(|_| Err("The conversation model stopped responding. Try again.".into()));
     form.receive(reply);
     true
 }
@@ -181,19 +191,32 @@ pub(super) fn editor(s: &State) -> El {
     let rewrite = &form.rewrite;
     let count = form.prompt().encode_utf16().count();
     let busy = rewrite.job.is_some();
+    let target = &s.conversation.persona_model;
+    let selected = selection(s);
+    let hint = if !s.models_valid {
+        "Connect Studio to see the selected conversation model."
+    } else if selected.is_none() {
+        "Choose an available model in Models → Conversation to improve this prompt."
+    } else if target["external"] == true {
+        "Improving sends the draft and editing instructions to this provider. Charges may apply."
+    } else {
+        "Suggestions use the selected conversation model on this computer."
+    };
     let mut body = col().w_full().gap(10.)
-        .child(text("Describe how Kiku should act and speak. You can save your own words or ask a local model for a suggestion.")
+        .child(text("Describe how Kiku should act and speak.")
             .font(type_::BODY).color(muted()).w_full().wrap_anywhere())
         .child(el().w_full().h(84.).padding(10.).radius(8.).fill(panel()).border(1.,line())
             .child(text_input(&form.fields[0].1, type_::BODY).key("trait-traits").label("Persona prompt")
                 .placeholder("Be warm and playful. Keep answers short and give me time to think.", dim())
                 .color(ink()).w_full().h_full().wrap_anywhere()
                 .on_edit(|st: &mut State| &mut st.personality.fields[0].1)))
-        .child(row().w_full().center().gap(8.).flex_wrap()
-            .child(model_action_button(s,"persona-improve",if busy {"Improving locally…"} else {"Improve with local AI"},
-                !busy && count <= LIMIT && !form.prompt().trim().is_empty(), improve))
-            .child(el().grow(1.))
-            .child(text(format!("{count} / {LIMIT}")).font(type_::LABEL).color(muted())));
+        .child(row().w_full().center().gap(8.)
+            .child(model_action_button(s,"persona-improve",if busy {"Improving…"} else {"Improve prompt"},
+                selected.is_some() && !busy && count <= LIMIT && !form.prompt().trim().is_empty(), improve))
+            .child(text(if s.models_valid { target["label"].as_str().unwrap_or("No model selected") } else { "Offline" }.to_owned())
+                .key("persona-model").font(type_::LABEL).color(ink()).grow(1.).min_w(0.).wrap_anywhere())
+            .child(text(format!("{count} / {LIMIT}")).font(type_::LABEL).color(muted())))
+        .child(text(hint).font(type_::LABEL).color(muted()).w_full().wrap_anywhere());
     if count > LIMIT {
         body = body.child(
             warning("Shorten the prompt to 350 characters before saving.")
@@ -251,12 +274,16 @@ pub(super) fn editor(s: &State) -> El {
             ),
         };
     }
-    card(s, "PERSONA PROMPT", body.child(save_row(s, "save-persona")))
+    let profile_help = text("Discord character descriptions are separate. In Discord, open /character → Open saved profile → Profile actions → Edit profile fields → Description.")
+        .key("persona-profile-help").font(type_::LABEL).color(muted()).w_full().wrap_anywhere();
+    card(s, "PERSONA PROMPT", body.child(save_row(s, "save-persona")).child(profile_help))
 }
 
 pub(super) fn preview(s: &mut State) {
     seed_workspace(s);
     s.tab = Tab::Personality;
+    s.models_valid = true;
+    s.conversation.persona_model = json!({"key":"local:demo","label":"Qwen3.5 4B"});
     let form = &mut s.personality;
     form.loaded = true;
     form.fields[0].1 =
@@ -268,6 +295,28 @@ pub(super) fn preview(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_follows_active_provider_and_never_uses_a_stale_or_missing_model() {
+        let mut s = State::default();
+        preview(&mut s);
+        let label = format!("9Router · demo/{}", "long-model-name".repeat(10));
+        s.conversation.persona_model = json!({"key":"api:9router:demo","label":label,"external":true});
+        assert_eq!(selection(&s), Some(("api:9router:demo", label.as_str())));
+        let mut rt = rune::Runtime::new(s, view, (420., 1050.), rune::Env::new(true, 1.));
+        rt.frame(0.);
+        for key in ["persona-model", "persona-improve", "persona-profile-help"] {
+            let [x, _, w, _] = rt.presented(key).expect(key).0;
+            assert!(x >= 0. && w > 0. && x + w <= 421., "{key} at {x} + {w}");
+        }
+        rt.update(|st, _| st.models_valid = false);
+        assert!(selection(&rt.state).is_none());
+        rt.update(|st, _| {
+            st.models_valid = true;
+            st.conversation.persona_model = json!({"key":"local:test","label":"Test","missing":true});
+        });
+        assert!(selection(&rt.state).is_none());
+    }
 
     #[test]
     fn simple_edits_only_patch_changed_fields_and_keep_undo() {
@@ -336,6 +385,7 @@ mod tests {
             for key in [
                 "trait-traits",
                 "persona-improve",
+                "persona-model",
                 "persona-suggestion",
                 "persona-discard",
                 "persona-accept",

@@ -14,10 +14,29 @@ const failure = (code, error) => ({ok:false, code, error});
 const reserved = /<\||<\/?(?:think(?:ing)?|reasoning|analysis|tool_call)\b|\x00/i;
 
 export function editorModel(models) {
-  const available = TEXT_MODELS.filter(m => m.role === 'dialog' && models.installed(m));
-  return available.find(m => m.id === models.running.get('dialog')?.id)
-      ?? available.find(m => m.id === models.selected.dialog)
-      ?? available.sort((a,b) => a.files[0].size - b.files[0].size)[0];
+  const selected = models.selected.dialog;
+  return TEXT_MODELS.find(m => m.role === 'dialog' && m.id === selected);
+}
+
+// Return only public selection metadata. Never accept a URL, key or model
+// override from the editor. Recheck the selection before sending the draft.
+export function personaTarget(models, {conversationApi, labBackbone, cascade} = {}) {
+  if (conversationApi?.active) {
+    const {provider,model} = conversationApi.active;
+    const label = (provider === '9router' ? '9Router' : 'OpenRouter') + ' · ' + model;
+    return {key:'api:'+provider+':'+model, label, external:true};
+  }
+  if (conversationApi?.locked) {
+    const model = cascade.dialog.model;
+    return {key:'configured:'+model, label:'Configured endpoint · '+model, external:true};
+  }
+  if (labBackbone?.active('dialog')) {
+    const info = labBackbone.voices.labInfo();
+    if (!info) return null;
+    return {key:'lab:'+info.revision+':'+info.label, label:info.label+' · Shared'};
+  }
+  const model = editorModel(models);
+  return model ? {key:'local:'+model.id, label:model.label, missing:!models.installed(model)} : null;
 }
 
 // Keep a cold edit off the GPU and out of the user's call settings. Only
@@ -54,37 +73,61 @@ const instruction = [
   'Return only the rewritten prompt in plain text, ideally under 240 characters. No preface, quotes or explanation.',
 ].join(' ');
 
-export async function improvePersona(models, value, {request = fetch, temporary = withTemporaryModel} = {}) {
+export async function improvePersona(models, value, options = {}) {
+  const {request = fetch, temporary = withTemporaryModel, cascade, labBackbone, expected} = options;
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text || text.length > limit || reserved.test(text))
     return failure('invalid', 'Enter a plain-text personality prompt of 1–' + limit + ' characters.');
-  const model = editorModel(models);
-  if (!model) return failure('no-model', 'Download a local model in Models → Conversation first. You can also save your own text without AI.');
-  const run = async worker => {
-    const record = worker.running.get('dialog');
-    const port = worker.port('dialog');
-    if (record?.id !== model.id || !record.process || record.process.exitCode !== null ||
-        record.process.signalCode != null || !Number.isInteger(port) || port < 1 || port > 65535)
-      return failure('unavailable', 'The local conversation model is unavailable. Try again when it is ready.');
-    const res = await request('http://127.0.0.1:' + port + '/v1/chat/completions', {
-      method:'POST', redirect:'error', signal:AbortSignal.timeout(90000),
-      headers:{'content-type':'application/json'},
-      body:JSON.stringify({model:'local', stream:false, temperature:0.25, max_tokens:220,
-        chat_template_kwargs:{enable_thinking:false},
-        messages:[{role:'system',content:instruction},{role:'user',content:text}]}),
-    });
-    if (!res.ok) throw new Error('Local inference failed');
-    const choice = (await res.json())?.choices?.[0];
+  const target = personaTarget(models,options);
+  if (!target || target.missing)
+    return failure('no-model', 'Select an available model in Models → Conversation first. You can also save your own text.');
+  if (expected !== target.key && (expected !== undefined || target.external))
+    return failure('changed', 'The conversation model changed. Refresh Studio and check the selection before retrying.');
+
+  const messages = [{role:'system',content:instruction},{role:'user',content:text}];
+  const signal = AbortSignal.timeout(90000);
+  const result = choice => {
     const raw = choice?.message?.content;
     const suggestion = typeof raw === 'string' ? raw.replace(/<think>[\s\S]*?<\/think>/gi,'').trim() : '';
     if (!suggestion || suggestion.length > limit || reserved.test(suggestion) ||
         choice.finish_reason === 'length' || choice.message.tool_calls?.length)
       return failure('invalid-output', 'The model returned no usable prompt. Try shorter notes or another conversation model.');
-    return {ok:true, text:suggestion, model:model.label};
+    return {ok:true, text:suggestion, model:target.label};
   };
   try {
-    return await (models.running.has('dialog') ? run(models) : temporary(models, model, run));
+    if (target.external) {
+      // Reuse the call route, provider credentials and thinking policy, but
+      // never build a call context or include profile data in this request.
+      const res = await cascade.requestDialog(messages, {
+        signal, stream:false, temperature:0.25, maxTokens:220,
+        api:options.conversationApi.route(),
+      });
+      return result((await res.json())?.choices?.[0]);
+    }
+    if (labBackbone?.active('dialog')) {
+      const voices = labBackbone.voices;
+      const content = await voices.labChat(voices.worker,'dialog',{messages,temperature:0.25,max_tokens:220},signal);
+      return result({message:{content}});
+    }
+    const model = editorModel(models);
+    const run = async worker => {
+      const record = worker.running.get('dialog');
+      const port = worker.port('dialog');
+      if (record?.id !== model.id || !record.process || record.process.exitCode !== null ||
+          record.process.signalCode != null || !Number.isInteger(port) || port < 1 || port > 65535)
+        return failure('unavailable', 'The selected conversation model is unavailable. Try again when it is ready.');
+      const res = await request('http://127.0.0.1:' + port + '/v1/chat/completions', {
+        method:'POST', redirect:'error', signal, headers:{'content-type':'application/json'},
+        body:JSON.stringify({model:'local', stream:false, temperature:0.25, max_tokens:220,
+          chat_template_kwargs:{enable_thinking:false}, messages}),
+      });
+      if (!res.ok) throw new Error('Local inference failed');
+      return result((await res.json())?.choices?.[0]);
+    };
+    return await (models.running.get('dialog')?.id === model.id ? run(models) : temporary(models, model, run));
   } catch {
-    return failure('unavailable', 'Could not run the local model. Check the conversation runtime or select a smaller installed model and retry.');
+    return failure('unavailable', target.external
+      ? 'Could not reach the selected conversation model. Check the provider and API settings.'
+      : 'Could not run the selected model. Check the conversation runtime and retry.');
   }
 }

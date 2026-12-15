@@ -16,7 +16,7 @@ import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { ConversationApi, API_DIALOG } from '../src/conversation-api.js';
-import { improvePersona } from '../src/persona-editor.js';
+import { improvePersona, personaTarget } from '../src/persona-editor.js';
 import { startControlBridge } from './control-bridge.mjs';
 import { DramaStorage } from './drama3-storage.mjs';
 import { connectStudioBot, takeStudioSession, studioLifecycle, startupStatus, studioMarker } from './studio-session.mjs';
@@ -845,9 +845,11 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     ensureLocalRequest(method,auth);
     if(closing || live.busy || active || previewConnection || controlJoin.pending || manager.switching ||
        changes.busy || directModelOperations || modelJobs.status().running || testStudio.status().running ||
-       residentModels.status().running || unloadController.status().running)
+       residentModels.status().running || unloadController.status().running || integrationDialog.busy || cascade.active)
       return {ok:false,code:'busy',error:'Finish the current call or model operation before improving the prompt.'};
-    return directModelOperation(()=>improvePersona(textModels,body?.text));
+    return directModelOperation(()=>improvePersona(textModels,body?.text,{
+      conversationApi,labBackbone,cascade,expected:body?.modelKey ?? null,
+    }));
   },
   '/api/personality/revert':async({method,body})=>{
     if(method!=='POST')throw new Error('Use POST.');
@@ -1016,7 +1018,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
   '/api/models/recommend':modelRecommendations,
-  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,conversation:conversationApi.view(),models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
+  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,conversation:conversationApi.view(),personaModel:personaTarget(textModels,{conversationApi,labBackbone,cascade}),models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{
     const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));
     let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}
