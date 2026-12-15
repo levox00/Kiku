@@ -398,6 +398,9 @@ export class Cascade {
     // thinking on it spends the whole token budget on reasoning and returns
     // an empty answer.
     this.dialog = { url: 'http://127.0.0.1:8081/v1/chat/completions', model: 'local', apiKey: '', temperature: 0.7, maxTokens: 220, chatTemplateKwargs: { enable_thinking: false }, ...dialog };
+    // Only the opt-in loopback Convo endpoint receives typed facts.
+    this.convoInputs = dialog?.model === 'kiku-convo' &&
+      /^http:\/\/127\.0\.0\.1:\d+\/v1\/chat\/completions$/.test(dialog.url) ? new WeakMap() : null;
     this.fetchImpl = dialog.fetchImpl ?? fetchImpl;
     this.localDialogId = localDialogId;
     this.assistantName = assistantName;
@@ -988,7 +991,7 @@ export class Cascade {
     }
 
     // 1. Audience-scoped retrieval. Failure means answering without memories.
-    let memories = [];
+    let memories = [], convoFacts = [];
     let directReply;
     const soloGerman = language === 'de' && !this.group && listeners.length === 1 &&
       listeners[0].id === userId && this.ownerId === userId;
@@ -1003,6 +1006,12 @@ export class Cascade {
           this.retrievalTimeoutMs, signal,
         );
         memories = memoryLines(result, this.retrievalLimit, listeners, userId, personalPreference(segment.text), tag);
+        if (this.convoInputs && listeners.some(p => p.id === userId)) {
+          const rows = Array.isArray(result) ? result : result?.memories;
+          if (Array.isArray(rows)) convoFacts = rows.slice(0,this.retrievalLimit)
+            .filter(r => r?.subject != null && String(r.subject) === userId && (!r.status || r.status === 'active'))
+            .map(r => [r.predicate,r.value].filter(Boolean).join(': ')).filter(s => s.length <= 96);
+        }
         if(turn.timing)turn.timing.brainHits=memories.length;
         if ((savedClock||savedFacts) && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
@@ -1085,6 +1094,14 @@ export class Cascade {
     if (this.avatar?.active) {
       messages[0].content += '\n\n' + gesturePrompt;
       turn.avatarFilter = new GestureFilter();
+    }
+    if (this.convoInputs) {
+      const previous = this.history.at(-1);
+      const owner = this.replyOwners.get(previous);
+      const mayRepeat = !group && owner && owner.userId === userId && owner.scope === scope &&
+        owner.audience === turn.audienceKey;
+      this.convoInputs.set(messages.at(-1), {text:segment.text, facts:convoFacts,
+        previous:mayRepeat ? previous.content : ''});
     }
     return {messages, userText};
   }
@@ -1227,7 +1244,7 @@ export class Cascade {
       this.history.push(statement);
       const answer = { role: 'assistant', content: clean(turn.reply).slice(0, 2000) };
       this.history.push(answer);
-      if (localId) this.replyOwners.set(answer,{id:localId,userId:segment.userId,scope:turn.scope,audience:turn.audienceKey});
+      if (localId || this.convoInputs) this.replyOwners.set(answer,{id:localId,userId:segment.userId,scope:turn.scope,audience:turn.audienceKey});
       this.trimHistory();
     }
   }
@@ -1280,13 +1297,15 @@ export class Cascade {
 
   async requestDialog(messages, { signal, stream = true, maxTokens = this.dialog.maxTokens, temperature = this.dialog.temperature, returnProgress = false, responseFormat, api = this.dialog.apiRoute?.() }) {
     const target = api ?? this.dialog;
+    const convo = !api && this.convoInputs?.get(messages.at(-1));
     const res = await this.fetchImpl(target.url, {
       method: 'POST',
       redirect:'error',
       headers: { 'content-type': 'application/json', ...(target.apiKey ? { authorization: `Bearer ${target.apiKey}` } : {}) },
       // TokenRouter may count hidden reasoning against completion limits even
       // when the gateway requests it off. Keep the spoken sentence cap separate.
-      body: JSON.stringify({ model: target.model, messages, stream, temperature,
+      body: JSON.stringify({ model: target.model, stream, temperature,
+        ...(convo ? {kiku:convo,messages:[{role:'user',content:convo.text}]} : {messages}),
         max_tokens: api?.deepSeekFree ? Math.max(1280,maxTokens) : maxTokens,
         ...(api?.deepSeekFree ? {reasoning_effort:'none',thinking:{type:'disabled'},reasoning:{effort:'none'}} : {}),
         ...(responseFormat ? { response_format:responseFormat } : {}),

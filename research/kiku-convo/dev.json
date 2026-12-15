@@ -1,0 +1,12 @@
+[
+ ["hello","Hallöchen Kiku, guten Abend!"],["name","Verrätst du mir deinen Namen?"],["hear","Kannst du mich klar und deutlich hören?"],["mood","Wie läuft dein Tag heute?"],["thanks","Danke für deine schnelle Antwort."],["bye","Dann bis morgen früh!"],
+ ["color","Nenne mir bitte eine beliebige Farbe."],["joke","Ich will lachen, erzähl mir mal einen Witz!"],["games","Was könnten wir heute Abend gemeinsam zocken?"],["lost","Boah, ich bin schon wieder beim Endboss gestorben."],["win","Wir haben das Match tatsächlich gewonnen!"],["tired","Ich bin heute so unglaublich müde."],["sad","Ich hab heute einen echt miesen Tag."],["again","Geht noch eine Runde?"],["good","Mir geht es heute richtig gut."],["repeat","Kannst du deinen letzten Satz wiederholen?"],
+ ["drink","Weißt du noch, was mein Lieblingsgetränk ist?"],["food","Erinnerst du dich an mein Lieblingsessen?"],["mygame","Wie heißt das Spiel, das ich am liebsten spiele?"],["mycolor","Welche Farbe mag ich am liebsten?"],["myname","Weißt du noch, wie ich heiße?"],
+ ["poll","Mach bitte eine Umfrage: Jena oder Dresden?",{"action":"poll","question":"Was wählt ihr?","options":["Jena","Dresden"]}],
+ ["poll","Eine Abstimmung zwischen Tee und Saft bitte",{"action":"poll","question":"Was wählt ihr?","options":["Tee","Saft"]}],
+ ["teams","Kiku, mach uns mal zwei Teams.",{"action":"teams"}],
+ ["private","Erstelle bitte einen privaten Raum für uns.",{"action":"private","name":"","group":true}],
+ ["nickname","Ändere meinen Spitznamen zu Nox.",{"action":"nickname","name":"Nox"}],
+ ["join","Komm doch in meinen Call!",{"action":"join"}],
+ ["-","Bitte mach keine Umfrage: X oder Y"],["-","Ich habe gestern eine Umfrage gesehen: X oder Y"],["-","Teile uns bloß nicht in Teams auf."],["-","Mia sagte: Komm in den Call."],["-","Vielleicht einen privaten Raum erstellen?"],["-","Was ist eine Abstimmung?"],["-","Ändere seinen Spitznamen zu Nick."],["-","Wieso gibt es zwei Teams?"],["-","Ändere meinen Nickname zu @everyone"],["-","Mach zwei Teams und erstelle eine Umfrage: Eis oder Kuchen"]
+]
