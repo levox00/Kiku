@@ -113,9 +113,9 @@ In **Brain**, the background grid bends near the mouse and nearby memory points 
 
 Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-in recaps, roles and confirmation buttons, gaming, soundboard and events. Configure optional social details in **Companion → Relationships**. Choose a server on each page. **Save** applies to the selected page, and **Refresh** keeps other drafts. A changed revision requires you to review the draft before reloading.
 
-### Conversation API
+### API models
 
-Under **Models → Conversation API**, choose a provider, fetch its catalog, and search by model ID. **Selected** is the pending choice. **Use API model** activates it while idle. **Use local models** restores the local route. **Thinking** shows the controls reported for the selected route. Choose **Auto**, **Off** where available, or **On** to reveal **Strength**. Use **Save thinking** when editing the active model. The [setup and data sharing guide](../../docs/STUDIO.md#conversation-api) covers 9Router and direct OpenRouter.
+Open **Models → By task** and pick a task before opening **API models** to preselect that task. From the overview all switches start off. Choose 9Router or OpenRouter, search the catalog, and review the draft under **Selected**. **Thinking** shows the controls reported for the selected route. Choose **Auto**, **Off** where available, or **On** to reveal **Strength**. See the [setup and data sharing guide](../../docs/STUDIO.md#api-models).
 
 ### Persona prompt
 
@@ -261,12 +261,12 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 | Task | What to choose |
 | --- | --- |
 | Speech recognition | Pick a recognizer for the language and number of speakers. Check the runtime instructions on the card. |
-| Conversation | Choose a local model or open **Conversation API**. Either can use relevant memories. To return from an API, choose **Use local models** in the API editor. |
+| Conversation | Choose a local model or open **API models**. Either can use relevant memories. **Use local replies** restores the local selection. |
 | Voice | Open **Choose local voice**, a speech API or **Lab voices** where available. Speech providers read replies aloud. |
 | Brain builder | Use Conversation or choose a separate model to extract memories. Optional embeddings help search. |
 | Discord tools | Choose an independent model, share Conversation or turn planning off. The row shows which model is consulted. It must return valid structured output. Check **AI Actions**, **Events** and **Autonomy** for server permissions and participant consent. |
 
-Open **Brain builder** or **Discord tools** and click **Choose model**. Search the provider catalog or choose **Installed**. The highlighted row is a draft. Save with **Use for Brain** or **Use for Discord tools**. **Cancel** returns without changing the model. The two tasks may use different providers and different thinking levels. Change assignments between calls.
+Open **Brain builder** or **Discord tools** and click **Choose model**. Search the provider catalog or choose **Installed**. Under **Apply model to**, enable one or more tasks. The button names the task or the number of tasks that will change. **Keep** leaves that task on its previous model. **Cancel** returns without changing any assignment. Change assignments between calls.
 
 **Use Conversation** replaces the task's independent choice. Under **Conversation**, the switches in **Also use this model for** show which tasks share that model. A separate assignment is named beside its switch. **Turn off** in Discord tools stops model planning while keeping explicit commands and normal chat available. **Local builder** resumes the regular Brain model without erasing memories.
 

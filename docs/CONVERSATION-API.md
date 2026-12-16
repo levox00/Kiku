@@ -64,4 +64,4 @@ A separate three-scenario preview using `tokenrouter/deepseek/deepseek-v4.1-flas
 
 To repeat the extended integration check, set `KIKU_TEST_DEEPSEEK_ROUTE=oc/deepseek-v4.1-flash-free` and `KIKU_TEST_DEEPSEEK_EXTENDED=1` alongside `KIKU_TEST_SYNTHETIC_9ROUTER=1` for the Node test above. A missing requested route fails the check. The separate evaluation script keeps its own selection.
 
-[Configure Conversation API](STUDIO.md#conversation-api)
+[Configure API models](STUDIO.md#api-models)

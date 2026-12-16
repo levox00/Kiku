@@ -2396,7 +2396,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         card = card.child(text(model_vram_label(m)).font(micro_tok()).color(muted()));
     }
     if api_routed {
-        card = card.child(text("API active · Switch back under Conversation API").font(type_::LABEL).color(muted()).w_full().max_lines(4));
+        card = card.child(text("API active · Choose Use local replies in Conversation").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
     if conversation_brain {
         card = card.child(text("Choose Local builder in Models → Brain builder to use this model.").font(type_::LABEL).color(muted()).w_full().max_lines(4));

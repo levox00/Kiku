@@ -1,6 +1,6 @@
 # Cascade speed test
 
-When a [Conversation API](../../docs/STUDIO.md#conversation-api) is active, the conversation stage uses that route and sends the test transcript to the provider. Switch to **Use local models** before testing a downloaded text model.
+When a [hosted reply model](../../docs/STUDIO.md#api-models) is active, the conversation stage uses that route and sends the test transcript to the provider. Switch to **Models → By task → Conversation → Use local replies** before testing a downloaded text model.
 
 See the [voice benchmark report](../../docs/BENCHMARKS.md) for replay results and measured optimizations.
 

@@ -32,7 +32,7 @@ node setup/simulate-calls.mjs --calls 1 --turns 600 --realtime --details > long-
 
 ## Ask DeepSeek through 9Router
 
-This optional run sends **synthetic conversation text** to an external provider via the [9Router gateway](STUDIO.md#conversation-api). Check gateway routing, costs and provider policies first. The simulator checks for `tokenrouter/deepseek/deepseek-v4.1-flash-1017-free` and stops if it is unavailable. It never selects a different model. The gateway may have its own forwarding settings. If authentication is required, set `KIKU_9ROUTER_API_KEY` in the shell environment. The command does not load Studio settings or read the user's Brain.
+This optional run sends **synthetic conversation text** to an external provider via the [9Router gateway](STUDIO.md#api-models). Check gateway routing, costs and provider policies first. The simulator checks for `tokenrouter/deepseek/deepseek-v4.1-flash-1017-free` and stops if it is unavailable. It never selects a different model. The gateway may have its own forwarding settings. If authentication is required, set `KIKU_9ROUTER_API_KEY` in the shell environment. The command does not load Studio settings or read the user's Brain.
 
 ```powershell
 node setup/simulate-calls.mjs --deepseek --html > deepseek-replay.html

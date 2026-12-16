@@ -59,9 +59,9 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 ## Kiku Nerve
 
-For hosted replies, open [Models → Conversation API](docs/STUDIO.md#conversation-api). Choose **9Router** to browse the models on your local gateway, including TokenRouter DeepSeek Free when available. You can also use OpenRouter directly. Where supported, set **Thinking** for the selected route. Studio remembers the choice per model and provider. **Use API model** sends conversation text and relevant memory context to the selected provider. Local models remain the default on new installations.
+Open [Models → By task](control/docs/UI.md) and choose **Conversation**, **Brain builder** or **Discord tools**. The [API models](docs/STUDIO.md#api-models) tab keeps that task selected. Choose a 9Router or OpenRouter model. Set each task to **Apply** to use the selection or **Keep** to retain its current model. You can use three different models or share one across any combination of tasks.
 
-Start in [Models → By task](control/docs/UI.md). Open **Brain builder** or **Discord tools** and click **Choose model**. Each task can use its own 9Router route, OpenRouter model or installed text model. **Use Conversation** shares the reply model instead. Switching reply models leaves separate assignments in place. Check the provider before saving. Server permissions and memory consent still apply.
+Local models remain the default on new installations. To use a separate local text model for Brain or Discord, open that task and select **Choose model → Installed**. Review the provider before saving an API choice. It may receive dialogue, permitted memories or Discord context for the tasks you select. Server permissions and memory consent still apply.
 
 [![Choosing an independent Brain model in Studio with a sample 9Router catalog](docs/media/kiku-task-picker.png)](control/docs/MODELS.md#conversation-tasks)
 

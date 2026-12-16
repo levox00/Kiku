@@ -575,7 +575,7 @@ const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...LOCAL_FISH,...QWE
     if(model.role==='brain' && routing.view().brain)throw new UserError('Choose Local builder under Models → Brain builder first.');
     if(labBackbone.active(model.role)) throw new UserError('Switch to a different voice to release its shared role first.');
     if(model.role==='dialog'){
-      if(conversationApi.active)throw new UserError('Select Use local models under Models → Conversation API first.');
+      if(conversationApi.active)throw new UserError('Choose Use local replies under Models → Conversation first.');
       if(call)return changes.selectDialog(call,model.id);
       if(manager.client)await manager.unload();
     }
@@ -876,30 +876,27 @@ const control=startControlBridge({dataDir,extractKey:extractKey.slice(0,32),port
       }
       return conversationApi.catalog(body.provider);
     }
-    if(!['use','local','route','assign'].includes(body?.action))throw new UserError('Unknown conversation action.');
+    if(!['use','local','route','assign','apply'].includes(body?.action))throw new UserError('Unknown model action.');
     if(closing || live.busy || active || previewConnection || controlJoin.pending || manager.switching ||
        changes.busy || directModelOperations || modelJobs.status().running || testStudio.status().running ||
        residentModels.status().running || unloadController.status().running || integrationDialog.busy || cascade.active)
       return {ok:false,error:'Finish the current call or model operation before changing conversation.'};
     if(routing.busy)return {ok:false,error:'Brain is processing memories. Try again shortly.'};
-    if(body.action==='route'||body.action==='assign'){
-      return directModelOperation(async()=>{
-        const result=body.action==='assign'?routing.assign(body):routing.select(body);
-        if(!result.ok)return result;
-        if(body.role==='tools')integrations.tools.clear();
-        await textModels.unload('task-'+body.role);
-        if(body.role==='brain'){
-          if(body.action==='assign'||(!body.enabled && labBackbone.active('dialog')))await labBackbone.release('brain');
-          if(result.routing.brain)await textModels.unload('brain');
-          else ensureSharedBrain();
-        }
-        return {...result,routing:routing.view()};
-      });
-    }
-    const saved=routing.beforeProviderChange();
-    if(!saved.ok)return saved;
-    integrations.tools.clear();
-    return directModelOperation(()=>conversationApi.select(body,{textModels,labBackbone,changes}));
+    return directModelOperation(async()=>{
+      const single=body.action==='route'||body.action==='assign';
+      const tasks=single?[body.role]:body.action==='apply'?body.tasks:['dialog'];
+      const result=single?(body.action==='assign'?routing.assign(body):routing.select(body))
+        :await routing.apply({...body,tasks},changes);
+      if(!result.ok)return result;
+      if(tasks.includes('dialog') || tasks.includes('tools'))integrations.tools.clear();
+      for(const role of tasks)if(role!=='dialog')await textModels.unload('task-'+role);
+      if(tasks.includes('brain')){
+        if(body.action!=='route'||(!body.enabled && labBackbone.active('dialog')))await labBackbone.release('brain');
+        if(result.routing.brain)await textModels.unload('brain');
+        else ensureSharedBrain();
+      }
+      return {...result,routing:routing.view()};
+    });
   },
   '/api/personality/improve':async({method,body,auth})=>{
     ensureLocalRequest(method,auth);

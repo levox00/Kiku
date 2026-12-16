@@ -58,7 +58,7 @@ pub(super) enum Destination {
     Voices(bool),
     Models(bool),
     ModelTask(model_tasks::Task),
-    ConversationApi,
+    ApiModels(Option<model_tasks::Task>),
     Rules,
     Safety,
     Character,
@@ -77,7 +77,7 @@ impl Destination {
             Tab::Personality if s.integrations.profile => ServerProfile,
             Tab::Personality => Character,
             Tab::Voices if s.lab.has_presets() => Voices(s.lab.voices),
-            Tab::Models if s.conversation.open => ConversationApi,
+            Tab::Models if s.conversation.open => ApiModels(s.model_task),
             Tab::Models if s.lab.open && s.lab.installed() => Models(true),
             Tab::Models => s.model_task.map(ModelTask).unwrap_or(Models(false)),
             Tab::Settings => Settings(s.settings_section),
@@ -90,7 +90,7 @@ impl Destination {
         match self {
             Page(tab) => tab,
             Voices(_) => Tab::Voices,
-            Models(_) | ConversationApi | ModelTask(_) => Tab::Models,
+            Models(_) | ApiModels(_) | ModelTask(_) => Tab::Models,
             Rules | Safety => Tab::Moderation,
             Character | ServerProfile => Tab::Personality,
             Settings(_) => Tab::Settings,
@@ -103,7 +103,7 @@ impl Destination {
             Page(t) => t.label(),
             Voices(true) => "Lab voices",
             Voices(false) => "Live voices",
-            ConversationApi => "Conversation API",
+            ApiModels(_) => "API models",
             Models(true) => "Lab builds",
             Models(false) => "Library",
             ModelTask(task) => task.label(),
@@ -126,7 +126,7 @@ impl Destination {
         match self {
             Page(t) => tab_icon(t),
             Voices(_) => tab_icon(Tab::Voices),
-            Models(_) | ConversationApi => tab_icon(Tab::Models),
+            Models(_) | ApiModels(_) => tab_icon(Tab::Models),
             ModelTask(task) => task.icon(),
             Rules => &moderation::SHIELD,
             Safety => &integrations::SAFETY,
@@ -148,6 +148,9 @@ impl Destination {
         s.dropdown = None;
         s.model_group_info = None;
         s.history.hint = None;
+        if s.conversation.open && !matches!(self,ApiModels(_)) && self.tab()==Tab::Models {
+            conversation::close(s);
+        }
         s.tab = self.tab();
         api_keys::navigate(s, self == Settings(SettingsSection::ApiKeys));
         channel_debug::navigate(s,self==Settings(SettingsSection::Debug));
@@ -155,7 +158,7 @@ impl Destination {
             Voices(lab) => s.lab.show_tab(true,lab),
             Models(lab) => { s.conversation.open=false; s.model_task=None; s.lab.show_tab(false,lab); }
             ModelTask(task) => { s.conversation.open=false; s.lab.show_tab(false,false); s.model_task=Some(task); }
-            ConversationApi => conversation::open(s),
+            ApiModels(origin) => conversation::open(s,origin),
             Settings(section) => s.settings_section = section,
             Tests(view) => s.test_center_view = view,
             Rules | Safety => integrations::show_moderation(s, self == Safety),
@@ -202,6 +205,13 @@ pub(super) struct History {
     back: Vec<Destination>,
     forward: Vec<Destination>,
     hint: Option<&'static str>,
+}
+
+pub(super) fn leave_picker(s:&mut State) {
+    if !s.conversation.open {return;}
+    let dest=Destination::ModelTask(s.model_task.unwrap_or(model_tasks::Task::Overview));
+    if s.history.back.last()==Some(&dest){s.history.back.pop();}
+    dest.show(s);
 }
 
 fn step(s: &mut State, forward: bool) {

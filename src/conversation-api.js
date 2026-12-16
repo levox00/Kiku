@@ -155,7 +155,7 @@ export class ConversationApi {
         :'Could not fetch OpenRouter models. Check the connection and retry.');
     }
   }
-  async select({action,provider,model,thinking}, {textModels,labBackbone,changes}) {
+  async select({action,provider,model,thinking}, {textModels,labBackbone,changes,commitTasks}) {
     if(this.locked)return failed('An environment override controls conversation. Remove the override and restart first.');
     const local=action==='local';
     if (!local && (action!=='use'||!this.#catalogs.get(provider)?.has(model)))
@@ -191,7 +191,11 @@ export class ConversationApi {
         await labBackbone.release('dialog');
         if(this.#catalogs.get(provider)!==catalog)throw Error('Model list changed');
       }
-      renameSync(temporary,this.file);
+      // Commit task assignments only after the workers and catalog are checked.
+      // No async gap between these two writes or while restoring the first.
+      const rollback=commitTasks?.();
+      try { renameSync(temporary,this.file); }
+      catch(error){ rollback?.(); throw error; }
     }catch{
       try {unlinkSync(temporary)} catch {}
       return failed('Could not switch conversation. Check the running models and Studio data folder.');

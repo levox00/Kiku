@@ -61,7 +61,7 @@ Bei **Conversation** und **Brain building** speichert Kiku **Share if verified**
 
 Unter **Models → By task → Brain builder** oder **Discord tools** kannst du mit **Choose model** für jede Aufgabe ein eigenes Modell aus 9Router, OpenRouter oder **Installed** auswählen. **Use Conversation** übernimmt wieder das Gesprächsmodell. Die Auswahl der Stimme bleibt erhalten. Jedes separat zugeordnete lokale Textmodell startet bei Bedarf auf der CPU und benötigt zusätzlichen Arbeitsspeicher. Bei einer API gehen freigegebene Gesprächsausschnitte an den jeweiligen Anbieter.
 
-Unter **Models → Conversation API** empfiehlt Kiku **9Router**. Wenn TokenRouter dort eingerichtet ist, kannst du nach `deepseek` suchen, mit **Free only** filtern und die gewünschte Route mit **Use API model** aktivieren. Alternativ nutzt **OpenRouter** den Schlüssel aus **Settings → API keys**. **Use local models** stellt die lokale Auswahl wieder her.
+Unter **Models → By task** wählst du zuerst **Conversation**, **Brain builder** oder **Discord tools**. Im Reiter **API models** ist dann genau diese Aufgabe vorausgewählt. Wähle ein Modell von 9Router oder OpenRouter und schalte weitere Aufgaben bei Bedarf auf **Apply**. Aufgaben mit **Keep** behalten ihr bisheriges Modell. Mit **Models → By task → Conversation → Use local replies** wechselst du für Antworten zurück zum lokalen Modell.
 
 Der Anbieter erhält Gesprächsinhalte, Namen und relevante Erinnerungen. Das gilt auch für das Testtranskript im Test Center. Der Brain-Worker und die Stimme bleiben getrennt konfiguriert. Preise, Kontingente und Weiterleitungen hängen vom Anbieter und vom Gateway ab.
 

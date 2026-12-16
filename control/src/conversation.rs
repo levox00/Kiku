@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(super) struct Form {
     pub open: bool,
+    tasks: [bool; 3],
+    applying: bool,
     pub role: Option<&'static str>,
     pub assigned: Value,
     labels: Value,
@@ -19,10 +21,22 @@ pub(super) struct Form {
     options: Value,
     shown: usize,
     free: bool,
-    error: String,
+    pub error: String,
     job: Option<std::thread::JoinHandle<Result<Value, String>>>,
 }
+const ROLES: [&str; 3] = ["dialog", "brain", "tools"];
 impl Form {
+    fn targets(&self) -> Vec<&'static str> {
+        ROLES
+            .into_iter()
+            .zip(self.tasks)
+            .filter_map(|(role, on)| on.then_some(role))
+            .collect()
+    }
+    fn saving(&self) -> bool {
+        self.applying || self.saving_route.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -73,12 +87,10 @@ impl Form {
             || active["thinking"].as_str().unwrap_or("auto") != self.thinking
     }
     fn request(&self, action: &str) -> Value {
-        let action = if action == "use" && self.role.is_some() {
-            "assign"
-        } else {
-            action
-        };
-        json!({"action":action,"role":self.role,"provider":self.provider(),"model":self.selected,"thinking":self.thinking})
+        if action == "use" {
+            return json!({"action":"apply","tasks":self.targets(),"provider":self.provider(),"model":self.selected,"thinking":self.thinking});
+        }
+        json!({"action":action,"role":self.role,"provider":self.provider()})
     }
     fn receive(&mut self, reply: Result<Value, String>) -> bool {
         let value = match reply {
@@ -109,13 +121,6 @@ impl Form {
                 .models
                 .iter()
                 .find(|id| id.as_str() == current && self.active()["provider"] == self.provider())
-                .or_else(|| {
-                    if self.role.is_none() {
-                        self.models.first()
-                    } else {
-                        None
-                    }
-                })
                 .cloned()
                 .unwrap_or_default();
             self.choose(selected);
@@ -134,35 +139,49 @@ impl Form {
     }
 }
 
-pub(super) fn edit_task(s: &mut State, role: &'static str) {
-    if s.conversation.busy() {
+pub(super) fn close(s: &mut State) {
+    let f = &mut s.conversation;
+    f.open = false;
+    if !f.saving() {
+        f.job = None;
+    }
+    f.role = None;
+    f.models.clear();
+    f.error.clear();
+    f.route_error.clear();
+}
+pub(super) fn open(s: &mut State, origin: Option<model_tasks::Task>) {
+    use model_tasks::Task::*;
+    if s.conversation.open && s.model_task == origin {
         return;
     }
-    s.conversation.role = Some(role);
-    s.conversation.assigned = s.model_routing["dedicated"].clone();
-    s.conversation.route_error.clear();
-    let provider = s.conversation.active()["provider"]
+    if s.conversation.saving() {
+        return;
+    }
+    close(s);
+    s.model_task = origin;
+    let f = &mut s.conversation;
+    f.open = true;
+    f.role = match origin {
+        Some(Brain) => Some("brain"),
+        Some(Tools) => Some("tools"),
+        _ => None,
+    };
+    f.tasks = [
+        origin == Some(Conversation) && f.status["locked"] != true,
+        origin == Some(Brain) && s.model_routing["brainManaged"] == true,
+        origin == Some(Tools),
+    ];
+    f.assigned = s.model_routing["dedicated"].clone();
+    let provider = f.active()["provider"]
         .as_str()
+        .filter(|p| *p != "local")
         .unwrap_or("9router")
         .to_owned();
     fetch(s, &provider);
 }
-
-pub(super) fn open(s: &mut State) {
-    s.conversation.open = true;
-    if s.conversation.busy() {
-        return;
-    }
-    if s.conversation.role.take().is_some() {
-        s.conversation.models.clear();
-    }
-    if s.conversation.models.is_empty() {
-        let provider = s.conversation.status["active"]["provider"]
-            .as_str()
-            .unwrap_or("9router")
-            .to_owned();
-        fetch(s, &provider);
-    }
+pub(super) fn local_replies(s: &mut State) {
+    start(s, "local");
 }
 fn start(s: &mut State, action: &str) {
     if s.brain_ui.dev || s.conversation.job.is_some() {
@@ -170,9 +189,7 @@ fn start(s: &mut State, action: &str) {
     }
     let f = &mut s.conversation;
     let body = f.request(action);
-    if action == "use" && f.role.is_some() {
-        f.saving_route = f.role;
-    }
+    f.applying = matches!(action, "use" | "local");
     f.error.clear();
     f.job = Some(std::thread::spawn(move || bridge::conversation(&body)));
 }
@@ -205,6 +222,9 @@ fn fetch(s: &mut State, provider: &str) {
     let f = &mut s.conversation;
     if f.job.is_some() {
         return;
+    }
+    if provider == "local" {
+        f.tasks[0] = false;
     }
     f.provider = provider.to_owned();
     f.models.clear();
@@ -247,14 +267,22 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         // changed. Reconcile from the host even when saving failed.
         refresh_models(s);
         refresh_resident(s);
-    } else if f.receive(reply) {
-        f.route_error.clear();
-        s.test_choices.remove("dialog");
-        refresh_models(s);
-        refresh_resident(s);
-    }
-    if s.conversation.open && s.conversation.role.is_some() {
-        open(s);
+    } else {
+        let applying = std::mem::take(&mut f.applying);
+        let saved = f.receive(reply);
+        if applying {
+            if saved {
+                f.route_error.clear();
+                s.test_choices.remove("dialog");
+                if s.tab == Tab::Models {
+                    navigation::leave_picker(s);
+                } else {
+                    close(s);
+                }
+            }
+            refresh_models(s);
+            refresh_resident(s);
+        }
     }
     true
 }
@@ -365,97 +393,140 @@ fn thinking_controls(s: &State) -> El {
     body.child(note(hint, muted()).key("conversation-thinking-hint"))
 }
 
+fn targets_view(s: &State) -> El {
+    use model_tasks::Task::*;
+    let f = &s.conversation;
+    let local = f.provider() == "local";
+    let mut list = col().w_full().gap(6.);
+    for (i, task) in [Conversation, Brain, Tools].into_iter().enumerate() {
+        let reason = match task {
+            Conversation if local => Some("Select local replies under Conversation"),
+            Conversation if f.status["locked"] == true => Some("Managed by environment settings"),
+            Brain if s.model_routing["brainManaged"] != true => {
+                Some("Start Brain through Studio to choose a builder")
+            }
+            _ => None,
+        };
+        let enabled = reason.is_none() && !f.saving();
+        let checked = f.tasks[i];
+        let model = reason
+            .map(str::to_owned)
+            .unwrap_or_else(|| model_tasks::selection(s, task).0);
+        let toggle = switch(
+            s,
+            &format!("apply-{}", ROLES[i]),
+            checked,
+            &format!("Apply selected model to {}", task.label()),
+            move |st| {
+                if enabled && !st.conversation.saving() {
+                    st.conversation.tasks[i] = !st.conversation.tasks[i];
+                }
+            },
+        )
+        .press_on_return()
+        .aria_disabled(!enabled)
+        .focusable(enabled)
+        .description(format!("Current model · {model}"));
+        let details = col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(2.)
+            .child(text(task.label()).font(type_::BODY).color(ink()))
+            .child(
+                text(model.clone())
+                    .help(model)
+                    .font(type_::LABEL)
+                    .color(muted())
+                    .w_full()
+                    .max_lines(1)
+                    .truncate(),
+            );
+        list = list.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.)
+                .px(10.)
+                .py(7.)
+                .radius(8.)
+                .fill(if checked { raised() } else { panel() })
+                .child(icon(task.icon(), 17.).color(if checked {
+                    s.tint.accent()
+                } else {
+                    muted()
+                }))
+                .child(details)
+                .child(
+                    text(if checked { "Apply" } else { "Keep" })
+                        .font(type_::LABEL)
+                        .color(if checked { ink() } else { muted() }),
+                )
+                .child(if enabled {
+                    toggle
+                } else {
+                    toggle.opacity(0.45)
+                }),
+        );
+    }
+    list
+}
+
 pub(super) fn panel_view(s: &State) -> El {
     let f = &s.conversation;
-    let busy = f.job.is_some();
-    let active = f.active();
-    let task = match f.role {
-        Some("brain") => "Brain builder",
-        Some(_) => "Discord tools",
-        None => "Conversation",
-    };
+    let busy = f.busy();
     let local = f.provider() == "local";
-    let locked = f.role.is_none() && f.status["locked"] == true;
-    let status = if locked {
-        "Managed by environment settings".to_owned()
-    } else if let Some(id) = active["model"].as_str() {
-        format!(
-            "{} · {id} · Thinking {}",
-            if active["provider"] == "9router" {
-                "9Router"
-            } else {
-                "OpenRouter"
-            },
-            thinking_label(active["thinking"].as_str().unwrap_or("auto"))
-        )
-    } else {
-        "Local models".to_owned()
-    };
+    let targets = f.targets();
+    let allowed = !targets.is_empty()
+        && (!f.tasks[0] || (!local && f.status["locked"] != true))
+        && (!f.tasks[1] || s.model_routing["brainManaged"] == true);
     let mut body = col()
         .w_full()
-        .gap(12.)
-        .child(note(format!("Active conversation  ·  {status}"), ink()));
-    if let Some(role) = f.role {
-        body = col().w_full().gap(10.).child(
+        .gap(10.)
+        .child(
             row()
                 .w_full()
                 .center_y()
                 .gap(8.)
                 .flex_wrap()
-                .child(
-                    text(format!("Choose a model for {task}"))
-                        .font(type_::BODY)
-                        .color(ink()),
-                )
+                .child(text("Apply model to").font(type_::BODY).color(ink()))
                 .child(el().grow(1.))
                 .child(model_action_button(
                     s,
                     "task-cancel",
                     "Cancel",
-                    !busy,
-                    |st| {
-                        st.conversation.role = None;
-                        st.conversation.models.clear();
-                        st.conversation.route_error.clear();
-                    },
+                    !f.saving(),
+                    navigation::leave_picker,
                 )),
-        );
-        if !f.route_error.is_empty() {
-            body = body.child(note(f.route_error.clone(), oklch(0.8, 0.15, 30.)).role("alert"));
+        )
+        .child(targets_view(s));
+    if s.joined {
+        body = body.child(note("Leave the call to save changes.", muted()));
+    }
+    if s.offline || !s.models_valid {
+        body = body.child(note("Reconnect to Studio to save assignments.", muted()));
+    }
+    if !local {
+        let mut data = Vec::new();
+        if f.tasks[0] {
+            data.push("conversation text, names and relevant memories");
         }
-        if s.joined {
-            body = body.child(note("Leave the call to save changes.", muted()));
+        if f.tasks[1] {
+            data.push("permitted transcripts, including queued work and recent context");
         }
-        let current = active["label"]
-            .as_str()
-            .unwrap_or(if s.model_routing[role] == true {
-                "Conversation"
-            } else if role == "brain" {
-                "Local builder"
+        if f.tasks[2] {
+            data.push("eligible Discord requests and conversation excerpts");
+        }
+        body = body.child(note(
+            if data.is_empty() {
+                "Select one or more tasks. Other tasks keep their current models.".into()
             } else {
-                "Off"
-            });
-        body = body.child(note(format!("Current · {current}"), muted()));
-    } else if !active.is_null() && !locked {
-        body = body.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.)
-                .flex_wrap()
-                .child(model_action_button(
-                    s,
-                    "conversation-local",
-                    "Use local models",
-                    !busy,
-                    |st| start(st, "local"),
-                ))
-                .child(navigation::link(
-                    s,
-                    "api-conversation-task",
-                    Destination::ModelTask(model_tasks::Task::Conversation),
-                )),
-        );
+                format!(
+                    "The provider receives {}. Charges may apply.",
+                    data.join(", ")
+                )
+            },
+            muted(),
+        ));
     }
     let mut providers = row().w_full().center_y().gap(8.).flex_wrap();
     for (id, label) in [
@@ -525,23 +596,19 @@ pub(super) fn panel_view(s: &State) -> El {
         body = body.child(note(f.error.clone(), oklch(0.8, 0.15, 30.)).role("alert"));
     }
     if !f.models.is_empty() {
-        if !local {
-            let disclosure = match f.role {
-                Some("brain") => {
-                    "Saving sends permitted transcripts and recent context, including queued work, to this provider. Charges may apply."
-                }
-                Some(_) => {
-                    "Saving sends eligible Discord requests and conversation excerpts to this provider. Server permissions still apply. Charges may apply."
-                }
-                None => {
-                    "Using an API sends conversation text, names and relevant Brain context to the provider. Charges may apply. Free labels come from model IDs."
-                }
-            };
-            body = body.child(note(disclosure, muted()));
-        }
         let matches: Vec<_> = f.models.iter().filter(|id| f.matches(id)).collect();
         let visible = matches.iter().any(|id| **id == f.selected);
-        let same = active["model"] == f.selected && active["provider"] == f.provider();
+        let changed = targets.len() != 1
+            || targets.first().copied() != Some(f.role.unwrap_or("dialog"))
+            || f.changed();
+        let action = match targets.as_slice() {
+            [] => "Select tasks",
+            ["dialog"] => "Apply to Conversation",
+            ["brain"] => "Apply to Brain",
+            ["tools"] => "Apply to Discord tools",
+            [_, _] => "Apply to 2 tasks",
+            _ => "Apply to all 3 tasks",
+        };
         body = body.child(
             el().w_full()
                 .h(36.)
@@ -585,23 +652,20 @@ pub(super) fn panel_view(s: &State) -> El {
                 .child(model_action_button(
                     s,
                     "conversation-use",
-                    if same && visible && f.changed() {
-                        "Save thinking"
-                    } else if same && visible {
-                        "Active model"
+                    if f.applying {
+                        "Saving…"
+                    } else if visible && !changed {
+                        "Already assigned"
                     } else {
-                        match f.role {
-                            Some("brain") => "Use for Brain",
-                            Some(_) => "Use for Discord tools",
-                            None => "Use API model",
-                        }
+                        action
                     },
                     !busy
                         && visible
-                        && f.changed()
-                        && !locked
+                        && allowed
+                        && changed
                         && !s.joined
-                        && (f.role.is_none() || (s.models_valid && !s.offline)),
+                        && s.models_valid
+                        && !s.offline,
                     |st| start(st, "use"),
                 )),
         );
@@ -613,7 +677,7 @@ pub(super) fn panel_view(s: &State) -> El {
                 ),
                 ink(),
             ));
-            if !locked && !local {
+            if !local {
                 body = body.child(thinking_controls(s));
             }
         }
@@ -657,10 +721,10 @@ pub(super) fn panel_view(s: &State) -> El {
     }
     card(
         s,
-        if f.role.is_some() {
-            task
+        if local {
+            "INSTALLED MODELS"
         } else {
-            "CONVERSATION API"
+            "API MODELS"
         },
         body,
     )
@@ -668,6 +732,8 @@ pub(super) fn panel_view(s: &State) -> El {
 pub(super) fn preview_picker(s: &mut State) {
     let sample = "oc/nemotron-3.5-super-vl-free";
     let f = &mut s.conversation;
+    f.open = true;
+    f.tasks = [false, true, false];
     f.role = Some("brain");
     f.receive(Ok(json!({"ok":true,"models":[sample,"oc/nemotron-3.5-lightning-free","cl/nvidia/nemotron-3-ultra-550b-a55b"],
         "thinking":{(sample):{"off":true,"on":"medium","levels":["low","medium","high"]}}})));
@@ -677,6 +743,9 @@ pub(super) fn preview(s: &mut State) {
     seed_workspace(s);
     s.tab = Tab::Models;
     s.conversation.open = true;
+    s.model_task = Some(model_tasks::Task::Conversation);
+    s.conversation.tasks = [true, false, true];
+    s.model_routing = json!({"brain":false,"tools":true,"brainManaged":true,"target":{"key":"local:demo","label":"Qwen3.5 4B"}});
     let sample = "tokenrouter/deepseek/deepseek-v4.1-flash-1017-free";
     s.conversation.receive(Ok(json!({
         "ok":true,"models":[sample,"oc/deepseek-v4.1-flash-free","nvidia/deepseek-ai/deepseek-v4.1-flash","cl/deepseek/deepseek-v4-pro"],
@@ -685,16 +754,87 @@ pub(super) fn preview(s: &mut State) {
             "oc/deepseek-v4.1-flash-free":{"off":false,"on":"low","levels":["low","high","max"],"saved":"auto"}
         }
     })));
+    s.conversation.choose(sample.into());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn api_tab_respects_the_origin_task_and_applies_only_explicit_targets() {
+        use model_tasks::Task::*;
+        for width in [455., 1200.] {
+            for (origin, expected) in [
+                (Brain, vec!["brain"]),
+                (Tools, vec!["tools"]),
+                (Conversation, vec!["dialog"]),
+                (Overview, vec![]),
+            ] {
+                let mut s = State::default();
+                model_tasks::preview_missing(&mut s);
+                s.brain_ui.dev = true;
+                s.animations = false;
+                s.model_task = Some(origin);
+                let before = s.model_routing.clone();
+                let mut rt = rune::Runtime::new(s, view, (width, 1200.), rune::Env::new(true, 1.));
+                rt.frame(0.);
+                rt.frame(0.2);
+                rt.click("conversation-tab");
+                rt.frame(0.4);
+                assert!(rt.state.conversation.open);
+                assert_eq!(rt.state.conversation.targets(), expected);
+                rt.update(|st, _| {
+                    st.conversation
+                        .receive(Ok(json!({"ok":true,"models":["test/new","test/other"]})));
+                });
+                rt.frame(0.6);
+                rt.frame(0.8);
+                assert!(rt.state.conversation.selected.is_empty());
+                rt.click("conversation-row-0");
+                rt.frame(1.);
+                assert_eq!(
+                    rt.state.conversation.request("use")["tasks"],
+                    json!(expected)
+                );
+                assert_eq!(rt.state.conversation.request("use")["model"], "test/new");
+                for key in [
+                    "apply-dialog",
+                    "apply-brain",
+                    "apply-tools",
+                    "conversation-use",
+                ] {
+                    let [x, _, w, _] = rt.presented(key).expect(key).0;
+                    assert!(x >= 0. && x + w <= width + 1., "{key} {x} {w}");
+                }
+                if origin == Brain {
+                    rt.click("apply-tools");
+                    rt.frame(1.2);
+                    assert_eq!(rt.state.conversation.targets(), ["brain", "tools"]);
+                    rt.click("apply-dialog");
+                    rt.frame(1.4);
+                    assert_eq!(rt.state.conversation.targets(), ROLES);
+                    rt.click("conversation-row-1");
+                    rt.frame(1.6);
+                    assert_eq!(rt.state.conversation.request("use")["tasks"], json!(ROLES));
+                    rt.click("apply-brain");
+                    rt.frame(1.8);
+                    assert_eq!(rt.state.conversation.targets(), ["dialog", "tools"]);
+                }
+                rt.click("task-cancel");
+                rt.frame(2.);
+                assert!(!rt.state.conversation.open);
+                assert_eq!(rt.state.model_task, Some(origin));
+                assert_eq!(rt.state.model_routing, before);
+            }
+        }
+    }
+
+    #[test]
     fn task_drafts_bind_role_and_thinking_without_replacing_conversation() {
         for role in ["brain", "tools"] {
             let mut f = Form::default();
             f.role = Some(role);
+            f.tasks = [false, role == "brain", role == "tools"];
             f.assigned = json!({(role):{"model":"test","provider":"9router","thinking":"low"}});
             f.receive(Ok(
                 json!({"ok":true,"active":{"model":"chat","provider":"9router"},
@@ -707,7 +847,7 @@ mod tests {
             assert!(f.changed());
             assert_eq!(
                 f.request("use"),
-                json!({"action":"assign","role":role,"provider":"9router","model":"other","thinking":"auto"})
+                json!({"action":"apply","tasks":[role],"provider":"9router","model":"other","thinking":"auto"})
             );
             assert_eq!(f.status["active"]["model"], "chat");
             f.provider = "local".into();

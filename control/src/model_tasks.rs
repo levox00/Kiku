@@ -87,7 +87,7 @@ fn route_issue<'a>(s: &'a State, role: &str) -> Option<&'a str> {
     None
 }
 
-fn selection(s: &State, task: Task) -> (String, String) {
+pub(super) fn selection(s: &State, task: Task) -> (String, String) {
     if !s.models_valid || s.offline {
         return ("Status unavailable".into(), "Refresh Studio".into());
     }
@@ -594,7 +594,7 @@ fn assignment(s: &State, task: Task) -> El {
             "task-choose",
             "Choose model",
             allowed,
-            move |st| conversation::edit_task(st, role),
+            move |st| Destination::ApiModels(Some(task)).visit(st),
         ))
         .child(model_action_button(
             s,
@@ -637,12 +637,6 @@ fn assignment(s: &State, task: Task) -> El {
 }
 
 pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
-    if matches!(
-        (task, s.conversation.role),
-        (Brain, Some("brain")) | (Tools, Some("tools"))
-    ) {
-        return conversation::panel_view(s);
-    }
     if task == Overview {
         return overview(s, columns == 1);
     }
@@ -679,18 +673,34 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
                 body=body.child(note("An external endpoint handles replies. Change the environment settings to choose a model in Studio."));
             } else if !s.conversation.status["active"].is_null() {
                 body = body.child(note(
-                    "To switch back, open Conversation API and choose Use local models.",
+                    "Choose Use local replies to return to the local conversation model.",
                 ));
             } else {
                 body = body.child(note(
-                    "Choose a local model below or open Conversation API for hosted replies.",
+                    "Choose a local conversation model below or select API models for hosted replies.",
                 ));
+            }
+            if !s.conversation.status["active"].is_null() && s.conversation.status["locked"] != true
+            {
+                body = body.child(
+                    model_action_button(
+                        s,
+                        "conversation-local",
+                        "Use local replies",
+                        !s.joined && !s.conversation.busy(),
+                        conversation::local_replies,
+                    )
+                    .self_start(),
+                );
+            }
+            if !s.conversation.error.is_empty() && !s.conversation.open {
+                body = body.child(note(&s.conversation.error).role("alert"));
             }
             body = body
                 .child(navigation::link(
                     s,
                     "task-api-open",
-                    Destination::ConversationApi,
+                    Destination::ApiModels(Some(Conversation)),
                 ))
                 .child(routing(s, conversation::set_route));
             links = links
@@ -706,7 +716,7 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
                 ));
         }
         Voice => {
-            body=body.child(note("Open Live voices to choose local speech or a speech API. A speech API reads replies aloud. Conversation API controls who writes them."));
+            body=body.child(note("Open Live voices to choose local speech or a speech API. A speech API reads replies aloud. Choose the reply model under Conversation."));
             if s.lab.has_presets() {
                 body=body.child(note("Some Lab voices can also write replies or build memories. A role becomes shared after the loaded voice passes its check."));
             }

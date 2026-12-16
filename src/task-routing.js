@@ -6,6 +6,12 @@ import {callMemoryOn} from './store.js';
 
 const failed = error => ({ok:false,error});
 const roles = ['tools','brain'];
+function setIndependent(row,role,pick){
+  row[role]=false;
+  row[role+'Target']=null;
+  row[role+'Model']=pick;
+  if(role==='brain')row.brainExplicit=true;
+}
 
 // Hosted extraction gets JSON mode but no per-transcript llama.cpp grammar.
 // Make all required fields explicit, including the empty relationship target.
@@ -78,24 +84,73 @@ export class TaskRouting {
     const loaded=local && this.textModels.running.get('task-'+role)?.id===model;
     return {provider,model,thinking,label,loaded,external:!local,issue};
   }
-  assign({role,provider,model,thinking}) {
-    if(!roles.includes(role))return failed('Invalid task choice.');
-    if(role==='brain' && !this.brainManaged)return failed('Start Brain through Studio first.');
+  choice({provider,model,thinking}) {
+    if(provider!=='local')return this.conversationApi.taskChoice({provider,model,thinking});
+    const spec=this.textModels.spec(model);
+    if(!spec || !this.textModels.installed(spec))throw Error('Choose an installed local text model.');
+    if(!existsSync(this.textModels.runtimePath('cpu')))throw Error('Install the local llama.cpp runtime.');
+    return {provider,model};
+  }
+  assign(body) {
+    return this.assignIndependent([body.role],body);
+  }
+  assignIndependent(tasks,body) {
+    if(!tasks.length||tasks.some(role=>!roles.includes(role)))return failed('Invalid task choice.');
+    if(tasks.includes('brain') && !this.brainManaged)return failed('Start Brain through Studio first.');
     let pick;
-    if(provider==='local'){
-      const spec=this.textModels.spec(model);
-      if(!spec || !this.textModels.installed(spec))return failed('Choose an installed local text model.');
-      if(!existsSync(this.textModels.runtimePath('cpu')))return failed('Install the local llama.cpp runtime.');
-      pick={provider,model};
-    }else{
-      try { pick=this.conversationApi.taskChoice({provider,model,thinking}); }
-      catch(e){return failed(e.message);}
-    }
-    const result=this.persist({...this.saved,[role]:false,[role+'Target']:null,[role+'Model']:pick,
-      ...(role==='brain' && {brainExplicit:true})});
+    try { pick=this.choice(body); } catch(e){return failed(e.message);}
+    const next={...this.saved};
+    for(const role of tasks)setIndependent(next,role,pick);
+    const result=this.persist(next);
     if(!result.ok)return result;
-    if(role==='brain')this.warning='';
+    if(tasks.includes('brain'))this.warning='';
     return {ok:true,...this.conversationApi.view(),routing:this.view()};
+  }
+  async apply(body,changes) {
+    const {tasks,provider,model}=body;
+    if(!Array.isArray(tasks)||!tasks.length||new Set(tasks).size!==tasks.length||
+        tasks.some(role=>role!=='dialog'&&!roles.includes(role)))return failed('Select one or more tasks.');
+    if(!tasks.includes('dialog'))return this.assignIndependent(tasks,body);
+    if(tasks.includes('brain')&&!this.brainManaged)return failed('Start Brain through Studio first.');
+    const local=body.action==='local';
+    if(local && tasks.length!==1)return failed('Select a local reply model separately.');
+    if(!local && provider==='local')return failed('Select a local reply model under Conversation.');
+    const before=this.saved;
+    const current=this.view();
+    const previous=this.conversationApi.view().active;
+    const next={...before};
+    for(const role of roles){
+      if(tasks.includes(role)){
+        // One explicit confirmation authorizes this exact provider for each checked role.
+        next[role]=true;
+        next[role+'Model']=null;
+        next[role+'Target']='api:'+provider+':'+model;
+        if(role==='brain')next.brainExplicit=true;
+      }else if(!current.dedicated[role]){
+        // An unchecked role keeps its previous model, even if it used to
+        // share Conversation. Never grant a new provider implicit access.
+        if(current[role] && previous){
+          setIndependent(next,role,previous);
+        }else if(current[role] && current.target?.key.startsWith('local:') && !current.target.missing){
+          setIndependent(next,role,{provider:'local',model:current.target.key.slice(6)});
+        }else if(current[role] && current.target?.key.startsWith('lab:')){
+          return failed('Choose a separate model for the shared Lab task first, or include it in this change.');
+        }else if(!current[role] || !current.target || current.target.missing){
+          next[role]=false;
+          next[role+'Target']=null;
+        }
+      }
+    }
+    const result=await this.conversationApi.select({...body,action:local?'local':'use'},{
+      changes,textModels:this.textModels,labBackbone:this.labBackbone,
+      commitTasks:()=>{
+        if(this.saved!==before || !this.persist(next).ok)throw Error('Could not save tasks.');
+        return ()=>this.persist(before);
+      },
+    });
+    if(!result.ok)return result;
+    if(tasks.includes('brain'))this.warning='';
+    return {...result,routing:this.view()};
   }
   async endpoint(role) {
     const pick=this.saved[role+'Model'];
@@ -111,9 +166,9 @@ export class TaskRouting {
     const enabled=role=>this.saved[role] && !this.audioDialog &&
       (!target?.external || this.saved[role+'Target']===target.key);
     let issue=this.audioDialog ? 'Choose a text model to use these tasks.' :
-      !target || target.missing ? 'Select an installed text model or a Conversation API.' : '';
+      !target || target.missing ? 'Select an installed text model or open API models.' : '';
     if (this.conversationApi.active) {
-      try { this.conversationApi.route(); } catch { issue='Check your Conversation API key.'; }
+      try { this.conversationApi.route(); } catch { issue='Check the API key for replies.'; }
     }
     const lab=target?.key.startsWith('lab:');
     const inherited=lab && !this.readError && !this.saved.brainExplicit && this.labBackbone.active('brain');

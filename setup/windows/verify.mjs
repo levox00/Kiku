@@ -97,7 +97,18 @@ await once(portProbe,'listening');
 const port=portProbe.address().port;
 await new Promise(r=>portProbe.close(r));
 const session=randomBytes(16).toString('hex');
-const child=spawn(process.execPath,['setup/studio-host.mjs'],{cwd:dir,windowsHide:true,
+// Supply a deterministic catalog without contacting a user's gateway.
+const fixture=file('task-catalog-fixture.mjs');
+writeFileSync(fixture,`
+  const original=globalThis.fetch;
+  globalThis.fetch=(url,...args)=>{
+    if(String(url)==='http://127.0.0.1:20128/v1/models')
+      return Response.json({data:['a','b','c'].map(id=>({id:'demo/'+id}))});
+    if(String(url).startsWith('http://127.0.0.1:20128/'))throw Error('Unexpected generation');
+    return original(url,...args);
+  };
+`);
+const child=spawn(process.execPath,['--import','./task-catalog-fixture.mjs','setup/studio-host.mjs'],{cwd:dir,windowsHide:true,
   env:{...safeEnv(),KIKU_LOCAL_HOST:'1',KIKU_EXTRACT_KEY:randomBytes(32).toString('hex'),HARU_CONTROL_PORT:String(port),KIKU_STUDIO_SESSION:session,
     KIKU_STUDIO_PARENT:String(process.pid)},stdio:['ignore','ignore','inherit']});
 try {
@@ -132,6 +143,27 @@ try {
       assert.equal(JSON.parse(readFileSync(tasks,'utf8'))[role],true);
     }
     console.log('PASS upgraded task settings and authenticated model switches without provider calls');
+    const choose=async(body)=>(await fetch(api+'conversation',{method:'POST',headers,body:JSON.stringify({provider:'9router',...body})})).json();
+    assert.ok((await choose({action:'fetch'})).ok);
+    const apply=(model,...tasks)=>choose({action:'apply',model,tasks,thinking:'auto'});
+    assert.equal((await apply('demo/a')).ok,false);
+    assert.ok((await apply('demo/a','brain')).ok);
+    assert.equal((await get()).target.label,initial.target.label);
+    assert.equal((await get()).dedicated.brain.model,'demo/a');
+    assert.equal((await get()).dedicated.tools,null);
+    assert.ok((await apply('demo/b','tools','brain')).ok);
+    assert.equal((await get()).target.label,initial.target.label);
+    assert.equal((await get()).dedicated.tools.model,'demo/b');
+    assert.ok((await apply('demo/c','dialog','brain','tools')).ok);
+    assert.equal((await get()).target.label,'9Router · demo/c');
+    assert.deepEqual((await get()).dedicated,{brain:null,tools:null});
+    assert.ok((await apply('demo/b','dialog')).ok);
+    assert.ok((await apply('demo/a','brain')).ok);
+    const distinct=await get();
+    assert.equal(distinct.target.label,'9Router · demo/b');
+    assert.equal(distinct.dedicated.brain.model,'demo/a');
+    assert.equal(distinct.dedicated.tools.model,'demo/c');
+    console.log('PASS isolated Brain change, shared assignments and three independent API routes');
     const stopped=await fetch(url+'/stop',{method:'POST',headers,body:JSON.stringify({session})});
     assert.ok(stopped.ok);
     ready=true;

@@ -221,3 +221,72 @@ test('installed local models run independently of a hosted dialog and keep the l
   assert.equal(routing.toolsEnabled(),false);
   assert.equal(routing.ready(),false);
 });
+
+test('API picker applies any single role, both assistants or all three and keeps unchecked roles pinned',async t=>{
+  const {api,routing,options}=await independent(t);
+  const releases=[];
+  options.textModels.unload=async role=>releases.push(role);
+  const apply=(tasks,provider='9router',thinking='off')=>routing.apply({action:'apply',provider,model:'choice',thinking,tasks},{});
+  assert.equal((await apply(['brain'])).ok,true);
+  assert.equal(api.active.model,'dialog');
+  assert.equal(routing.view().dedicated.brain.model,'choice');
+  assert.equal((await apply(['tools'],'openrouter','auto')).ok,true);
+  assert.equal(api.active.model,'dialog');
+  assert.equal(routing.view().dedicated.brain.provider,'9router');
+  assert.equal(routing.view().dedicated.tools.provider,'openrouter');
+  assert.equal((await apply(['brain','tools'])).ok,true);
+  assert.deepEqual(releases,[]);
+  assert.equal(routing.view().dedicated.tools.provider,'9router');
+  assert.equal(api.active.model,'dialog');
+  assert.equal((await apply(['dialog','brain','tools'])).ok,true);
+  assert.deepEqual(releases,['dialog']);
+  assert.equal(api.route().model,'choice(none)');
+  assert.equal(routing.view().tools,true);
+  assert.equal(routing.view().brain,true);
+  assert.deepEqual(routing.view().dedicated,{brain:null,tools:null});
+  assert.equal((await apply(['dialog','brain'],'openrouter','auto')).ok,true);
+  assert.equal(api.active.provider,'openrouter');
+  assert.equal(routing.view().brain,true);
+  assert.equal(routing.view().dedicated.brain,null);
+  assert.equal(routing.view().dedicated.tools.provider,'9router');
+  assert.equal((await routing.endpoint('tools')).model,'choice(none)');
+  assert.equal((await apply(['dialog'])).ok,true);
+  assert.equal(routing.view().dedicated.brain.provider,'openrouter');
+  assert.equal((await routing.apply({action:'local',tasks:['dialog']},{})).ok,true);
+  assert.equal(api.active,null);
+  const restart=new TaskRouting(options);
+  assert.equal(restart.view().dedicated.brain.provider,'openrouter');
+  assert.equal(restart.view().dedicated.tools.provider,'9router');
+});
+
+test('multi-select rejects invalid, locked and unavailable tasks before changing the profile',async t=>{
+  const {api,routing,options}=await independent(t);
+  options.textModels.unload=async()=>{};
+  const apply=tasks=>routing.apply({tasks,provider:'9router',model:'choice',thinking:'off'},{});
+  const first=structuredClone(routing.saved);
+  for(const tasks of [[],['tts'],['brain','brain'],['dialog','unknown'],undefined,'dialog']){
+    assert.equal((await apply(tasks)).ok,false);
+  }
+  routing.brainManaged=false;
+  assert.equal((await apply(['dialog','brain','tools'])).ok,false);
+  routing.brainManaged=true;
+  api.locked=true;
+  assert.equal((await apply(['dialog','brain','tools'])).ok,false);
+  api.locked=false;
+  mkdirSync(routing.file+'.tmp');
+  assert.equal((await apply(['dialog','brain','tools'])).ok,false);
+  assert.equal(api.active.model,'dialog');
+  assert.deepEqual(routing.saved,first);
+});
+
+test('a late conversation write failure restores the previous task file',async t=>{
+  const {api,options,routing}=await independent(t);
+  options.textModels.unload=async()=>{};
+  assert.equal(routing.assign({role:'tools',provider:'openrouter',model:'choice'}).ok,true);
+  const before=readFileSync(routing.file,'utf8');
+  mkdirSync(api.file);
+  const result=await routing.apply({tasks:['dialog','brain','tools'],provider:'9router',model:'choice',thinking:'off'},{});
+  assert.equal(result.ok,false);
+  assert.equal(readFileSync(routing.file,'utf8'),before);
+  assert.equal(api.active.model,'dialog');
+});

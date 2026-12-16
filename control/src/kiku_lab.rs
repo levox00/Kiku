@@ -1338,7 +1338,7 @@ pub(super) fn models(s: &State, columns: usize) -> El {
     for (key, dest) in [
         ("models-by-task", Destination::ModelTask(Task::Overview)),
         ("lab-library", Destination::Models(false)),
-        ("conversation-tab", Destination::ConversationApi),
+        ("conversation-tab", Destination::ApiModels(s.model_task.filter(|task| matches!(task,Task::Conversation|Task::Brain|Task::Tools)))),
         ("lab-open", Destination::Models(true)),
     ] {
         if dest == Destination::Models(true) && !builds {continue;}
