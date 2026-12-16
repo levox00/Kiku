@@ -174,6 +174,129 @@ fn selection(s: &State, task: Task) -> (String, String) {
     (name, format!("{source} · {status}"))
 }
 
+// Resolve the effective assignment. A saved local model can be cold, and
+// embeddings are never a substitute for an extraction model.
+fn warning(s: &State, task: Task) -> Option<&'static str> {
+    let r = &s.model_routing;
+    if s.offline || !s.models_valid || !r["tools"].is_boolean() || !r["brain"].is_boolean() {
+        return None;
+    }
+    let shared = task == Tools || r["brain"] == true;
+    if task == Tools && r["audioDialog"] == true {
+        return Some("A text model is required.");
+    }
+    if task == Tools && r["tools"] == false {
+        return Some("No model assigned. Planning is off.");
+    }
+    if task == Brain && !shared && r["externalBrain"] == true {
+        return None;
+    }
+    if shared {
+        if !r["target"]["key"].is_string() {
+            return Some("No Conversation model selected.");
+        }
+        if route_issue(s, if task == Brain { "brain" } else { "tools" }).is_some() {
+            return Some("Check the Conversation model setup.");
+        }
+        if s.conversation.status["locked"] == true {
+            return None;
+        }
+    }
+    let rank = if shared { 1 } else { 2 };
+    let mut selected = s
+        .models
+        .iter()
+        .filter(|m| m.component && m.active && role_rank(&m.role) == rank);
+    let Some(m) = selected.next() else {
+        return Some(if shared {
+            "No Conversation model selected."
+        } else {
+            "No model selected. Choose a builder."
+        });
+    };
+    if selected.next().is_some()
+        || (m.id.starts_with("lab-shared-") && !voice_roles::shared(s, &m.role))
+    {
+        return Some("Check the active model.");
+    }
+    if !m.configuration_issue.is_empty() || !m.installed || m.runtime_ready == Some(false) {
+        return Some("Check model files and setup.");
+    }
+    None
+}
+
+pub(super) fn needs_setup(s: &State) -> bool {
+    warning(s, Brain).is_some() || warning(s, Tools).is_some()
+}
+
+pub(super) fn with_warnings(s: &State, mut page: El) -> El {
+    let tools_only = matches!(
+        s.tab,
+        Tab::Actions | Tab::Events | Tab::Chat | Tab::Autonomy
+    );
+    if !tools_only
+        && !matches!(
+            s.tab,
+            Tab::Models | Tab::Brain | Tab::Overview | Tab::Call | Tab::Voices | Tab::TestCenter
+        )
+    {
+        return page;
+    }
+    let mut warnings = col().w_full().gap(4.);
+    let mut any = false;
+    for task in [Brain, Tools] {
+        if tools_only && task == Brain {
+            continue;
+        }
+        let Some(reason) = warning(s, task) else {
+            continue;
+        };
+        any = true;
+        let target = if task == Brain && s.model_routing["brain"] == false {
+            Brain
+        } else {
+            Conversation
+        };
+        let message = format!("{} · {reason}", task.label());
+        let key = format!("assignment-warning-{task:?}");
+        let button = row()
+            .w_full()
+            .center_y()
+            .gap(8.)
+            .px(10.)
+            .py(8.)
+            .radius(8.)
+            .fill(raised())
+            .border(1., rim())
+            .role("button")
+            .label(format!("{message} Open {}", target.label()))
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |st: &mut State| Destination::ModelTask(target).visit(st))
+            .child(
+                el().size(17., 17.)
+                    .radius(9.)
+                    .center()
+                    .fill(ink())
+                    .child(text("!").font(type_::LABEL).color(base())),
+            )
+            .child(
+                text(message)
+                    .font(type_::LABEL)
+                    .color(ink())
+                    .min_w(0.)
+                    .grow(1.)
+                    .wrap_anywhere(),
+            )
+            .child(icon(&navigation::ARROW, 15.).color(muted()));
+        warnings = warnings.child(controls::button(s, &key, button));
+    }
+    if any {
+        page = page.child(warnings.role("alert").key("task-warnings"));
+    }
+    page
+}
+
 fn line_text(label: &str, font: TextStyle, color: rune::Color) -> El {
     text(label.to_owned())
         .help(label.to_owned())
@@ -602,6 +725,13 @@ pub(super) fn preview(s: &mut State) {
         ..Default::default()
     });
 }
+pub(super) fn preview_missing(s: &mut State) {
+    preview(s);
+    s.models.retain(|m| role_rank(&m.role) != 2);
+    s.model_routing = serde_json::json!({"tools":false,"brain":false,"brainManaged":true,
+        "target":{"key":"local:demo","label":"Qwen3.5 4B"}});
+}
+
 pub(super) fn preview_shared(s: &mut State) {
     voice_roles::preview(s);
     s.tab = Tab::Models;
@@ -612,6 +742,107 @@ pub(super) fn preview_shared(s: &mut State) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn assignment_checks_resolve_independent_and_shared_routes() {
+        let mut s = State::default();
+        preview_missing(&mut s);
+        assert!(warning(&s, Brain).is_some());
+        assert!(warning(&s, Tools).is_some());
+        s.models.push(ModelRow {
+            role: "embedding".into(),
+            active: true,
+            component: true,
+            installed: true,
+            ..Default::default()
+        });
+        assert!(warning(&s, Brain).is_some());
+        s.model_routing["brain"] = true.into();
+        assert_eq!(warning(&s, Brain), None);
+        s.model_routing["tools"] = true.into();
+        assert!(!needs_setup(&s));
+        s.model_routing["issue"] = "Missing key".into();
+        assert!(warning(&s, Brain).is_some() && warning(&s, Tools).is_some());
+        s.model_routing["brain"] = false.into();
+        s.models.push(ModelRow {
+            role: "brain".into(),
+            active: true,
+            component: true,
+            installed: true,
+            ..Default::default()
+        });
+        assert_eq!(warning(&s, Brain), None);
+        assert!(warning(&s, Tools).is_some());
+        s.models.last_mut().unwrap().runtime_ready = Some(false);
+        assert!(warning(&s, Brain).is_some());
+        s.model_routing["externalBrain"] = true.into();
+        assert_eq!(warning(&s, Brain), None);
+        s.offline = true;
+        assert!(!needs_setup(&s));
+    }
+
+    #[test]
+    fn assignment_warnings_link_to_the_right_task_from_each_workflow() {
+        for size in [(420., 850.), (1200., 900.)] {
+            for tab in [
+                Tab::Overview,
+                Tab::Models,
+                Tab::Brain,
+                Tab::Call,
+                Tab::Voices,
+                Tab::TestCenter,
+                Tab::Chat,
+                Tab::Actions,
+                Tab::Autonomy,
+                Tab::Events,
+            ] {
+                let mut s = State::default();
+                preview_missing(&mut s);
+                s.tab = tab;
+                s.animations = false;
+                if size.0 > 800. {
+                    s.tint = tint::Tint::parse("#81DFCE").unwrap();
+                }
+                let mut rt = rune::Runtime::new(s, view, size, rune::Env::new(true, 1.));
+                rt.frame(0.);
+                rt.frame(0.5);
+                assert!(
+                    rt.presented("model-warning-marker").is_some(),
+                    "{}",
+                    tab.label()
+                );
+                let [x, _, w, _] = rt
+                    .presented("assignment-warning-Tools")
+                    .unwrap_or_else(|| panic!("missing tools alert on {}", tab.label()))
+                    .0;
+                assert!(x >= 0. && w > 0. && x + w <= size.0 + 1., "{}", tab.label());
+                if matches!(tab, Tab::Actions | Tab::Autonomy | Tab::Events | Tab::Chat) {
+                    assert!(rt.presented("assignment-warning-Brain").is_none());
+                } else {
+                    assert!(
+                        rt.presented("assignment-warning-Brain").is_some(),
+                        "{}",
+                        tab.label()
+                    );
+                }
+                if tab == Tab::Models || tab == Tab::Brain {
+                    let brain = tab == Tab::Brain;
+                    rt.click(if brain {
+                        "assignment-warning-Brain"
+                    } else {
+                        "assignment-warning-Tools"
+                    });
+                    rt.frame(1.);
+                    assert_eq!(
+                        rt.state.model_task,
+                        Some(if brain { Brain } else { Conversation })
+                    );
+                    assert_eq!(rt.state.model_routing["brain"], false);
+                    assert_eq!(rt.state.model_routing["tools"], false);
+                }
+            }
+        }
+    }
 
     fn hosted() -> State {
         let mut s = State::default();

@@ -940,10 +940,11 @@ pub fn workspace(s: &State, cx: &mut Cx<State>, compact: bool) -> El {
             .child(captions::panel_view(s, view, height, system_reduced)));
     if docked { body = body.child(inspector_dock(s, dock_w, idle_enabled(s, system_reduced)).key("brain-inspector-dock")
         .transition(inspector_transition(s, system_reduced))); }
-    col().key("brain-workspace").transition(crate::page_transition(system_reduced || s.brain_ui.reduced_motion))
+    let page = col().key("brain-workspace").transition(crate::page_transition(system_reduced || s.brain_ui.reduced_motion))
         .transition_motion(rune::Curve::tween(0.18, rune::Easing::EASE_OUT), rune::Curve::tween(0.12, rune::Easing::EASE_IN))
         .grow(1.0).min_w(0.0).h_full().min_h(0.0).fill(panel())
-        .child(toolbar(s, compact))
+        .child(toolbar(s, compact));
+    crate::model_tasks::with_warnings(s,page)
         .child(el().w_full().h(1.0).fill(line()))
         .child(body)
         .child(el().w_full().h(1.0).fill(line()))

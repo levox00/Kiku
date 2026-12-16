@@ -656,10 +656,10 @@ pub(super) fn overview(s: &State, reduced: bool, width: f32) -> El {
     } else {
         col().w_full().gap(16.0).child(pipeline(s)).child(info)
     };
-    col()
+    let page = col()
         .w_full()
         .gap(16.0)
         .child(head)
-        .child(session(s, reduced))
-        .child(panels)
+        .child(session(s, reduced));
+    model_tasks::with_warnings(s,page).child(panels)
 }

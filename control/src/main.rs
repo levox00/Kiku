@@ -3053,10 +3053,10 @@ fn notices_card(s: &State) -> El {
 }
 
 fn call_page(s: &State, reduced: bool) -> El {
-    let mut page=col().w_full().gap(16.0)
+    let page=col().w_full().gap(16.0)
         .child(page_title(Tab::Call,""))
-        .child(dashboard::session(s,reduced))
-        .child(local_call::switcher(s));
+        .child(dashboard::session(s,reduced));
+    let mut page=model_tasks::with_warnings(s,page).child(local_call::switcher(s));
     if s.local.selected { return local_call::page(s,page); }
     let mut servers = col().w_full().gap(12.0)
         .child(row().w_full().center_y().gap(8.0)
@@ -3708,7 +3708,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && matches!(scene.as_str(),"model-tasks"|"model-shared"|"model-dialog") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(),"model-tasks"|"model-shared"|"model-dialog"|"model-missing") { return true; }
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug"|"persona-preview"|"conversation-api") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-live" | "brain-live-mono" | "brain-folder-detail") { return true; }
@@ -4189,8 +4189,11 @@ fn main() {
             ("persona-preview", persona::preview),
             ("conversation-api", conversation::preview),
             ("model-tasks", model_tasks::preview),
+            ("model-missing", model_tasks::preview_missing),
             ("model-dialog", |s| {
                 conversation_rating::qwen_preview(s);
+                s.models.push(ModelRow {id:"brain-qwen35-2b-q6".into(), role:"brain".into(),
+                    label:"Qwen3.5 2B · Q6_K".into(), active:true, installed:true, component:true, ..Default::default()});
                 s.model_task = Some(model_tasks::Task::Conversation);
                 let label = s.models.iter().find(|m| m.active && m.role=="dialog").map(|m| &m.label);
                 s.model_routing = serde_json::json!({"tools":true,"brain":false,"brainManaged":true,

@@ -943,7 +943,7 @@ fn editor(s: &State, width: f32, pinned: bool) -> El {
     } else if !description.is_empty() {
         body = body.child(help(description));
     }
-    body = body.child(toolbar(s, page));
+    body = crate::model_tasks::with_warnings(s, body.child(toolbar(s, page)));
     if let Some(page) = page {
         if s.tab == Tab::Autonomy {
             body = body.child(autonomy_links(s, page));

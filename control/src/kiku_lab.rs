@@ -1286,6 +1286,7 @@ pub(super) fn voices(s: &State, columns: usize) -> El {
         Tab::Voices,
         "Choose a local voice or speech API and manage voice presets.",
     ));
+    page = model_tasks::with_warnings(s, page);
     if s.lab.has_presets() {
         let mut tabs = row().w_full().gap(8.).flex_wrap().center_y();
         for (key, name, show) in [
@@ -1349,7 +1350,7 @@ pub(super) fn models(s: &State, columns: usize) -> El {
     } else if s.model_task.is_none() && !s.conversation.open {
         tab=tab.child(model_tasks::voice_links(s));
     }
-    page=page.child(tab);
+    page=model_tasks::with_warnings(s,page.child(tab));
     if s.conversation.open {return page.child(conversation::panel_view(s));}
     if builds && s.lab.open {
         return page.child(card(s,"Kiku Lab  /  Models and archive",lab_view(s,columns,false)));

@@ -345,7 +345,9 @@ pub(super) fn section_page(s: &State, choices: &[Destination], body: El, reduced
                     Curve::tween(0.20, Easing::EASE_OUT),
                     Curve::tween(0.10, Easing::EASE_IN),
                 )
-                .child(body),
+                .child(if s.tab == Tab::TestCenter && model_tasks::needs_setup(s) {
+                    model_tasks::with_warnings(s, col().w_full().gap(10.)).child(body)
+                } else { body }),
         )
 }
 
@@ -484,6 +486,13 @@ pub(super) fn nav_item(tab: Tab, s: &State, rail: bool, height: f32, idle: bool)
                 .child(el().grow(1.0))
                 .child(el().size(6.0, 6.0).radius(3.0).fill(tint));
         }
+    }
+    if tab == Tab::Models && model_tasks::needs_setup(s) {
+        let marker = el().size(16.,16.).radius(8.).center().fill(ink())
+            .key("model-warning-marker").label("Model assignment needs attention")
+            .child(text("!").font(type_::LABEL).color(base()));
+        body = if rail { body.child(marker.absolute(30.,1.)) }
+            else { body.child(el().grow(1.)).child(marker) };
     }
     if rail && tab==Tab::Waifu && s.waifu.camera() {
         body=body.child(icon(&waifu::CAMERA,12.0).absolute(27.0,1.0).color(tint).label("Camera on"));

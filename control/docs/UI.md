@@ -268,6 +268,10 @@ Under **Models → By task → Conversation**, use **Also use this model for** t
 
 ![Conversation switches with a synthetic local model and Discord tools enabled](../../docs/media/kiku-conversation-tasks.png)
 
+An **!** beside **Models** signals a missing assignment or setup issue. Click the warning to open **Conversation** or **Brain builder**. The notice clears when the relevant model is configured. A separate builder can be selected without being loaded yet. Embeddings alone cannot create memories. When **Discord tools** is off, the notice explains that planning is off. Calls and manual commands stay available.
+
+![Two actionable notices for an unassigned Brain builder and disabled Discord tool planning in a synthetic workspace](../../docs/media/kiku-model-warnings.png)
+
 A new hosted model needs its own opt-in for each task. Check the provider shown before switching on. Tool requests may include messages and call context. Brain sends authorized transcript batches, including queued lines and recent transcript context. The text itself can contain names. Provider charges may apply. Check [model sharing requirements](MODELS.md#conversation-tasks) if the option is unavailable.
 
 **Selected** indicates a saved choice. **Loaded** indicates a running model. When a Lab voice declares a compatible role, open it from Conversation or Brain builder to inspect it. Studio shows **Shared with Voice** only after the running worker passes the role check. A missing runtime or a preferred sharing setting alone cannot confirm sharing. [See the narrow layout with a simulated shared voice](../../docs/media/kiku-model-shared.png).
@@ -372,7 +376,7 @@ In an isolated Windows run, the sidebar opened Moderation from Settings, saved p
 
 The `moderation` scene uses synthetic rules, channels and speakers. Rust tests exercised the editor, confirmations and control access at widths of 420, 710 and 1100 pixels. Tests with local SQLite and simulated Discord requests covered warnings, escalation, duplicate recognition events, protections, resets and separate servers. Dialogue tests inspected prompts with simulated model responses. No live Discord moderation was performed.
 
-The **By task** screenshots use the isolated `model-tasks`, `model-dialog` and `model-shared` scenes. The local and shared routes, GPU values and model states are synthetic. Tests exercise keyboard selection, back navigation, API voice inspection and separate Brain and tool routing.
+The **By task** screenshots use the isolated `model-tasks`, `model-dialog`, `model-missing` and `model-shared` scenes. The local and shared routes, GPU values and model states are synthetic. Tests exercise keyboard selection, back navigation, API voice inspection and separate Brain and tool routing.
 
 The Overview, Call and Test Center screenshots use the isolated `workspace-preview` scene with simulated channels, GPU readings and model states. The Runtime screenshots use `appearance`. No live call, voice test or model switch was performed for these captures. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
 
