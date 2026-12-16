@@ -198,7 +198,7 @@ a local voice. Use **Choose test audio** to select a recording up to 120 seconds
 
 ## Kiku Nerve
 
-Under **Models → By task**, choose what you want to change. **Speech recognition** listens, **Conversation** answers, and **Voice** reads the reply. Choose **Brain builder** for organizing memories. A conversation model can answer with retrieved memories without being the builder. **Discord tools** shows which conversation route interprets requests and where to configure permissions. Tool execution depends on structured output and server settings. **Library** opens the full catalog.
+Under **Models → By task**, choose what you want to change. **Speech recognition** listens, **Conversation** answers, and **Voice** reads the reply. Choose **Brain builder** for organizing memories. A conversation model can answer with retrieved memories without being the builder. **Discord tools** lets you choose which model interprets requests and links to the server permissions. Tool execution depends on structured output and server settings. **Library** opens the full catalog.
 
 For multiple people in Discord, [compare Parakeet models](../control/docs/MODELS.md#parakeet-for-discord-groups) and tell participants before enabling recognition. The first call loads
 the selected workers. Allow extra time for the voice to warm up.
@@ -310,6 +310,8 @@ For manual setup, append `--ssd E:/KikuCache` to the Drama 3 registration with `
 In isolated local tests, Drama 3 and S2-Pro each passed **0 of 28** short text checks. Seven prompts covered instructions, arithmetic in English and German, a supplied fact, memory extraction, a greeting to ignore and a Brain tool request. Four prompt variants used greedy decoding with up to 24 output tokens. The test required a correct short answer or equivalent JSON and an end marker. A separate experimental S2-Pro Fast worker passed **0 of 14**. These results apply to the tested checkpoints and prompts. They do not measure voice quality. A model serving both text and speech would still need concurrent listening and speaking to support full duplex.
 
 ### Conversation API
+
+To assign a different model to a task, go to **Models → By task → Brain builder** or **Discord tools**, then **Choose model**. Pick 9Router, OpenRouter or an installed local text model. The task confirmation saves just that assignment. A later change of reply model leaves it in place. See [task settings](../control/docs/MODELS.md#conversation-tasks) for CPU memory use and privacy.
 
 Kiku labels participants inside the conversation prompt so that people with the same display name can correct their own statements. The temporary labels do not change anyone's Discord nickname. API replies are checked before voice playback. Empty responses and incomplete generations count as failures. Three consecutive dialogue failures pause replies for 15 seconds. [Rehearse a call with synthetic participants](CALL-REPLAY.md).
 

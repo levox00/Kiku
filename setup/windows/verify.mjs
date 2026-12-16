@@ -37,7 +37,9 @@ mkdirSync(file('data'),{recursive:true});
 writeFileSync(file('data/state.txt'),'retained');
 const tasks=file('data/companion-studio/conversation-tasks.json');
 mkdirSync(file('data/companion-studio'),{recursive:true});
-writeFileSync(tasks,JSON.stringify({tools:false,brain:false}));
+const previousTasks={tools:false,brain:false,brainModel:{provider:'9router',model:'fixture',thinking:'off'},
+  toolsModel:{provider:'local',model:'dialog-qwen35-4b-q6'}};
+writeFileSync(tasks,JSON.stringify(previousTasks));
 writeFileSync(file('data/companion-studio/conversation-api.json'),JSON.stringify({provider:'9router',model:'test-only'}));
 writeFileSync(marker,'0.1.0');
 renameSync(gateway,gateway+'.fixture');
@@ -46,7 +48,7 @@ renameSync(updater,updater+'.fixture');
 install(dir,'--update');
 assert.equal(readFileSync(file('.env'),'utf8'),'KIKU_INSTALL_TEST=yes\n');
 assert.equal(readFileSync(file('data/state.txt'),'utf8'),'retained');
-assert.deepEqual(JSON.parse(readFileSync(tasks,'utf8')),{tools:false,brain:false});
+assert.deepEqual(JSON.parse(readFileSync(tasks,'utf8')),previousTasks);
 assert.equal(readFileSync(marker,'utf8'),version);
 assert.ok(existsSync(gateway));
 assert.deepEqual(readFileSync(updater),readFileSync(updater+'.fixture'));
@@ -112,14 +114,21 @@ try {
     const api='http://127.0.0.1:'+port+'/api/';
     const get=async()=> (await (await fetch(api+'models',{headers})).json()).routing;
     const initial=await get();
-    assert.equal(initial.tools,false);
-    assert.equal(initial.brain,false);
+    assert.equal(initial.tools,true);
+    assert.equal(initial.brain,true);
+    assert.equal(initial.dedicated.tools.model,previousTasks.toolsModel.model);
+    assert.match(initial.dedicated.tools.issue,/install/i);
+    assert.equal(initial.dedicated.brain.model,previousTasks.brainModel.model);
+    assert.equal(initial.dedicated.brain.thinking,'off');
     assert.equal(initial.target.label,'9Router · test-only');
     for(const role of ['brain','tools']){
       const response=await fetch(api+'conversation',{method:'POST',headers,
         body:JSON.stringify({action:'route',role,enabled:true,modelKey:initial.target.key})});
       assert.equal((await response.json()).ok,true);
-      assert.equal((await get())[role],true);
+      const updated=await get();
+      assert.equal(updated[role],true);
+      assert.equal(updated.dedicated[role],null);
+      if(role==='brain')assert.equal(updated.dedicated.tools.model,previousTasks.toolsModel.model);
       assert.equal(JSON.parse(readFileSync(tasks,'utf8'))[role],true);
     }
     console.log('PASS upgraded task settings and authenticated model switches without provider calls');

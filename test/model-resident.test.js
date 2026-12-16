@@ -112,3 +112,16 @@ test('explicit Redux runtime readiness does not depend on the separate speech.cp
  let v=await f.instance.snapshot();assert.equal(v.requirements[0].state,'on_demand');
  f.models[0].runtimeReady=false;v=await f.instance.snapshot();assert.equal(v.requirements[0].state,'missing_runtime');assert.equal(v.state,'blocked');
 });
+
+test('separate task processes for the same file have independent unload controls',async()=>{
+ const {instance,textModels,dialog}=fixture();
+ const worker=new Worker(105);
+ textModels.running.set('task-tools',{id:'dialog-test',device:'cpu',process:worker});
+ const view=await instance.snapshot();
+ const task=view.models.find(m=>m.role==='task-tools');
+ assert.match(task.label,/Discord tools/);
+ assert.notEqual(task.id,'dialog-test');
+ await instance.unload(task.id);
+ assert.equal(worker.kills,1);
+ assert.equal(dialog.kills,0);
+});

@@ -131,3 +131,93 @@ test('internal Brain capability and ordinary control credentials cannot substitu
   assert.equal(await post('conversation','extract-only'),401);
   assert.equal(await post('brain/extract','extract-only'),200);
 });
+import {ConversationApi} from '../src/conversation-api.js';
+import {IntegrationDialog} from '../src/integration-dialog.js';
+
+async function independent(t){
+  const {options,extract,calls,routing,select}=setup(t);
+  const api=new ConversationApi({dataDir:options.dataDir,routerKey:'secret-router',openRouterKey:'secret-open',
+    fetchImpl:async()=>Response.json({data:[{id:'choice',thinking_levels:['none','low']},{id:'model:batch'}]})});
+  options.conversationApi=routing.conversationApi=api;
+  options.cascade.dialog.apiRoute=()=>api.route();
+  api.active={provider:'9router',model:'dialog'};
+  for(const provider of ['9router','openrouter'])assert.deepEqual((await api.catalog(provider)).models,['choice']);
+  return {api,options,extract,calls,routing,select};
+}
+
+test('independent endpoints and thinking survive restart without changing replies or exporting API keys',async t=>{
+  const {api,options,routing,select,calls,extract}=await independent(t);
+  assert.equal(routing.assign({role:'brain',provider:'9router',model:'choice',thinking:'off'}).ok,true);
+  assert.equal(routing.assign({role:'tools',provider:'openrouter',model:'choice',thinking:'auto'}).ok,true);
+  assert.equal(routing.assign({role:'tools',provider:'9router',model:'wrong'}).ok,false);
+  assert.equal(routing.assign({role:'brain',provider:'9router',model:'choice',thinking:'high'}).ok,false);
+  assert.equal(routing.assign({role:'dialog',provider:'9router',model:'choice'}).ok,false);
+  assert.equal(api.route().model,'dialog');
+  assert.ok((await extract()).choices);
+  const hosted=JSON.parse(calls[0].request.body);
+  assert.equal(hosted.model,'choice(none)');
+  assert.match(hosted.messages[0].content,/object_user/);
+  assert.doesNotMatch(hosted.messages[1].content,/owner|guild|private history/);
+  assert.equal(calls[0].request.headers.authorization,'Bearer secret-router');
+  api.active={provider:'9router',model:'other'};
+  const restart=new TaskRouting(options);
+  assert.equal(restart.toolsEnabled(),true);
+  assert.equal(restart.view().dedicated.brain.model,'choice');
+  const integration=new IntegrationDialog({cascade:options.cascade});
+  await integration.ask({system:'Test',prompt:'Test'},()=>restart.endpoint('tools'));
+  assert.equal(calls[1].request.headers.authorization,'Bearer secret-open');
+  assert.match(calls[1].url,/openrouter\.ai/);
+  await integration.ask({system:'Chat',prompt:'Test'});
+  assert.equal(JSON.parse(calls[2].request.body).model,'other');
+  assert.doesNotMatch(readFileSync(routing.file,'utf8')+JSON.stringify(restart.view()),/secret-/);
+  api.replaceApiKey('api-openrouter','');
+  assert.equal(routing.toolsEnabled(),false);
+  assert.match(routing.view().dedicated.tools.issue,/key/);
+  assert.equal(routing.ready(),true);
+  assert.equal(select('tools',false).ok,true);
+  assert.equal(routing.view().dedicated.tools,null);
+  assert.equal(routing.view().dedicated.brain.model,'choice');
+  assert.equal(select('brain',true).ok,true);
+  assert.equal(routing.view().dedicated.brain,null);
+  assert.equal(routing.view().brain,true);
+});
+
+test('missing keys and revoked consent never fall back to Conversation for dedicated extraction',async t=>{
+  const {api,options,routing,calls,extract}=await independent(t);
+  routing.brainManaged=false;
+  const pick={role:'brain',provider:'openrouter',model:'choice'};
+  assert.equal(routing.assign(pick).ok,false);
+  routing.brainManaged=true;
+  assert.equal(routing.assign(pick).ok,true);
+  options.store.profileRevoked=()=>true;
+  assert.equal((await extract()).ok,false);
+  options.store.profileRevoked=()=>false;
+  api.replaceApiKey('api-openrouter','');
+  assert.equal((await extract()).ok,false);
+  assert.equal(calls.length,0);
+  assert.equal(routing.view().brain,true);
+  assert.equal(routing.ready(),false);
+});
+
+test('installed local models run independently of a hosted dialog and keep the local schema',async t=>{
+  const {options,routing,calls,extract}=await independent(t);
+  const models=options.textModels;
+  const loaded=[];
+  models.spec=id=>id==='demo'?{id,label:'Test local model'}:null;
+  models.runtimePath=()=>process.execPath;
+  models.port=slot=>slot==='task-brain'?8095:8096;
+  models.load=async(id,slot)=>loaded.push([id,slot]);
+  for(const role of ['brain','tools']){
+    assert.equal(routing.assign({role,provider:'local',model:'invalid'}).ok,false);
+    assert.ok(routing.assign({role,provider:'local',model:'demo'}).ok);
+  }
+  assert.ok((await extract()).choices);
+  assert.match(calls[0].url,/127.0.0.1:8095/);
+  assert.equal(calls[0].request.headers.authorization,undefined);
+  assert.ok(JSON.parse(calls[0].request.body).response_format.schema);
+  assert.match((await routing.endpoint('tools')).url,/127.0.0.1:8096/);
+  assert.deepEqual(loaded,[['demo','task-brain'],['demo','task-tools']]);
+  models.installed=()=>false;
+  assert.equal(routing.toolsEnabled(),false);
+  assert.equal(routing.ready(),false);
+});

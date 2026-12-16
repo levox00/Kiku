@@ -1,4 +1,4 @@
-import {mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {personaTarget} from './persona-editor.js';
@@ -7,7 +7,11 @@ import {callMemoryOn} from './store.js';
 const failed = error => ({ok:false,error});
 const roles = ['tools','brain'];
 
-// Local picks follow Conversation. Sending a different provider or model
+// Hosted extraction gets JSON mode but no per-transcript llama.cpp grammar.
+// Make all required fields explicit, including the empty relationship target.
+const hostedFormat = 'Exact JSON shape: {"candidates":[{"transcript_id":1,"subject":"speaker1","kind":"fact","predicate":"city","value":"literal value from source","object_user":"","quote":"exact entire source utterance"}],"overflow":false}. Every key is required. No extra keys. Always include object_user as the empty string for self-reports. Use the actual numeric transcript ID. Allowed kinds: preference, interest, project, goal, experience, fact, communication. Keep the original inflection in the value. Empty results use {"candidates":[],"overflow":false}.';
+
+// Only shared picks follow Conversation. Sending a different provider or model
 // additional data always needs a new opt-in. Preserve existing tool routing
 // on upgrade, including a previously selected hosted model.
 export class TaskRouting {
@@ -54,6 +58,54 @@ export class TaskRouting {
   beforeProviderChange() {
     return this.initial ? this.persist(this.saved) : {ok:true};
   }
+  // A dedicated assignment takes precedence even if its key or files are
+  // missing. Never fall back to a model the user did not choose for the task.
+  assignment(role) {
+    const pick=this.saved[role+'Model'];
+    if(!pick)return null;
+    const {provider,model,thinking}=pick;
+    const local=provider==='local';
+    const spec=local && this.textModels.spec(model);
+    const label=local ? spec?.label||'Unavailable local model' :
+      (provider==='9router'?'9Router':'OpenRouter')+' · '+model;
+    let issue='';
+    if(local) {
+      if(!spec || !this.textModels.installed(spec))issue='Install the selected model or choose another.';
+      else if(!existsSync(this.textModels.runtimePath('cpu')))issue='Install the local llama.cpp runtime.';
+    } else {
+      try { this.conversationApi.route(pick); } catch(e) { issue=e.message; }
+    }
+    const loaded=local && this.textModels.running.get('task-'+role)?.id===model;
+    return {provider,model,thinking,label,loaded,external:!local,issue};
+  }
+  assign({role,provider,model,thinking}) {
+    if(!roles.includes(role))return failed('Invalid task choice.');
+    if(role==='brain' && !this.brainManaged)return failed('Start Brain through Studio first.');
+    let pick;
+    if(provider==='local'){
+      const spec=this.textModels.spec(model);
+      if(!spec || !this.textModels.installed(spec))return failed('Choose an installed local text model.');
+      if(!existsSync(this.textModels.runtimePath('cpu')))return failed('Install the local llama.cpp runtime.');
+      pick={provider,model};
+    }else{
+      try { pick=this.conversationApi.taskChoice({provider,model,thinking}); }
+      catch(e){return failed(e.message);}
+    }
+    const result=this.persist({...this.saved,[role]:false,[role+'Target']:null,[role+'Model']:pick,
+      ...(role==='brain' && {brainExplicit:true})});
+    if(!result.ok)return result;
+    if(role==='brain')this.warning='';
+    return {ok:true,...this.conversationApi.view(),routing:this.view()};
+  }
+  async endpoint(role) {
+    const pick=this.saved[role+'Model'];
+    if(!pick)throw Error('Task selection changed.');
+    if(pick.provider!=='local')return this.conversationApi.route(pick);
+    const slot='task-'+role;
+    await this.textModels.load(pick.model,slot);
+    if(this.saved[role+'Model']!==pick)throw Error('Task selection changed.');
+    return {model:'local',localTask:true,url:'http://127.0.0.1:'+this.textModels.port(slot)+'/v1/chat/completions'};
+  }
   view() {
     const target=this.target();
     const enabled=role=>this.saved[role] && !this.audioDialog &&
@@ -68,8 +120,9 @@ export class TaskRouting {
     const brainIssue=!this.brainManaged ? 'Start Brain through Studio to share Conversation.' :
       lab && !this.labBackbone.voices.labVerified?.includes('brain') ?
         'This voice has no verified Brain role.' : '';
-    return {externalBrain:this.externalBrain,audioDialog:this.audioDialog,target,
-      tools:enabled('tools'),brain:this.brainManaged && !!(enabled('brain') || inherited),
+    const dedicated={brain:this.assignment('brain'),tools:this.assignment('tools')};
+    return {externalBrain:this.externalBrain,audioDialog:this.audioDialog,target,dedicated,
+      tools:!!dedicated.tools||enabled('tools'),brain:this.brainManaged && !!(dedicated.brain || enabled('brain') || inherited),
       brainManaged:this.brainManaged,issue,brainIssue,
       warning:this.readError ? 'Saved task choices are unreadable. Both are off.' : this.warning || ''};
   }
@@ -79,14 +132,15 @@ export class TaskRouting {
     if(modelKey!==(current.target?.key??null))return failed('Conversation changed. Refresh Studio before choosing again.');
     if(enabled && (current.issue || (role==='brain' && current.brainIssue)))
       return failed(current.issue || current.brainIssue);
-    const result=this.persist({...this.saved,[role]:enabled,
+    const result=this.persist({...this.saved,[role]:enabled,[role+'Model']:null,
       ...(role==='brain' && {brainExplicit:true}),
       [role+'Target']:enabled && current.target?.external ? current.target.key : null});
     if(!result.ok)return result;
     if(role==='brain')this.warning='';
     return {ok:true,...this.conversationApi.view(),routing:this.view()};
   }
-  ready(view=this.view()) {
+  ready(view=this.view(),role='brain') {
+    if(view.dedicated[role])return !view.dedicated[role].issue;
     if(!view.target || view.issue)return false;
     if(view.target.external || view.target.key.startsWith('lab:'))return true;
     const record=this.textModels.running.get('dialog');
@@ -95,13 +149,15 @@ export class TaskRouting {
   }
   toolsEnabled() {
     const view=this.view();
-    return view.tools && this.ready(view);
+    return view.tools && this.ready(view,'tools');
   }
   async extract({body,res}) {
     const state=this.view();
     if(!state.brain)return {dedicated:true};
-    if(this.busy || state.brainIssue || !this.ready(state)){
-      this.warning=state.brainIssue || 'Brain builder needs the selected Conversation model. Load it and retry.';
+    const dedicated=state.dedicated.brain;
+    const issue=dedicated?dedicated.issue:state.brainIssue;
+    if(this.busy || issue || !this.ready(state)){
+      this.warning=issue || 'Brain builder needs the selected Conversation model. Load it and retry.';
       return failed(this.warning);
     }
     const controller=new AbortController();
@@ -113,16 +169,20 @@ export class TaskRouting {
       const {messages,response_format}=body;
       const batch=JSON.parse(messages[1].content);
       let choice;
-      const stillCurrent=()=>!signal.aborted && this.view().brain && this.target()?.key===state.target.key;
-      if(state.target.key.startsWith('lab:')) {
+      const selected=this.saved.brainModel;
+      const stillCurrent=()=>!signal.aborted && this.view().brain && selected===this.saved.brainModel &&
+        (dedicated || this.target()?.key===state.target.key);
+      if(!dedicated && state.target.key.startsWith('lab:')) {
         const voices=this.labBackbone.voices;
         const content=await voices.labChat(voices.worker,'brain',body,signal);
         choice={finish_reason:'stop',message:{content}};
       } else {
-        const external=state.target.external;
+        const external=(dedicated??state.target).external;
+        const api=dedicated ? await this.endpoint('brain') : undefined;
+        if(!stillCurrent())throw Error();
         const outgoing=external ? privateBatch(batch,this.store) : null;
-        const request=external ? [messages[0],{role:'user',content:JSON.stringify(outgoing.batch)}] : messages;
-        const result=await this.cascade.requestDialog(request,{signal,stream:false,temperature:0.1,maxTokens:2048,
+        const request=external ? [{role:'system',content:messages[0].content+'\n'+hostedFormat},{role:'user',content:JSON.stringify(outgoing.batch)}] : messages;
+        const result=await this.cascade.requestDialog(request,{api,signal,stream:false,temperature:0.1,maxTokens:2048,
           responseFormat:external ? {type:'json_object'} : response_format});
         choice=(await result.json()).choices?.[0];
         if(external) {

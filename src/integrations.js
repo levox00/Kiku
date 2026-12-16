@@ -17,7 +17,7 @@ const view = [P.ViewChannel,P.SendMessages];
 const packet = text => ({content:String(text).slice(0,1900),allowedMentions:noPing,flags:MessageFlags.SuppressEmbeds});
 
 export class DiscordIntegrations {
-  constructor({client,store,operators,dataDir,session,ask,speak,joinCall,moderation,toolsReady,toolsEnabled=()=>true,hostedDialog,now=Date.now,track=()=>{},serious=()=>false}) {
+  constructor({client,store,operators,dataDir,session,ask,plan=ask,speak,joinCall,moderation,toolsReady,toolsEnabled=()=>true,hostedDialog,now=Date.now,track=()=>{},serious=()=>false}) {
     Object.assign(this,{client,session,now,track,serious});
     const report = (guild,page,detail) => this.config.report(guild,page,detail);
     const settings = (guild,page='actions') => this.config.get(guild,page);
@@ -58,7 +58,7 @@ export class DiscordIntegrations {
     this.chat = new IntegrationChat({...deps,persona:args=>this.persona(args)});
     const askTool = request=>{
       if(!toolsEnabled())throw Error('Discord tools unavailable.');
-      return ask(request);
+      return plan(request);
     };
     this.actions = new IntegrationActions({...deps,ask:askTool,toolsEnabled,hostedDialog});
     this.social = new IntegrationSocial(deps);

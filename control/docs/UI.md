@@ -264,13 +264,15 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 | Conversation | Choose a local model or open **Conversation API**. Either can use relevant memories. To return from an API, choose **Use local models** in the API editor. |
 | Voice | Open **Choose local voice**, a speech API or **Lab voices** where available. Speech providers read replies aloud. |
 | Brain builder | Use Conversation or choose a separate model to extract memories. Optional embeddings help search. |
-| Discord tools | Enable model-assisted actions under **Conversation**. The row shows which model is consulted. It must return valid structured output. Check **AI Actions**, **Events** and **Autonomy** for server permissions and participant consent. |
+| Discord tools | Choose an independent model, share Conversation or turn planning off. The row shows which model is consulted. It must return valid structured output. Check **AI Actions**, **Events** and **Autonomy** for server permissions and participant consent. |
 
-Under **Models → By task → Conversation**, use **Also use this model for** to switch each task independently. Changes save immediately between calls. **Discord tools** off stops model-assisted action planning. Normal chat and explicit commands remain available. **Brain builder** off returns to the independent builder. It does not erase memories or change who can save them. The previous model choice is retained.
+Open **Brain builder** or **Discord tools** and click **Choose model**. Search the provider catalog or choose **Installed**. The highlighted row is a draft. Save with **Use for Brain** or **Use for Discord tools**. **Cancel** returns without changing the model. The two tasks may use different providers and different thinking levels. Change assignments between calls.
+
+**Use Conversation** replaces the task's independent choice. Under **Conversation**, the switches in **Also use this model for** show which tasks share that model. A separate assignment is named beside its switch. **Turn off** in Discord tools stops model planning while keeping explicit commands and normal chat available. **Local builder** resumes the regular Brain model without erasing memories.
 
 ![Conversation switches with a synthetic local model and Discord tools enabled](../../docs/media/kiku-conversation-tasks.png)
 
-An **!** beside **Models** signals a missing assignment or setup issue. Click the warning to open **Conversation** or **Brain builder**. The notice clears when the relevant model is configured. A separate builder can be selected without being loaded yet. Embeddings alone cannot create memories. When **Discord tools** is off, the notice explains that planning is off. Calls and manual commands stay available.
+An **!** beside **Models** signals a missing assignment or setup issue. Click the warning to open **Discord tools** or **Brain builder**. The notice clears when the relevant model is configured. A separate builder can be selected without being loaded yet. Embeddings alone cannot create memories. When **Discord tools** is off, the notice explains that planning is off. Calls and manual commands stay available.
 
 ![Two actionable notices for an unassigned Brain builder and disabled Discord tool planning in a synthetic workspace](../../docs/media/kiku-model-warnings.png)
 

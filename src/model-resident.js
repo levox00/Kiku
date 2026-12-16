@@ -58,7 +58,13 @@ export class ResidentModels {
     };
     if (alive(this.manager?.client?.p)) add(this.manager.activeId,[this.manager.client.p],this.manager.info?.device ?? 'unknown');
     for (const [role,rec] of this.textModels?.running ?? []) {
-      if (alive(rec?.process)) add(rec.id,[rec.process],role==='brain'?'cpu':rec.device ?? 'unknown');
+      if (!alive(rec?.process)) continue;
+      if(role==='task-brain'||role==='task-tools'){
+        // A task can run the same file as Conversation in its own CPU process.
+        const label=role==='task-brain'?'Brain builder':'Discord tools';
+        entries.push({id:role+'-'+rec.id,role,label:label+' · '+(rowFor(rec.id)?.label??rec.id),
+          device:'cpu',estimateMb:0,_children:[rec.process],reason:''});
+      }else add(rec.id,[rec.process],role==='brain'?'cpu':rec.device ?? 'unknown');
     }
     if (this.tts?.workerModel && alive(this.tts?.worker)) add('tts-'+this.tts.workerModel,[this.tts.worker],this.tts.workerDevice ?? 'unknown');
     if (this.tts?.transientWorkerModel && alive(this.tts?.transientWorker)) add('tts-'+this.tts.transientWorkerModel,[this.tts.transientWorker],'cpu');
@@ -148,7 +154,7 @@ export class ResidentModels {
     if(entries.some(e=>e!==target && e._children.some(p=>target._children.includes(p)||ids.has(p.pid))))throw new Error('This worker is shared by multiple models and cannot be unloaded separately.');
     if(session!==this.live?.lease?.current || session?.closed)throw new Error('Call changed. Refresh Loaded models.');
     const stop=()=>this.stopTarget(id,models,target);
-    if(session && this.changes)return this.changes.offload(session,target.role,stop);
+    if(session && this.changes && !target.role.startsWith('task-'))return this.changes.offload(session,target.role,stop);
     return stop();
   }
   async stopTarget(id,models,target) {
@@ -160,7 +166,7 @@ export class ResidentModels {
       this.retiring.delete(id);
       return {message:'Speech model unloaded; selection is preserved.'};
     }
-    for(const [role,rec] of this.textModels?.running ?? []) if(rec.id===id) {
+    for(const [role,rec] of this.textModels?.running ?? []) if((role.startsWith('task-')?role+'-'+rec.id:rec.id)===id) {
       await this.textModels.unload(role);
       return {message:'Text model unloaded; selection is preserved.'};
     }

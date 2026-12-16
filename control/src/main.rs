@@ -641,6 +641,7 @@ fn refresh_models(st: &mut State) {
         Ok(v) => {
             st.conversation.status = v["conversation"].clone();
             st.model_routing = v["routing"].clone();
+            st.conversation.assigned = v["routing"]["dedicated"].clone();
             st.conversation.persona_model = v["personaModel"].clone();
             st.models_valid = v["models"].is_array();
             let rows = v["models"].as_array().cloned().unwrap_or_default();
@@ -2398,7 +2399,7 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
         card = card.child(text("API active · Switch back under Conversation API").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
     if conversation_brain {
-        card = card.child(text("Turn off Brain builder under Conversation to use a separate model.").font(type_::LABEL).color(muted()).w_full().max_lines(4));
+        card = card.child(text("Choose Local builder in Models → Brain builder to use this model.").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     } else if managed {
         card = card.child(text("An external endpoint manages this task. Change the endpoint settings to use a local model.").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
@@ -3715,7 +3716,7 @@ fn initial() -> State {
     let mut s = State::default();
     // Capture synthetic scenes without starting the real event stream or using local preferences.
     if cfg!(debug_assertions) && std::env::args().zip(std::env::args().skip(1)).any(|(arg, scene)| {
-        if arg == "--scene" && matches!(scene.as_str(),"model-tasks"|"model-shared"|"model-dialog"|"model-missing") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(),"task-picker"|"model-tasks"|"model-shared"|"model-dialog"|"model-missing") { return true; }
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug"|"persona-preview"|"conversation-api") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-live" | "brain-live-mono" | "brain-folder-detail") { return true; }
@@ -4195,6 +4196,7 @@ fn main() {
             ("personality", |s| s.tab = Tab::Personality),
             ("persona-preview", persona::preview),
             ("conversation-api", conversation::preview),
+            ("task-picker", model_tasks::preview_picker),
             ("model-tasks", model_tasks::preview),
             ("model-missing", model_tasks::preview_missing),
             ("model-dialog", |s| {

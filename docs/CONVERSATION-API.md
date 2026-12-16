@@ -2,6 +2,10 @@
 
 These checks use the same chat-completion adapter as Kiku's Cascade and Discord integrations. They never need a personal Brain database or a connected Discord bot.
 
+## Separate tasks in v0.59.0
+
+An isolated profile used synthetic input with live 9Router requests. GPT-5.4 Nano proposed a correctly attributed city for Brain. Nemotron 3 Ultra proposed the requested nickname without executing an action. A separate local Qwen3.5 2B Q6 worker completed each task with its corresponding schema. Direct OpenRouter routing, key failures and profile restarts used fixtures. No Discord call or real memory database was involved.
+
 ## What was observed
 
 In a Windows Studio run, 9Router listed 447 routes. The catalog kept 439 candidates after filtering. This count changes with gateway configuration and does not guarantee streaming or tool support. The route tested was `tokenrouter/deepseek/deepseek-v4.1-flash-1017-free`. The public OpenRouter catalog also responded. Direct OpenRouter completions were simulated. Only the conversation stage used the API.
@@ -20,7 +24,7 @@ A first poll request failed JSON parsing. The adapter now accepts a single fence
 
 ## Thinking in API conversations
 
-The [9Router thinking picker](https://github.com/decolua/9router/releases/tag/v0.5.20) uses model suffixes. Studio reads `thinking_levels` and sends the selected suffix only on the request. The stored model ID stays unchanged. Direct [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses catalog metadata for required reasoning, supported efforts and token budgets. Studio offers 1,024 to 8,192 token presets where supported and reserves room for the visible reply. A hidden response field does not disable reasoning. Hosted speech and Discord tools use the same request settings and ignore separate reasoning fields.
+The [9Router thinking picker](https://github.com/decolua/9router/releases/tag/v0.5.20) uses model suffixes. Studio reads `thinking_levels` and sends the selected suffix only on the request. The stored model ID stays unchanged. Direct [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses catalog metadata for required reasoning, supported efforts and token budgets. Studio offers 1,024 to 8,192 token presets where supported and reserves room for the visible reply. A hidden response field does not disable reasoning. Discord planning can use its own route and thinking setting. The speech and planning paths ignore separate reasoning fields.
 
 **Auto** sends no override. **On** preselects the reported default strength, then Medium if available, then the lowest reported strength. Toggle-only models use plain On. Some routes only expose strength levels. Check the choices again after **Fetch models** if the upstream provider changes. Gateway policy, model defaults and timeouts can affect the actual result. An accepted request alone does not establish how many tokens a model used internally.
 

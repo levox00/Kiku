@@ -345,3 +345,16 @@ test('explicit Vulkan backend requires its device and passes it only to dialog',
   await assert.rejects(service.load('dialog-qwen35-4b-q6'),/No vulkan device/);
   assert.equal(calls.length,2);
 });
+
+test('independent task slots use CPU and unload without overwriting either local choice',async t=>{
+  for(const [role,port] of [['task-tools','8096'],['task-brain','8095']]){
+    const {service,calls}=fixture(t);
+    const saved={...service.selected};
+    await service.load('dialog-qwen35-4b-q6',role);
+    const args=calls[0];
+    assert.equal(args[args.indexOf('--port')+1],port);
+    assert.equal(args[args.indexOf('--device')+1],'none');
+    assert.deepEqual(service.selected,saved);
+    assert.deepEqual((await service.unloadAll()).unloaded,[role]);
+  }
+});

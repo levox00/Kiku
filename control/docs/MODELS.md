@@ -4,13 +4,18 @@ A checkmark and an accent outline mark the model selected for its role. When ins
 
 ## Conversation tasks
 
-In **Models → By task → Conversation**, choose **Discord tools** and **Brain builder** independently. Existing installations retain their previous tool route and builder. Local selections follow Conversation. Additional hosted tasks require confirmation for the selected provider and model. Studio stores the two choices in `conversation-tasks.json` in the profile. It stores no API keys there.
+Open **Models → By task** and choose **Brain builder** or **Discord tools**. The first line shows the model currently handling that task. **Choose model** opens a searchable list with **9Router**, **OpenRouter** and **Installed**. Select a row, check **Thinking** where available and confirm with **Use for Brain** or **Use for Discord tools**. Opening or cancelling the picker leaves all assignments unchanged. Studio saves the provider, model and thinking setting separately for each task in the profile's conversation-tasks.json file. Keys stay in the regular credential store.
 
+![Brain builder with a sample 9Router list and task-specific confirmation](../../docs/media/kiku-task-picker.png)
+
+- **Use Conversation** replaces a separate choice. The switches under **Conversation** control sharing only. A shared local choice follows the reply model. A different hosted reply model needs fresh consent before taking over a shared task. An independent assignment stays fixed across changes to Conversation.
+- **Installed** lists local text weights, including those normally used for replies. Each independent local task starts its own CPU worker on demand. Allow RAM for each copy. Brain uses loopback port 8095 and tools use 8096. The regular local builder on 8082 remains available through **Local builder**. Workers are listed separately in **Loaded models**.
+- A missing provider key or local file blocks that assignment. A request failure never switches the task to another model. A catalog entry alone does not guarantee structured output. Hosted extraction includes an explicit JSON example with the required fields. Discord planning uses the existing structured action format.
 - Studio checks assignments across Overview, Call, Models, Voices, Test Center and Brain. Chat, AI Actions, Events and Autonomy show the Discord planning warning. A selected model can stay unloaded between calls. Missing files, missing runtimes and provider configuration issues require attention.
 - Discord planning needs a text route and usable structured output. Server permissions, opt-in and action confirmations still apply. Explicit commands and ordinary chat remain available with planning off.
 - Sharing for Brain requires the Brain service started by Studio. Start the selected local model or a verified dual-role Lab voice before processing. An independently started service keeps its own builder. An audio-only model cannot take these text tasks.
 - The API receives permitted transcript text and recent transcript context, including pending work. Studio substitutes a speaker alias and excludes profile names, server and session identifiers and stored memory history from the structured input. Text can still identify people. Hosted extraction handles a single consenting speaker per scope. The service validates source quotes, permissions and the cursor before committing. A failed request does not switch to a different provider or advance the batch.
-- To return to a separate builder, turn off **Brain builder** and load the desired model. Retrieval and optional embeddings remain independent.
+- Select **Local builder** to resume the ordinary builder or **Turn off** in Discord tools to disable model planning. Retrieval and optional embeddings remain independent.
 
 ## Kiku Lab
 

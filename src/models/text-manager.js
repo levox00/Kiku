@@ -95,7 +95,7 @@ export class TextModels {
       return Number.isSafeInteger(estimate)&&estimate>0&&free>=estimate+3+reserve;
     }catch{return false;}
   }
-  port(role){return role==='brain'?8082:8081;}
+  port(role){return role==='task-tools'?8096:role==='task-brain'?8095:role==='brain'?8082:8081;}
   path(m){
     const current=join(this.manager.dirFor(m),m.files[0].name);
     if(existsSync(current))return current;
@@ -121,11 +121,13 @@ export class TextModels {
       active:selected[m.role]===m.id,loaded:this.running.get(m.role)?.id===m.id,benchmark:bench[m.id]??null}));
   }
   async healthy(port){try{return !!(await this.fetchImpl(`http://127.0.0.1:${port}/health`,{signal:AbortSignal.timeout(600)})).ok;}catch{return false;}}
-  async load(id){
+  // Additional CPU workers never change the normal dialog or Brain selection.
+  async load(id,slot){
+    if(slot!==undefined && !['task-brain','task-tools'].includes(slot))throw Error('Unknown task worker.');
     const m=this.spec(id);if(!m)throw new Error('Unknown text model.');
     if(!this.installed(m))throw new Error('Download this model first.');
-    const role=m.role,port=this.port(role),old=this.running.get(role);
-    const backend=this.backendFor(m);
+    const role=slot??m.role,port=this.port(role),old=this.running.get(role);
+    const backend=slot?'cpu':this.backendFor(m);
     let runtime=await this.inspectBackend(backend);
     if(old?.id===id&&old.process.exitCode===null&&await this.healthy(port))return {loaded:true};
     if(old){
@@ -136,7 +138,7 @@ export class TextModels {
     const isDialog=role==='dialog';
     const cpuDialog=isDialog&&backend==='cpu';
     const args=['-m',this.path(m),'-c','8192','-np','1','-ngl',String(isDialog&&!cpuDialog?this.dialogOptions.gpuLayers:0),'-t',isDialog?(cpuDialog?'2':'6'):'4'];
-    if(cpuDialog)args.push('--device','none','-tb','4','--poll','0');
+    if(cpuDialog||slot)args.push('--device','none','-tb','4','--poll','0');
     if(isDialog&&runtime.device)args.push('--device',runtime.device);
     if(isDialog&&this.manager.client)throw new Error('Unload the active speech-to-speech model before loading the dialog model.');
     const qwenMtp=this.dialogOptions.multiTokenPrediction===true && id==='dialog-qwen35-4b-q6';
@@ -166,7 +168,7 @@ export class TextModels {
     child.once('exit',()=>{if(this.running.get(role)===record)this.running.delete(role);});
     const until=Date.now()+120000;
     try{
-      while(Date.now()<until){if(error)throw error;if(child.exitCode!==null||child.signalCode!==null)throw new Error(`llama.cpp stopped during startup. ${tail.slice(-200)}`);if(await this.healthy(port)){this.selected[role]=id;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.statePath,JSON.stringify(this.selected,null,2));return {loaded:true,id,role};}await delay(400);}
+      while(Date.now()<until){if(error)throw error;if(child.exitCode!==null||child.signalCode!==null)throw new Error(`llama.cpp stopped during startup. ${tail.slice(-200)}`);if(await this.healthy(port)){if(slot)return {loaded:true,id,role};this.selected[role]=id;mkdirSync(this.manager.dataDir,{recursive:true});writeFileSync(this.statePath,JSON.stringify(this.selected,null,2));return {loaded:true,id,role};}await delay(400);}
       throw new Error('llama.cpp did not become ready in time.');
     }catch(e){try{child.kill();}catch{}if(this.running.get(role)===record)this.running.delete(role);throw e;}
   }
@@ -179,7 +181,7 @@ export class TextModels {
     }
     if(this.running.get(role)===rec)this.running.delete(role);return true;
   }
-  async unloadAll(){const unloaded=[],warnings=[];for(const role of ['dialog','brain'])try{if(await this.unload(role))unloaded.push(role);}catch(e){warnings.push(e.message);}return {unloaded,warnings};}
+  async unloadAll(){const unloaded=[],warnings=[];for(const role of ['dialog','brain','task-brain','task-tools'])try{if(await this.unload(role))unloaded.push(role);}catch(e){warnings.push(e.message);}return {unloaded,warnings};}
   async benchmark(id){
     const m=this.spec(id),rec=m&&this.running.get(m.role);if(!rec||rec.id!==id)throw new Error('Load this text model before benchmarking.');
     const start=Date.now();const res=await this.fetchImpl(`http://127.0.0.1:${this.port(m.role)}/v1/chat/completions`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'local',messages:[{role:'user',content:'Reply with one short sentence about the weather.'}],max_tokens:64,temperature:0,stream:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(120000)});

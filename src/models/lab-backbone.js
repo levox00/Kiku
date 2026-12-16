@@ -17,7 +17,7 @@ export class LabBackbone {
     const wanted=this.voices.labRoles().filter(role=>!this.external(role));
     // Once the user explicitly separates Brain from a dual-role voice,
     // a later warm-up must not silently reclaim the dedicated endpoint.
-    return this.separateBrain?.() && wanted.includes('dialog') ? wanted.filter(role=>role!=='brain') : wanted;
+    return this.dedicatedBrain?.() || (this.separateBrain?.() && wanted.includes('dialog')) ? wanted.filter(role=>role!=='brain') : wanted;
   }
   external(role) {
     return role==='dialog' ? this.externalDialog : this.externalBrain;

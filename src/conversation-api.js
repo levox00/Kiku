@@ -99,13 +99,24 @@ export class ConversationApi {
     const a=this.active;
     return {active:a?{...a,thinking:a.thinking??(freeDeepSeek(a.provider,a.model)?'off':'auto')}:null,locked:this.locked};
   }
-  route() {
-    if (!this.active) return null;
-    const {provider,model}=this.active;
+  taskChoice({provider,model,thinking='auto'}) {
+    if(!this.#catalogs.get(provider)?.has(model))
+      throw Error('Fetch the models again and select a model from the list.');
+    if(!accepts(this.#catalogs.get(provider).get(model),thinking))
+      throw Error('Thinking option unavailable. Fetch models and choose again.');
+    const pick={provider,model,thinking};
+    this.route(pick);
+    return pick;
+  }
+  route(pick=this.active) {
+    if (!pick) return null;
+    const {provider,model,thinking}=pick;
+    if(!Object.hasOwn(providers,provider)||!valid(model)||(thinking!==undefined&&!knownMode(provider,thinking)))
+      throw Error('Invalid model selection. Choose the model again.');
     const apiKey=this.#keys[provider];
     if (provider==='openrouter' && !apiKey) throw Error('Add an OpenRouter key in Settings → API keys.');
     return {url:providers[provider].base+'/chat/completions',model,apiKey,
-      ...thinkingRequest(provider,model,this.active.thinking)};
+      ...thinkingRequest(provider,model,thinking)};
   }
   async catalog(provider) {
     if(!Object.hasOwn(providers,provider))return failed('Choose a conversation provider.');
@@ -123,7 +134,7 @@ export class ConversationApi {
       if(!res.ok)return failed(label(provider)+' returned HTTP '+res.status+'. Retry Fetch models.');
       const {data}=await res.json();
       if (this.#requests.get(provider)!==request) return failed('This model list has expired. Use the latest fetch.');
-      const filtered=(Array.isArray(data)?data:[]).filter(m=>valid(m?.id) &&
+      const filtered=(Array.isArray(data)?data:[]).filter(m=>valid(m?.id) && !/:batch$/i.test(m.id) &&
         !Object.values(this.#keys).includes(m.id) &&
         (!Array.isArray(m.architecture?.output_modalities)||m.architecture.output_modalities.includes('text')) &&
         !m.capabilities?.imageOutput && !m.capabilities?.audioOutput && !m.capabilities?.videoOutput &&

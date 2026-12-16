@@ -92,6 +92,27 @@ fn selection(s: &State, task: Task) -> (String, String) {
         return ("Status unavailable".into(), "Refresh Studio".into());
     }
     let r = &s.model_routing;
+    if matches!(task, Brain | Tools) {
+        let role = if task == Brain { "brain" } else { "tools" };
+        let pick = &r["dedicated"][role];
+        if r[role] == true
+            && let Some(label) = pick["label"].as_str()
+        {
+            let status = if pick["issue"].as_str().is_some_and(|v| !v.is_empty()) {
+                "Setup required".to_owned()
+            } else if pick["external"] == true {
+                format!(
+                    "API · Thinking {}",
+                    pick["thinking"].as_str().unwrap_or("auto")
+                )
+            } else if pick["loaded"] == true {
+                "Local · Loaded on CPU".into()
+            } else {
+                "Local · Loads on demand".into()
+            };
+            return (label.into(), status);
+        }
+    }
     if task == Tools && r["tools"] == false {
         return ("Off".into(), "Manual commands available".into());
     }
@@ -181,6 +202,13 @@ fn warning(s: &State, task: Task) -> Option<&'static str> {
     if s.offline || !s.models_valid || !r["tools"].is_boolean() || !r["brain"].is_boolean() {
         return None;
     }
+    let role = if task == Brain { "brain" } else { "tools" };
+    if r[role] == true && r["dedicated"][role].is_object() {
+        return r["dedicated"][role]["issue"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .map(|_| "Check selected model or API key.");
+    }
     let shared = task == Tools || r["brain"] == true;
     if task == Tools && r["audioDialog"] == true {
         return Some("A text model is required.");
@@ -252,11 +280,7 @@ pub(super) fn with_warnings(s: &State, mut page: El) -> El {
             continue;
         };
         any = true;
-        let target = if task == Brain && s.model_routing["brain"] == false {
-            Brain
-        } else {
-            Conversation
-        };
+        let target = task;
         let message = format!("{} · {reason}", task.label());
         let key = format!("assignment-warning-{task:?}");
         let button = row()
@@ -402,7 +426,8 @@ fn routing(s: &State, save: fn(&mut State, &'static str, bool, &serde_json::Valu
             "Build memories from permitted conversations.",
         ),
     ] {
-        let on = r[role] == true;
+        let dedicated = r["dedicated"][role]["label"].as_str();
+        let on = r[role] == true && dedicated.is_none();
         let issue = route_issue(s, role);
         let enabled = !s.joined && !s.conversation.busy() && (on || issue.is_none());
         let state = if s.conversation.saving_route == Some(role) {
@@ -412,7 +437,9 @@ fn routing(s: &State, save: fn(&mut State, &'static str, bool, &serde_json::Valu
         } else {
             "Off"
         };
-        let caption = issue.unwrap_or(hint);
+        let detail =
+            dedicated.map(|name| format!("Separate model · {name}. Turning this on replaces it."));
+        let caption = detail.as_deref().unwrap_or_else(|| issue.unwrap_or(hint));
         let key = r["target"]["key"].clone();
         let toggle = switch(
             s,
@@ -530,7 +557,92 @@ fn overview(s: &State, narrow: bool) -> El {
         .child(recommendations_section(s))
 }
 
+fn assignment(s: &State, task: Task) -> El {
+    let role = if task == Brain { "brain" } else { "tools" };
+    let r = &s.model_routing;
+    let dedicated = &r["dedicated"][role];
+    let shared = r[role] == true && !dedicated.is_object();
+    let allowed = s.models_valid
+        && !s.offline
+        && !s.joined
+        && !s.conversation.busy()
+        && r[role].is_boolean()
+        && (task == Tools || r["brainManaged"] == true);
+    let issue = route_issue(s, role);
+    let key = r["target"]["key"].clone();
+    let stop_key = key.clone();
+    let mut group = col().w_full().gap(8.);
+    if s.joined {
+        group = group.child(note("Leave the call to change assignments."));
+    }
+    if let Some(reason) = dedicated["issue"].as_str().filter(|v| !v.is_empty()) {
+        group = group.child(note(reason).role("alert"));
+    }
+    if let Some(label) = r["target"]["label"].as_str() {
+        group = group.child(note(&format!("Conversation · {label}")));
+    }
+    if r["target"]["external"] == true && !shared {
+        group=group.child(note(if task==Brain {"Using Conversation sends permitted transcripts and recent context, including queued work, to that provider. Charges may apply."}
+        else {"Using Conversation sends eligible Discord requests and conversation excerpts to that provider. Charges may apply."}));
+    }
+    let buttons = row()
+        .w_full()
+        .gap(8.)
+        .flex_wrap()
+        .child(model_action_button(
+            s,
+            "task-choose",
+            "Choose model",
+            allowed,
+            move |st| conversation::edit_task(st, role),
+        ))
+        .child(model_action_button(
+            s,
+            "task-share",
+            if shared {
+                "Using Conversation"
+            } else {
+                "Use Conversation"
+            },
+            allowed && !shared && issue.is_none(),
+            move |st| conversation::set_route(st, role, true, &key),
+        ))
+        .child(model_action_button(
+            s,
+            "task-reset",
+            if task == Brain {
+                "Local builder"
+            } else {
+                "Turn off"
+            },
+            allowed && r[role] == true,
+            move |st| conversation::set_route(st, role, false, &stop_key),
+        ));
+    group = group.child(buttons);
+    if let Some(reason) = issue {
+        group = group.child(note(reason));
+    }
+    if s.conversation.saving_route == Some(role) {
+        group = group.child(note("Saving…"));
+    }
+    if !s.conversation.route_error.is_empty() {
+        group = group.child(note(&s.conversation.route_error).role("alert"));
+    }
+    if task == Brain
+        && let Some(reason) = r["warning"].as_str().filter(|v| !v.is_empty())
+    {
+        group = group.child(note(reason).role("alert"));
+    }
+    group
+}
+
 pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
+    if matches!(
+        (task, s.conversation.role),
+        (Brain, Some("brain")) | (Tools, Some("tools"))
+    ) {
+        return conversation::panel_view(s);
+    }
     if task == Overview {
         return overview(s, columns == 1);
     }
@@ -574,7 +686,13 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
                     "Choose a local model below or open Conversation API for hosted replies.",
                 ));
             }
-            body = body.child(routing(s, conversation::set_route));
+            body = body
+                .child(navigation::link(
+                    s,
+                    "task-api-open",
+                    Destination::ConversationApi,
+                ))
+                .child(routing(s, conversation::set_route));
             links = links
                 .child(navigation::link(
                     s,
@@ -631,13 +749,8 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
             }
         }
         Brain => {
-            body = body.child(note(if s.model_routing["brain"] == true {
-                "Conversation builds memories from permitted transcripts. Turn off Brain builder in Conversation to resume the separate builder below."
-            } else if s.model_routing["brainManaged"] != true {
-                "The builder extracts memories from permitted conversations."
-            } else {
-                "The builder extracts memories from permitted conversations. You can also use the Conversation model for this task."
-            })).child(note("Optional embeddings help find memories by meaning."));
+            body=body.child(note("Choose a model from 9Router, OpenRouter or installed text models. Local builder returns to the Brain models below. Embeddings help find memories."))
+                .child(assignment(s,task));
             if s.model_routing["externalBrain"] == true {
                 body=body.child(note("Change the external Brain endpoint in the environment settings to use a local builder."));
             }
@@ -653,11 +766,8 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
             ));
         }
         Tools => {
-            body=body.child(note(if s.model_routing["tools"] == false {
-                "Model planning is off. Chat and manual commands still work. Turn on Discord tools in Conversation to let the model plan actions."
-            } else {
-                "Discord tools require structured answers from the Conversation model. Server permissions still apply."
-            }))
+            body=body.child(note("Choose a model from 9Router, OpenRouter or installed text models. Turning off planning keeps chat and manual commands available."))
+                .child(assignment(s,task))
                 .child(note("Choose allowed actions in AI Actions. For suggestions during calls, check Events and participant consent, then start with Preview only under Autonomy."));
             links = links
                 .child(navigation::link(
@@ -725,6 +835,13 @@ pub(super) fn preview(s: &mut State) {
         ..Default::default()
     });
 }
+pub(super) fn preview_picker(s: &mut State) {
+    preview(s);
+    s.model_task = Some(Brain);
+    s.model_routing = serde_json::json!({"tools":true,"brain":true,"brainManaged":true,
+        "target":{"key":"local:demo","label":"Qwen3.5 4B"}});
+    conversation::preview_picker(s);
+}
 pub(super) fn preview_missing(s: &mut State) {
     preview(s);
     s.models.retain(|m| role_rank(&m.role) != 2);
@@ -742,6 +859,61 @@ pub(super) fn preview_shared(s: &mut State) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn independent_assignments_report_their_own_model_and_warnings() {
+        let mut s = State::default();
+        preview_missing(&mut s);
+        s.model_routing["tools"] = true.into();
+        s.model_routing["brain"] = true.into();
+        s.model_routing["issue"] = "No conversation model".into();
+        s.model_routing["dedicated"] = json!({"tools":{"label":"Local test","external":false,"loaded":true},
+            "brain":{"label":"9Router · test","external":true,"thinking":"off"}});
+        assert_eq!(selection(&s, Tools).0, "Local test");
+        assert_eq!(selection(&s, Brain).0, "9Router · test");
+        assert!(!needs_setup(&s));
+        s.model_routing["dedicated"]["brain"]["issue"] = "Key missing".into();
+        assert!(warning(&s, Brain).is_some());
+        assert_eq!(warning(&s, Tools), None);
+    }
+
+    #[test]
+    fn task_picker_can_be_opened_and_cancelled_without_changing_assignments() {
+        for (task, role) in [(Brain, "brain"), (Tools, "tools")] {
+            for width in [460., 1180.] {
+                let mut s = State::default();
+                preview_missing(&mut s);
+                s.brain_ui.dev = true;
+                s.animations = false;
+                s.model_task = Some(task);
+                let before = s.model_routing.clone();
+                let mut rt = rune::Runtime::new(s, view, (width, 1100.), rune::Env::new(true, 1.));
+                rt.frame(0.);
+                rt.frame(0.2);
+                for key in ["task-choose", "task-share", "task-reset"] {
+                    let [x, _, w, _] = rt.presented(key).expect(key).0;
+                    assert!(x >= 0. && x + w <= width + 1.);
+                }
+                rt.click("task-choose");
+                rt.frame(0.4);
+                rt.frame(0.6);
+                assert_eq!(rt.state.conversation.role, Some(role));
+                for key in [
+                    "conversation-9router",
+                    "conversation-openrouter",
+                    "conversation-local",
+                    "task-cancel",
+                ] {
+                    let [x, _, w, _] = rt.presented(key).expect(key).0;
+                    assert!(x >= 0. && x + w <= width + 1.);
+                }
+                rt.click("task-cancel");
+                rt.frame(0.9);
+                assert_eq!(rt.state.conversation.role, None);
+                assert_eq!(rt.state.model_routing, before);
+            }
+        }
+    }
 
     #[test]
     fn assignment_checks_resolve_independent_and_shared_routes() {
@@ -833,10 +1005,7 @@ mod tests {
                         "assignment-warning-Tools"
                     });
                     rt.frame(1.);
-                    assert_eq!(
-                        rt.state.model_task,
-                        Some(if brain { Brain } else { Conversation })
-                    );
+                    assert_eq!(rt.state.model_task, Some(if brain { Brain } else { Tools }));
                     assert_eq!(rt.state.model_routing["brain"], false);
                     assert_eq!(rt.state.model_routing["tools"], false);
                 }

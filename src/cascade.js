@@ -1366,7 +1366,7 @@ export class Cascade {
         ...(api?.reasoning ? {reasoning:api.reasoning} : {}),
         ...(api?.deepSeekFree ? {reasoning_effort:'none',thinking:{type:'disabled'},reasoning:{effort:'none'}} : {}),
         ...(responseFormat ? { response_format:responseFormat } : {}),
-        ...(!api && stream && returnProgress ? { return_progress:true } : {}), ...(!api && this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
+        ...(!api && stream && returnProgress ? { return_progress:true } : {}), ...(api?.localTask ? {chat_template_kwargs:{enable_thinking:false}} : !api && this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
       signal,
     });
     if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);
