@@ -525,6 +525,10 @@ In Discord Cascade calls, each speaker has a separate Discord subscription, deco
 
 [Group replies](../control/docs/AUTONOMY.md#conversation) considers actual playback, recent speakers and names. The same rules apply to local and remote Cascade dialogue models. In channel debugging, `address-bot`, `address-followup` and `address-room` indicate possible responses. `address-other`, `address-listen` and `address-unclear` indicate listening. `brain-private` means the current listeners lack access to a private memory. Kiku keeps the full audience check.
 
+With Parakeet, the speech indicator can light up before a reply is interrupted. After a detector onset, Studio waits for about 200 ms of audible input on that microphone. A short recognized word still reaches the normal turn handler. A pending group API response can survive an aside that the group filter marks as listening only. This reduces interruptions from short sounds. Sustained noise and sounds recognized as words can still interrupt.
+
+If Brain builder reports **HTTP 429**, the provider has limited requests. Check quota and retry availability or choose another provider between calls. No automatic provider change occurs. Consented transcripts and reviewed memories are separate. A failed batch can be pending or suspended after repeated failures. Private hosted batches identify one speaker only. A mention of another person cannot create a verified relationship across profiles.
+
 During Discord calls Kiku supplies the current display name and participant names to the dialogue model. A short in-memory window keeps recent interrupted or unanswered remarks available alongside completed exchanges. It clears on a change of audience or at call end. Memories pending review remain outside normal retrieval.
 
 The default desktop **Brain** overview can show other allowed profiles on the same server by name and picture. Their private memories stay in their own Brain. Changing the listening list controls which additional names appear. Explicitly scoped or audience-filtered views keep their existing access rules.

@@ -20,6 +20,33 @@ export const ASR_FAST_CHUNK_MS = 80;
 export const ASR_MAX_STDIN_BYTES = 512 * 1024;
 export const ASR_MAX_TRANSCRIPT = 500;
 const BYTES_PER_MS = ASR_RATE * 2 / 1000;
+
+// VAD onset is a hint, not proof someone interrupted. Count live input only,
+// never padded silence, time spent waiting for packets or a different mic.
+// Short words still take the normal final-transcript path.
+function confirmInterruption(sp, pcm, mono, onInterruption) {
+  const hint = sp.interruptHint;
+  if (mono - hint.last > 200 || mono - hint.start > 900) {
+    sp.interruptHint = null;
+    return;
+  }
+  hint.last = mono;
+  for (let offset=0; offset+1<pcm.length; offset+=2) {
+    const sample=pcm.readInt16LE(offset);
+    hint.energy += sample*sample;
+    if (++hint.samples < ASR_RATE/50) continue;
+    if (hint.energy >= hint.samples*(32768*0.006)**2) {
+      hint.voiced += 20;
+      hint.quiet = 0;
+    } else if ((hint.quiet += 20) >= 100) hint.voiced = 0;
+    hint.samples = hint.energy = 0;
+    if (hint.voiced >= 200) {
+      sp.interruptHint = null;
+      try { onInterruption(sp.userId, hint.key); } catch {}
+      return;
+    }
+  }
+}
 const COHERE_FRAME_MS = 20;
 const COHERE_GAP_LIMIT_MS = 520;
 const COHERE_DRAFT_MAX_REGION_MS = 8000;
@@ -30,9 +57,9 @@ function candidateKey(start, end) {
 }
 
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', language = 'en', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCaption = null, onCandidate = null, onSpeechStart = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', language = 'en', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCaption = null, onCandidate = null, onSpeechStart = null, onInterruption = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
     this.language = language;
-    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCaption, onCandidate, onSpeechStart, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCaption, onCandidate, onSpeechStart, onInterruption, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -142,6 +169,7 @@ export class AsrHub {
           if (stream.candidate && stream.lastVoiceMs > stream.candidate.endMs + 40) this.revokeNative(sp);
         }
       }
+      if (sp.interruptHint) confirmInterruption(sp, pcm, performance.now(), this.onInterruption);
       this.buffer(sp, pcm, captureStart);
       this.pump(sp);
       sp.earlyVad?.push(pcm);
@@ -243,7 +271,7 @@ export class AsrHub {
       try {
         sp.earlyVad = new StreamingVad(earlyVad,this.spawnImpl,() => {
           if (!sp.dead && this.enabled && this.speakers.get(sp.userId) === sp) {
-            try { this.onSpeechStart?.(sp.userId); } catch {}
+            this.speechHint(sp);
           }
         },() => {
           sp.continuationProfile = false;
@@ -437,8 +465,10 @@ export class AsrHub {
     if (!segment) { segment = {text:'', startMs:null, endMs:null}; sp.utterances.set(key, segment); }
     // Bound incomplete or malformed worker events; never mix different IDs.
     if (sp.utterances.size > 64) sp.utterances.delete(sp.utterances.keys().next().value);
-    if (type === 'speech_started' || type.endsWith('.speech_started')) { segment.text = ''; if(Number.isFinite(msg.audio_start_ms))segment.startMs=msg.audio_start_ms; try { this.onSpeechStart?.(sp.userId, key); } catch {} this.arm(sp); return; }
-    if ((type === 'speech_stopped' || type.endsWith('.speech_stopped')) && Number.isFinite(msg.audio_end_ms)) {
+    if (type === 'speech_started' || type.endsWith('.speech_started')) { segment.text = ''; if(Number.isFinite(msg.audio_start_ms))segment.startMs=msg.audio_start_ms; this.speechHint(sp, key); this.arm(sp); return; }
+    const stopped = type === 'speech_stopped' || type.endsWith('.speech_stopped');
+    if (stopped && (sp.interruptHint?.key === key || sp.interruptHint?.key === undefined)) sp.interruptHint = null;
+    if (stopped && Number.isFinite(msg.audio_end_ms)) {
       segment.endMs=msg.audio_end_ms;
       if (sp.cohere) {
         sp.cohere.pending.add(key);
@@ -472,11 +502,28 @@ export class AsrHub {
     }
     this.arm(sp);
   }
+  speechHint(sp, key) {
+    try { this.onSpeechStart?.(sp.userId, key); } catch {}
+    if (!this.onInterruption) return;
+    // Native streaming recognizers have their own pause/resume protocol.
+    if (sp.nemotron || sp.cohere) {
+      try { this.onInterruption(sp.userId, key); } catch {}
+      return;
+    }
+    const now = performance.now();
+    if (sp.interruptHint && sp.interruptHint.key === undefined && key !== undefined) {
+      sp.interruptHint.key = key;
+      return;
+    }
+    sp.interruptHint = {key, start:now, last:now, samples:0, energy:0, voiced:0, quiet:0};
+  }
   flush(sp, key = '__legacy__') {
     const segment = sp.utterances.get(key);
     sp.utterances.delete(key);
+    if (sp.interruptHint?.key === key || sp.interruptHint?.key === undefined) sp.interruptHint = null;
     if (!segment) return;
-    const said = segment.text.replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
+    const cleaned = segment.text.replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
+    const said = /^(?:[\[(](?:noise|barking|dog bark(?:ing)?|hundegebell|bellen|geräusch|silence|music)[\])]|[.?!…\s]+)$/iu.test(cleaned) ? '' : cleaned;
     const cohere = sp.cohere;
     const wasAwaited = cohere?.awaitedItem === key;
     if (!said && !wasAwaited) {

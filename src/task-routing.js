@@ -251,8 +251,12 @@ export class TaskRouting {
       if(!Array.isArray(proposal?.candidates) || typeof proposal.overflow!=='boolean')throw Error();
       this.warning='';
       return {choices:[{finish_reason:'stop',message:{content:choice.message.content}}]};
-    } catch {
-      this.warning='Brain builder could not validate the request or reply. Check consent and model support.';
+    } catch (error) {
+      this.warning=error?.status===429 ? 'Brain builder hit the API limit (HTTP 429). Check quota or select another model. Transcripts are still pending.' :
+        [401,403].includes(error?.status) ? 'Brain builder API access denied. Check the provider key and model access.' :
+        error?.status>=500 ? 'Brain builder provider unavailable. Transcripts are still pending.' :
+        ['AbortError','TimeoutError'].includes(error?.name) ? 'Brain builder timed out or was interrupted. Transcripts are still pending.' :
+        'Brain builder could not validate the request or reply. Check consent and model support.';
       return failed(this.warning);
     } finally {
       this.busy=false;

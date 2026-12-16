@@ -12,6 +12,9 @@ const sensitive = mood => ['low','stressed','tired'].includes(mood);
 // interpret a name match as permission for a command or a memory lookup.
 const secondPerson = /\b(?:du|dir|dich|dein(?:e|en|em|er|es)?|you|your|yours|youre)\b/u;
 const correction = /^(?:nein|no|i meant|ich meinte|korrektur|actually|warum|why|doch|und|and|what|was|wieso|wie bitte)\b/u;
+// An explicit memory request is enough to address the assistant in Balanced
+// mode. This only affects reply selection, never consent or tool permissions.
+const rememberRequest = /^(?:(?:bitte|please) )?(?:(?:kannst|könntest|würdest) du (?:(?:dir (?:bitte )?|bitte dir )merken|(?:erst |bitte )?merken dass)|merk(?:e)? dir|(?:can|could|would) you (?:please )?remember (?:that|this)|remember (?:that|this))\b/u;
 const laugh = /^(?:ha|he|hi)(?: *(?:ha|he|hi))+$/u;
 const thirdPerson = /^(?:hat|ist|war|kann|soll|meint|sagt|sagte|fragt|heißt|kennt|und ich|and i|is|was|said|says|asked|has|should|knows)\b/u;
 function callsName(line,name,text) {
@@ -56,7 +59,8 @@ export class ConversationAutonomy {
     const state=this.calls.get(call);
     if(call!==this.session() || !state || !userId || state.candidate!==userId)return;
     state.focus=userId;
-    state.until=this.now()+20000;
+    state.spokenAt=this.now();
+    state.until=state.spokenAt+20000;
   }
   // Cascade calls this only on first playout of a verified in-room answer.
   // Keep the topic, never the queried person's name, game or transcript.
@@ -111,9 +115,13 @@ export class ConversationAutonomy {
     const direct=!namedOther && (explicit || /^iku\b[!,?]/iu.test(text.trim()));
     const other=!direct && namedOther;
     const filler=acknowledgement.test(normalized) || /^(?:ja|jo|yeah|yes|yup|jap|genau|right|danke|thanks)$/u.test(normalized);
+    // A short answer to Kiku can be declarative. Only extend this to the
+    // last person who heard a reply, and never across a change of speaker.
+    const recentAnswer=state.spokenAt!==undefined && now-state.spokenAt<10000 && !filler && !laugh.test(normalized) &&
+      line.split(' ').length>=3 && !thirdPerson.test(line);
     const follow=state.focus===userId && now<state.until && !other &&
-      (secondPerson.test(line) || correction.test(line) || text.trim().endsWith('?'));
-    const check=!namedOther && (callQuestion(line) || liveQuestion);
+      (recentAnswer || secondPerson.test(line) || correction.test(line) || text.trim().endsWith('?'));
+    const check=!namedOther && (rememberRequest.test(line) || callQuestion(line) || liveQuestion);
     const ambiguous=secondPerson.test(line) && !follow && !check;
     const serious = cfg.enabled && (this.serious(guild,text,call.channelId) || distress.test(normalized));
     let reason = '';

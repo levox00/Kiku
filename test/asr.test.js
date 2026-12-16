@@ -672,3 +672,29 @@ test('a lost shared Parakeet worker marks only attached streams as failed',async
   assert.equal(h.parakeetPool,null);
   assert.ok([...h.speakers.values()].every(s=>s.dead));
 });
+
+test('noise bursts, empty finals and silence never interrupt, sustained speech and short words still work',async t=>{
+  const s=await store(t),spawn=fakeSpawn(),starts=[],finals=[];
+  const h=hub(s,spawn,{onInterruption:(id,key)=>starts.push([id,key]),onFinal:x=>finals.push(x.text)});
+  t.after(()=>h.close());
+  h.tap('20',pcm(20),'Alex');
+  const emit=(type,item_id,text)=>spawn.children[0].stdout.write(line({type,item_id,text}));
+  for (const [id,label] of [['a',''],['b','[Dog barking]'],['c','...']]){
+    emit('speech_started',id);
+    h.tap('20',pcm(100));
+    h.tap('20',Buffer.alloc(48*400));
+    emit('speech_stopped',id);
+    emit('transcription.completed',id,label);
+  }
+  emit('speech_started','d');
+  h.tap('20',pcm(100)); h.tap('30',pcm(400));
+  emit('transcription.completed','d','Stopp!');
+  assert.deepEqual(starts,[]);
+  assert.deepEqual(finals,['Stopp!']);
+  emit('speech_started','e');
+  h.tap('20',pcm(180));assert.deepEqual(starts,[]);
+  h.tap('20',pcm(20));h.tap('20',pcm(220));
+  assert.deepEqual(starts,[['20','e']]);
+  emit('transcription.completed','e','Eine Frage.');
+  assert.deepEqual(finals,['Stopp!','Eine Frage.']);
+});

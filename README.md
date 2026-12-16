@@ -111,7 +111,7 @@ With **Listen to everyone** on, Kiku automatically processes eligible participan
 
 To investigate missed or repeated replies, open **Settings → Debug**. [Channel debugging](docs/STUDIO.md#channel-debugging) is off by default. It records local text and playback events for participating speakers in Discord Cascade calls.
 
-Open **Brain** during a call. The bottom bar shows the local conversation model or API provider and model, the current reply stage and brief interruption or error notices. It stays visible with captions hidden.
+Open **Brain** during a call. The bottom bar shows the local conversation model or API provider and model, the current reply stage and brief interruption or error notices. It stays visible with captions hidden. [Group reply settings](control/docs/AUTONOMY.md#conversation) explain when Kiku listens or answers. With Parakeet, a brief sound alone is less likely to interrupt a reply.
 
 Live captions appear under each speaker’s name. They fade away after speech ends. Expand transcript history to revisit a line. When Brain confirms a new memory, a thread follows the speaker’s branch and slows as it reaches the memory. The new point appears as the thread reaches it. [How live captions work](control/docs/UI.md#live-captions) · [Watch the 18-second Studio demo](https://github.com/levox00/Kiku/releases/download/v0.50.2/Kiku-Brain-Flow.mp4)
 

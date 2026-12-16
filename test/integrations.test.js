@@ -1296,3 +1296,24 @@ test('rate limited tool checks pause for a minute and never replay the old reque
   assert.equal(attempts,2);
   assert.deepEqual(messages,[]);
 });
+
+test('balanced groups hear declarative answers and explicit memory requests without overriding other addresses',t=>{
+  const {turn,hub,session,advance,save}=calls(t);
+  save('autonomy',{enabled:false,turns:'balanced',talk:0});
+  assert.equal(turn('Wir sind ein Paar.'),'listen');
+  assert.equal(turn('Kiku, hörst du mich?'),'reply');
+  hub.autonomy.spoke(session,one);
+  advance(6500);
+  assert.equal(turn('Wir sind ein Paar.'),'reply');
+  assert.equal(turn('Mhm.'),'listen');
+  advance(4000);
+  assert.equal(turn('Wir sind ein Paar.'),'listen');
+  assert.equal(turn('Hey, kannst du dir merken, dass ich in Bremen wohne?'),'reply');
+  assert.equal(turn('Hey, kannst du erst merken, dass ich in Bremen wohne?'),'reply');
+  assert.equal(turn('Could you remember that I play guitar?'),'reply');
+  assert.equal(turn('Kai, kannst du dir merken, dass ich in Bremen wohne?'),'listen');
+  assert.equal(turn('Kannst du mir helfen?'),'listen');
+  save('autonomy',{enabled:true,turns:'direct'});
+  assert.equal(turn('Kannst du dir merken, dass ich in Bremen wohne?'),'listen');
+  assert.equal(turn('Kiku, kannst du dir merken, dass ich in Bremen wohne?'),'reply');
+});

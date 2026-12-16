@@ -404,6 +404,8 @@ const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuat
   },
   onSpeechStart:(userId,itemKey)=>{
     captions.input({userId,itemKey,streamId:asrHub.speakers.get(userId)?.streamId},true);
+  },
+  onInterruption:userId=>{
     if(!live?.lease.current?.local){integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}
     cascade.onSpeechStart(userId);
   },log:console.log});

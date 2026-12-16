@@ -1344,3 +1344,21 @@ test('Brain only reports coarse model and voice failures and indicates automatic
     assert.equal(cascade.replyStatus().notice,'');
   }
 });
+
+test('an inaudible hosted group reply survives ambient speech but yields to a real new turn',async()=>{
+  for (const listenOnly of [true,false]){
+    const gate=deferred();
+    const fetch=dialogFetch(async(_,i)=>{if(!i)await gate.promise;return reply('Your answer is ready.');});
+    const {cascade,played}=setup({dialog:{fetchImpl:fetch,apiRoute:()=>({model:'demo',url:'https://test.invalid'})}});
+    cascade.beginSession({sessionId:'discord:group',group:true,ownerId:'20'});
+    cascade.onTranscript({userId:'20',text:'Tell me something.'});
+    await waitFor(()=>fetch.requests.length===1);
+    cascade.onSpeechStart('20');
+    assert.equal(fetch.requests[0].signal.aborted,false);
+    cascade.onTranscript({userId:'20',text:'Another thought.',listenOnly});
+    assert.equal(fetch.requests[0].signal.aborted,!listenOnly);
+    gate.resolve();await cascade.drain();
+    assert.equal(fetch.requests.length,listenOnly?1:2);
+    assert.ok(played.length);
+  }
+});

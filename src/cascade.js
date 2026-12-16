@@ -491,6 +491,9 @@ export class Cascade {
   // Called by the ASR hub on VAD speech start: stop talking immediately.
   onSpeechStart(userId = '') {
     const id = String(userId);
+    // A group remark might be meant for a different listener. Let the
+    // address filter decide before aborting an as-yet inaudible API reply.
+    if (this.group && this.active?.timing?.firstTtsAt === null && this.active.hostedReply) return;
     if (this.pauseForListener(id)) return;
     this.cancelDialogDraft();
     this.rememberUnheardFragment(id);
@@ -1369,7 +1372,7 @@ export class Cascade {
         ...(!api && stream && returnProgress ? { return_progress:true } : {}), ...(api?.localTask ? {chat_template_kwargs:{enable_thinking:false}} : !api && this.dialog.chatTemplateKwargs ? { chat_template_kwargs: this.dialog.chatTemplateKwargs } : {}) }),
       signal,
     });
-    if (!res?.ok) throw new Error(`dialogue HTTP ${res?.status ?? 'error'}`);
+    if (!res?.ok) throw Object.assign(new Error(`dialogue HTTP ${res?.status ?? 'error'}`), {status:res?.status});
     return res;
   }
 
@@ -1383,6 +1386,7 @@ export class Cascade {
     timer.unref?.();
     try {
       const api=this.dialog.apiRoute?.() ?? null;
+      turn.hostedReply=!!api;
       const res = await this.requestDialog(messages, { signal: controller.signal, returnProgress, api });
       const type = res.headers?.get?.('content-type') ?? '';
       const check = json => {

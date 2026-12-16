@@ -290,3 +290,17 @@ test('a late conversation write failure restores the previous task file',async t
   assert.equal(readFileSync(routing.file,'utf8'),before);
   assert.equal(api.active.model,'dialog');
 });
+
+test('Brain reports rate limits separately from invalid JSON and clears the warning after recovery',async t=>{
+  const {options,select,routing,extract}=setup(t);
+  options.conversationApi.active={provider:'9router',model:'test'};
+  select('brain',true);
+  const old=options.cascade.fetchImpl;
+  options.cascade.fetchImpl=async()=>new Response('private response body',{status:429});
+  assert.equal((await extract()).ok,false);
+  assert.match(routing.view().warning,/429/);
+  assert.doesNotMatch(routing.view().warning,/private response/);
+  options.cascade.fetchImpl=old;
+  assert.ok((await extract()).choices);
+  assert.equal(routing.view().warning,'');
+});
