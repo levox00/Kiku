@@ -627,6 +627,7 @@ test('server name opt-in is local and follows external Discord changes without r
   save('chat',{enabled:true,channel:general});
   await send(mention+'What is your name?');
   assert.match(asks[0].system,/Nova/);
+  assert.match(asks[0].system,/latest utterance/);
   assert.doesNotMatch(asks[0].system,/Juniper|You are Kiku/);
   save('relationships',{enabled:true,nicknames:true});
   assert.equal(hub.candidate({text:'Hey Nova, social on'}).text,'');

@@ -155,8 +155,7 @@ export function mergePowerSettings(current = {}, patch = {}) {
   return next;
 }
 
-// The language a model will actually answer in: an explicit per-model override,
-// else the global mode ('auto' means follow the user).
+// Model compatibility preference. Dialogue follows the current speaker.
 export function effectiveLanguage(settings = {}, modelId = '') {
   const override = settings?.modelLanguages?.[modelId];
   if (override && override !== 'auto') return override;

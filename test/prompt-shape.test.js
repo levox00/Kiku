@@ -23,23 +23,23 @@ test('the adaptive layer still contributes to the brief when a preset is active'
   assert.match(card.persona, /Learned traits: Learned to be more playful/, 'the learned layer is not crowded out');
 });
 
-test('language mode auto follows the user and a code forces the reply language', () => {
+test('the latest speaker takes priority over a fixed audio language', () => {
   const auto = languageDirective('auto', 'en');
   assert.match(auto, /language the user speaks/i);
   assert.match(auto, /switch/i);
-  assert.match(languageDirective('de', 'en'), /Reply in German/);
-  assert.match(languageDirective('de', 'de'), /Antworte auf German/);
+  assert.equal(languageDirective('de', 'en'), auto);
+  assert.match(languageDirective('de', 'de'), /Sprache der aktuellen/);
 });
 
 test('the personality brief carries the language directive instead of a card lock', () => {
   assert.match(personalityBrief({name:'Haru', language:'en', languageMode:'auto'}), /language the user speaks/i);
-  assert.match(personalityBrief({name:'Haru', language:'en', languageMode:'ja'}), /Reply in Japanese/);
+  assert.match(personalityBrief({name:'Haru', language:'en', languageMode:'ja'}), /latest utterance/);
 });
 
 test('preview prompts carry the language directive without locking to the card language', () => {
   const card = characterOptions({name:'Haru', language:'de'}, 'de', {mode:'manual', languageMode:'en'});
-  assert.match(card.persona, /Antworte auf English/);
+  assert.match(card.persona, /Sprache der aktuellen/);
   const worker = new MoshiWorker({exe:'missing.exe', modelDir:'missing', modelRoot:'missing', languages:['en']});
   const prompt = worker.systemPrompt({name:'Haru', language:'en', description:'Warm.'}, {languageMode:'de'}, true);
-  assert.match(prompt, /Reply in German/);
+  assert.match(prompt, /latest utterance/);
 });

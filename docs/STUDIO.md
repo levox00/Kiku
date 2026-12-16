@@ -605,11 +605,15 @@ Open **Personality → Character** and type a few notes under **Persona prompt**
 - For a second draft, check the model shown beside **Improve prompt** and click the button while no call or model job is running. Compare the suggestion with your original. **Use suggestion** puts it into the editor for further changes. **Discard** keeps the original. Only **Save personality** updates the saved profile.
 - Choose a model under **Models → Conversation**. The editor uses the selected local model, starting a temporary CPU worker if needed. A verified shared Lab model can also handle the draft. If the selection changes or is unavailable, check the selection and retry. Manual editing stays available.
 - With an API or configured endpoint selected, clicking **Improve prompt** sends the draft and editing instructions to that endpoint. Provider charges may apply. The editor leaves call history, Brain memories and separate character descriptions out of the request. Provider routing was tested with simulated responses.
-- A Discord character can supply a separate biography. In that server, run `/character`, choose **Open saved profile**, select the active character and open **Profile actions → Edit profile fields → Description**. Edit or clear the text there.
+- **Description** edits the active Discord character’s biography (650 UTF-16 units). **More character fields** shows the name, speaking style and remaining fields. Select a different active character with `/character` in Discord. The next refresh shows that selection. Discord character history keeps earlier card versions.
 
-The prompt uses the existing stable traits field. It supplies the default for local microphone and Discord voice sessions. A speaker's explicit traits take precedence. Clear the prompt and save to remove the default, or use **History → Revert** to restore an earlier personality.
+Set the server and **Settings → Connection → Target user** to use the same profile in Studio, local microphone calls and Discord. The prompt edits the stable **Traits** field in `/personality`. Existing default prompts remain visible where inherited. Clear and save to silence the default for that profile. **History → Revert** restores an earlier personality. Users and servers keep their own profiles. Without a linked account Studio edits the local microphone profile.
 
-[![Persona prompt with Qwen3.5 4B selected, a sample suggestion and directions for editing a Discord character](media/kiku-personality.png)](media/kiku-personality.png)
+Studio refreshes saved changes from Discord while the editor is clean. A save checks the selected account, active character and previous revision before writing. Copy any unsaved text before choosing **Discard edits** to reload after a conflict.
+
+Kiku asks the conversation model to answer in the latest speaker’s language, including after a switch. This applies to voice calls, Discord chat and the voice speed test. A mixed-language question follows its main language. Recognition accuracy, model compliance and the selected voice’s supported languages still matter. Fixed commands and application notices have their own localization.
+
+[![Synced Discord character with an editable description and a draft suggestion from the selected conversation model](media/kiku-personality.png)](media/kiku-personality.png)
 
 The screenshot uses synthetic examples. Local generation was tested with German and English notes on Qwen3.5 4B Q6_K. Profile persistence and voice prompt assembly were checked with an isolated database, without a live call.
 

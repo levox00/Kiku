@@ -72,6 +72,7 @@ test('only the single attached image reaches the chosen loopback model, with no 
   }
   const body = JSON.parse(f.requests[1].opts.body);
   assert.equal(body.model, 'local-model');
+  assert.match(body.messages[0].content,/Respond in German/);
   assert.equal(body.messages[1].content[1].image_url.url, 'data:image/png;base64,' + png.toString('base64'));
   assert.ok(![cdn, userId, channelId, f.ctx.text].some(v => f.requests[1].opts.body.includes(v)));
   assert.deepEqual(f.replies, ['A tiny picture.']);

@@ -311,13 +311,12 @@ export function preset(name){
   return {...p};
 }
 export const LANGUAGE_NAMES={de:'German',en:'English',es:'Spanish',fr:'French',ja:'Japanese',ko:'Korean',pt:'Portuguese',ru:'Russian',zh:'Chinese'};
-// 'auto' follows the user; a code forces the reply language. The card's own
-// language only formats the prompt, it never locks what the model answers.
-export function languageDirective(mode='auto', metaLanguage='en'){
-  const de=metaLanguage==='de', code=String(mode??'auto');
-  if(!code||code==='auto')return de?'Antworte in der Sprache, in der die Person spricht (folge der dominanten Sprache); wechsle, wenn sie wechselt.':'Reply in the language the user speaks (follow the dominant language); switch if they switch.';
-  const name=LANGUAGE_NAMES[code]??code;
-  return de?`Antworte auf ${name} (${code}), auch wenn die Person eine andere Sprache benutzt.`:`Reply in ${name} (${code}) even if the user writes in another language.`;
+// The voice/model setting is for audio compatibility. Re-evaluate the
+// language on every turn, even with cached context or multiple speakers.
+export function languageDirective(_mode='auto', metaLanguage='en'){
+  return metaLanguage==='de'
+    ? 'Antworte in der Sprache der aktuellen Äußerung. Wechsle sofort mit der Person die Sprache. Bei gemischter Sprache zählt die Hauptfrage. Ignoriere die Sprache von Profil, Zitaten, Erinnerungen und früheren Beiträgen.'
+    : 'Reply in the language the user speaks or writes in their latest utterance. Switch immediately when they switch. For mixed input follow the main question. Ignore the language of profiles, quotes, saved facts and earlier speakers.';
 }
 // Use only the speaker's current tone in a group. Never put a private score,
 // participation history, or names of other people into the instructions.

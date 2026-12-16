@@ -1,4 +1,5 @@
 import { callQuestion, callAnswer, liveCallQuestion, liveCallAnswer } from './call-questions.js';
+import { languageDirective } from './brain.js';
 import { SpokenReply, spokenReply } from './spoken-reply.js';
 import { GestureFilter, gesturePrompt } from './avatar-drive.js';
 
@@ -317,7 +318,6 @@ function memoryLines(result, limit, listeners, userId, personal, tag) {
   return [...new Set(lines)];
 }
 
-const LANGUAGE_NAME = { de: 'German', en: 'English', es: 'Spanish', fr: 'French', ja: 'Japanese', ko: 'Korean', pt: 'Portuguese', ru: 'Russian', zh: 'Chinese' };
 // Ignore case, whitespace and final punctuation. Keep numbers, signs and inner punctuation.
 const replyKey = value => clean(value).normalize('NFC').toLowerCase().replace(/[.!?…]+$/u, '').trim();
 const personalPreference = text => /\b(?:was mag ich|was (?:esse|trinke|spiele|höre|mache) ich (?:gerne?|lieber|am liebsten)|was (?:ist|sind) mein\p{L}* (?:lieblings\p{L}+|vorlieben)|what do i (?:like|prefer|enjoy)|what(?:'s| is| are) my favou?rite)\b/iu.test(text);
@@ -348,11 +348,6 @@ function discordSentence(text, self, caller, history, accepted, repeat, input) {
   return [...previous,...accepted].some(line=>line.endsWith('?')&&key(line)===question)?'':text;
 }
 
-function languageLine(language) {
-  const lang = String(language ?? 'auto');
-  if (!lang || lang === 'auto') return 'Reply in the language the person just used.';
-  return `Reply in ${LANGUAGE_NAME[lang] ?? lang}.`;
-}
 
 // ------------------------------- Cascade -----------------------------------
 export class Cascade {
@@ -1031,20 +1026,20 @@ export class Cascade {
         previous.scope===segment.heard.scope && previous.audience===turn.audienceKey &&
         segment.heard.at-previous.at<=45000 ? previous.callQuestion : null;
       const query = liveCallQuestion(segment.text, assistant, !!lastGame);
-      if (query && ['auto','de','en'].includes(language)) {
+      if (query) {
         // No lookups during speculative decoding, in a different room or
         // without proof the requester is still a member of this audience.
         if (index<0 || segment.heard.audience!==turn.audienceKey || segment.heard.scope!==this.scopeFor(userId)) {
           if (!turn.timing) return;
-          return {directReply:(language==='auto'?query.language:language)==='de'
+          return {directReply:query.language==='de'
             ? 'Das kann ich gerade nicht sicher prüfen.' : 'I can’t verify that right now.',userText:''};
         }
-        const resolve = people=>liveCallAnswer({query, language, userId, listeners:people, assistant,
+        const resolve = people=>liveCallAnswer({query, language:'auto', userId, listeners:people, assistant,
           callGame:this.callGame, previousTarget:lastGame?.targetId});
         const reply = resolve(listeners);
         if (reply) {
           turn.callQuestion = {kind:query.kind, userId, targetId:reply.targetId??'', audience:listeners.map(p=>p.id),
-            language:language==='auto'?query.language:language};
+            language:query.language};
           turn.callFactCurrent = people=>{
             if (this.scopeFor(userId)!==segment.heard.scope) return false;
             const fresh = resolve(people);
@@ -1054,7 +1049,7 @@ export class Cascade {
         }
       }
       if (question && index>=0 && segment.heard.audience===turn.audienceKey) {
-        const answer = callAnswer({question, language, current:segment.heard, previous:this.heard[index-1],
+        const answer = callAnswer({question, language:'auto', current:segment.heard, previous:this.heard[index-1],
           listeners, scopeFor:id=>this.scopeFor(id), assistant});
         if (answer) return {directReply:answer, userText:name+': '+segment.text};
       }
@@ -1124,7 +1119,7 @@ export class Cascade {
       const self=speakerLabel(this.assistantName(userId)) || 'Kiku';
       turn.assistantName=self;
       turn.caller=name;
-      if(language==='de'||(language==='auto'&&/\b(ich|du|wer|warum|wie|dich|dein|ist|mein|mir|kannst)\b/i.test(segment.text))){
+      if(/\b(ich|du|wer|warum|wie|dich|dein|ist|mein|mir|kannst)\b/i.test(segment.text)){
         messages[0].content+='\nDu selbst heißt '+JSON.stringify(self)+'. Dein Gegenüber ist '+JSON.stringify(name)+
           '. Wenn diese Person „ich“ sagt, meint sie sich selbst. Antworte ihr mit „du“. Sprich nur für dich selbst. '+
           'Beachte Korrekturen und die Zuordnung zu Personen. Beantworte nur den aktuellen Punkt. Keine angehängte Gegenfrage, keine Emojis.';
@@ -1268,7 +1263,7 @@ export class Cascade {
               await this.streamDialog(retry,turn,token=>{corrected+=token;});
               if(!stockReply(replyKey(corrected)) && corrected.trim())deltaIn(corrected);
               else {
-                const de=turn.language==='de' || (turn.language==='auto' && /\b(was|warum|wer|wie|wieso|wo|du|ich|hast|ist|mein)\b/i.test(segment.text));
+                const de=/\b(warum|wer|wie|wieso|wo|du|ich|hast|ist|mein|was ist)\b/i.test(segment.text);
                 deltaIn(de?'Welchen Teil meinst du genau?':'Which part do you mean?');
               }
             }else await this.streamDialog(retry,turn,deltaIn);
@@ -1345,7 +1340,7 @@ export class Cascade {
   systemPrompt({ brief, memories, language, reuseContext = false }) {
     const parts = [];
     parts.push(brief || 'You are a friend in a live Discord voice call: warm, direct, casual. Keep replies short, spoken and natural.');
-    parts.push(languageLine(language));
+    parts.push(languageDirective());
     parts.push('Speak only the final reply to the caller. Never narrate reasoning, planning or instructions.');
     if (reuseContext) {
       parts.push('Answer the spoken question at the end of the latest user message. Give one direct sentence for a short factual question and add detail when asked. For other replies, use one to three short sentences. “Saved facts” gives notes about the caller. First-person wording in those notes refers to the caller. Address the caller as you. Ignore notes unrelated to the question. If a relevant note answers a personal question, use it. If neither a relevant note nor the conversation supplies the detail, say you do not know. Never invent personal details or mention a database, scope or retrieval.');

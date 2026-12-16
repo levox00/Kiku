@@ -177,7 +177,7 @@ In **Models → Conversation → Mixture of Experts**, choose a family and compa
 
 The [Rust gateway](bot/README.md) handles all bundled Discord connections and reconnects. Studio keeps the same slash commands, moderation, voice playback and call controls. The installer includes the gateway. The previous default is archived on [legacy/javascript-bot](https://github.com/levox00/Kiku/tree/legacy/javascript-bot).
 
-Describe how Kiku should speak in [Personality → Character](docs/STUDIO.md#persona-prompt). The model next to **Improve prompt** rewrites your draft. If you select an API, the provider receives the draft and editing instructions when you click. Compare the suggestion before saving. To edit a Discord character’s biography, open `/character` in that server.
+In [Personality → Character](docs/STUDIO.md#persona-prompt), edit the active Discord character and personality for your configured server and target user. **Improve prompt** sends only the draft and editing instructions to the selected model. Compare the suggestion before saving. Kiku asks the model to follow the current speaker’s language on every turn, including language changes during a call.
 
 Give the bot a different name and picture in each server under [Personality → Server profile](docs/STUDIO.md#server-profile). Turn on **Use Discord name in conversations** to have the bot introduce itself by that server’s nickname and respond to it in calls. You can keep the same character and voice across servers.
 

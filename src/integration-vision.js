@@ -214,7 +214,8 @@ export class IntegrationVision {
         report('Export a fresh game frame before asking.');
         return true;
       }
-      const result = await describe(this.model, config, bytes, this.fetchImpl, signal);
+      const language = command==='meme' ? config.language : /^(schau|guck|spielbild)/.test(command) ? 'de' : 'en';
+      const result = await describe(this.model, {...config,language}, bytes, this.fetchImpl, signal);
       const isCurrent = () => !signal.aborted && current();
       if (!isCurrent()) return true;
       if (voice) {

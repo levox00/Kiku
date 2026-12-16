@@ -143,7 +143,17 @@ export class Store {
   }
   eventHead(){return this.db.prepare('SELECT COALESCE(MAX(seq),0) seq FROM brain_event').get().seq;}
   close(){this.db.close();}
-  tx(fn){this.db.exec('BEGIN IMMEDIATE');try{const r=fn();this.db.exec('COMMIT');return r;}catch(e){this.db.exec('ROLLBACK');throw e;}}
+  #inTransaction=false;
+  tx(fn){
+    // A Studio save can edit a character and its personality together. Let
+    // the outer transaction own rollback, including both history entries.
+    if(this.#inTransaction)return fn();
+    this.db.exec('BEGIN IMMEDIATE');
+    this.#inTransaction=true;
+    try{const r=fn();this.db.exec('COMMIT');return r;}
+    catch(e){this.db.exec('ROLLBACK');throw e;}
+    finally{this.#inTransaction=false;}
+  }
   prefs(s){
     const user=accountOf(s);
     const row=this.db.prepare('SELECT body FROM prefs WHERE scope=?').get(s);
@@ -515,7 +525,7 @@ export class Store {
   // saved preferences or import the bot's mood, history or learned traits.
   voicePrefs(s){
     const p=this.prefs(s);
-    if(s==='@bot'||p.stable?.traits)return p;
+    if(s==='@bot'||Object.hasOwn(p.stable,'traits'))return p;
     const traits=this.prefs('@bot').stable?.traits;
     return traits?{...p,stable:{...p.stable,traits}}:p;
   }

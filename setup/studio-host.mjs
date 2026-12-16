@@ -30,7 +30,9 @@ import { ensurePipeline, isUsable } from '../src/models/catalog.js';
 import { createRecommendationHandler } from '../src/recommendation-service.js';
 import { applyCascadeSelection } from '../src/apply-recommendation.js';
 import { powerSettings, mergePowerSettings, effectiveLanguage } from '../src/power-settings.js';
-import { gpuStats, modelState, personalityView, applyPersonality, revertPersonality, controlCallStatus } from '../src/control-api.js';
+import { gpuStats, modelState, controlCallStatus } from '../src/control-api.js';
+import { studioProfile } from '../src/studio-personality.js';
+import { languageDirective } from '../src/brain.js';
 import { LiveModelChanges } from '../src/live-model-changes.js';
 import { createModelUnloader } from '../src/model-unload.js';
 import { ModelJobs } from '../src/model-jobs.js';
@@ -634,11 +636,11 @@ testStudio=new TestStudio({
   transcribe:(id,options)=>asrModels.transcribeTest(id,options),
   reply:async transcript=>{
     if(conversationApi.active){
-      const res=await cascade.requestDialog([{role:'system',content:'Respond briefly and naturally to the speaker.'},{role:'user',content:transcript}],
+      const res=await cascade.requestDialog([{role:'system',content:'Respond briefly and naturally to the speaker. '+languageDirective()},{role:'user',content:transcript}],
         {signal:AbortSignal.timeout(45000),stream:false,maxTokens:400});
       return spokenReply((await res.json())?.choices?.[0]?.message?.content);
     }
-    const res=await fetch('http://127.0.0.1:8081/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'local',messages:[{role:'system',content:'Respond briefly and naturally to the speaker.'},{role:'user',content:transcript}],max_tokens:120,temperature:0.7,stream:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(120000)});
+    const res=await fetch('http://127.0.0.1:8081/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:'local',messages:[{role:'system',content:'Respond briefly and naturally to the speaker. '+languageDirective()},{role:'user',content:transcript}],max_tokens:120,temperature:0.7,stream:false,chat_template_kwargs:{enable_thinking:false}}),signal:AbortSignal.timeout(120000)});
     if(!res.ok)throw new Error(`Conversation model returned HTTP ${res.status}.`);
     return spokenReply((await res.json())?.choices?.[0]?.message?.content);
   },
@@ -855,9 +857,9 @@ const control=startControlBridge({dataDir,extractKey:extractKey.slice(0,32),port
     if(method==='POST')return {ok:true,...studio.store.setIdentity({name:body?.name})};
     return {ok:true,...studio.store.identity()};
   },
-  '/api/personality':async({method,url,body})=>{
-    if(method==='POST')return {ok:true,...applyPersonality(studio.store,body??{},body?.scope??url.searchParams.get('scope')??undefined)};
-    return {ok:true,...personalityView(studio.store,url.searchParams.get('scope')??undefined)};
+  '/api/personality':async({method,auth,body})=>{
+    if(!auth)throw new UserError('Connect Studio to view this profile.');
+    return {ok:true,...studioProfile(studio.store,microphoneIdentity(),method==='POST'?body??{}:undefined)};
   },
   '/api/brain/extract':request=>request.body?.probe===true ?
     {proof:extractKey.slice(32),shared:routing.view().brain} : routing.extract(request),
@@ -893,9 +895,9 @@ const control=startControlBridge({dataDir,extractKey:extractKey.slice(0,32),port
       conversationApi,labBackbone,cascade,expected:body?.modelKey ?? null,
     }));
   },
-  '/api/personality/revert':async({method,body})=>{
-    if(method!=='POST')throw new Error('Use POST.');
-    return {ok:true,...revertPersonality(studio.store,body?.id,body?.scope)};
+  '/api/personality/revert':async({method,auth,body})=>{
+    ensureLocalRequest(method,auth);
+    return {ok:true,...studioProfile(studio.store,microphoneIdentity(),body??{},true)};
   },
   '/api/servers':async()=>({ok:true,servers:[...client.guilds.cache.values()].map(g=>({
     id:g.id,name:g.name,icon:typeof g.iconURL==='function'?g.iconURL({size:128}):null,members:g.memberCount??g.members?.cache?.size??0,

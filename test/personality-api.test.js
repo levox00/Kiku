@@ -4,6 +4,8 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../src/store.js';
+import {studioProfile} from '../src/studio-personality.js';
+import {localIdentity} from '../src/local-call.js';
 import {personalityView, applyPersonality, revertPersonality} from '../src/control-api.js';
 async function store(t){
   const dir=await mkdtemp(join(tmpdir(),'haru-personality-'));
@@ -11,6 +13,49 @@ async function store(t){
   t.after(async()=>{try{s.close();}catch{}await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:100});});
   return s;
 }
+
+const target=localIdentity({targetUserId:'12345678901234567',guildId:'98765432101234567'});
+test('Desktop and Discord use the same active card, personality and history',async t=>{
+  const s=await store(t);
+  const key=target.brainGuildId+':'+target.owner;
+  const id=s.bootstrap(key).character;
+  const original=s.get(key,'character',id);
+  s.update(key,'character',id,{description:'First bio',interests:'Music'},original.rev);
+  s.personality(key,{stable:{traits:'Gentle'}});
+  const v=studioProfile(s,target);
+  assert.equal(v.linked,true);
+  assert.equal(v.character.description,'First bio');
+  assert.equal(v.stable.traits,'Gentle');
+  const changed=studioProfile(s,target,{revision:v.revision,character:{description:'New bio'},stable:{traits:'Short'}});
+  assert.equal(s.get(key,'character',id).description,'New bio');
+  assert.equal(s.get(key,'character',id).interests,'Music');
+  assert.equal(s.snapshot(key).preferences.stable.traits,'Short');
+  assert.equal(studioProfile(s,target,{revision:changed.revision,id:changed.history[0].id},true).stable.traits,'Gentle');
+  const other=s.create(key,'character',{name:'Another',description:'Different bio'});
+  const before=studioProfile(s,target);
+  s.activate(key,'character',other.id);
+  assert.throws(()=>studioProfile(s,target,{revision:before.revision,character:{description:'Stale'}}),/Profile changed/);
+  assert.equal(studioProfile(s,target).character.description,'Different bio');
+  assert.equal(studioProfile(s,{...target,owner:'12345678901234568'}).character.description,undefined);
+  assert.equal(studioProfile(s,{...target,brainGuildId:'98765432101234568'}).character.description,undefined);
+});
+
+test('first save is atomic, private mode stays local and explicit clearing survives a reload',async t=>{
+  const s=await store(t);
+  s.personality('@bot',{stable:{traits:'Old default'}});
+  const v=studioProfile(s,target);
+  assert.equal(v.inherited,true);
+  assert.equal(s.prefs(v.scope).character,null);
+  const edit={revision:v.revision,character:{description:'First card'},stable:{traits:''}};
+  assert.throws(()=>studioProfile(s,localIdentity(),edit),/Profile changed/);
+  assert.throws(()=>studioProfile(s,target,{...edit,stable:{traits:'x'.repeat(351)}}),/350/);
+  assert.equal(s.list(v.scope,'character').length,0);
+  studioProfile(s,target,edit);
+  assert.equal(s.snapshot(v.scope).character.description,'First card');
+  assert.equal(studioProfile(s,target).stable.traits,'');
+  assert.equal(studioProfile(s,localIdentity()).stable.traits,'Old default');
+  assert.equal(studioProfile(s,localIdentity()).linked,false);
+});
 
 test('personality view reads the @bot defaults and the brain presets', async t => {
   const s=await store(t);

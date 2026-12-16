@@ -540,14 +540,14 @@ test('a finalized transcript runs retrieval -> dialogue -> sentence TTS for its 
   assert.equal(brain.ingests[0].session, 'call-1');
 });
 
-test('the configured language reaches the prompt and speech synthesis', async () => {
+test('the audio setting reaches synthesis but the latest utterance sets the reply language', async () => {
   let spokenLanguage;
   const fetch=dialogFetch(()=>reply('Guten Tag.'));
   const tts={sampleRate:24000,async *synthesize(_text,{language}){spokenLanguage=language;yield Buffer.from([1,0]);}};
   const {cascade}=setup({dialog:{fetchImpl:fetch},tts,language:()=> 'de'});
   cascade.beginSession({sessionId:'c'});cascade.onTranscript({userId:'20',text:'Hallo'});await cascade.drain();
   const system=fetch.requests[0].body.messages[0].content;
-  assert.match(system,/Reply in German\./);assert.doesNotMatch(system,/Reply in English\./);
+  assert.match(system,/latest utterance/);assert.doesNotMatch(system,/Reply in (German|English)\./);
   assert.equal(spokenLanguage,'de');
 });
 

@@ -38,6 +38,16 @@ function fixture(responses, id = 'local-test') {
   return {c,spoken,requests,send};
 }
 
+test('direct replies switch with the speaker even with a fixed audio language',async()=>{
+  const f=fixture([]);
+  f.c.language=()=>'en';
+  f.c.beginSession({sessionId:'discord:switch',ownerId:'a'});
+  await f.send('Kiku, hörst du mich?');
+  await f.send('Kiku, can you hear me?');
+  assert.deepEqual(f.spoken,['Ja, ich höre dich.','Yes, I can hear you.']);
+  assert.equal(f.requests.length,0);
+});
+
 test('each managed dialog model retries an identical reply before audio with the latest question intact',async()=>{
   for (const {id} of TEXT_MODELS.filter(x=>x.role==='dialog')){
     const f=fixture([[phrase],['The sky has ','a lovely colour!'],['A banana.']],id);

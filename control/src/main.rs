@@ -208,6 +208,7 @@ const STABLE_FIELDS: [&str; 11] = [
 ];
 
 struct PersonalityForm {
+    profile: persona::Character,
     loaded: bool,
     dirty: bool,
     saved_fields: serde_json::Value,
@@ -230,6 +231,7 @@ struct PersonalityForm {
 impl Default for PersonalityForm {
     fn default() -> Self {
         Self {
+            profile: persona::Character::default(),
             loaded: false,
             dirty: false,
             saved_fields: serde_json::Value::Null,
@@ -1492,7 +1494,7 @@ fn save_identity_name(st: &mut State) {
 fn refresh_personality(st: &mut State) {
     // The poll rebuild must never clobber what the user is typing.
     if st.personality.changed() { return; }
-    let v = match bridge::get("/api/personality") {
+    let v = match bridge::get_private("/api/personality") {
         Ok(v) => v,
         Err(e) => {
             if !st.personality.loaded {
@@ -1505,6 +1507,7 @@ fn refresh_personality(st: &mut State) {
 }
 
 fn load_personality(form: &mut PersonalityForm, v: &serde_json::Value) {
+    form.sync_character(v);
     if let Some(mode) = v["mode"].as_str() {
         form.mode = mode.to_string();
     }
@@ -1574,7 +1577,11 @@ fn save_personality(st: &mut State) {
 }
 
 fn revert_personality(st: &mut State, id: &str) {
-    match bridge::post("/api/personality/revert", &serde_json::json!({ "id": id })) {
+    if st.personality.changed() {
+        st.personality.error = "Save or discard your draft before reverting.".into();
+        return;
+    }
+    match bridge::post("/api/personality/revert", &serde_json::json!({ "id": id, "revision": st.personality.profile.revision })) {
         Ok(v) => {
             load_personality(&mut st.personality, &v);
             st.personality.notice = "Reverted.".to_string();
