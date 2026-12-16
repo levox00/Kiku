@@ -61,7 +61,9 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 For hosted replies, open [Models → Conversation API](docs/STUDIO.md#conversation-api). Choose **9Router** to browse the models on your local gateway, including TokenRouter DeepSeek Free when available. You can also use OpenRouter directly. Where supported, set **Thinking** for the selected route. Studio remembers the choice per model and provider. **Use API model** sends conversation text and relevant memory context to the selected provider. Local models remain the default on new installations.
 
-Start in [Models → By task](control/docs/UI.md). Check which model handles speech recognition, conversation, voice, memory building and Discord tools. Studio distinguishes a selected model from a loaded worker and shows verified sharing with a Lab voice. Conversation can use available memories. The Brain builder organizes memories separately.
+Start in [Models → By task](control/docs/UI.md). Check which model handles speech recognition, conversation, voice, memory building and Discord tools. Studio distinguishes a selected model from a loaded worker and shows verified sharing with a Lab voice. Open **Conversation** and use the two switches to decide whether the same model plans **Discord tools** or builds memories with **Brain builder**. Turning either switch off leaves chat available. Server permissions and memory consent still apply.
+
+[![Conversation with Discord tools on and Brain builder off in a synthetic setup](docs/media/kiku-conversation-tasks.png)](control/docs/UI.md#voice-and-models)
 
 [![Models by task in a synthetic setup with local speech, reply, voice and memory models](docs/media/kiku-model-tasks.png)](docs/media/kiku-model-tasks.png)
 

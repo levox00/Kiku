@@ -12,6 +12,7 @@ import { Studio, commands, UserError } from '../src/index.js';
 import { LiveCalls, liveCommands, isLiveCommand, soloChannel } from '../src/live.js';
 import { VoiceModeration } from '../src/moderation.js';
 import { DiscordIntegrations } from '../src/integrations.js';
+import { TaskRouting } from '../src/task-routing.js';
 import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
@@ -68,6 +69,8 @@ import { characterOptions } from '../src/haru.js';
 const { DISCORD_TOKEN:token, DISCORD_GUILD_ID:discordGuild, DISCORD_OPERATOR_IDS:ids='', HARU_PYTHON:python, HARU_SPEECH_EXE:speechExe, HARU_MODEL_DEVICE:modelDevice='gpu', FFMPEG_PATH:ffmpeg='ffmpeg', FFPROBE_PATH:ffprobe='ffprobe', HARU_DATA_DIR, HARU_HF_TOKEN:hfToken='' }=process.env;
 const dataDir=HARU_DATA_DIR||resolve(process.cwd(),'data/companion-studio');
 const studioSession=takeStudioSession();
+const extractKey=process.env.KIKU_EXTRACT_KEY||'';
+delete process.env.KIKU_EXTRACT_KEY;
 const localOnly=process.env.KIKU_LOCAL_HOST==='1';
 const guildId=localOnly?LOCAL_SERVER:discordGuild;
 // The Studio does not need the token in FFmpeg/Python child processes.
@@ -303,7 +306,7 @@ const embedding=new EmbeddingSearch({root:process.cwd(),dataDir,python:existsSyn
   ? embeddingPython
   : resolve(process.cwd(),'.venv-qwen-tts',process.platform==='win32'?'Scripts':'bin',process.platform==='win32'?'python.exe':'python')});
 const voiceMemory=callMemory({current:()=>live,store:studio.store,client:brainClient,
-  liveProcessing:localBrain,ready:()=>textModels.healthy(8082)});
+  liveProcessing:localBrain,ready:()=>routing.view().brain ? routing.ready() : textModels.healthy(8082)});
 const captions=brainLive({current:()=>live,client:brainClient,scopeFor,defaultScope:()=>defaultBrainScope(),
   grantFor:voiceMemory.grantFor,audience:()=>cascade.audienceList(),assistantName:()=>cascade.assistantName(),
   replyModel:()=>{
@@ -503,7 +506,7 @@ const ensureCascadeModels=async({name,signal})=>{
   if(!signal.aborted)ensureSharedBrain();
 };
 const ensureSharedBrain=()=>{
-  if (labBackbone.active('brain')) return;
+  if (routing.view().brain || labBackbone.active('brain')) return;
   const brain=textModels.selected.brain;
   if(brain&&textModels.running.get('brain')?.id!==brain)void textModels.load(brain).catch(e=>console.warn('[Brain] CPU model unavailable: '+e.message));
 };
@@ -523,7 +526,8 @@ function trackIntegration(work) {
 const integrationDialog=new IntegrationDialog({live,cascade,tts:ttsVoices,client,touch});
 const integrations=new DiscordIntegrations({
   client,store:studio.store,operators,dataDir,session:()=>live.lease.current?.local?null:live.lease.current,moderation,
-  hostedDialog:()=>!!conversationApi.active,
+  hostedDialog:()=>externalDialog(),
+  toolsEnabled:()=>routing.toolsEnabled(),
   toolsReady:()=>!closing && !cascade.active && !integrationDialog.busy && !integrationDialog.playing &&
     !live.lease.current?.output?.buffer?.length && !unloadController?.status().running,
   joinCall:{guildId,join:(interaction,notify)=>live.join(interaction,notify)},
@@ -537,6 +541,9 @@ moderation.recovery=integrations.recovery;
 const textModels=new TextModels({root:process.cwd(),manager,log:console.log,backend:power.dialogBackend,
   dialogOptions:{gpuLayers:power.dialogGpuLayers,multiTokenPrediction:process.env.KIKU_DIALOG_MTP==='1'&&!process.env.HARU_DIALOG_URL}});
 const labBackbone=new LabBackbone(ttsVoices,textModels,{externalBrain:!localBrain,externalDialog:externalDialog()});
+const routing=new TaskRouting({dataDir,textModels,conversationApi,cascade,labBackbone,store:studio.store,
+  brainManaged:localBrain && !!extractKey,externalBrain:!localBrain,audioDialog:!!sovOmni});
+labBackbone.separateBrain=()=>routing.brainManaged && routing.saved.brainExplicit && !routing.saved.brain;
 const asrModels=new AsrModels({root:process.cwd(),manager,hub:asrHub,exe:speechExe});
 let testStudio, residentModels;
 const existingTts=localVoiceModels(ttsVoices.view());
@@ -561,6 +568,7 @@ const modelJobs=new ModelJobs({manager,extraModels:[VOXCPM2,...LOCAL_FISH,...QWE
     const call=changes.session;
     if(model.role==='embedding')return embedding.load(model.id);
     if(model.role==='asr')return call?changes.selectAsr(call,model):asrModels.load(model.id);
+    if(model.role==='brain' && routing.view().brain)throw new UserError('Turn off Brain builder under Conversation first.');
     if(labBackbone.active(model.role)) throw new UserError('Switch to a different voice to release its shared role first.');
     if(model.role==='dialog'){
       if(conversationApi.active)throw new UserError('Select Use local models under Models → Conversation API first.');
@@ -704,7 +712,7 @@ const discord=studioLifecycle({
     residentModels.status().running||unloadController.status().running||integrations.actions.pending.size>0,
 });
 const dramaStorage=new DramaStorage(ttsVoices);
-const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:discord.handlers({
+const control=startControlBridge({dataDir,extractKey:extractKey.slice(0,32),port:Number(process.env.HARU_CONTROL_PORT)||8765,onRequest:touch,handlers:discord.handlers({
   '/api/waifu/drive':({method,auth})=>{
     if(method!=='POST'||!auth)throw new UserError('Authenticated POST required.');
     const call=live.lease.current;
@@ -851,14 +859,28 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
     if(method==='POST')return {ok:true,...applyPersonality(studio.store,body??{},body?.scope??url.searchParams.get('scope')??undefined)};
     return {ok:true,...personalityView(studio.store,url.searchParams.get('scope')??undefined)};
   },
+  '/api/brain/extract':request=>request.body?.probe===true ?
+    {proof:extractKey.slice(32),shared:routing.view().brain} : routing.extract(request),
   '/api/conversation':async({method,body,auth})=>{
     ensureLocalRequest(method,auth);
     if(body?.action==='fetch')return conversationApi.catalog(body.provider);
-    if(!['use','local'].includes(body?.action))throw new UserError('Unknown conversation action.');
+    if(!['use','local','route'].includes(body?.action))throw new UserError('Unknown conversation action.');
     if(closing || live.busy || active || previewConnection || controlJoin.pending || manager.switching ||
        changes.busy || directModelOperations || modelJobs.status().running || testStudio.status().running ||
        residentModels.status().running || unloadController.status().running || integrationDialog.busy || cascade.active)
       return {ok:false,error:'Finish the current call or model operation before changing conversation.'};
+    if(routing.busy)return {ok:false,error:'Brain is processing memories. Try again shortly.'};
+    if(body.action==='route'){
+      const result=routing.select(body);
+      if(result.ok && body.role==='tools')integrations.tools.clear();
+      if(result.ok && body.role==='brain' && !body.enabled && labBackbone.active('dialog')){
+        await labBackbone.release('brain');
+      }
+      return result;
+    }
+    const saved=routing.beforeProviderChange();
+    if(!saved.ok)return saved;
+    integrations.tools.clear();
     return directModelOperation(()=>conversationApi.select(body,{textModels,labBackbone,changes}));
   },
   '/api/personality/improve':async({method,body,auth})=>{
@@ -1038,7 +1060,7 @@ const control=startControlBridge({dataDir,port:Number(process.env.HARU_CONTROL_P
   },
   '/api/models/unload/status':async()=>({ok:true,...unloadController.status()}),
   '/api/models/recommend':modelRecommendations,
-  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,routing:{externalBrain:!localBrain,audioDialog:!!sovOmni},conversation:conversationApi.view(),personaModel:personaTarget(textModels,{conversationApi,labBackbone,cascade}),models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
+  '/api/models':async()=>{const {mode,models,apiVoices}=await modelRoster();return {ok:true,mode,routing:routing.view(),conversation:conversationApi.view(),personaModel:personaTarget(textModels,{conversationApi,labBackbone,cascade}),models:models.concat(apiVoices).filter(m=>m.manualDownload||m.support?.status==='download-only'||!m.language||m.language==='auto'||(m.languages??[]).includes(m.language))};},
   '/api/log':async({url})=>{
     const n=Math.min(200,Math.max(1,Number(url.searchParams.get('lines'))||40));
     let text='';try{text=readFileSync(resolve(process.cwd(),'data/run.log'),'utf8');}catch{}

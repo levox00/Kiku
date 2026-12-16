@@ -1,3 +1,7 @@
+# Modellzuordnung · 16. Dezember 2026
+
+`node setup/check-task-routing.mjs <Installationsverzeichnis>` verwendet eine temporäre Datenbank, die gebaute Rust-Anwendung und vorinstallierte lokale Gewichte. Mit Qwen3.5 4B Q6 als Conversation entstand nach erneutem Laden der Einstellung ein Vorschlag zur Prüfung. Nach dem Ausschalten erzeugte der separate Qwen3.5 2B Q6 einen zweiten Vorschlag. Der Cursor stieg von 1 auf 2. Zwei synthetische Sätze, kein Qualitätsbenchmark. Anbieter und Lab-Worker wurden in den zusätzlichen Node-Tests simuliert. Kein Discord-Anruf.
+
 # Gruppengespräche in zehn Sitzungen
 
 Am 15. Dezember 2026 lief `cargo test --locked --offline --test call_replay` mit einer temporären SQLite-Datenbank erfolgreich durch.

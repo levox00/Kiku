@@ -2298,7 +2298,8 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     } else { !cascade || is_asr || is_embedding || m.id.starts_with("brain-") };
     let routed = matches!(m.role.as_str(), "dialog" | "brain") && voice_roles::shared(s, &m.role);
     let api_routed = m.role=="dialog" && !s.conversation.status["active"].is_null();
-    let managed = (m.role=="dialog" && s.conversation.status["locked"]==true)
+    let conversation_brain = m.role=="brain" && s.model_routing["brain"]==true;
+    let managed = conversation_brain || (m.role=="dialog" && s.conversation.status["locked"]==true)
         || (m.role=="brain" && s.model_routing["externalBrain"]==true);
     let use_enabled = !managed && !routed && !api_routed && ready && actionable && use_label != "Selected" && !busy_job && call_matches
         && !s.unload_pending && !s.model_switching && s.resident_models["unloadJob"]["running"]!=true;
@@ -2389,7 +2390,9 @@ fn model_tile(s: &State, m: &ModelRow, title: &str, variants: El, cascade: bool,
     if api_routed {
         card = card.child(text("API active · Switch back under Conversation API").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
-    if managed {
+    if conversation_brain {
+        card = card.child(text("Turn off Brain builder under Conversation to use a separate model.").font(type_::LABEL).color(muted()).w_full().max_lines(4));
+    } else if managed {
         card = card.child(text("An external endpoint manages this task. Change the endpoint settings to use a local model.").font(type_::LABEL).color(muted()).w_full().max_lines(4));
     }
     if routed {
@@ -4186,7 +4189,13 @@ fn main() {
             ("persona-preview", persona::preview),
             ("conversation-api", conversation::preview),
             ("model-tasks", model_tasks::preview),
-            ("model-dialog", |s| { conversation_rating::qwen_preview(s); s.model_task = Some(model_tasks::Task::Conversation); }),
+            ("model-dialog", |s| {
+                conversation_rating::qwen_preview(s);
+                s.model_task = Some(model_tasks::Task::Conversation);
+                let label = s.models.iter().find(|m| m.active && m.role=="dialog").map(|m| &m.label);
+                s.model_routing = serde_json::json!({"tools":true,"brain":false,"brainManaged":true,
+                    "target":{"key":"local:demo","label":label}});
+            }),
             ("model-shared", model_tasks::preview_shared),
             ("logs", |s| s.tab = Tab::Logs),
             ("brain-panel", |s| { s.tab = Tab::Brain; s.brain_ui.panel = Some(brain_ui::Panel::Controls); }),

@@ -241,6 +241,9 @@ test('natural action translation never runs for disabled tools, sources, roles o
   const text='Verpass mir den Nicknamen Pixel';
   await f.ask(text);
   f.config.naturalRequests=true;
+  f.actions.toolsEnabled=()=>false;
+  await f.ask(text);
+  f.actions.toolsEnabled=()=>true;
   await f.ask('Kannst du eine Umfrage zu Essen erstellen?');
   await f.ask('Wähle für mich per Nickname Roulette einen neuen Namen');
   await f.ask('Ändere meinen Nicknamen bitte nicht');

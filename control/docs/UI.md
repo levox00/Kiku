@@ -261,8 +261,14 @@ Press **Enter** or **Space** on a focused sidebar item to open it. Use the arrow
 | Speech recognition | Pick a recognizer for the language and number of speakers. Check the runtime instructions on the card. |
 | Conversation | Choose a local model or open **Conversation API**. Either can use relevant memories. To return from an API, choose **Use local models** in the API editor. |
 | Voice | Open **Choose local voice**, a speech API or **Lab voices** where available. Speech providers read replies aloud. |
-| Brain builder | Choose a separate model to extract memories and optionally add embeddings for search. Changing Conversation API leaves this choice intact. |
-| Discord tools | Model-assisted actions use the Conversation text model. The row shows which model is consulted. It must return valid structured output. Check **AI Actions**, **Events** and **Autonomy** for server permissions and participant consent. |
+| Brain builder | Use Conversation or choose a separate model to extract memories. Optional embeddings help search. |
+| Discord tools | Enable model-assisted actions under **Conversation**. The row shows which model is consulted. It must return valid structured output. Check **AI Actions**, **Events** and **Autonomy** for server permissions and participant consent. |
+
+Under **Models → By task → Conversation**, use **Also use this model for** to switch each task independently. Changes save immediately between calls. **Discord tools** off stops model-assisted action planning. Normal chat and explicit commands remain available. **Brain builder** off returns to the independent builder. It does not erase memories or change who can save them. The previous model choice is retained.
+
+![Conversation switches with a synthetic local model and Discord tools enabled](../../docs/media/kiku-conversation-tasks.png)
+
+A new hosted model needs its own opt-in for each task. Check the provider shown before switching on. Tool requests may include messages and call context. Brain sends authorized transcript batches, including queued lines and recent transcript context. The text itself can contain names. Provider charges may apply. Check [model sharing requirements](MODELS.md#conversation-tasks) if the option is unavailable.
 
 **Selected** indicates a saved choice. **Loaded** indicates a running model. When a Lab voice declares a compatible role, open it from Conversation or Brain builder to inspect it. Studio shows **Shared with Voice** only after the running worker passes the role check. A missing runtime or a preferred sharing setting alone cannot confirm sharing. [See the narrow layout with a simulated shared voice](../../docs/media/kiku-model-shared.png).
 
@@ -366,7 +372,7 @@ In an isolated Windows run, the sidebar opened Moderation from Settings, saved p
 
 The `moderation` scene uses synthetic rules, channels and speakers. Rust tests exercised the editor, confirmations and control access at widths of 420, 710 and 1100 pixels. Tests with local SQLite and simulated Discord requests covered warnings, escalation, duplicate recognition events, protections, resets and separate servers. Dialogue tests inspected prompts with simulated model responses. No live Discord moderation was performed.
 
-The **By task** screenshots use the isolated `model-tasks` and `model-shared` scenes. The local and shared routes, GPU values and model states are synthetic. Tests exercise keyboard selection, back navigation, API voice inspection and separate Brain and tool routing.
+The **By task** screenshots use the isolated `model-tasks`, `model-dialog` and `model-shared` scenes. The local and shared routes, GPU values and model states are synthetic. Tests exercise keyboard selection, back navigation, API voice inspection and separate Brain and tool routing.
 
 The Overview, Call and Test Center screenshots use the isolated `workspace-preview` scene with simulated channels, GPU readings and model states. The Runtime screenshots use `appearance`. No live call, voice test or model switch was performed for these captures. Menu tests include keyboard navigation, selecting the last of 24 demo models, cancellation, switching to CPU and fitting an open list in a 420×400 window.
 

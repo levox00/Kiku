@@ -35,6 +35,10 @@ console.log('PASS fresh install',version);
 writeFileSync(file('.env'),'KIKU_INSTALL_TEST=yes\n');
 mkdirSync(file('data'),{recursive:true});
 writeFileSync(file('data/state.txt'),'retained');
+const tasks=file('data/companion-studio/conversation-tasks.json');
+mkdirSync(file('data/companion-studio'),{recursive:true});
+writeFileSync(tasks,JSON.stringify({tools:false,brain:false}));
+writeFileSync(file('data/companion-studio/conversation-api.json'),JSON.stringify({provider:'9router',model:'test-only'}));
 writeFileSync(marker,'0.1.0');
 renameSync(gateway,gateway+'.fixture');
 const updater=file('setup/studio-update.mjs');
@@ -42,6 +46,7 @@ renameSync(updater,updater+'.fixture');
 install(dir,'--update');
 assert.equal(readFileSync(file('.env'),'utf8'),'KIKU_INSTALL_TEST=yes\n');
 assert.equal(readFileSync(file('data/state.txt'),'utf8'),'retained');
+assert.deepEqual(JSON.parse(readFileSync(tasks,'utf8')),{tools:false,brain:false});
 assert.equal(readFileSync(marker,'utf8'),version);
 assert.ok(existsSync(gateway));
 assert.deepEqual(readFileSync(updater),readFileSync(updater+'.fixture'));
@@ -91,7 +96,7 @@ const port=portProbe.address().port;
 await new Promise(r=>portProbe.close(r));
 const session=randomBytes(16).toString('hex');
 const child=spawn(process.execPath,['setup/studio-host.mjs'],{cwd:dir,windowsHide:true,
-  env:{...safeEnv(),KIKU_LOCAL_HOST:'1',HARU_CONTROL_PORT:String(port),KIKU_STUDIO_SESSION:session,
+  env:{...safeEnv(),KIKU_LOCAL_HOST:'1',KIKU_EXTRACT_KEY:randomBytes(32).toString('hex'),HARU_CONTROL_PORT:String(port),KIKU_STUDIO_SESSION:session,
     KIKU_STUDIO_PARENT:String(process.pid)},stdio:['ignore','ignore','inherit']});
 try {
   let ready=false;
@@ -104,6 +109,20 @@ try {
     const state=await fetch(url,{headers}).then(r=>r.json()).catch(()=>null);
     if(!state?.owned||!state.ready)continue;
     assert.equal(state.localOnly,true);
+    const api='http://127.0.0.1:'+port+'/api/';
+    const get=async()=> (await (await fetch(api+'models',{headers})).json()).routing;
+    const initial=await get();
+    assert.equal(initial.tools,false);
+    assert.equal(initial.brain,false);
+    assert.equal(initial.target.label,'9Router · test-only');
+    for(const role of ['brain','tools']){
+      const response=await fetch(api+'conversation',{method:'POST',headers,
+        body:JSON.stringify({action:'route',role,enabled:true,modelKey:initial.target.key})});
+      assert.equal((await response.json()).ok,true);
+      assert.equal((await get())[role],true);
+      assert.equal(JSON.parse(readFileSync(tasks,'utf8'))[role],true);
+    }
+    console.log('PASS upgraded task settings and authenticated model switches without provider calls');
     const stopped=await fetch(url+'/stop',{method:'POST',headers,body:JSON.stringify({session})});
     assert.ok(stopped.ok);
     ready=true;

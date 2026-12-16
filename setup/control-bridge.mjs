@@ -19,7 +19,7 @@ function send(res, code, body) {
   res.end(payload);
 }
 
-export function startControlBridge({ dataDir, port = 8765, handlers = {}, onRequest = null, log = console.log }) {
+export function startControlBridge({ dataDir, port = 8765, extractKey = '', handlers = {}, onRequest = null, log = console.log }) {
   const tokenFile = join(dataDir, 'control-token');
   let token = '';
   try { token = readFileSync(tokenFile, 'utf8').trim(); } catch {}
@@ -39,10 +39,10 @@ export function startControlBridge({ dataDir, port = 8765, handlers = {}, onRequ
     }
     return best?.fn ?? null;
   };
-  const authorized = (req) => {
+  const authorized = (req, expected) => {
     const header = req.headers.authorization ?? '';
     const given = header.startsWith('Bearer ') ? header.slice(7) : '';
-    const a = Buffer.from(given), b = Buffer.from(token);
+    const a = Buffer.from(given), b = Buffer.from(expected);
     return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
   };
   // Responses a route owns (SSE streams). They are ended on close so the HTTP
@@ -55,14 +55,16 @@ export function startControlBridge({ dataDir, port = 8765, handlers = {}, onRequ
       const route = routeFor(url.pathname);
       if (!route) return send(res, 404, { error: 'Not found.' });
       const method = req.method ?? 'GET';
-      const auth = authorized(req);
+      const extraction = url.pathname === '/api/brain/extract';
+      const auth = authorized(req, extraction ? extractKey : token);
+      if (extraction && method !== 'POST') return send(res,405,{error:'POST required.'});
       if ((method !== 'GET' || privateGet(url.pathname)) && !auth) return send(res, 401, { error: 'Unauthorized.' });
       let body = null;
       if (method !== 'GET') {
-        // A server avatar is the only larger payload. Keep byte limits and UTF-8
+        // Server avatars and Brain extraction schemas may be larger. Keep byte limits and UTF-8
         // intact even when a nickname spans more than one network chunk.
         const profile = method === 'POST' && url.pathname === '/api/integrations';
-        const limit = profile ? 530 * 1024 : MAX_BODY;
+        const limit = profile || extraction ? 530 * 1024 : MAX_BODY;
         const chunks = [];
         let size = 0;
         for await (const chunk of req) {
@@ -72,7 +74,7 @@ export function startControlBridge({ dataDir, port = 8765, handlers = {}, onRequ
         }
         try { body = size ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; }
         catch { return send(res, 400, { error: 'Invalid JSON.' }); }
-        if (size > MAX_BODY && body?.page !== 'profile') return send(res, 413, { error: 'Body too large.' });
+        if (!extraction && size > MAX_BODY && body?.page !== 'profile') return send(res, 413, { error: 'Body too large.' });
       }
       const out = await route({ method, url, body, auth, req, res });
       if (out === STREAM) {

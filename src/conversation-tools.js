@@ -30,8 +30,8 @@ const voiceKey = 'voice';
 // audience. The normal speech path never awaits a tool or calls a model twice
 // for an addressed command.
 export class ConversationTools {
-  constructor({hub,store,ask,moderation,ready=()=>true,hosted=()=>false}) {
-    Object.assign(this,{hub,store,ask,moderation,ready,hosted});
+  constructor({hub,store,ask,moderation,toolsEnabled=()=>true,ready=()=>true,hosted=()=>false}) {
+    Object.assign(this,{hub,store,ask,moderation,toolsEnabled,ready,hosted});
     this.streams = new Map();
     this.usage = new Map();
     this.results = new Map();
@@ -41,7 +41,8 @@ export class ConversationTools {
     const cfg=this.hub.config.get(guild,'autonomy');
     if (!cfg.enabled || cfg.tools==='off') return [];
     const chat=this.hub.config.get(guild,'chat');
-    const detail=!this.hub.config.get(guild,'events').enabled ? 'Enable Events and opt in to participate.' :
+    const detail=!this.toolsEnabled() ? 'Check Discord tools under Models → Conversation.' :
+      !this.hub.config.get(guild,'events').enabled ? 'Enable Events and opt in to participate.' :
       !(cfg.toolVoice || cfg.toolChat) ? 'Choose Cascade voice or channel chat.' :
       cfg.toolChat && !cfg.toolVoice && !(chat.enabled && chat.ambient && this.hub.client.options.intents.has(GatewayIntentBits.MessageContent)) ?
         'Enable Chat, Include ordinary messages and the Message Content intent.' :
@@ -85,7 +86,7 @@ export class ConversationTools {
   }
   eligible(ctx,call,cfg) {
     const {hub}=this, g=ctx.guild.id;
-    if (!cfg.enabled || cfg.tools==='off' || !hub.config.get(g,'events').enabled || !ctx.isCurrent()) return;
+    if (!this.toolsEnabled() || !cfg.enabled || cfg.tools==='off' || !hub.config.get(g,'events').enabled || !ctx.isCurrent()) return;
     if (call) {
       if (!cfg.toolVoice || call.pipeline!=='cascade' || call.mics.get(ctx.userId)?.filtered) return;
       const ids=hub.social.eventAudience(call);

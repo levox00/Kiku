@@ -1044,6 +1044,26 @@ fn grammar_binds_evidence_to_its_speaker_and_excludes_old_context() {
 
 impl Extractor for LocalLlama {
     fn extract(&self, b: &Batch) -> Result<Proposal> {
+        self.run(b, None)
+    }
+}
+
+/// Only the Studio launcher supplies a per-run capability. A separately
+/// started Brain keeps its normal local extractor. Check both halves before
+/// handing any transcript to the host, even if its port was taken over.
+pub struct StudioExtractor {
+    pub local: LocalLlama,
+    pub key: String,
+}
+
+impl Extractor for StudioExtractor {
+    fn extract(&self, b: &Batch) -> Result<Proposal> {
+        self.local.run(b, Some(&self.key))
+    }
+}
+
+impl LocalLlama {
+    fn run(&self, b: &Batch, studio_key: Option<&str>) -> Result<Proposal> {
         let schema = extraction_schema(b)?;
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
@@ -1051,15 +1071,31 @@ impl Extractor for LocalLlama {
             .timeout(self.timeout)
             .build()?;
         let body = json!({"messages":[{"role":"system","content":PROMPT},{"role":"user","content":serde_json::to_string(b)?}],"temperature":0.1,"max_tokens":2048,"stream":false,"chat_template_kwargs":{"enable_thinking":false},"response_format":{"type":"json_object","schema":schema}});
-        let response: Value = client
-            .post(format!(
-                "http://127.0.0.1:{}/v1/chat/completions",
-                self.port
-            ))
-            .json(&body)
-            .send()?
-            .error_for_status()?
-            .json()?;
+        let mut request = client.post(format!(
+            "http://127.0.0.1:{}/v1/chat/completions",
+            self.port
+        ));
+        if let Some(key) = studio_key {
+            ensure!(key.len() == 64 && key.is_ascii(), "invalid Studio key");
+            let (token, proof) = key.split_at(32);
+            let host = || {
+                client
+                    .post("http://127.0.0.1:8765/api/brain/extract")
+                    .bearer_auth(token)
+            };
+            let route: Value = host()
+                .json(&json!({"probe":true}))
+                .send()?
+                .error_for_status()?
+                .json()?;
+            ensure!(route["proof"].as_str() == Some(proof), "Studio unavailable");
+            if route["shared"] == true {
+                request = host();
+            } else {
+                ensure!(route["shared"] == false, "unknown Brain route");
+            }
+        }
+        let response: Value = request.json(&body).send()?.error_for_status()?.json()?;
         let c = &response["choices"][0];
         ensure!(
             c["finish_reason"].as_str() == Some("stop"),

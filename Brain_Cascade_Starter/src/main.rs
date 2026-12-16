@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use brain_cascade::{
     process_once,
     service::{Service, ServiceConfig},
-    LocalLlama, Store, Utterance,
+    LocalLlama, Store, StudioExtractor, Utterance,
 };
 use std::{env, fs, thread, time::Duration};
 
@@ -33,7 +33,18 @@ fn main() -> Result<()> {
         if a.iter().any(|s| s == "--no-scheduler") {
             cfg.scheduler_enabled = false;
         }
-        let running = Service::start(cfg)?;
+        let running = if let Ok(key) = env::var("KIKU_EXTRACT_KEY") {
+            let local = LocalLlama {
+                port: cfg.brain_port,
+                timeout: cfg.brain_timeout,
+            };
+            Service::start_with(
+                cfg,
+                Some(std::sync::Arc::new(StudioExtractor { local, key })),
+            )?
+        } else {
+            Service::start(cfg)?
+        };
         println!("brain service listening on http://{}", running.addr());
         loop {
             thread::sleep(Duration::from_secs(3600));

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -53,7 +54,7 @@ async function ensureModel(t,env,hfToken){
 }
 // Only launch against the already migrated shared DB. Never run a migration
 // or create an unrelated empty database as a side effect of starting the bot.
-async function ensureBrainService(env){
+async function ensureBrainService(env,managed){
   const base=(process.env.HARU_BRAIN_URL||'http://127.0.0.1:8766').replace(/\/+$/,'');
   const available=async()=>{try{return (await fetch(base+'/health',{signal:AbortSignal.timeout(700)})).ok;}catch{return false;}};
   if(await available())return;
@@ -64,8 +65,10 @@ async function ensureBrainService(env){
   if(!existsSync(exe)||!existsSync(dbPath)){console.log('[Brain] Service or migrated database missing; start the Brain service after setup.');return;}
   if(process.env.HARU_BRAIN_TOKEN){console.log('[Brain] Token-protected service must already be running.');return;}
   if(!brainSchemaReady(dbPath)){console.log('[Brain] Database migration is incomplete or unreadable; the service was not started.');return;}
-  const service=child(exe,[dbPath,'serve','--port','8766'],env,{hidden:true});
-  for(let i=0;i<30&&!stopping;i++){if(await available()){console.log('[Brain] Local service is ready.');return;}if(service.p.exitCode!==null)break;await sleep(200);}
+  // A fresh capability connects only this launcher's Brain and Studio.
+  const key=managed ? randomBytes(32).toString('hex') : '';
+  const service=child(exe,[dbPath,'serve','--port','8766'],key ? {...env,KIKU_EXTRACT_KEY:key} : env,{hidden:true});
+  for(let i=0;i<30&&!stopping;i++){if(await available()){console.log('[Brain] Local service is ready.');return key;}if(service.p.exitCode!==null)break;await sleep(200);}
   console.log('[Brain] Service did not become ready; the bot will run without it.');
 }
 function findSpeechExe(){
@@ -92,7 +95,7 @@ async function main(){
   try { const p=JSON.parse(readFileSync(resolve(dataDir,'control-settings.json'),'utf8')); duplex=typeof p.duplex==='boolean'?p.duplex:p.cascadeEnabled===false; } catch {}
   if(duplex&&!local) await ensureModel(t,env,c.hf);
   if(stopping)return;
-  await ensureBrainService(env);
+  const extractKey=await ensureBrainService(env,c.entry===resolve(root,'setup/studio-host.mjs'));
   parent.check();
   if(stopping)return;
   // From here the host owns cancellation and can check calls and jobs.
@@ -103,6 +106,7 @@ async function main(){
     ...c.discordOptions,
     ...c.cascadeOverrides,
     ...studioEnv,
+    KIKU_EXTRACT_KEY:extractKey||'',
     KIKU_LOCAL_HOST:local?'1':'0',
     KIKU_LOCAL_BRAIN_GUILD:c.localBrainGuild,
     KIKU_NERVE_DRAFT:process.env.KIKU_NERVE_DRAFT??c.nerveDraft,

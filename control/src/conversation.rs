@@ -6,6 +6,8 @@ pub(super) struct Form {
     pub open: bool,
     pub status: Value,
     pub persona_model: Value,
+    pub saving_route: Option<&'static str>,
+    pub route_error: String,
     provider: String,
     models: Vec<String>,
     search: TextEdit,
@@ -18,6 +20,10 @@ pub(super) struct Form {
     job: Option<std::thread::JoinHandle<Result<Value, String>>>,
 }
 impl Form {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
     fn provider(&self) -> &str {
         if self.provider.is_empty() {
             "9router"
@@ -112,6 +118,31 @@ fn start(s: &mut State, action: &str) {
     f.error.clear();
     f.job = Some(std::thread::spawn(move || bridge::conversation(&body)));
 }
+
+// Serialize routing changes with provider changes. Send only the key that was
+// displayed when the user opted in, never a provider URL or a credential.
+pub(super) fn set_route(s: &mut State, role: &'static str, enabled: bool, model_key: &Value) {
+    let f = &mut s.conversation;
+    if s.brain_ui.dev || f.busy() || s.joined || s.offline || !s.models_valid {
+        return;
+    }
+    let body = json!({"action":"route","role":role,"enabled":enabled,"modelKey":model_key});
+    f.route_error.clear();
+    f.saving_route = Some(role);
+    f.job = Some(std::thread::spawn(move || bridge::conversation(&body)));
+}
+
+fn route_result(reply: Result<Value, String>, role: &str) -> Result<Value, String> {
+    let v = reply?;
+    if v["ok"] == true && v["routing"][role].is_boolean() {
+        Ok(v["routing"].clone())
+    } else {
+        Err(v["error"]
+            .as_str()
+            .unwrap_or("Could not verify the selection. Refresh Studio and try again.")
+            .to_owned())
+    }
+}
 fn fetch(s: &mut State, provider: &str) {
     let f = &mut s.conversation;
     if f.job.is_some() {
@@ -137,7 +168,24 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .unwrap()
         .join()
         .unwrap_or_else(|_| Err("Conversation request interrupted.".into()));
-    if f.receive(reply) {
+    if let Some(role) = f.saving_route.take() {
+        match route_result(reply, role) {
+            Ok(routing) => s.model_routing = routing,
+            Err(message) => {
+                let task = if role == "tools" {
+                    "Discord tools"
+                } else {
+                    "Brain builder"
+                };
+                f.route_error = format!("{task} · {message}");
+            }
+        }
+        // A timeout can follow a successful write, or the model may have
+        // changed. Reconcile from the host even when saving failed.
+        refresh_models(s);
+        refresh_resident(s);
+    } else if f.receive(reply) {
+        f.route_error.clear();
         s.test_choices.remove("dialog");
         refresh_models(s);
         refresh_resident(s);
@@ -277,10 +325,23 @@ pub(super) fn panel_view(s: &State) -> El {
         .child(note(format!("Active conversation  ·  {status}"), ink()));
     if !active.is_null() && !locked {
         body = body.child(
-            model_action_button(s, "conversation-local", "Use local models", !busy, |st| {
-                start(st, "local")
-            })
-            .self_start(),
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.)
+                .flex_wrap()
+                .child(model_action_button(
+                    s,
+                    "conversation-local",
+                    "Use local models",
+                    !busy,
+                    |st| start(st, "local"),
+                ))
+                .child(navigation::link(
+                    s,
+                    "api-conversation-task",
+                    Destination::ModelTask(model_tasks::Task::Conversation),
+                )),
         );
     }
     let mut providers = row().w_full().center_y().gap(8.).flex_wrap();
@@ -328,7 +389,7 @@ pub(super) fn panel_view(s: &State) -> El {
         body = body.child(note(f.error.clone(), oklch(0.8, 0.15, 30.)).role("alert"));
     }
     if !f.models.is_empty() {
-        body=body.child(note("Using an API sends conversation text, names and relevant Brain context to the provider. Charges may apply. Free labels come from model IDs.",muted()));
+        body=body.child(note("Using an API sends conversation text, names and relevant Brain context to the provider. Charges may apply. Free labels come from model IDs. Review Discord tools and Brain builder under Conversation when you change models.",muted()));
         let matches: Vec<_> = f.models.iter().filter(|id| f.matches(id)).collect();
         let visible = matches.iter().any(|id| **id == f.selected);
         let same = active["model"] == f.selected && active["provider"] == f.provider();
@@ -445,6 +506,17 @@ pub(super) fn preview(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saving_a_route_requires_a_confirmed_state() {
+        let error = route_result(Ok(json!({"ok":false,"error":"Model changed"})), "brain");
+        assert_eq!(error.unwrap_err(), "Model changed");
+        assert!(route_result(Ok(json!({"ok":true})), "brain").is_err());
+        assert!(route_result(Err("Host unavailable".into()), "tools").is_err());
+        let routing = json!({"tools":true,"brain":false});
+        let reply = Ok(json!({"ok":true,"routing":routing}));
+        assert_eq!(route_result(reply, "tools").unwrap(), routing);
+    }
+
     #[test]
     fn search_and_free_filter_preserve_the_active_route() {
         let mut s = State::default();

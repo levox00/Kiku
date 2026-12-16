@@ -25,7 +25,7 @@ if ($studioVersion -ne $version) { throw 'Studio EXE does not match package vers
 $paths=git ls-files -- assets bridge licenses src setup Brain_Cascade_Starter/config Brain_Cascade_Starter/prompts Brain_Cascade_Starter/sql
 if ($LASTEXITCODE) {throw 'Cannot enumerate runtime files.'}
 foreach ($name in $paths) {
-    if ($name -match '^setup/windows/|^setup/(evaluate-|check-asr-streaming|conversation-scenarios)') {continue}
+    if ($name -match '^setup/windows/|^setup/(evaluate-|check-asr-streaming|check-task-routing|conversation-scenarios)') {continue}
     if ($name -match '(^|/)\.env|tools\.json|\.sqlite|credentials|\.safetensors|\.gguf|\.wav$') {throw "Unexpected file $name"}
     Add-PayloadFile $name $name
 }

@@ -2,6 +2,15 @@
 
 A checkmark and an accent outline mark the model selected for its role. When inspecting another edition, look for the checkmark on the selected variant. Browsing does not switch models. Loading and unloading are separate from selection.
 
+## Conversation tasks
+
+In **Models → By task → Conversation**, choose **Discord tools** and **Brain builder** independently. Existing installations retain their previous tool route and builder. Local selections follow Conversation. Additional hosted tasks require confirmation for the selected provider and model. Studio stores the two choices in `conversation-tasks.json` in the profile. It stores no API keys there.
+
+- Discord planning needs a text route and usable structured output. Server permissions, opt-in and action confirmations still apply. Explicit commands and ordinary chat remain available with planning off.
+- Sharing for Brain requires the Brain service started by Studio. Start the selected local model or a verified dual-role Lab voice before processing. An independently started service keeps its own builder. An audio-only model cannot take these text tasks.
+- The API receives permitted transcript text and recent transcript context, including pending work. Studio substitutes a speaker alias and excludes profile names, server and session identifiers and stored memory history from the structured input. Text can still identify people. Hosted extraction handles a single consenting speaker per scope. The service validates source quotes, permissions and the cursor before committing. A failed request does not switch to a different provider or advance the batch.
+- To return to a separate builder, turn off **Brain builder** and load the desired model. Retrieval and optional embeddings remain independent.
+
 ## Kiku Lab
 
 An interactive Windows installation with a trusted local preview runner shows **Models → Lab builds** for text experiments and the archive. **Library** returns to the regular model roster. The red **Not optimized yet** warning applies to every lab entry. An incomplete entry can be inspected without launching it. Opening the Lab starts no downloads and sends no messages to Discord.
