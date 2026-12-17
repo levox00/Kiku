@@ -177,6 +177,7 @@ export class LiveCalls {
       const isCurrent=()=>!!mic && this.lease.current===session && !session.closed && !session.setupPending
         && session.mics.get(userId)===mic && this.asr.enabled && this.canListen(userId)
         && this.asr.speakers.get(userId)?.streamId===streamId;
+      segment={...segment,isCurrent};
       const final={session,userId,text,isCurrent,eventId:segment.moderationId??segment.externalId};
       this.moderation?.onFinal(final)
         .catch(()=>this.log('[Moderation] Rule check failed.'));

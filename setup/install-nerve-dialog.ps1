@@ -4,6 +4,10 @@ $ErrorActionPreference = 'Stop'
 # Windows PowerShell otherwise emits one progress update for every small read.
 $ProgressPreference = 'SilentlyContinue'
 $architecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+# Isolated installers may omit the processor environment variables.
+if (-not $architecture -and [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'X64') {
+    $architecture = 'AMD64'
+}
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $architecture -ne 'AMD64') {
     throw 'The packaged dialogue server requires Windows x64.'
 }

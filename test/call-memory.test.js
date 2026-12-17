@@ -174,3 +174,26 @@ test('independent microphones can write to their own scopes, waiting for each gr
   assert.equal((await f.memory.changed({...info,domain:'memory'})).applied,false);
   assert.equal((await f.memory.changed({...info,scope:'10:20'})).applied,false);
 });
+
+test('builder status reflects the scoped commit and never reports a failure as an empty result',async()=>{
+  const f=setup({liveProcessing:true,batchMs:2});
+  const session='discord:10:100';
+  f.client.status=async()=>({scheduler:{}});
+  f.client.ingestCallSegment=async()=>({id:9});
+  f.store.setPrefs(info.scope,{autoMemory:true});
+  await f.memory.changed(info);
+  const grant=f.memory.grantFor(info.scope,info.userId);
+  for(const [result,expected] of [[{commit:{cursor:9,created:0,filtered:0}},'empty'],
+      [{commit:{cursor:9,filtered:1}},'filtered'],[{error:'secret'},'retry'],[{skipped:'quarantined'},'blocked']]){
+    const done=Promise.withResolvers();
+    f.client.process=async()=>{assert.equal(grant.builder,'processing');done.resolve();return {results:[
+      {scope:'wrong',session,error:'unrelated'},{scope:info.scope,session,...result}]}};
+    await f.memory.ingest({...segment,session});
+    assert.equal(grant.builder,'pending');
+    const timer=setTimeout(()=>done.reject(Error('no batch')),1000);
+    await done.promise;
+    clearTimeout(timer);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(grant.builder,expected);
+  }
+});

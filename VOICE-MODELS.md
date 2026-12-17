@@ -59,6 +59,10 @@ Bei **Conversation** und **Brain building** speichert Kiku **Share if verified**
 
 ## Gesprächsmodell per API
 
+Unter **Models → API models** kannst du außerhalb eines Anrufs **9Router** oder **OpenRouter** wählen und die Liste eingrenzen. **Test latency** sendet je Treffer eine kurze Testanfrage, auch auf weiteren Seiten. Dabei können Kosten entstehen. Die Liste zeigt die Zeit bis zum ersten Text und sortiert nach der gesamten Antwortzeit. **Stop test** bricht den Test ab. Die Modellzuordnung bleibt erhalten.
+
+Im Discord-Gruppenanruf erhält eine langsame API-Antwort kurz Vorrang. **Next queued** zeigt die neueste wartende Rückfrage. Mit „Kiku, stopp“ brichst du ab. Die Brain-Anzeige unterscheidet laufende Prüfungen und Vorschläge zur Freigabe. Bereits gespeicherte Texte können nach dem Auflegen noch geprüft werden.
+
 Unter **Models → By task → Brain builder** oder **Discord tools** kannst du mit **Choose model** für jede Aufgabe ein eigenes Modell aus 9Router, OpenRouter oder **Installed** auswählen. **Use Conversation** übernimmt wieder das Gesprächsmodell. Die Auswahl der Stimme bleibt erhalten. Jedes separat zugeordnete lokale Textmodell startet bei Bedarf auf der CPU und benötigt zusätzlichen Arbeitsspeicher. Bei einer API gehen freigegebene Gesprächsausschnitte an den jeweiligen Anbieter.
 
 Unter **Models → By task** wählst du zuerst **Conversation**, **Brain builder** oder **Discord tools**. Im Reiter **API models** ist dann genau diese Aufgabe vorausgewählt. Wähle ein Modell von 9Router oder OpenRouter und schalte weitere Aufgaben bei Bedarf auf **Apply**. Aufgaben mit **Keep** behalten ihr bisheriges Modell. Mit **Models → By task → Conversation → Use local replies** wechselst du für Antworten zurück zum lokalen Modell.

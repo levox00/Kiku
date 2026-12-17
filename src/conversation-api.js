@@ -99,6 +99,15 @@ export class ConversationApi {
     const a=this.active;
     return {active:a?{...a,thinking:a.thinking??(freeDeepSeek(a.provider,a.model)?'off':'auto')}:null,locked:this.locked};
   }
+  latencyModels(provider,query,free) {
+    const ids=this.#catalogs.get(provider);
+    const q=query.trim().toLowerCase();
+    return ids ? [...ids.keys()].filter(id=>(!free || /[-:]free$/.test(id)) && id.toLowerCase().includes(q)) : [];
+  }
+  latencyRoute(provider,model) {
+    const thinking=this.#catalogs.get(provider)?.get(model)?.off?'off':'auto';
+    return this.route(this.taskChoice({provider,model,thinking}));
+  }
   taskChoice({provider,model,thinking='auto'}) {
     if(!this.#catalogs.get(provider)?.has(model))
       throw Error('Fetch the models again and select a model from the list.');

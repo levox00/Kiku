@@ -598,6 +598,7 @@ fn refresh_status(st: &mut State) {
             st.model_loading = model["loading"].as_bool().unwrap_or(false);
             st.model_last_error = model["lastError"].as_str().unwrap_or("").to_string();
             if v["localOnly"] == true { st.local.selected = true; }
+            if v["brainBuilding"] == false { st.conversation.builder_idle(); }
             apply_call(st, &v["call"]);
             st.waifu.observe_call(&v["call"], v["join"]["pending"] == true);
             if v["join"]["pending"].as_bool() == Some(true) {
@@ -2152,7 +2153,7 @@ fn model_action_button(s: &State, key: &str, label: &str, enabled: bool, action:
     let fg=if primary && enabled {base()} else if enabled {ink()} else {dim()};
     let glyph=match label {
         "Unload"=>Some(&navigation::EJECT),
-        "Speed test"|"Test full voice flow"|"Testing…"=>Some(&ICON_TEST_CENTER),
+        "Speed test"|"Test latency"|"Test full voice flow"|"Testing…"=>Some(&ICON_TEST_CENTER),
         "Voice presets"=>Some(&ICON_VOICE),
         _=>None,
     };

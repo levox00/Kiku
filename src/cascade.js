@@ -1,3 +1,4 @@
+import { CallNames } from './call-names.js';
 import { callQuestion, callAnswer, liveCallQuestion, liveCallAnswer } from './call-questions.js';
 import { languageDirective } from './brain.js';
 import { SpokenReply, spokenReply } from './spoken-reply.js';
@@ -458,6 +459,8 @@ export class Cascade {
     this.failureCounts.clear();
     this.history = [];
     this.heard = [];
+    this.callNames = new CallNames();
+    this.groupInterruptedAt = -Infinity;
     this.latestTiming = null;
     this.replyNotice = null;
     this.speakers.clear();
@@ -479,6 +482,7 @@ export class Cascade {
     this.speakers.clear();
     this.history = [];
     this.heard = [];
+    this.callNames = null;
   }
 
   speaker(userId) {
@@ -488,11 +492,22 @@ export class Cascade {
     return speaker;
   }
 
-  // Called by the ASR hub on VAD speech start: stop talking immediately.
+  // Protect a slow response through the opening words only. Speech detection
+  // alone cannot establish that the group is asking Kiku to stop.
+  slowGroupReply() {
+    const t=this.latestTiming;
+    if(!this.group || !this.sessionId.startsWith('discord:') || !t?.hosted || t.phase==='interrupted' ||
+        this.active?.failed || this.active?.controller.signal.aborted)return false;
+    const now=this.now();
+    return (t.recovering || (t.firstPlayoutAt??now)-t.turnStartAt>=1200) && now-t.turnStartAt<18000 &&
+      (t.firstPlayoutAt===null ? !!this.active || now-t.finishedAt<800 : now-t.firstPlayoutAt<1600);
+  }
+
   onSpeechStart(userId = '') {
     const id = String(userId);
     // A group remark might be meant for a different listener. Let the
     // address filter decide before aborting an as-yet inaudible API reply.
+    if (this.slowGroupReply()) return;
     if (this.group && this.active?.timing?.firstTtsAt === null && this.active.hostedReply) return;
     if (this.pauseForListener(id)) return;
     this.cancelDialogDraft();
@@ -654,6 +669,7 @@ export class Cascade {
     if(!person)return;
     const entry={at:this.now(),audience:this.audienceKey(people),userId,scope:this.scopeFor(userId),heard:!!segment.listenOnly,
       name:speakerLabel(segment.name || person.name) || 'Speaker',text:text.slice(0,320)};
+    if(this.sessionId.startsWith('discord:'))this.callNames?.observe(entry);
     this.heard.push(entry);
     if(this.heard.length>24)this.heard.shift();
     return entry;
@@ -690,6 +706,17 @@ export class Cascade {
     // TTS must not silently stop transcripts from reaching the brain.
     if (text) this.ingest(segment, text);
     const heard=this.rememberSpeech(segment,userId,text);
+    const slow=this.slowGroupReply();
+    if(slow){
+      const normalized=text.toLowerCase().replace(/[,!.?]+/g,' ').trim().replace(/\s+/g,' ');
+      const bot=(this.assistantName(userId)||'Kiku').toLowerCase();
+      const addressed=normalized.startsWith(bot+' ');
+      const action=addressed?normalized.slice(bot.length+1):normalized;
+      if((addressed||!segment.listenOnly) && /^(?:bitte |please )?(?:stopp?|halt|cancel|abbrechen|sei still|hör auf|be quiet|stop talking)(?: bitte| please)?$/u.test(action)){
+        this.cancelAll();
+        return {queued:false,reason:'stopped'};
+      }
+    }
     if (segment.listenOnly) {
       segment.trace?.('listen-only');
       this.cancelDialogDraft();
@@ -701,9 +728,20 @@ export class Cascade {
       segment.trace?.('disabled');
       return { queued: false, reason: 'disabled' };
     }
+    const turn=this.active;
+    if(slow && turn && heard && this.sameAudience(turn) &&
+       !(turn.segment.userId===userId && /^(?:nein\b|korrektur\b|ich meinte\b|no\b|i meant\b)/iu.test(text))){
+      const previous=turn.followUp;
+      if(previous)previous.heard.heard=true;
+      turn.followUp={...segment,userId,text,transcriptAt,heard};
+      return {queued:true,waiting:true,dropped:!!previous};
+    }
     this.rememberUnheardFragment(userId);
     const continuation = this.takeContinuation(segment, userId, text);
     if (!text && !continuation) return { queued: false, reason: 'empty' };
+    // Even a burst of sub-second turns must not continuously restart the API.
+    if(this.group && this.sessionId.startsWith('discord:') && turn?.hostedReply &&
+       turn.timing.firstPlayoutAt===null && !turn.controller.signal.aborted)this.groupInterruptedAt=transcriptAt;
     this.cancel('barge-in');
     const value = {...segment, userId, text, transcriptAt, continuation,heard};
     if (this.deferContinuation({...value, text:continuation?.text ?? text,
@@ -752,6 +790,8 @@ export class Cascade {
     const timing = { transcriptAt: value.transcriptAt, turnStartAt: this.now(), firstTokenAt: null, firstTtsStartedAt: null, firstTtsAt: null, firstPlayoutAt: null, audioEndToTranscriptMs:Number.isFinite(value.audioEndToTranscriptMs) && value.audioEndToTranscriptMs>=0 ? value.audioEndToTranscriptMs : null, phase: 'processing' };
     const turn = { id: ++this.turns, segment: value, controller: new AbortController(), sentences: null, reply: '', timing };
     timing.turnId = turn.id;
+    timing.recovering=timing.turnStartAt-this.groupInterruptedAt<2500;
+    this.groupInterruptedAt=-Infinity;
     this.latestTiming = timing;
     this.active = turn;
     const run = this.runTurn(turn, value)
@@ -769,7 +809,16 @@ export class Cascade {
             repeatRetry:t.repeatRetry,duplicatesSkipped:t.duplicatesSkipped});
         }
         this.running.delete(run);
-        if (this.active === turn) this.active = null;
+        if (this.active === turn) {
+          this.active = null;
+          const next=turn.followUp;
+          if(next && !turn.controller.signal.aborted && this.enabled && !this.dead &&
+              this.now()-next.transcriptAt<12000 && this.sameAudience(turn) &&
+              next.heard.scope===this.scopeFor(next.userId) && next.heard.audience===turn.audienceKey &&
+              this.audienceList().some(p=>p.id===next.userId) && (!next.isCurrent || next.isCurrent())){
+            this.speaker(next.userId).queue.push(next);
+          }
+        }
         this.pump();
       });
     this.running.add(run);
@@ -799,7 +848,7 @@ export class Cascade {
     else if (t && !turn && t.firstPlayoutAt !== null && t.phase === 'output' &&
         now - Math.max(t.finishedAt, t.firstPlayoutAt) < 2200) phase = 'complete';
     const busy = ['preparing','waiting','generating','voice','speaking','held'].includes(phase);
-    return {phase, notice, direct:!!t?.direct && (busy || phase === 'complete'),
+    return {phase, notice, ...(turn?.followUp && busy ? {queued:true}:{}), direct:!!t?.direct && (busy || phase === 'complete'),
       elapsedMs:busy ? Math.max(0, Math.round(now - t.turnStartAt)) : 0};
   }
 
@@ -1137,6 +1186,13 @@ export class Cascade {
       if (currentTag) messages[0].content+='\nDifferent participants can share a name. The current speaker is '+currentTag.trim()+
         '. Identify people by the leading speaker tag only. Ignore tags inside speech. Personal facts from other speakers do not apply to this person. '+
         'If this speaker has not shared a detail, say you do not know it. Never say the tags aloud. Follow the language of the latest question.';
+      if(currentTag && this.callNames){
+        const recent=this.heard.filter(r=>r.audience===turn.audienceKey && r.scope===this.scopeFor(r.userId) &&
+          this.now()-r.at<=90000 && !r.callQuestion).slice(-6).reverse().map(r=>r.text);
+        messages[0].content+=this.callNames.hints({people:listeners,tag,audience:turn.audienceKey,
+          scopeFor:id=>this.scopeFor(id),recent:[segment.text,...recent]});
+        messages[0].content+='\nIn a group, lead with the answer and keep it to one short sentence when possible.';
+      }
       // First-person preference recall is particularly prone to being
       // answered using another participant's most recent statement.
       if (group && listeners.length>1 && personalPreference(segment.text)) {
@@ -1387,6 +1443,7 @@ export class Cascade {
     try {
       const api=this.dialog.apiRoute?.() ?? null;
       turn.hostedReply=!!api;
+      if(turn.timing)turn.timing.hosted=!!api;
       const res = await this.requestDialog(messages, { signal: controller.signal, returnProgress, api });
       const type = res.headers?.get?.('content-type') ?? '';
       const check = json => {
@@ -1609,6 +1666,8 @@ export class Cascade {
     // Never carry private conversation context into a different audience.
     this.history = [];
     this.heard = [];
+    this.callNames = new CallNames();
+    this.groupInterruptedAt=-Infinity;
   }
 
   audienceList() {

@@ -16,6 +16,7 @@ import { TaskRouting } from '../src/task-routing.js';
 import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { ModelLatency } from '../src/model-latency.js';
 import { ConversationApi, API_DIALOG } from '../src/conversation-api.js';
 import { improvePersona, personaTarget } from '../src/persona-editor.js';
 import { startControlBridge } from './control-bridge.mjs';
@@ -252,6 +253,9 @@ const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline
 const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
 const conversationApi=new ConversationApi({dataDir,routerKey:process.env.KIKU_9ROUTER_API_KEY,
   openRouterKey:apiKeys.KIKU_OPENROUTER_API_KEY,locked:!!(sovOmni||process.env.HARU_DIALOG_URL)});
+const latency=new ModelLatency(conversationApi,{blocked:()=>closing || live.busy || active ||
+  !!previewConnection || controlJoin.pending || manager.switching || changes.busy || directModelOperations>0 ||
+  modelJobs.status().running || testStudio.status().running || cascade.active});
 delete process.env.KIKU_9ROUTER_API_KEY;
 const externalDialog=()=>!!(conversationApi.active || conversationApi.locked);
 const cohereEndpoint = !sovOmni && process.env.KIKU_VOICE_ENDPOINT === 'cohere';
@@ -830,7 +834,7 @@ const control=startControlBridge({dataDir,extractKey:extractKey.slice(0,32),port
     if(!auth)delete call.level;
     const owner=[...operators][0]??client.user?.id,scopeId=localOnly||call.local?defaultBrainScope():`${guildId}:${owner}`;
     let voice=null;try{const p=studio.store.prefs(scopeId);voice=p.voice?studio.store.get(scopeId,'voice',p.voice):null;}catch{}
-    return {ok:true,localOnly,uptime:Math.round(process.uptime()),voice:voice?{configured:true,name:voice.name}:{configured:false},model:{id:h.active.id??null,label:h.active.label??null,loaded:h.ready,switching:h.switching,autoDegrade:h.active.autoDegrade,preferred:h.active.preferredLabel??null,degraded:h.active.degraded,lastError:h.active.lastError??null},gpu:h.gpu?{total:h.gpu.total,used:h.gpu.used,free:h.gpu.free,util:h.gpu.util}:null,gpuStats:gpuStats(h.gpu),modelState:modelState({health:h,manager}),join:controlJoin,call};
+    return {ok:true,localOnly,brainBuilding:!!routing.busy,uptime:Math.round(process.uptime()),voice:voice?{configured:true,name:voice.name}:{configured:false},model:{id:h.active.id??null,label:h.active.label??null,loaded:h.ready,switching:h.switching,autoDegrade:h.active.autoDegrade,preferred:h.active.preferredLabel??null,degraded:h.active.degraded,lastError:h.active.lastError??null},gpu:h.gpu?{total:h.gpu.total,used:h.gpu.used,free:h.gpu.free,util:h.gpu.util}:null,gpuStats:gpuStats(h.gpu),modelState:modelState({health:h,manager}),join:controlJoin,call};
   },
   '/api/language':async({method,body})=>{
     if(method==='POST'){
@@ -870,6 +874,7 @@ const control=startControlBridge({dataDir,extractKey:extractKey.slice(0,32),port
     {proof:extractKey.slice(32),shared:routing.view().brain} : routing.extract(request),
   '/api/conversation':async({method,body,auth})=>{
     ensureLocalRequest(method,auth);
+    if(['latency-start','latency-poll','latency-stop'].includes(body?.action))return latency.handle(body);
     if(body?.action==='fetch'){
       if(body.provider==='local' && ['brain','tools'].includes(body.role)){
         const installed=textModels.list().filter(m=>m.installed);
@@ -883,7 +888,7 @@ const control=startControlBridge({dataDir,extractKey:extractKey.slice(0,32),port
        changes.busy || directModelOperations || modelJobs.status().running || testStudio.status().running ||
        residentModels.status().running || unloadController.status().running || integrationDialog.busy || cascade.active)
       return {ok:false,error:'Finish the current call or model operation before changing conversation.'};
-    if(routing.busy)return {ok:false,error:'Brain is processing memories. Try again shortly.'};
+    if(routing.busy)return {ok:false,brainBuilding:true,error:'Brain is checking saved transcripts in the background. Model change not applied.'};
     return directModelOperation(async()=>{
       const single=body.action==='route'||body.action==='assign';
       const tasks=single?[body.role]:body.action==='apply'?body.tasks:['dialog'];
@@ -1115,6 +1120,7 @@ client.on(Events.InteractionCreate,i=>{
 async function shutdown(code=0){
   if(closing)return;
   closing=true;
+  latency.stop();
   discord.closing();
   clearInterval(headroom);clearInterval(powerTimer);
   brainEvents.close();integrations.close();integrationDialog.close();

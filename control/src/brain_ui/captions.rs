@@ -181,6 +181,21 @@ const NEXT: Icon = Icon {
     body: r#"<path d="M6 4l4 4-4 4" stroke="currentColor" fill="none"/>"#,
 };
 
+fn builder_status(v: &Value) -> &'static str {
+    match string(&v["builder"]) {
+        "pending" => "Brain queued",
+        "processing" => "Brain checking…",
+        "empty" => "No new facts",
+        "checked" => "Brain checked",
+        "filtered" => "No eligible facts",
+        "review" => "Awaiting review",
+        "linked" => "Evidence linked",
+        "retry" => "Check delayed",
+        "blocked" => "Check blocked",
+        _ => "",
+    }
+}
+
 fn status(v: &Value) -> &'static str {
     match string(&v["access"]) {
         "available" => "Brain available",
@@ -585,6 +600,9 @@ fn reply_bar(s: &State, width: f32) -> El {
         title.push_str(" · ");
         title.push_str(reply_phase(string(&reply["input"])));
     }
+    if reply["queued"] == true {
+        title.push_str(" · Next queued");
+    }
     let elapsed = num(&reply["elapsedMs"]);
     if elapsed > 0 && width >= 580. {
         title.push_str(&format!("  {:.1} s", elapsed as f64 / 1000.));
@@ -693,7 +711,8 @@ pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) 
         .gap(8.)
         .px(12.)
         .child(reply_bar(s, w));
-    if w >= 1080. {
+    let builder = builder_status(&f.data);
+    if w >= 1080. && builder.is_empty() {
         bar = bar.child(icon(&crate::ICON_MIC, 15.).color(ink())).child(
             text("Live captions")
                 .font(TextStyle::new(13., 600.))
@@ -711,7 +730,33 @@ pub(super) fn panel_view(s: &State, view: [f32; 2], height: f32, reduced: bool) 
             .fill(color)
             .help(status(&f.data)),
     );
-    if w >= 600. {
+    if !builder.is_empty() {
+        let detail = format!("{} · {}", status(&f.data), builder);
+        bar = bar.child(
+            text(if w >= 1000. {
+                detail.clone()
+            } else if w < 500. {
+                match string(&f.data["builder"]) {
+                    "pending" => "Wait",
+                    "processing" => "Scan",
+                    "review" => "Review",
+                    "retry" => "Retry",
+                    "blocked" => "Error",
+                    "linked" => "Link",
+                    _ => "Done",
+                }
+                .to_owned()
+            } else {
+                builder.to_owned()
+            })
+            .key("brain-builder-status")
+            .help(detail)
+            .font(if w < 500. { micro() } else { type_::LABEL })
+            .color(ink())
+            .max_lines(1)
+            .truncate(),
+        );
+    } else if w >= 600. {
         bar = bar.child(text(status(&f.data)).font(type_::LABEL).color(color));
     }
     if f.history && f.rows().len() > n {
@@ -1287,7 +1332,7 @@ fn demo_tick(s: &mut State, now: f64) {
         0
     };
     f.apply(
-        json!({"active":true,"id":"demo","rows":rows,"links":links,"asr":true,"access":"available",
+        json!({"active":true,"id":"demo","rows":rows,"links":links,"asr":true,"access":"available","builder":if links.is_empty() {"processing"} else {"review"},
         "reply":{"phase":phase,"model":"Local · Qwen3.5 4B","elapsedMs":elapsed}}),
     );
 }
@@ -1307,6 +1352,8 @@ mod tests {
             reply_phase(string(&f.data["reply"]["phase"])),
             "Generating reply"
         );
+        assert_eq!(builder_status(&json!({"builder":"empty"})), "No new facts");
+        assert_eq!(builder_status(&json!({"builder":"private"})), "");
         assert_eq!(reply_notice("interrupted"), "Reply interrupted");
         assert_eq!(reply_notice("provider body"), "Reply failed");
         assert_eq!(reply_phase("private"), "Status unavailable");

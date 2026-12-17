@@ -59,6 +59,8 @@ Check **Speak** in the channel and wait for the first model load. To isolate the
 
 ## Kiku Nerve
 
+While idle, choose **Models → API models → 9Router** or **OpenRouter**, narrow the list and click **Test latency**. A short request goes to each match, including later pages. Charges may apply. Studio ranks completed replies and shows time to first text separately. [How to compare results](docs/STUDIO.md#api-models).
+
 Open [Models → By task](control/docs/UI.md) and choose **Conversation**, **Brain builder** or **Discord tools**. The [API models](docs/STUDIO.md#api-models) tab keeps that task selected. Choose a 9Router or OpenRouter model. Set each task to **Apply** to use the selection or **Keep** to retain its current model. You can use three different models or share one across any combination of tasks.
 
 Local models remain the default on new installations. To use a separate local text model for Brain or Discord, open that task and select **Choose model → Installed**. Review the provider before saving an API choice. It may receive dialogue, permitted memories or Discord context for the tasks you select. Server permissions and memory consent still apply.
@@ -109,13 +111,17 @@ In a private Nerve call, Kiku can [continue after a short “mhm”](control/doc
 
 With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Parakeet keeps a separate audio stream for each speaker. [Group replies](control/docs/AUTONOMY.md#conversation) uses names and recent spoken replies to decide when Kiku should answer a question addressed to “you”. Guests can opt out with `/leave` and return with `/join`. **Voice memory is on by default** for new Discord profiles and previously unconfigured guests. Brain stores eligible transcripts separately per speaker. Each participant can use `/callstatus memory:false` to stop future storage or `/callstatus memory:true` to resume on this server. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
 
+In busy Discord groups, a slow API reply gets a short chance to speak. **Next queued** means Kiku kept the newest follow-up. Say “Kiku, stop” to cancel. A spoken introduction can clarify a nickname for this audience. Conflicting names stay ambiguous.
+
 To investigate missed or repeated replies, open **Settings → Debug**. [Channel debugging](docs/STUDIO.md#channel-debugging) is off by default. It records local text and playback events for participating speakers in Discord Cascade calls.
 
 Open **Brain** during a call. The bottom bar shows the local conversation model or API provider and model, the current reply stage and brief interruption or error notices. It stays visible with captions hidden. [Group reply settings](control/docs/AUTONOMY.md#conversation) explain when Kiku listens or answers. With Parakeet, a brief sound alone is less likely to interrupt a reply.
 
+Brain shows when it checks saved speech, finds no new facts or has a suggestion awaiting review. A check can finish after you leave a call. A blocked model change needs another click after the check finishes.
+
 Live captions appear under each speaker’s name. They fade away after speech ends. Expand transcript history to revisit a line. When Brain confirms a new memory, a thread follows the speaker’s branch and slows as it reaches the memory. The new point appears as the thread reaches it. [How live captions work](control/docs/UI.md#live-captions) · [Watch the 18-second Studio demo](https://github.com/levox00/Kiku/releases/download/v0.50.2/Kiku-Brain-Flow.mp4)
 
-[![Synthetic call in Brain with Alex’s caption and the local Qwen3.5 4B model generating a reply](docs/media/kiku-brain-live.png)](docs/media/kiku-brain-live.png)
+[![Synthetic group call in Brain with speech detected and the memory check in progress](docs/media/kiku-brain-live.png)](docs/media/kiku-brain-live.png)
 
 In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. The activity bar shows pending or stalled transcripts for the desktop profile. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 

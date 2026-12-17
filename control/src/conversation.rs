@@ -1,3 +1,4 @@
+mod latency;
 use super::*;
 use serde_json::{Value, json};
 
@@ -6,6 +7,7 @@ pub(super) struct Form {
     pub open: bool,
     tasks: [bool; 3],
     applying: bool,
+    latency: latency::Tests,
     pub role: Option<&'static str>,
     pub assigned: Value,
     labels: Value,
@@ -13,6 +15,7 @@ pub(super) struct Form {
     pub persona_model: Value,
     pub saving_route: Option<&'static str>,
     pub route_error: String,
+    builder_blocked: bool,
     provider: String,
     models: Vec<String>,
     search: TextEdit,
@@ -26,6 +29,15 @@ pub(super) struct Form {
 }
 const ROLES: [&str; 3] = ["dialog", "brain", "tools"];
 impl Form {
+    pub(super) fn builder_idle(&mut self) {
+        if std::mem::take(&mut self.builder_blocked) {
+            for msg in [&mut self.error, &mut self.route_error] {
+                if msg.contains("Brain is checking saved transcripts") {
+                    *msg = "Brain check finished. Apply your model selection again.".into();
+                }
+            }
+        }
+    }
     fn targets(&self) -> Vec<&'static str> {
         ROLES
             .into_iter()
@@ -38,7 +50,7 @@ impl Form {
     }
 
     pub fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.latency.running()
     }
 
     fn provider(&self) -> &str {
@@ -141,6 +153,7 @@ impl Form {
 
 pub(super) fn close(s: &mut State) {
     let f = &mut s.conversation;
+    f.latency.leave();
     f.open = false;
     if !f.saving() {
         f.job = None;
@@ -223,6 +236,7 @@ fn fetch(s: &mut State, provider: &str) {
     if f.job.is_some() {
         return;
     }
+    f.latency.leave();
     if provider == "local" {
         f.tasks[0] = false;
     }
@@ -235,7 +249,9 @@ fn fetch(s: &mut State, provider: &str) {
 }
 pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
     let f = &mut s.conversation;
-    let Some(job) = &f.job else { return false };
+    let Some(job) = &f.job else {
+        return latency::poll(s, tx);
+    };
     if !job.is_finished() {
         tx.wake_after(std::time::Duration::from_millis(100));
         return false;
@@ -246,6 +262,7 @@ pub(super) fn poll(s: &mut State, tx: &mut Tx) -> bool {
         .unwrap()
         .join()
         .unwrap_or_else(|_| Err("Conversation request interrupted.".into()));
+    f.builder_blocked = reply.as_ref().is_ok_and(|v| v["brainBuilding"] == true);
     if let Some(role) = f.saving_route.take() {
         match route_result(reply, role) {
             Ok(routing) => {
@@ -596,7 +613,13 @@ pub(super) fn panel_view(s: &State) -> El {
         body = body.child(note(f.error.clone(), oklch(0.8, 0.15, 30.)).role("alert"));
     }
     if !f.models.is_empty() {
-        let matches: Vec<_> = f.models.iter().filter(|id| f.matches(id)).collect();
+        let mut matches: Vec<_> = f.models.iter().filter(|id| f.matches(id)).collect();
+        let report = f.latency.report(f.provider());
+        if !f.latency.running()
+            && let Some(result) = report
+        {
+            result.sort(&mut matches);
+        }
         let visible = matches.iter().any(|id| **id == f.selected);
         let changed = targets.len() != 1
             || targets.first().copied() != Some(f.role.unwrap_or("dialog"))
@@ -669,6 +692,9 @@ pub(super) fn panel_view(s: &State) -> El {
                     |st| start(st, "use"),
                 )),
         );
+        if !local {
+            body = body.child(latency::panel_view(s, matches.len()));
+        }
         if visible {
             body = body.child(note(
                 format!(
@@ -690,7 +716,11 @@ pub(super) fn panel_view(s: &State) -> El {
         for (i, id) in matches.iter().take(f.shown).enumerate() {
             let id = (**id).clone();
             let selected = f.selected == id;
-            let name = f.labels[&id].as_str().unwrap_or(&id).to_owned();
+            let mut name = f.labels[&id].as_str().unwrap_or(&id).to_owned();
+            if let Some(timing) = report.and_then(|r| r.label(&id)) {
+                name.push_str("  ·  ");
+                name.push_str(&timing);
+            }
             body = body.child(pressable(
                 el().w_full()
                     .padding(10.)
@@ -755,11 +785,35 @@ pub(super) fn preview(s: &mut State) {
         }
     })));
     s.conversation.choose(sample.into());
+    s.conversation.latency.preview(
+        "9router",
+        json!([
+            {"model":sample,"firstMs":315,"totalMs":426},
+            {"model":"oc/deepseek-v4.1-flash-free","firstMs":380,"totalMs":564},
+            {"model":"nvidia/deepseek-ai/deepseek-v4.1-flash","error":"HTTP 429"},
+            {"model":"cl/deepseek/deepseek-v4-pro","firstMs":690,"totalMs":903}
+        ]),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn background_model_warning_expires_without_claiming_a_save() {
+        let mut f = Form::default();
+        f.builder_blocked = true;
+        f.error =
+            "Brain is checking saved transcripts in the background. Model change not applied."
+                .into();
+        f.route_error = "Other problem".into();
+        f.builder_idle();
+        assert_eq!(
+            f.error,
+            "Brain check finished. Apply your model selection again."
+        );
+        assert_eq!(f.route_error, "Other problem");
+    }
     #[test]
     fn api_tab_respects_the_origin_task_and_applies_only_explicit_targets() {
         use model_tasks::Task::*;

@@ -152,7 +152,7 @@ export function brainLive({current,client,scopeFor,defaultScope,audience,grantFo
       else if(cascade && !asr.enabled)phase='asr-off';
     }
     const model=!cascade?'Speech to speech':status?.direct?'Direct reply':clean(replyModel(),120);
-    return {phase,model,notice:status?.notice||(failed?'asr':''),
+    return {phase,model,...(status?.queued?{queued:true}:{}),notice:status?.notice||(failed?'asr':''),
       input:phase===input?'':input,elapsedMs:status?.elapsedMs??0};
   }
 
@@ -190,7 +190,10 @@ export function brainLive({current,client,scopeFor,defaultScope,audience,grantFo
     const rows=s.rows.map(r=>({id:r.id,name:r.name,text:r.text,bot:!!r.bot,partial:!!r.partial,
       person:r.bot?'self':'person:'+r.userId,sinceStart:Math.max(0,stamp-(r.began??r.at)),
       age:Math.max(0,stamp-(r===lastBot?Math.max(r.at,call.lastOutput??0):r.at))}));
-    return {active:true,id:s.id,reply:reply(call,s),access:s.access,asr:!!current().asr.enabled,rows,
+    const phases=new Set([...s.watch.values()].map(w=>w.grant.builder));
+    const builder=s.links.length ? (s.links.at(-1).review?'review':'linked') :
+      ['blocked','retry','processing','pending','filtered','empty','checked'].find(p=>phases.has(p));
+    return {active:true,id:s.id,builder,reply:reply(call,s),access:s.access,asr:!!current().asr.enabled,rows,
       links:s.links.map(l=>({id:l.id,row:l.row.id,category:l.category,review:l.review,
         node:l.watch.scope===home?'memory:'+l.memory:''}))};
   }

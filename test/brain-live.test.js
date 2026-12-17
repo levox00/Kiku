@@ -149,3 +149,17 @@ test('reply strip follows permitted speech, transcribing, errors and duplex with
   call.modelPaused=true;
   assert.deepEqual(feed.read(),{active:false,paused:true});
 });
+
+test('builder badge follows the current grant and vanishes on opt-out or hangup',()=>{
+  const {feed,a,call,grants}=fixture();
+  feed.input(a);
+  feed.ingested({speaker:'a',scope:'g:a',externalId:a.externalId},{id:8},call);
+  grants.get('a').builder='processing';
+  assert.equal(feed.read().builder,'processing');
+  grants.get('a').builder='empty';
+  assert.equal(feed.read().builder,'empty');
+  grants.delete('a');
+  assert.equal(feed.read().builder,undefined);
+  call.closed=true;
+  assert.deepEqual(feed.read(),{active:false});
+});

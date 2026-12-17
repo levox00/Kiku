@@ -1,3 +1,4 @@
+import { supplement } from './brain-self-reports.js';
 import {existsSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -15,7 +16,7 @@ function setIndependent(row,role,pick){
 
 // Hosted extraction gets JSON mode but no per-transcript llama.cpp grammar.
 // Make all required fields explicit, including the empty relationship target.
-const hostedFormat = 'Exact JSON shape: {"candidates":[{"transcript_id":1,"subject":"speaker1","kind":"fact","predicate":"city","value":"literal value from source","object_user":"","quote":"exact entire source utterance"}],"overflow":false}. Every key is required. No extra keys. Always include object_user as the empty string for self-reports. Use the actual numeric transcript ID. Allowed kinds: preference, interest, project, goal, experience, fact, communication. Keep the original inflection in the value. Empty results use {"candidates":[],"overflow":false}.';
+const hostedFormat = 'Exact JSON shape: {"candidates":[{"transcript_id":1,"subject":"speaker1","kind":"fact","predicate":"city","value":"literal value from source","object_user":"","quote":"exact entire source utterance"}],"overflow":false}. Every key is required. No extra keys. Always include object_user as the empty string for self-reports. Use the actual numeric transcript ID. Allowed kinds: preference, interest, project, goal, experience, fact, communication. Keep the original inflection in the value. Check every new line separately, including short German and English self-reports. An explicit self-introduction, a stable interest, or a favorite can be enough on its own. Never fill gaps using another speaker or context_only. Empty results use {"candidates":[],"overflow":false}.';
 
 // Only shared picks follow Conversation. Sending a different provider or model
 // additional data always needs a new opt-in. Preserve existing tool routing
@@ -249,8 +250,11 @@ export class TaskRouting {
           Buffer.byteLength(choice.message.content)>=65536)throw Error();
       const proposal=JSON.parse(choice.message.content);
       if(!Array.isArray(proposal?.candidates) || typeof proposal.overflow!=='boolean')throw Error();
+      supplement(batch,proposal);
+      const content=JSON.stringify(proposal);
+      if(Buffer.byteLength(content)>=65536)throw Error();
       this.warning='';
-      return {choices:[{finish_reason:'stop',message:{content:choice.message.content}}]};
+      return {choices:[{finish_reason:'stop',message:{content}}]};
     } catch (error) {
       this.warning=error?.status===429 ? 'Brain builder hit the API limit (HTTP 429). Check quota or select another model. Transcripts are still pending.' :
         [401,403].includes(error?.status) ? 'Brain builder API access denied. Check the provider key and model access.' :

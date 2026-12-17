@@ -104,6 +104,12 @@ writeFileSync(fixture,`
   globalThis.fetch=(url,...args)=>{
     if(String(url)==='http://127.0.0.1:20128/v1/models')
       return Response.json({data:['a','b','c'].map(id=>({id:'demo/'+id}))});
+    if(String(url)==='http://127.0.0.1:20128/v1/chat/completions'){
+      const body=JSON.parse(args[0].body);
+      if(body.stream!==true || body.messages.length!==1 || body.messages[0].role!=='user')throw Error('Unexpected probe');
+      if(body.model==='demo/c')return new Response('limited',{status:429});
+      return Response.json({choices:[{finish_reason:'stop',message:{content:'OK'}}]});
+    }
     if(String(url).startsWith('http://127.0.0.1:20128/'))throw Error('Unexpected generation');
     return original(url,...args);
   };
@@ -145,6 +151,18 @@ try {
     console.log('PASS upgraded task settings and authenticated model switches without provider calls');
     const choose=async(body)=>(await fetch(api+'conversation',{method:'POST',headers,body:JSON.stringify({provider:'9router',...body})})).json();
     assert.ok((await choose({action:'fetch'})).ok);
+    const beforeLatency=await get();
+    let probe=await choose({action:'latency-start',query:'demo/',free:false,count:3});
+    assert.ok(probe.ok);
+    for(let i=0;probe.running && i<30;i++){
+      await delay(50);
+      probe=await choose({action:'latency-poll',id:probe.id});
+    }
+    assert.equal(probe.running,false);
+    assert.equal(probe.rows.filter(row=>row.totalMs>0).length,2);
+    assert.equal(probe.rows.find(row=>row.model==='demo/c').error,'HTTP 429');
+    assert.deepEqual(await get(),beforeLatency);
+    console.log('PASS isolated latency test, rate limit and unchanged assignments');
     const apply=(model,...tasks)=>choose({action:'apply',model,tasks,thinking:'auto'});
     assert.equal((await apply('demo/a')).ok,false);
     assert.ok((await apply('demo/a','brain')).ok);

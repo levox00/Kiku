@@ -61,11 +61,22 @@ export function callMemory({ current, store, client, now = Date.now, liveProcess
         if (status.scheduler?.processing || !(await ready())) {
           // Bounded retry during startup. The normal scheduler remains the fallback.
           if ((grant.retries??0)<2) { grant.again=true; grant.retries=(grant.retries??0)+1; }
+          else if(valid())grant.builder='retry';
           return;
         }
         if (!valid()) return;
-        await client.process({scope,session,timeoutMs:125000});
+        grant.builder='processing';
+        const reply=await client.process({scope,session,timeoutMs:125000});
+        if(!valid())return;
+        const row=reply?.results?.find(r=>r.scope===scope && r.session===session);
+        const commit=row?.commit;
+        if(row?.skipped==='quarantined')grant.builder='blocked';
+        else if(!row || row.error || row.skipped)grant.builder='retry';
+        else if(grant.again || (commit && commit.cursor<grant.latest))grant.builder='pending';
+        else if(!commit || commit.created || commit.evidence_added)grant.builder='checked';
+        else grant.builder=commit.filtered?'filtered':'empty';
       } catch {
+        if(valid())grant.builder='retry';
         // Never log transcript text or replay on a timed-out commit.
       } finally {
         grant.running=false;
@@ -98,6 +109,10 @@ export function callMemory({ current, store, client, now = Date.now, liveProcess
       const result=await client.ingestCallSegment(args);
       if (!result?.skipped && grants.get(mic)===grant && allowed(scope,speaker,mic)) {
         grant.retries=0;
+        if(liveProcessing && Number.isSafeInteger(result?.id)){
+          grant.latest=Math.max(grant.latest??0,result.id);
+          if(!grant.running)grant.builder='pending';
+        }
         schedule(grant,mic,scope,speaker,args.session);
       }
       return result;

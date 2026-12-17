@@ -313,7 +313,15 @@ In isolated local tests, Drama 3 and S2-Pro each passed **0 of 28** short text c
 
 In **Models → By task**, choose **Conversation**, **Brain builder** or **Discord tools**, then open **API models**. Only that task starts selected. Opening **API models** from the model overview starts with no task selected. For Brain and tools, **Choose model** also offers **Installed** local text models. See [task settings](../control/docs/MODELS.md#conversation-tasks) for CPU memory use and privacy.
 
+When idle, filter the current catalog and click **Test latency**. Check the request count first. Each match across all pages receives one short request for “OK” without speech, prompts from your profile, tools or memories. Up to three requests run at once. Studio requests reasoning off where supported and allows 12 seconds per model. The provider may charge for each request, including requests already sent when you choose **Stop test**.
+
+Studio ranks valid replies by total milliseconds. **First text** measures the first visible output, which can arrive much earlier. HTTP errors, timeouts and incomplete or unexpected replies cannot win. Run the other provider separately to compare its fastest result. Switching providers stops an unfinished run. A single measurement depends on current load. A long prompt, tool request or speech synthesis can take longer. Test results leave task assignments unchanged.
+
 Kiku labels participants inside the conversation prompt so that people with the same display name can correct their own statements. The temporary labels do not change anyone's Discord nickname. API replies are checked before voice playback. Empty responses and incomplete generations count as failures. Three consecutive dialogue failures pause replies for 15 seconds. [Rehearse a call with synthetic participants](CALL-REPLAY.md).
+
+In Discord groups, API replies that take at least 1.2 seconds to start speaking get up to 1.6 seconds of opening speech protected from ordinary interruptions. An early interruption also protects the immediate replacement. Kiku keeps the newest eligible follow-up for up to 12 seconds and rechecks the audience before answering. This protection ends after 18 seconds at most. A direct stop or a change of listeners can still cancel the reply. The existing group address filter still decides what deserves an answer.
+
+Kiku checks names against the current roster, aliases and clear English or German introductions. Corrections can replace a spoken label. Matching names are hints for dialogue only. Ambiguous mentions may need clarification. Changing listeners or ending the call clears the temporary labels.
 
 When natural requests are enabled, Kiku can prepare a preview locally for explicit requests such as “Make a poll with these choices: Tea, Coffee, Water.” Existing permission checks and confirmation still apply. In voice moderation, recognized reports and quotations do not add points. If safety review is enabled, a matching report may appear in its history. Recognition depends on the transcript, including punctuation.
 
@@ -327,7 +335,7 @@ Under **Selected**, use **Thinking** to configure the draft. **Auto** leaves the
 
 To change the thinking setting, select the same model and apply the new setting to the intended tasks. Studio remembers reply preferences by provider and model. Legacy TokenRouter DeepSeek Free profiles keep their fast **Off** request. Select **Auto** to restore the provider default. For provider behavior and limitations, see [Thinking in API conversations](CONVERSATION-API.md#thinking-in-api-conversations).
 
-[![API models with a synthetic 9Router catalog and per-task switches](media/kiku-conversation-api.png)](media/kiku-conversation-api.png)
+[![Sample 9Router timing results with first text, total latency and one rate limit](media/kiku-conversation-api.png)](media/kiku-conversation-api.png)
 
 > [!IMPORTANT]
 > A local gateway can forward text to external services. This includes dialogue, participant names, personality instructions, relevant Brain facts and tool context. The same applies to the transcript in Voice speed test. Check the provider's terms and the consent of participants before using this in a call. Kiku does not switch providers on a request failure. Gateway routing rules still apply.

@@ -115,6 +115,8 @@ Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-i
 
 ### API models
 
+**Test latency** runs the current provider's filtered list, including matches beyond the visible rows. Check the count and possible charges. Use **Stop test** to cancel. Studio shows the fastest valid total time, first text and individual failures. Select a result and apply it to the desired tasks separately. [Measurement details](../../docs/STUDIO.md#api-models).
+
 Open **Models → By task** and pick a task before opening **API models** to preselect that task. From the overview all switches start off. Choose 9Router or OpenRouter, search the catalog, and review the draft under **Selected**. **Thinking** shows the controls reported for the selected route. Choose **Auto**, **Off** where available, or **On** to reveal **Strength**. See the [setup and data sharing guide](../../docs/STUDIO.md#api-models).
 
 ### Persona prompt
@@ -305,6 +307,10 @@ The **Brain** summary shows people, memories and items in review, along with sel
 ## Brain
 
 ### Live captions
+
+**Next queued** marks a follow-up held behind a slow Discord API response. **Brain queued** and **Brain checking…** refer to permitted transcripts. **No new facts** means the batch produced no new evidence. **No eligible facts** indicates filtering. **Check delayed** or **Check blocked** indicates a processing problem. A confirmed match to a live caption can show **Awaiting review** or **Evidence linked**. In narrow windows hover over the short label for details.
+
+After hanging up, the worker can finish queued checks without listening. Studio temporarily blocks model changes during shared or API extraction. Once that check ends, reapply the desired selection.
 
 Open **Brain** during a Discord or local microphone call. Captions fade in under the speaker’s name in the graph. They stay visible while the recognizer updates the text and for three seconds after the final result. For Kiku, the three seconds start after the last audio reaches playback. Reduced motion skips the fades.
 

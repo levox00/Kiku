@@ -1362,3 +1362,93 @@ test('an inaudible hosted group reply survives ambient speech but yields to a re
     assert.ok(played.length);
   }
 });
+
+test('slow Discord API turns keep the floor and coalesce follow-ups without double ingestion',async()=>{
+  for(const mode of ['follow','audience','stop','expired','withdrawn']){
+    let now=100;
+    const gate=deferred(),brain=fakeBrain();
+    const fetch=dialogFetch(async(_,i)=>{if(!i)await gate.promise;return reply(i?'Here is the follow-up.':'Here is the first answer.');});
+    const {cascade,played}=setup({brain,now:()=>now,audience:()=>[{id:'20',name:'Alex'},{id:'21',name:'Kim'}],
+      dialog:{fetchImpl:fetch,apiRoute:()=>({model:'demo',url:'https://test.invalid'})}});
+    cascade.beginSession({sessionId:'discord:group',group:true,ownerId:'20'});
+    cascade.onTranscript({userId:'20',text:'Tell me something.'});
+    await waitFor(()=>fetch.requests.length===1);
+    now+=3700;
+    cascade.onSpeechStart('21');
+    const next=text=>cascade.onTranscript({userId:'21',text,isCurrent:()=>mode!=='withdrawn'});
+    assert.equal(next('Second point.').waiting,true);
+    assert.equal(next('The newest point.').dropped,true);
+    assert.equal(cascade.replyStatus().queued,true);
+    assert.equal(fetch.requests[0].signal.aborted,false);
+    if(mode==='audience')cascade.audienceChanged();
+    if(mode==='stop')cascade.onTranscript({userId:'21',text:'Kiku, stopp!',listenOnly:true});
+    if(mode==='expired')now+=13000;
+    gate.resolve();await cascade.drain();
+    assert.equal(fetch.requests.length,mode==='follow'?2:1,mode);
+    assert.equal(brain.ingests.length,mode==='stop'?4:3);
+    if(mode==='follow'){
+      assert.ok(played.length>=2);
+      assert.match(fetch.requests[1].body.messages.at(-1).content,/The newest point/);
+    }else if(['stop','audience'].includes(mode))assert.equal(played.length,0);
+  }
+});
+test('Discord resolves spoken names per audience, handles collisions and forgets corrections', async()=>{
+  const fetch=dialogFetch(()=>reply('Thanks for the context.'));
+  const {cascade}=setup({audience:()=>[{id:'20',name:'Chris',aliases:['Cee']},{id:'21',name:'Sky'}],dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'discord:group',group:true,ownerId:'20'});
+  const intro=(userId,text)=>cascade.onTranscript({userId,text,listenOnly:true});
+  async function ask(){
+    cascade.onTranscript({userId:'21',text:'Mira and Cee are here.'});
+    await cascade.drain();
+    return fetch.requests.at(-1).body.messages[0].content;
+  }
+  intro('20','Ich heiße Mira.');
+  assert.match(await ask(),/\["mira","\[P1\]"\]/);
+  intro('21','Nenn mich Mira!');
+  assert.match(await ask(),/\["mira","ambiguous"\]/);
+  intro('20','Nein, ich heiße Lena.');
+  assert.match(await ask(),/\["mira","\[P2\]"\]/);
+  cascade.audienceChanged();
+  const prompt=await ask();
+  assert.doesNotMatch(prompt,/\["mira"/);
+  assert.match(prompt,/\["cee","\[P1\]"\]/);
+});
+
+test('a fast burst can replace one unheard answer but cannot restart every request',async()=>{
+  let now=0;
+  const gate=deferred();
+  const second=deferred();
+  const fetch=dialogFetch(async(_,i)=>{if(i===0)await gate.promise;if(i===1)await second.promise;return reply(i===2?'Follow up.':'First answer.');});
+  const {cascade}=setup({now:()=>now,dialog:{fetchImpl:fetch,apiRoute:()=>({model:'demo',url:'https://test.invalid'})}});
+  cascade.beginSession({sessionId:'discord:group',group:true,ownerId:'20'});
+  const send=text=>cascade.onTranscript({userId:'20',text});
+  send('One thing.');
+  await waitFor(()=>fetch.requests.length===1);
+  now+=330;
+  send('Another thing.');
+  gate.resolve();
+  await waitFor(()=>fetch.requests.length===2);
+  now+=310;
+  assert.equal(send('Last point.').waiting,true);
+  assert.equal(fetch.requests[1].signal.aborted,false);
+  second.resolve();
+  await cascade.drain();
+  assert.equal(fetch.requests.length,3);
+});
+test('a slow reply survives the first audible words and can be interrupted thereafter',async()=>{
+  let now=0;
+  const gate=deferred(),speaking=deferred();
+  const fetch=dialogFetch(async()=>{await gate.promise;return reply('Here is the first answer.');});
+  const {cascade}=setup({now:()=>now,dialog:{fetchImpl:fetch,apiRoute:()=>({model:'demo',url:'https://test.invalid'})},
+    play:async(_,meta)=>{meta.onFirstPlayout();await speaking.promise;}});
+  cascade.beginSession({sessionId:'discord:group',group:true,ownerId:'20'});
+  cascade.onTranscript({userId:'20',text:'Hi there.'});
+  await waitFor(()=>fetch.requests.length===1);
+  now=3100;gate.resolve();
+  await waitFor(()=>cascade.latestTiming.firstPlayoutAt!==null);
+  now+=200;cascade.onSpeechStart('20');
+  assert.equal(cascade.active.controller.signal.aborted,false);
+  now+=1700;cascade.onSpeechStart('20');
+  assert.equal(cascade.active.controller.signal.aborted,true);
+  speaking.resolve();await cascade.drain();
+});
