@@ -309,6 +309,18 @@ For manual setup, append `--ssd E:/KikuCache` to the Drama 3 registration with `
 
 In isolated local tests, Drama 3 and S2-Pro each passed **0 of 28** short text checks. Seven prompts covered instructions, arithmetic in English and German, a supplied fact, memory extraction, a greeting to ignore and a Brain tool request. Four prompt variants used greedy decoding with up to 24 output tokens. The test required a correct short answer or equivalent JSON and an end marker. A separate experimental S2-Pro Fast worker passed **0 of 14**. These results apply to the tested checkpoints and prompts. They do not measure voice quality. A model serving both text and speech would still need concurrent listening and speaking to support full duplex.
 
+### Slang and inside jokes
+
+A definition can come up in conversation without a teaching command. Try “Nee, bei uns bedeutet Waffel einfach Feierabend” or “Gurkenzeit ist unser Insider für die lange Ladepause.” With voice memory enabled and a working Brain builder, Studio saves supported proposals for review. The model evaluates free-form explanations. A second check catches common German and English patterns on Studio-routed models. Both the expression and meaning must be present in the same transcribed utterance. A fragment, question, simple request to repeat a word or joke without an explanation may produce nothing.
+
+- Open **Brain → Kiku → Vocabulary → Slang** to see a term and its local meaning.
+- Open **Brain → speaker → Communication → Inside jokes** to see that speaker's references.
+- Select a pending memory, click **Review suggestion**, check **Source**, then click **Approve memory** to permit recall. A correction can produce a new suggestion. Review it separately.
+
+The vocabulary view keeps the original speaker, evidence and audience restrictions. It does not publish definitions to other profiles. The desktop graph only loads memories from the authorized scope. A guest profile icon alone does not grant access to that guest’s memory. A live receipt may still show the category of an eligible caption. There is no automatic approval or retroactive import.
+
+[![Demo of Kiku’s vocabulary, a speaker’s inside jokes and a German source in the review panel](media/kiku-brain-vocabulary.png)](media/kiku-brain-vocabulary.png)
+
 ### API models
 
 In **Models → By task**, choose **Conversation**, **Brain builder** or **Discord tools**, then open **API models**. Only that task starts selected. Opening **API models** from the model overview starts with no task selected. For Brain and tools, **Choose model** also offers **Installed** local text models. See [task settings](../control/docs/MODELS.md#conversation-tasks) for CPU memory use and privacy.

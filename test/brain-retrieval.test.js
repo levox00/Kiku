@@ -262,3 +262,12 @@ test('direct prices require an exact ranked note and check the whole scoped snap
   notes = [clock,'Die Reparatur kostet 0,85 Euro.'];
   assert.equal((await retrieve({...args,query:question},verified)).directReply,'85 Cent.');
 });
+
+test('a matching approved expression wins over unrelated semantic hits and preserves its speaker',async()=>{
+  const {createBrainRetrieval}=await import('../src/brain-retrieval.js');
+  const make=(status,label)=>({kind:'memory',status,label,subject:'a',predicate:'slang'});
+  const client={snapshot:async()=>({nodes:[make('review','Waffel = Unchecked'),make('active','Gurke = Pause'),make('active','Waffel = Feierabend')]})};
+  const lookup=createBrainRetrieval(client,{enabled:true,readyForSearch:true,select:async()=>[{index:1,score:1}]});
+  const result=await lookup({scope:'g:a',users:['a'],query:'Was heißt Waffel?',limit:1});
+  assert.deepEqual(result.memories,[{value:'Waffel = Feierabend',subject:'a',predicate:'slang'}]);
+});

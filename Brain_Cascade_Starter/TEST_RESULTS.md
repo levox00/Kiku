@@ -23,3 +23,9 @@ Mit Qwen3.5-2B-Q8_0 auf der CPU wurden zwei synthetische Sitzungen in einer fris
 - Die Modellausgabe schwankte zwischen Läufen. Die Tests garantieren weder vollständige Erfassung noch eine zuverlässige Einordnung jeder Angabe. Die Vorschläge wurden nicht freigegeben.
 
 Der optionale Test mit drei gleichnamigen Personen setzt einen eigenen lokalen Brain-Server auf Port 8082 voraus. Der Aufruf steht im [Leitfaden](../docs/CALL-REPLAY.md#check-local-memory-extraction).
+
+## 2026-12-17 · Wortschatz und Insider in Studio 0.61.0
+
+- Windows x64, isoliert. Formatprüfung und Clippy mit Warnungen als Fehler bestanden. 35 Rust-Tests bestanden. Zwei optionale Modelltests wurden übersprungen.
+- 18 synthetische deutsche und englische Erklärungen aus den positiven Fällen in `test/brain-expressions.test.js` durchliefen die JavaScript-Ergänzung nach einer gültigen leeren Antwort und die Rust-Transaktion im Arbeitsspeicher. Ergebnis waren 17 Vorschläge und 18 Belege. Zwei Formulierungen für „Schere = mein Fehler“ wurden zusammengeführt.
+- Separate Tests prüfen Freigabe, Suche, Fremdzugriff, Quellbelege, Rückfragen und Anweisungen. Die Studio-Vorschau enthält Beispieldaten. Kein neuer Discord-Anruf, keine Live-Modellanfrage und kein Nachweis der Freigabequalität auf unabhängigen Daten.

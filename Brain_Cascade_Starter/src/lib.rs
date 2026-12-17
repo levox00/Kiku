@@ -689,6 +689,7 @@ impl Store {
                 "memory_id": m.id,
                 "subject": m.subject,
                 "memory_kind": m.kind,
+                "predicate": m.predicate,
                 "folder_path": memory_policy::folder_path(&m),
                 "label": m.value,
                 "status": m.status,

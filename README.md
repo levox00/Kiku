@@ -123,6 +123,8 @@ Live captions appear under each speaker’s name. They fade away after speech en
 
 [![Synthetic group call in Brain with speech detected and the memory check in progress](docs/media/kiku-brain-live.png)](docs/media/kiku-brain-live.png)
 
+Explain a phrase naturally, for example “Around here, Waffel means the end of the workday.” Open **Brain → Kiku → Vocabulary → Slang** for expressions or **Brain → speaker → Communication → Inside jokes** for personal references. Select a pending item, click **Review suggestion**, check the original line and choose **Approve memory** to allow recall within its authorized audience. [See the vocabulary example](docs/STUDIO.md#slang-and-inside-jokes).
+
 In [Brain](docs/STUDIO.md#memory-folders), each person gets a separate branch by default. Follow a topic such as **Projects → Kiku** outwards to its memories. Folder counts include items in review. The activity bar shows pending or stalled transcripts for the desktop profile. Kiku only retrieves approved memories allowed for the current audience. With automatic memory enabled, Kiku skips common greetings and microphone checks before sending speech to the local memory service. Other speech may still be stored as evidence.
 
 <details>

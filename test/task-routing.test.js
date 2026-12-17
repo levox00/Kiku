@@ -324,3 +324,20 @@ test('a successful empty extraction recovers only explicit new self-reports for 
   options.cascade.requestDialog=async()=>Response.json({choices:[{finish_reason:'stop',message:{content:'{}'}}]});
   assert.equal((await extract()).ok,false);
 });
+
+test('hosted and local builders recognize explained group language without another inference',async t=>{
+  for(const hosted of [false,true]){
+    const {select,batch,extract,options,calls}=setup(t);
+    if(hosted)options.conversationApi.active={provider:'openrouter',model:'example'};
+    assert.ok(select('brain',true).ok);
+    batch.new_transcripts[0].text='Bei uns ist Ananas ein Running Gag für Verspätung.';
+    const result=await extract();
+    assert.equal(calls.length,1);
+    const request=JSON.parse(calls[0].request.body);
+    assert.match(request.messages[0].content,/inside_joke/);
+    if(hosted)assert.doesNotMatch(request.messages[1].content,/owner|guild|private history/);
+    const {candidates}=JSON.parse(result.choices[0].message.content);
+    assert.deepEqual(candidates,[{transcript_id:2,subject:'owner',object_user:'',kind:'communication',
+      predicate:'inside_joke',value:'Ananas = Verspätung',quote:batch.new_transcripts[0].text}]);
+  }
+});

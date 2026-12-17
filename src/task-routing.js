@@ -1,3 +1,4 @@
+import { expressionPrompt } from './brain-expressions.js';
 import { supplement } from './brain-self-reports.js';
 import {existsSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -222,7 +223,10 @@ export class TaskRouting {
     this.busy=true;
     try {
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(105000)]);
-      const {messages,response_format}=body;
+      const {response_format}=body;
+      const messages=body.messages.slice();
+      // Older local hosts may still supply a prompt without communication terms.
+      if(!messages[0].content.includes('inside_joke'))messages[0]={...messages[0],content:messages[0].content+'\n'+expressionPrompt};
       const batch=JSON.parse(messages[1].content);
       let choice;
       const selected=this.saved.brainModel;
@@ -230,7 +234,7 @@ export class TaskRouting {
         (dedicated || this.target()?.key===state.target.key);
       if(!dedicated && state.target.key.startsWith('lab:')) {
         const voices=this.labBackbone.voices;
-        const content=await voices.labChat(voices.worker,'brain',body,signal);
+        const content=await voices.labChat(voices.worker,'brain',{...body,messages},signal);
         choice={finish_reason:'stop',message:{content}};
       } else {
         const external=(dedicated??state.target).external;

@@ -306,6 +306,10 @@ The **Brain** summary shows people, memories and items in review, along with sel
 
 ## Brain
 
+### Review a learned expression
+
+In **Brain**, open Kiku’s **Vocabulary → Slang** branch or a speaker's **Communication → Inside jokes** branch. Click a pending point and **Review suggestion** to open its inspector. Read the source before clicking **Approve memory**. Approval allows future recall for authorized listeners. [Example and limits](../../docs/STUDIO.md#slang-and-inside-jokes).
+
 ### Live captions
 
 **Next queued** marks a follow-up held behind a slow Discord API response. **Brain queued** and **Brain checking…** refer to permitted transcripts. **No new facts** means the batch produced no new evidence. **No eligible facts** indicates filtering. **Check delayed** or **Check blocked** indicates a processing problem. A confirmed match to a live caption can show **Awaiting review** or **Evidence linked**. In narrow windows hover over the short label for details.

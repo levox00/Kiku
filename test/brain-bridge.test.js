@@ -116,3 +116,19 @@ test('bridge proxies brain reads and token-gates mutations', async (t) => {
   assert.equal(bad.status, 500);
   assert.match((await bad.json()).error, /Scope must look like/);
 });
+
+test('scoped vocabulary branches from the AI and inside jokes from their speaker',async()=>{
+  const {projectBrainFolders}=await import('../setup/brain-bridge.mjs');
+  const person={id:'person:a',kind:'person'};
+  const slang={id:'memory:1',kind:'memory',subject:'a',memory_kind:'communication',predicate:'slang',
+    folder_path:['Vocabulary','Slang'],status:'review'};
+  const joke={...slang,id:'memory:2',predicate:'inside_joke',folder_path:['Communication','Inside jokes']};
+  const graph=projectBrainFolders('demo:a',3,new Map([person,slang,joke].map(n=>[n.id,n])),
+    new Map([slang,joke].map(n=>[n.id,{from:person.id,to:n.id,kind:'has_memory'}])));
+  const trace=node=>graph.edges.find(e=>e.to===node)?.from;
+  assert.equal(trace(trace(trace(slang.id))),'self');
+  assert.equal(trace(trace(trace(joke.id))),person.id);
+  assert.equal(trace(person.id),'self');
+  assert.equal(slang.subject,'a');
+  assert.equal(slang.status,'review');
+});

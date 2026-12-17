@@ -53,7 +53,19 @@ export function projectBrainFolders(scope, revision, nodes, edges) {
       graphEdges.push(edge);
       continue;
     }
+    // The vocabulary branch belongs to Kiku's view of this authorized
+    // snapshot only. The original owner, evidence and revocation stay intact.
     let parent=edge.from;
+    if(memory.memory_kind==='communication' && memory.predicate==='slang' &&
+        memory.folder_path[0]==='Vocabulary' && memory.folder_path[1]==='Slang'){
+      parent='self';
+      if(!graphNodes.has(parent)){
+        graphNodes.set(parent,{id:parent,kind:'self',label:'AI'});
+        for(const node of nodes.values())if(node.kind==='person')
+          graphEdges.push({id:'self:'+node.id,from:'self',to:node.id,kind:'self-person'});
+      }
+    }
+    const root=parent;
     for(const part of memory.folder_path.slice(0,2)){
       if(typeof part!=='string')break;
       const label=part.normalize('NFKC').replace(/\s+/gu,' ').trim();
@@ -61,7 +73,7 @@ export function projectBrainFolders(scope, revision, nodes, edges) {
       const key=JSON.stringify([scope,parent,label.toLowerCase()]);
       const id='folder:'+createHash('sha256').update(key).digest('hex').slice(0,32);
       if(!graphNodes.has(id)){
-        graphNodes.set(id,{id,kind:'topic',label,subtype:parent===edge.from?'folder':'subfolder',weight:0});
+        graphNodes.set(id,{id,kind:'topic',label,subtype:parent===root?'folder':'subfolder',weight:0});
         graphEdges.push({id:'branch:'+id,from:parent,to:id,kind:'has_folder'});
       }
       graphNodes.get(id).weight++;

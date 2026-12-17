@@ -230,6 +230,9 @@ fn subject_id(s: &State, r: &Value) -> String {
 fn branch(s: &State, r: &Value, l: &Value) -> Vec<String> {
     let person = subject_id(s, r);
     let route = owner_path(&s.brain_ui.view, string(&l["node"]));
+    if route.first().is_some_and(|root| root == "self") && l["category"] == "Slang" {
+        return std::iter::once(person).chain(route).collect();
+    }
     if route.first() == Some(&person) {
         route
     } else {
@@ -308,7 +311,7 @@ pub(super) fn prepare(s: &mut State, incoming: Vec<String>) {
                 .captions
                 .rows()
                 .iter()
-                .any(|r| r["bot"] != true && string(&r["person"]) == path[0])
+                .any(|r| r["bot"] != true && (path[0] == "self" || string(&r["person"]) == path[0]))
         {
             continue;
         }
@@ -346,9 +349,13 @@ pub(super) fn advance(s: &mut State) -> bool {
         let matching = links.iter().find(|l| {
             string(&l["node"]) == id
                 && a.link.is_none_or(|key| num(&l["id"]) == key)
-                && rows
-                    .iter()
-                    .any(|r| r["id"] == l["row"] && string(&r["person"]) == a.path[0])
+                && rows.iter().any(|r| {
+                    r["id"] == l["row"]
+                        && (string(&r["person"]) == a.path[0]
+                            || (a.path[0] == "self"
+                                && l["category"] == "Slang"
+                                && r["bot"] != true))
+                })
         });
         if let Some(l) = matching {
             let key = num(&l["id"]);

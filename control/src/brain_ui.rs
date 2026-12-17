@@ -619,7 +619,7 @@ fn refresh_detail(s: &mut State) {
     let Some(id) = target else { return };
     // Folders are navigation derived from the current authorized snapshot.
     // The persistent Brain service only has details for people and facts.
-    if id.starts_with("folder:") { return; }
+    if id.starts_with("folder:") || id=="self" { return; }
     let rev = s.brain.graph().revision();
     let stale = s.brain_ui.detail_for != id || s.brain_ui.detail_rev != rev;
     if !stale || s.brain_ui.detail_at.is_some_and(|t| t.elapsed().as_millis() < 400) || !retry_ready(s) {
@@ -709,7 +709,7 @@ fn open_folder(s: &mut State, id: &str) {
         path.push(cursor.to_owned());
         cursor = &edge.from;
     }
-    if path.is_empty() || !view.node(cursor).is_some_and(|n| n.kind==NodeKind::Person) { return; }
+    if path.is_empty() || !view.node(cursor).is_some_and(|n| matches!(n.kind, NodeKind::Person | NodeKind::SelfNode)) { return; }
     path.reverse();
     s.brain_ui.level = FocusLevel::Folder(cursor.to_owned(), path);
     apply_focus(s, s.brain_ui.canvas);
@@ -2066,9 +2066,16 @@ fn memory_strip(s: &State, view: [f32; 2]) -> El {
     let radius = s.brain_ui.view.node_index(id).map(|i| s.brain_ui.view.screen_radius(i, view)).unwrap_or(8.0);
     let width = 260.0f32.min((view[0] - 16.0).max(80.0));
     let x = (at[0] - width * 0.5).clamp(4.0, (view[0] - width - 4.0).max(4.0));
-    let y = (at[1] + radius + 8.0).clamp(4.0, (view[1] - 100.0).max(4.0));
-    el().key("memory-inline").absolute(x,y).w(width).padding(10.0).radius(9.0).fill(panel()).border(1.0, rim())
-        .child(text(content).font(type_::BODY).color(ink()).w_full().max_lines(4).truncate())
+    let pending = node.status=="review";
+    let height = if pending { 138. } else { 100. };
+    let y = (at[1] + radius + 8.0).clamp(4.0, (view[1] - height).max(4.0));
+    let mut popup=col().gap(6.).key("memory-inline").absolute(x,y).w(width).padding(10.0).radius(9.0).fill(panel()).border(1.0, rim())
+        .child(text(content).font(type_::BODY).color(ink()).w_full().max_lines(4).truncate());
+    if pending {
+        let target=id.clone();
+        popup=popup.child(chip(s, "Review suggestion", true, move |st| select_node(st,&target)));
+    }
+    popup
 }
 
 // ---------------------------------------------------------------------------
@@ -2599,6 +2606,58 @@ fn portrait_controls(s: &State, id: &str) -> El {
         .child(text("Saved on this PC. GIFs and videos use the first frame.").font(micro()).color(dim()).w_full())
 }
 
+pub(super) fn preview_vocabulary(s:&mut State) {
+    use serde_json::json;
+    s.brain_ui.dev=true;
+    s.brain_ui.origin="demo";
+    s.identity_name="Kiku".into();
+    s.tab=crate::Tab::Brain;
+    s.brain.apply_snapshot(&json!({"revision":14,"nodes":[
+        {"id":"self","kind":"self","label":"Kiku"},
+        {"id":"person:Alex","kind":"person","label":"Alex"},
+        {"id":"folder:vocab","kind":"topic","subtype":"folder","label":"Vocabulary","weight":2},
+        {"id":"folder:slang","kind":"topic","subtype":"subfolder","label":"Slang","weight":2},
+        {"id":"memory:1","kind":"memory","label":"Waffel = Feierabend","status":"review"},
+        {"id":"memory:2","kind":"memory","label":"Schere = mein Fehler","status":"active"},
+        {"id":"folder:communication","kind":"topic","subtype":"folder","label":"Communication","weight":1},
+        {"id":"folder:jokes","kind":"topic","subtype":"subfolder","label":"Inside jokes","weight":1},
+        {"id":"memory:3","kind":"memory","label":"Gurkenzeit = die lange Ladepause","status":"review"}],
+        "edges":[{"from":"self","to":"person:Alex","kind":"self-person"},
+        {"from":"self","to":"folder:vocab","kind":"has_folder"},
+        {"from":"folder:vocab","to":"folder:slang","kind":"has_folder"},
+        {"from":"folder:slang","to":"memory:1","kind":"folder_memory"},
+        {"from":"folder:slang","to":"memory:2","kind":"folder_memory"},
+        {"from":"person:Alex","to":"folder:communication","kind":"has_folder"},
+        {"from":"folder:communication","to":"folder:jokes","kind":"has_folder"},
+        {"from":"folder:jokes","to":"memory:3","kind":"folder_memory"}]}));
+    s.brain.set_self("Kiku");
+    s.brain_ui.view.sync(&s.brain.graph().data());
+    s.brain_ui.portraits.demo();
+    select_node(s,"memory:1");
+    s.brain_ui.detail_for="memory:1".into();
+    s.brain_ui.detail=Some(json!({"memory":{"id":1,"predicate":"slang","kind":"communication","subject":"Alex","status":"review","value":"Waffel = Feierabend"},
+       "evidence":[{"speaker":"Alex","quote":"Nee, bei uns bedeutet Waffel einfach Feierabend."}]}));
+}
+
+fn approve_suggestion(st:&mut State, id:i64) {
+    if st.offline || st.brain_ui.dev || st.brain_ui.detail_for!=format!("memory:{id}") ||
+        st.brain_ui.view.selected.as_deref()!=Some(&st.brain_ui.detail_for) { return; }
+    let mut request=serde_json::json!({"id":id});
+    if let Ok(scope)=std::env::var("HARU_BRAIN_SCOPE") {
+        if !scope.is_empty(){ request["scope"]=scope.into(); }
+    }
+    match crate::bridge::post("/api/brain/service/approve",&request) {
+        Ok(v) if v["ok"]==true => {
+            st.brain_ui.detail=None;
+            st.brain_ui.detail_for.clear();
+            st.brain_ui.detail_error.clear();
+            st.brain_ui.force_snapshot=true;
+            st.brain.request_resync();
+        }
+        _ => st.brain_ui.detail_error="Could not approve. Reopen this suggestion and try again.".into(),
+    }
+}
+
 fn inspector_overview(s: &State) -> El {
     let Some(id) = &s.brain_ui.view.selected else {
         return overview_summary(s);
@@ -2655,6 +2714,26 @@ fn inspector_overview(s: &State) -> El {
                 let content = text_of(memory, &["content", "value", "text", "summary"]);
                 if !content.is_empty() {
                     body = body.child(text(content).font(type_::BODY).color(muted()).w_full());
+                }
+                if let Some(meaning)=match memory["predicate"].as_str(){
+                    Some("slang")=>Some("Vocabulary · Slang"),
+                    Some("inside_joke")=>Some("Communication · Inside jokes"),
+                    _=>None,
+                } {
+                    body=body.child(kv("Folder",meaning.to_string()));
+                }
+                if let Some(source)=detail.as_ref().and_then(|d| d["evidence"].as_array()).and_then(|rows|rows.first()) {
+                    if let Some(quote)=source["quote"].as_str().filter(|q|!q.is_empty()) {
+                        body=body.child(section_label("SOURCE"))
+                            .child(text(quote.to_owned()).font(type_::BODY).color(muted()).w_full().wrap_anywhere());
+                        if let Some(n)=memory["id"].as_i64().filter(|n| *n>0 && *id==format!("memory:{n}") &&
+                            s.brain_ui.detail_for==*id && memory["status"]=="review" && node.status=="review" &&
+                            source["speaker"].as_str().is_some() && source["speaker"]==memory["subject"]) {
+                            body=body.child(text("Use in replies for authorized listeners.")
+                                .font(micro()).color(muted()).w_full().wrap_anywhere())
+                                .child(chip(s,"Approve memory",true,move |st|approve_suggestion(st,n)).key("brain-approve-memory"));
+                        }
+                    }
                 }
                 for key in ["kind", "category", "about", "scope", "status"] {
                     let value = text_of(memory, &[key]);
@@ -3204,6 +3283,22 @@ mod presentation_tests {
         assert_eq!(graph_label("Nova", NodeKind::SelfNode), "AI · Nova");
         assert_eq!(graph_label("self", NodeKind::SelfNode), "AI");
         assert_eq!(graph_label("", NodeKind::SelfNode), "AI");
+    }
+
+    #[test]
+    fn vocabulary_and_inside_jokes_are_separate_and_reviewable() {
+        let mut s=State::default();
+        preview_vocabulary(&mut s);
+        assert!(s.brain_ui.inspector_open);
+        assert_eq!(s.brain_ui.detail_for,"memory:1");
+        activate_node(&mut s,"self");
+        assert_eq!(child_folders(&s,"self")[0].1,"Vocabulary");
+        activate_node(&mut s,"folder:slang");
+        let ids=focus_ids(&s,&s.brain_ui.level).unwrap();
+        assert!(ids.contains("memory:1") && !ids.contains("memory:3"));
+        activate_node(&mut s,"folder:jokes");
+        assert_eq!(s.brain_ui.level.person(),Some("person:Alex"));
+        assert!(focus_ids(&s,&s.brain_ui.level).unwrap().contains("memory:3"));
     }
 
     #[test]

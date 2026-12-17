@@ -3720,7 +3720,7 @@ fn initial() -> State {
         if arg == "--scene" && matches!(scene.as_str(),"task-picker"|"model-tasks"|"model-shared"|"model-dialog"|"model-missing") { return true; }
         if arg == "--scene" && matches!(scene.as_str(),"api-keys"|"channel-debug"|"persona-preview"|"conversation-api") { return true; }
         if arg == "--scene" && matches!(scene.as_str(), "update-preview" | "kiku-lab" | "kiku-lab-voice") { return true; }
-        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-queue" | "brain-live" | "brain-live-mono" | "brain-folder-detail") { return true; }
+        if arg == "--scene" && matches!(scene.as_str(), "moderation-permissions" | "voice-api" | "lab-routing" | "qwen35-editions" | "dialog-ratings" | "compact-models" | "lfm3-models" | "moe-models" | "voice-openrouter" | "voice-drama" | "voice-s2-pro" | "voice-fish-settings" | "voice-fish-ssd" | "call-models" | "brain-folders" | "brain-vocabulary" | "brain-queue" | "brain-live" | "brain-live-mono" | "brain-folder-detail") { return true; }
         arg == "--scene" && matches!(scene.as_str(), "brain-rich" | "brain-person" | "brain-details" | "appearance" | "moderation" | "integrations" | "waifu" | "studio" | "test-preview" | "local-call" | "discord-call" | "workspace-preview" | "model-advisor" | "advisor-filters" | "voice-design" | "voice-reference" | "discord-setup" | "discord-later" | "discord-connection")
     }) {
         s.brain_ui.dev = true;
@@ -4217,6 +4217,7 @@ fn main() {
             ("brain-activity", |s| { s.tab = Tab::Brain; s.brain_ui.drawer = true; }),
             ("brain-rich", seed_brain),
             ("brain-folders", seed_folders),
+            ("brain-vocabulary", brain_ui::preview_vocabulary),
             ("brain-queue", brain_ui::preview_queue),
             ("brain-live", brain_ui::preview_live),
             ("brain-live-mono", brain_ui::preview_live),

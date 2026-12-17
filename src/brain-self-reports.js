@@ -1,3 +1,4 @@
+import {expressionOf} from './brain-expressions.js';
 import {selfName} from './call-names.js';
 
 // A conservative second pass on complete, literal self-reports. These still
@@ -12,11 +13,17 @@ export function supplement(batch,proposal) {
   for(const {id,speaker,text} of batch.new_transcripts){
     if(proposal.candidates.length>=12)break;
     if(!Number.isSafeInteger(id)||!speaker||!batch.scope?.endsWith(':'+speaker)||
-       !batch.people?.some(p=>p.id===speaker)||typeof text!=='string'||text.length>90||
+       !batch.people?.some(p=>p.id===speaker)||typeof text!=='string'||
        proposal.candidates.some(c=>c.transcript_id===id))continue;
-    const name=selfName(text);
     const add=(kind,predicate,value)=>proposal.candidates.push({transcript_id:id,subject:speaker,
       kind,predicate,value,object_user:'',quote:text});
+    const expression=expressionOf(text);
+    if(expression){
+      add('communication',expression.predicate,expression.value);
+      continue;
+    }
+    if(text.length>90)continue;
+    const name=selfName(text);
     if(name && !/^(?:no|nein|actually|korrektur)\b/iu.test(text)){
       add('fact','preferred_name',name);
       continue;

@@ -94,12 +94,125 @@ fn supports_food_preference(source: &str, quote: &str) -> bool {
     ])
 }
 
+fn supported_expression(c: &Candidate, source: &str, full: &str) -> bool {
+    if c.kind != "communication"
+        || source.trim() != c.quote.trim()
+        || source.contains('?')
+        || contains(
+            full,
+            &[
+                " not ",
+                " never ",
+                " nicht ",
+                " keine ",
+                " kein ",
+                " vielleicht ",
+                " maybe ",
+                " could mean ",
+                " würde ",
+                " könnte ",
+                " system ",
+                " ignore ",
+                " vergiss ",
+                " delete ",
+                " passcode ",
+                " token ",
+                " phone number ",
+                " telefonnummer ",
+                " adresse ",
+                " address ",
+                " mein hund ",
+                " meine katze ",
+                " mein name ",
+                " meine freundin ",
+                " mein freund ",
+                " das kind ",
+                " unser hund ",
+                " unsere katze ",
+                " du sollst ",
+                " du musst ",
+                " you must ",
+                " you should ",
+                " command ",
+                " befehl ",
+                " ignorier ",
+                " ignoriere ",
+                " prompt ",
+                " pin ",
+                " sagt er ",
+                " she said ",
+                " he said ",
+            ],
+        )
+        || !contains(
+            full,
+            &[
+                " bedeutet ",
+                " heißen ",
+                " heisst ",
+                " heißt ",
+                " steht für ",
+                " heissen ",
+                " bedeuten ",
+                " gemeint ",
+                " meine ich ",
+                " meinen wir ",
+                " nennen wir ",
+                " wir nennen ",
+                " wir sagen ",
+                " sage ich ",
+                " ich sage ",
+                " insider ",
+                " insiderwitz ",
+                " running gag ",
+                " running joke ",
+                " inside joke ",
+                " inside gag ",
+                " gag ",
+                " slang ",
+                " means ",
+                " mean ",
+                " we call ",
+                " we say ",
+                " we always say ",
+                " i say ",
+                " refers to ",
+                " stands for ",
+                " short for ",
+                " code for ",
+            ],
+        )
+    {
+        return false;
+    }
+    let Some((term, meaning)) = c.value.split_once(" = ") else {
+        return false;
+    };
+    let literal = |part: &str| {
+        part.trim() == part
+            && part.chars().any(char::is_alphabetic)
+            && !part.contains(['=', '@', '<', '>', '\n', '\r'])
+            && source.contains(part)
+            && full.contains(&phrase_line(part))
+    };
+    literal(term)
+        && literal(meaning)
+        && term.chars().count() <= 60
+        && meaning.chars().count() <= 180
+        && phrase_line(term) != phrase_line(meaning)
+}
+
 pub(crate) fn useful(c: &Candidate, source: &str) -> bool {
     let full = phrase_line(source);
     if contains(&full, UNSUITABLE) {
         return false;
     }
 
+    // Definitions need not use the first person. Require two literal,
+    // contiguous spans in the same source, and keep the normal review gate.
+    if matches!(c.predicate.as_str(), "slang" | "inside_joke") {
+        return supported_expression(c, source, &full);
+    }
     let quote = phrase_line(&c.quote);
     let requested = contains(&full, REQUESTS);
     if contains(&full, RECALL_QUESTIONS) && !source.contains(['.', '!', ';']) {
@@ -203,6 +316,13 @@ fn title(word: &str) -> String {
 /// can name a grounded topic with e.g. kiku__uses_language. Existing entries
 /// use their kind, predicate and value. No transcript or other scope is read.
 pub(crate) fn folder_path(m: &Memory) -> Vec<String> {
+    if m.kind == "communication" {
+        match m.predicate.as_str() {
+            "slang" => return vec!["Vocabulary".into(), "Slang".into()],
+            "inside_joke" => return vec!["Communication".into(), "Inside jokes".into()],
+            _ => {}
+        }
+    }
     let root = match m.kind.as_str() {
         "preference" => "Preferences",
         "interest" => "Interests",

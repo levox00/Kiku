@@ -112,7 +112,7 @@ export function brainLive({current,client,scopeFor,defaultScope,audience,grantFo
               (row.seen??=new Set()).add(memory.id);
               // Expose only the classification of an evidenced line from this
               // call, never a private memory value, prior quote or search hit.
-              const category=titles[memory.kind]||'Memory';
+              const category=memory.predicate==='slang'?'Slang':memory.predicate==='inside_joke'?'Inside jokes':titles[memory.kind]||'Memory';
               s.links.push({id:++s.seq,watch:w,row,owner:userId,memory:memory.id,category,
                 review:memory.status==='review',at:now()});
               if(s.links.length>24)s.links.shift();

@@ -59,6 +59,8 @@ Bei **Conversation** und **Brain building** speichert Kiku **Share if verified**
 
 ## Gesprächsmodell per API
 
+Erkläre einen Begriff im Gespräch, zum Beispiel „Nee, bei uns bedeutet Waffel einfach Feierabend“. Kiku legt belegte Vorschläge unter **Brain → Kiku → Vocabulary → Slang** ab. Insider landen bei der jeweiligen Person unter **Communication → Inside jokes**. Beide Teile müssen im selben Transkript stehen. Öffne **Review suggestion**, prüfe den Originalsatz und wähle **Approve memory** für den späteren Abruf im erlaubten Zuhörerkreis.
+
 Unter **Models → API models** kannst du außerhalb eines Anrufs **9Router** oder **OpenRouter** wählen und die Liste eingrenzen. **Test latency** sendet je Treffer eine kurze Testanfrage, auch auf weiteren Seiten. Dabei können Kosten entstehen. Die Liste zeigt die Zeit bis zum ersten Text und sortiert nach der gesamten Antwortzeit. **Stop test** bricht den Test ab. Die Modellzuordnung bleibt erhalten.
 
 Im Discord-Gruppenanruf erhält eine langsame API-Antwort kurz Vorrang. **Next queued** zeigt die neueste wartende Rückfrage. Mit „Kiku, stopp“ brichst du ab. Die Brain-Anzeige unterscheidet laufende Prüfungen und Vorschläge zur Freigabe. Bereits gespeicherte Texte können nach dem Auflegen noch geprüft werden.
