@@ -6,11 +6,13 @@ A checkmark and an accent outline mark the model selected for its role. When ins
 
 Open **Models → By task** and choose **Conversation**, **Brain builder** or **Discord tools**. Open **API models**. For Brain and tools, **Choose model** opens the same picker with an additional **Installed** tab. Select a model, check **Thinking** where available and review **Apply model to**. Each row shows the current model. Only the task you came from starts on **Apply**. Turn on more tasks to assign the same model to them. **Cancel** discards the draft. Studio stores independent Brain and tools choices in the profile’s conversation-tasks.json file. Keys stay in the regular credential store.
 
+The [OpenCode picker](../../docs/STUDIO.md#opencode) lists the installation, provider and model together. The same model can use different thinking strengths when assigned independently.
+
 To compare API response times before assigning a model, use [Test latency](../../docs/STUDIO.md#api-models). The short reply test measures provider speed. Evaluate tool support and extraction quality separately.
 
 When Studio routes Brain through an assigned text model, a successful batch gets a second check for explicit English and German self-introductions and a limited vocabulary of favorite colors, games and hobbies. Only new lines can supply evidence. The same permission, exact quote, duplicate and review checks apply. The extra pass never substitutes for failed extraction.
 
-![Brain builder with a sample 9Router list and task-specific confirmation](../../docs/media/kiku-task-picker.png)
+![Brain builder with a sample OpenCode list and task-specific confirmation](../../docs/media/kiku-task-picker.png)
 
 - **Use Conversation** shares the current reply model. When changing API replies, leave a shared task on **Keep** to pin its previous model as a separate assignment. A pinned local text model uses a separate CPU worker. If a shared Lab voice cannot run independently, choose a separate text model for that task first or include it in the change.
 - **Installed** lists local text weights, including those normally used for replies. Each independent local task starts its own CPU worker on demand. Allow RAM for each copy. Brain uses loopback port 8095 and tools use 8096. The regular local builder on 8082 remains available through **Local builder**. Workers are listed separately in **Loaded models**.

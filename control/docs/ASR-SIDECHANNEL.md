@@ -279,3 +279,7 @@ Open questions for the user:
 4. ASR on CPU (no VRAM, ~0.1–0.3 s) or GPU (faster, 0.7–1.3 GB)?
 5. Who may enable it: operator only, or guild administrators? Is the existing per-person `/join` opt-in sufficient consent, and how must the notice read?
 6. Should Haru's own output text (available from the dialogue callback, `speech.h:1409`) share the same timeline as the user transcripts?
+
+## Parakeet noise checks
+
+Studio checks the early interruption hint and the recognizer result separately. Each Parakeet stream keeps a bounded history of 20 ms features aligned with the audio sent to that worker. The early check uses only newly captured samples. Stable low-frequency tones, sustained noise bursts and stationary ringing can fail the acoustic check. Isolated short hesitation transcripts are filtered separately. A rejected final clears the partial caption without passing a turn to dialogue, moderation, tools or memory. An unavailable or expired time range is insufficient to reject a word on acoustic grounds. This heuristic does not identify a language. It can miss variable coughs or discard sustained vocal sounds.

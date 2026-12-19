@@ -255,16 +255,15 @@ pub(super) fn panel_view(s: &State, count: usize) -> El {
                 .role("status"),
         );
     }
-    let (other, label) = if f.provider() == "9router" {
-        ("openrouter", "OpenRouter")
-    } else {
-        ("9router", "9Router")
-    };
-    if let Some((id, ms)) = f.latency.report(other).and_then(Report::best) {
-        panel = panel.child(note(
-            format!("Last {label} best  ·  {id}  ·  {ms} ms"),
-            muted(),
-        ));
+    for (other, label) in API_PROVIDERS {
+        if other != f.provider()
+            && let Some((id, ms)) = f.latency.report(other).and_then(Report::best)
+        {
+            panel = panel.child(note(
+                format!("Last {label} best  ·  {id}  ·  {ms} ms"),
+                muted(),
+            ));
+        }
     }
     panel
 }
@@ -307,6 +306,18 @@ mod tests {
         assert!(report.summary(false).contains("1 failed"));
         assert!(f.latency.report("9router").is_none());
         assert_eq!(before, f.request("use"));
+    }
+
+    #[test]
+    fn opencode_latency_requests_preserve_the_provider_and_filter() {
+        let mut f = Form::default();
+        f.provider = "opencode".into();
+        f.models = vec!["a/demo".into(), "b/demo".into()];
+        f.search = TextEdit::new("a/");
+        assert_eq!(
+            request(&f),
+            json!({"action":"latency-start","provider":"opencode","query":"a/","free":false,"count":1})
+        );
     }
 
     #[test]

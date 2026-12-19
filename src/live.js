@@ -144,7 +144,9 @@ export class LiveCalls {
       if(!session.closed && !session.setupPending && !session.modelPaused && segment.userId===session.owner &&
           segment.streamId && this.asr.speakers.get(session.owner)?.streamId===segment.streamId) {
         if(segment.text?.trim()) session.lastTranscript=Date.now();
-        return this.cascade.onTranscript(segment);
+        const isCurrent=()=>this.lease.current===session && !session.closed && !session.setupPending &&
+          !session.modelPaused && this.asr.speakers.get(session.owner)?.streamId===segment.streamId;
+        return this.cascade.onTranscript({...segment,isCurrent});
       }
       return;
     }

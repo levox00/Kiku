@@ -327,7 +327,7 @@ In **Models → By task**, choose **Conversation**, **Brain builder** or **Disco
 
 When idle, filter the current catalog and click **Test latency**. Check the request count first. Each match across all pages receives one short request for “OK” without speech, prompts from your profile, tools or memories. Up to three requests run at once. Studio requests reasoning off where supported and allows 12 seconds per model. The provider may charge for each request, including requests already sent when you choose **Stop test**.
 
-Studio ranks valid replies by total milliseconds. **First text** measures the first visible output, which can arrive much earlier. HTTP errors, timeouts and incomplete or unexpected replies cannot win. Run the other provider separately to compare its fastest result. Switching providers stops an unfinished run. A single measurement depends on current load. A long prompt, tool request or speech synthesis can take longer. Test results leave task assignments unchanged.
+Studio ranks valid replies by total milliseconds. **First text** measures the first visible output, which can arrive much earlier. HTTP errors, timeouts and incomplete or unexpected replies cannot win. Run each provider separately to compare its fastest result. Switching providers stops an unfinished run. A single measurement depends on current load. A long prompt, tool request or speech synthesis can take longer. Test results leave task assignments unchanged.
 
 Kiku labels participants inside the conversation prompt so that people with the same display name can correct their own statements. The temporary labels do not change anyone's Discord nickname. API replies are checked before voice playback. Empty responses and incomplete generations count as failures. Three consecutive dialogue failures pause replies for 15 seconds. [Rehearse a call with synthetic participants](CALL-REPLAY.md).
 
@@ -353,6 +353,16 @@ To change the thinking setting, select the same model and apply the new setting 
 > A local gateway can forward text to external services. This includes dialogue, participant names, personality instructions, relevant Brain facts and tool context. The same applies to the transcript in Voice speed test. Check the provider's terms and the consent of participants before using this in a call. Kiku does not switch providers on a request failure. Gateway routing rules still apply.
 
 Model support for streaming and structured replies varies. A configured SOV-Omni or external dialogue endpoint takes precedence. The [persona editor](#persona-prompt) shows the current conversation route, including the provider when one is selected. The screenshot uses a small synthetic catalog. See the [isolated conversation checks](CONVERSATION-API.md) for what was tested.
+
+### OpenCode
+
+On Windows, install a supported OpenCode v2 CLI or desktop sidecar and connect your providers in OpenCode. Studio looks in standard user, npm and desktop installation folders when it starts and when you fetch the list. Detection reads file metadata. Open **Models → API models → OpenCode** to load the catalog. Search by **standard/**, **dev/** or **rune/** to narrow the results to OpenCode, OpenCode Dev or OpenCode Rune. The remainder of each ID names the provider and model. A model can appear under multiple installations.
+
+Studio starts a private, authenticated loopback server for each detected edition when loading the catalog and reuses it across requests. It shuts down after three idle minutes or when Studio exits normally. Saved assignments reconnect to their original edition. Kiku sends text to the selected provider through OpenCode's [stateless generation API](https://opencode.ai/docs/build/api). This does not start a coding session or grant the model filesystem or shell tools. Discord actions still require Kiku's regular permission checks. Connected providers may charge for use and receive the same approved context as other hosted models.
+
+**Auto** keeps the provider default. **Off**, **On** and effort levels depend on [model variants](https://opencode.ai/docs/models/). Use **Test latency** on a narrow selection before assigning tasks. OpenCode returns complete replies, so first text and total time usually match. A listed model may be unavailable to the generation endpoint or out of quota. Check the installation, update it or choose a different route if a test fails.
+
+For streaming providers, Kiku stops reading at the stream's completion marker. When a local Piper voice is already warm, Kiku can prepare the opening sentence during generation. Playback still waits for the full reply to pass validation.
 
 ### Speech APIs
 

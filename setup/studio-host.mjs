@@ -17,6 +17,7 @@ import { IntegrationDialog } from '../src/integration-dialog.js';
 import { resolve } from 'node:path';
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
 import { ModelLatency } from '../src/model-latency.js';
+import { OpenCodeRouter } from '../src/opencode-router.js';
 import { ConversationApi, API_DIALOG } from '../src/conversation-api.js';
 import { improvePersona, personaTarget } from '../src/persona-editor.js';
 import { startControlBridge } from './control-bridge.mjs';
@@ -251,7 +252,8 @@ const moderation=new VoiceModeration({dataDir,client,operators,store:studio.stor
 // Cascade never waits on the brain in the audio path.
 const cascadeOn=()=>{const session=live?.lease?.current;return session?.pipeline?session.pipeline==='cascade':localOnly||!power.duplex;};
 const continuationEndpoint = process.env.KIKU_VOICE_ENDPOINT === 'continuation';
-const conversationApi=new ConversationApi({dataDir,routerKey:process.env.KIKU_9ROUTER_API_KEY,
+const openCode=new OpenCodeRouter();
+const conversationApi=new ConversationApi({dataDir,openCode,routerKey:process.env.KIKU_9ROUTER_API_KEY,
   openRouterKey:apiKeys.KIKU_OPENROUTER_API_KEY,locked:!!(sovOmni||process.env.HARU_DIALOG_URL)});
 const latency=new ModelLatency(conversationApi,{blocked:()=>closing || live.busy || active ||
   !!previewConnection || controlJoin.pending || manager.switching || changes.busy || directModelOperations>0 ||
@@ -1123,7 +1125,7 @@ async function shutdown(code=0){
   latency.stop();
   discord.closing();
   clearInterval(headroom);clearInterval(powerTimer);
-  brainEvents.close();integrations.close();integrationDialog.close();
+  openCode.close();brainEvents.close();integrations.close();integrationDialog.close();
   await labBackbone.close();
   try{cascade.close();ttsVoices.stopWorker();embedding.stop();}catch{}
   await textModels.unloadAll().catch(()=>{});

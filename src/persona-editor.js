@@ -1,3 +1,4 @@
+import {providerLabel} from './conversation-api.js';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtempSync, rmdirSync, unlinkSync} from 'node:fs';
@@ -23,7 +24,7 @@ export function editorModel(models) {
 export function personaTarget(models, {conversationApi, labBackbone, cascade} = {}) {
   if (conversationApi?.active) {
     const {provider,model} = conversationApi.active;
-    const label = (provider === '9router' ? '9Router' : 'OpenRouter') + ' · ' + model;
+    const label = providerLabel(provider) + ' · ' + model;
     return {key:'api:'+provider+':'+model, label, external:true};
   }
   if (conversationApi?.locked) {

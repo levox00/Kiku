@@ -1452,3 +1452,56 @@ test('a slow reply survives the first audible words and can be interrupted there
   assert.equal(cascade.active.controller.signal.aborted,true);
   speaking.resolve();await cascade.drain();
 });
+
+test('local stop never becomes a new hosted reply',async()=>{
+  const fetch=dialogFetch(()=>reply('Unwanted.'));
+  const {cascade}=setup({dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'local:1',ownerId:'20'});
+  for(const text of ['Kiku, stop.', 'Kiku, stopp!', 'Hör auf.']){
+    assert.equal(cascade.onTranscript({userId:'20',text}).reason,'stopped');
+  }
+  await cascade.drain();
+  assert.equal(fetch.requests.length,0);
+  cascade.close();
+});
+
+test('after a provider pause only the newest current question is answered, without a second ingest',async()=>{
+  const brain=fakeBrain(), fetch=dialogFetch(()=>reply('Oslo.'));
+  const {cascade}=setup({brain,dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'local:1',ownerId:'20'});
+  for(let i=0;i<3;i++)cascade.noteFailure('dialog',Error('HTTP 429'));
+  for(const text of ['Paris?', 'Capital of Norway?']){
+    assert.ok(cascade.onTranscript({userId:'20',text}).queued);
+  }
+  assert.equal(cascade.replyStatus().queued,true);
+  assert.equal(fetch.requests.length,0);
+  cascade.disabledUntil=Date.now()-1;
+  cascade.resumePausedReply(cascade.pausedReply);
+  await cascade.drain();
+  assert.equal(brain.ingests.length,2);
+  assert.equal(fetch.requests.length,1);
+  assert.match(JSON.stringify(fetch.requests[0].body),/Capital of Norway/);
+  cascade.close();
+});
+
+test('a stopped call, stop command or stale microphone invalidates a paused question',async()=>{
+  for(const cancel of ['end','stop','microphone','audience']){
+    const fetch=dialogFetch(()=>reply('Unwanted.'));
+    const {cascade}=setup({dialog:{fetchImpl:fetch}});
+    cascade.beginSession({sessionId:'local:2',ownerId:'20'});
+    for(let i=0;i<3;i++)cascade.noteFailure('dialog',Error('HTTP 429'));
+    let current=true;
+    cascade.onTranscript({userId:'20',text:'Question?',isCurrent:()=>current});
+    const pending=cascade.pausedReply;
+    assert.ok(pending);
+    if(cancel==='end')cascade.endSession();
+    if(cancel==='stop')cascade.onTranscript({userId:'20',text:'Kiku, stopp!'});
+    if(cancel==='microphone')current=false;
+    if(cancel==='audience')cascade.audienceChanged();
+    cascade.disabledUntil=Date.now()-1;
+    cascade.resumePausedReply(pending);
+    await cascade.drain();
+    assert.equal(fetch.requests.length,0);
+    cascade.close();
+  }
+});

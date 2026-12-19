@@ -16,6 +16,7 @@ pub(super) struct Form {
     pub saving_route: Option<&'static str>,
     pub route_error: String,
     builder_blocked: bool,
+    shared: bool,
     provider: String,
     models: Vec<String>,
     search: TextEdit,
@@ -28,6 +29,11 @@ pub(super) struct Form {
     job: Option<std::thread::JoinHandle<Result<Value, String>>>,
 }
 const ROLES: [&str; 3] = ["dialog", "brain", "tools"];
+const API_PROVIDERS: [(&str, &str); 3] = [
+    ("9router", "9Router"),
+    ("openrouter", "OpenRouter"),
+    ("opencode", "OpenCode"),
+];
 impl Form {
     pub(super) fn builder_idle(&mut self) {
         if std::mem::take(&mut self.builder_blocked) {
@@ -88,13 +94,15 @@ impl Form {
     }
     fn active(&self) -> &Value {
         match self.role {
-            Some(role) => &self.assigned[role],
-            None => &self.status["active"],
+            Some(role) if !self.shared => &self.assigned[role],
+            _ => &self.status["active"],
         }
     }
     fn changed(&self) -> bool {
         let active = self.active();
-        active["model"] != self.selected
+        // Applying the same model to a shared task can make it independent.
+        self.shared
+            || active["model"] != self.selected
             || active["provider"] != self.provider()
             || active["thinking"].as_str().unwrap_or("auto") != self.thinking
     }
@@ -105,12 +113,17 @@ impl Form {
         json!({"action":action,"role":self.role,"provider":self.provider()})
     }
     fn receive(&mut self, reply: Result<Value, String>) -> bool {
+        if let Ok(v) = &reply
+            && let Some(available) = v["openCodeAvailable"].as_bool()
+        {
+            self.status["openCodeAvailable"] = available.into();
+        }
         let value = match reply {
             Ok(v) if v["ok"] == true => v,
             Ok(v) => {
                 self.error = v["error"]
                     .as_str()
-                    .unwrap_or("Could not change conversation.")
+                    .unwrap_or("Could not complete the model request.")
                     .to_owned();
                 return false;
             }
@@ -127,7 +140,8 @@ impl Form {
                 .collect();
             self.labels = value["labels"].clone();
             self.options = value["thinking"].clone();
-            self.status = json!({"active":value["active"],"locked":value["locked"]});
+            self.status["active"] = value["active"].clone();
+            self.status["locked"] = value["locked"].clone();
             let current = self.active()["model"].as_str().unwrap_or("");
             let selected = self
                 .models
@@ -159,6 +173,7 @@ pub(super) fn close(s: &mut State) {
         f.job = None;
     }
     f.role = None;
+    f.shared = false;
     f.models.clear();
     f.error.clear();
     f.route_error.clear();
@@ -186,6 +201,9 @@ pub(super) fn open(s: &mut State, origin: Option<model_tasks::Task>) {
         origin == Some(Tools),
     ];
     f.assigned = s.model_routing["dedicated"].clone();
+    f.shared = f
+        .role
+        .is_some_and(|role| s.model_routing[role] == true && !f.assigned[role].is_object());
     let provider = f.active()["provider"]
         .as_str()
         .filter(|p| *p != "local")
@@ -233,9 +251,12 @@ fn route_result(reply: Result<Value, String>, role: &str) -> Result<Value, Strin
 }
 fn fetch(s: &mut State, provider: &str) {
     let f = &mut s.conversation;
-    if f.job.is_some() {
+    if f.saving() || (f.job.is_some() && f.provider() == provider) {
         return;
     }
+    // A slow catalog request must not block switching providers or overwrite
+    // the new catalog when it finishes. Writes cannot be detached here.
+    f.job = None;
     f.latency.leave();
     if provider == "local" {
         f.tasks[0] = false;
@@ -546,14 +567,15 @@ pub(super) fn panel_view(s: &State) -> El {
         ));
     }
     let mut providers = row().w_full().center_y().gap(8.).flex_wrap();
-    for (id, label) in [
-        ("9router", "9Router"),
-        ("openrouter", "OpenRouter"),
-        ("local", "Installed"),
-    ] {
-        if id == "local" && f.role.is_none() {
-            continue;
-        }
+    for (id, label) in API_PROVIDERS
+        .into_iter()
+        .chain(f.role.is_some().then_some(("local", "Installed")))
+    {
+        let label = if id == "opencode" && f.status["openCodeAvailable"] == true {
+            "OpenCode · Detected"
+        } else {
+            label
+        };
         let selected = f.provider() == id;
         providers = providers.child(controls::tab(
             s,
@@ -565,7 +587,8 @@ pub(super) fn panel_view(s: &State) -> El {
                 .radius(7.)
                 .role("button")
                 .label(label)
-                .focusable(true)
+                .aria_disabled(f.saving())
+                .focusable(!f.saving())
                 .press_on_return()
                 .on_press(move |st: &mut State| {
                     if !selected {
@@ -595,11 +618,16 @@ pub(super) fn panel_view(s: &State) -> El {
             fetch(st, &p)
         },
     ));
-    body=body.child(providers).child(note(if local {
-        "Installed text models run in a separate CPU process on first use and need additional RAM. Install more models from Library."
-    } else if f.provider()=="9router"{
-        "Run 9Router on localhost:20128. Search by model or connected provider, such as cl/ for Cline or oc/ for OpenCode."
-    }else{"Add your OpenRouter key in Settings → API keys."},muted()));
+    let hint = match f.provider() {
+        "local" => "Installed text models run in a separate CPU process on first use and need additional RAM. Install more models from Library.",
+        "opencode" if f.status["openCodeAvailable"] == false && !busy => {
+            "OpenCode not detected. Install OpenCode, OpenCode Dev or OpenCode Rune, then select Fetch models."
+        }
+        "opencode" => "Uses the providers connected in your OpenCode installation. Search by model or provider.",
+        "openrouter" => "Add your OpenRouter key in Settings → API keys.",
+        _ => "Run 9Router on localhost:20128. Search by model or connected provider, such as cl/ for Cline.",
+    };
+    body = body.child(providers).child(note(hint, muted()));
     if local && f.models.is_empty() && !busy {
         body = body
             .child(note("No local text models installed.", ink()))
@@ -760,14 +788,17 @@ pub(super) fn panel_view(s: &State) -> El {
     )
 }
 pub(super) fn preview_picker(s: &mut State) {
-    let sample = "oc/nemotron-3.5-super-vl-free";
+    let sample = "standard/opencode/nemotron-3.5-super-vl-free";
     let f = &mut s.conversation;
     f.open = true;
     f.tasks = [false, true, false];
     f.role = Some("brain");
-    f.receive(Ok(json!({"ok":true,"models":[sample,"oc/nemotron-3.5-lightning-free","cl/nvidia/nemotron-3-ultra-550b-a55b"],
-        "thinking":{(sample):{"off":true,"on":"medium","levels":["low","medium","high"]}}})));
+    f.provider = "opencode".into();
+    f.receive(Ok(json!({"ok":true,"openCodeAvailable":true,
+        "models":[sample,"standard/opencode/nemotron-3.5-lightning-free","rune/nvidia/nemotron-3-ultra-550b-a55b"],
+        "thinking":{(sample):{"off":true,"on":"medium","levels":["minimal","low","medium","high","xhigh"],"saved":"medium"}}})));
     f.choose(sample.into());
+    f.thinking = "medium".into();
 }
 pub(super) fn preview(s: &mut State) {
     seed_workspace(s);
@@ -837,9 +868,13 @@ mod tests {
                 rt.frame(0.4);
                 assert!(rt.state.conversation.open);
                 assert_eq!(rt.state.conversation.targets(), expected);
+                rt.click("conversation-opencode");
+                rt.frame(0.5);
+                assert_eq!(rt.state.conversation.provider(), "opencode");
                 rt.update(|st, _| {
-                    st.conversation
-                        .receive(Ok(json!({"ok":true,"models":["test/new","test/other"]})));
+                    st.conversation.receive(Ok(json!({
+                        "ok":true,"openCodeAvailable":true,"models":["test/new","test/other"]
+                    })));
                 });
                 rt.frame(0.6);
                 rt.frame(0.8);
@@ -851,7 +886,9 @@ mod tests {
                     json!(expected)
                 );
                 assert_eq!(rt.state.conversation.request("use")["model"], "test/new");
+                assert_eq!(rt.state.conversation.request("use")["provider"], "opencode");
                 for key in [
+                    "conversation-opencode",
                     "apply-dialog",
                     "apply-brain",
                     "apply-tools",
@@ -880,6 +917,84 @@ mod tests {
                 assert_eq!(rt.state.model_task, Some(origin));
                 assert_eq!(rt.state.model_routing, before);
             }
+        }
+    }
+
+    #[test]
+    fn opencode_fetch_failure_preserves_routing_and_allows_retry() {
+        let mut s = State::default();
+        model_tasks::preview_missing(&mut s);
+        s.brain_ui.dev = true;
+        s.conversation.status = json!({
+            "active":{"provider":"9router","model":"chat"},"openCodeAvailable":true
+        });
+        s.model_routing["tools"] = true.into();
+        s.model_routing["dedicated"] = json!({
+            "tools":{"provider":"opencode","model":"demo/chat","thinking":"low"}
+        });
+        open(&mut s, Some(model_tasks::Task::Tools));
+        let f = &mut s.conversation;
+        assert_eq!(
+            f.request("fetch"),
+            json!({"action":"fetch","role":"tools","provider":"opencode"})
+        );
+        assert!(!f.receive(Ok(json!({
+            "ok":false,"error":"OpenCode not found","openCodeAvailable":false
+        }))));
+        assert_eq!(f.status["openCodeAvailable"], false);
+        assert_eq!(f.status["active"]["model"], "chat");
+        assert_eq!(f.error, "OpenCode not found");
+        assert!(f.models.is_empty());
+        assert!(!f.receive(Ok(json!({
+            "ok":true,"openCodeAvailable":true,"models":["demo/chat"],
+            "active":{"provider":"9router","model":"chat"},
+            "thinking":{"demo/chat":{"off":true,"on":"low","levels":["low","high"]}}
+        }))));
+        assert!(f.error.is_empty());
+        assert_eq!(f.status["openCodeAvailable"], true);
+        assert_eq!(f.selected, "demo/chat");
+        assert_eq!(f.thinking, "low");
+        assert!(!f.changed());
+        assert_eq!(f.request("use")["tasks"], json!(["tools"]));
+    }
+
+    #[test]
+    fn shared_opencode_model_opens_with_current_strength_and_can_be_split() {
+        for width in [455., 1200.] {
+            let mut s = State::default();
+            model_tasks::preview_missing(&mut s);
+            s.brain_ui.dev = true;
+            s.animations = false;
+            s.model_routing["brain"] = true.into();
+            let active = json!({"provider":"opencode","model":"demo/chat","thinking":"high"});
+            s.conversation.status = json!({"active":active,"openCodeAvailable":true});
+            open(&mut s, Some(model_tasks::Task::Brain));
+            assert_eq!(s.conversation.provider(), "opencode");
+            s.conversation.receive(Ok(json!({
+                "ok":true,"active":active,"models":["demo/chat"],
+                "thinking":{"demo/chat":{"off":true,"on":"low","levels":["low","high"]}}
+            })));
+            assert_eq!(s.conversation.status["openCodeAvailable"], true);
+            assert_eq!(s.conversation.selected, "demo/chat");
+            assert_eq!(s.conversation.thinking, "high");
+            let mut rt = rune::Runtime::new(s, view, (width, 1550.), rune::Env::new(true, 1.));
+            rt.frame(0.);
+            rt.frame(0.2);
+            for key in ["conversation-opencode", "latency-start", "thinking-off", "thinking-high"] {
+                let [x, _, w, _] = rt.presented(key).expect(key).0;
+                assert!(x >= 0. && w > 0. && x + w <= width + 1., "{key} {x} {w}");
+            }
+            rt.click("thinking-off");
+            rt.frame(0.4);
+            assert_eq!(rt.state.conversation.thinking, "off");
+            rt.click("thinking-on");
+            rt.frame(0.6);
+            assert_eq!(
+                rt.state.conversation.request("use"),
+                json!({"action":"apply","provider":"opencode","model":"demo/chat",
+                    "tasks":["brain"],"thinking":"low"})
+            );
+            assert_eq!(rt.state.conversation.status["active"], active);
         }
     }
 

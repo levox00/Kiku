@@ -677,7 +677,7 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
                 ));
             } else {
                 body = body.child(note(
-                    "Choose a local conversation model below or select API models for hosted replies.",
+                    "Choose a local model below or open API models for 9Router, OpenRouter or OpenCode.",
                 ));
             }
             if !s.conversation.status["active"].is_null() && s.conversation.status["locked"] != true
@@ -759,7 +759,7 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
             }
         }
         Brain => {
-            body=body.child(note("Choose a model from 9Router, OpenRouter or installed text models. Local builder returns to the Brain models below. Embeddings help find memories."))
+            body=body.child(note("Choose 9Router, OpenRouter, OpenCode or an installed text model. Local builder returns to the Brain models below. Embeddings help find memories."))
                 .child(assignment(s,task));
             if s.model_routing["externalBrain"] == true {
                 body=body.child(note("Change the external Brain endpoint in the environment settings to use a local builder."));
@@ -776,7 +776,7 @@ pub(super) fn body(s: &State, task: Task, columns: usize) -> El {
             ));
         }
         Tools => {
-            body=body.child(note("Choose a model from 9Router, OpenRouter or installed text models. Turning off planning keeps chat and manual commands available."))
+            body=body.child(note("Choose 9Router, OpenRouter, OpenCode or an installed text model. Turning off planning keeps chat and manual commands available."))
                 .child(assignment(s,task))
                 .child(note("Choose allowed actions in AI Actions. For suggestions during calls, check Events and participant consent, then start with Preview only under Autonomy."));
             links = links
@@ -911,6 +911,7 @@ mod tests {
                 for key in [
                     "conversation-9router",
                     "conversation-openrouter",
+                    "conversation-opencode",
                     "conversation-local",
                     "task-cancel",
                 ] {

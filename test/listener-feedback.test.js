@@ -78,8 +78,19 @@ test('English and German listener sounds resume at the next frame and preserve t
   }
 });
 
+test('standalone Stop clears paused output without starting a replacement reply',async t=>{
+  const {live,cascade,signal,gate,output,state}=await fixture(t);
+  assert.deepEqual(live.onTranscript(segment('Stop.')),{queued:false,reason:'stopped'});
+  assert.equal(signal.aborted,true);
+  assert.equal(output.buffer.length,0);
+  gate.resolve();
+  await cascade.drain();
+  assert.equal(state.prompts.length,1);
+  assert.deepEqual(output.take(),SILENCE);
+});
+
 test('corrections, questions and standalone yes/no answers discard the paused turn',async t=>{
-  for(const text of ['Mhm, but I meant the second one.','Mhm, aber ich meinte die zweite.','Mhm?', 'Uh-uh.', 'Ja.', 'Yes.', 'Stop.']) {
+  for(const text of ['Mhm, but I meant the second one.','Mhm, aber ich meinte die zweite.','Mhm?', 'Uh-uh.', 'Ja.', 'Yes.']) {
     const {live,cascade,signal,gate,output,state}=await fixture(t);
     assert.equal(live.onTranscript(segment(text)).queued,true);
     assert.equal(signal.aborted,true);

@@ -24,6 +24,8 @@ A first poll request failed JSON parsing. The adapter now accepts a single fence
 
 ## Thinking in API conversations
 
+[OpenCode](STUDIO.md#opencode) uses a named variant from the selected installation. Kiku passes the original variant ID in the model reference. For example, an advertised **none** variant enables **Off**. A low effort level alone does not. The stateless API receives the ordered conversation as a single prompt. Structured responses are requested in that prompt and checked by the existing Brain and Discord parsers.
+
 The [9Router thinking picker](https://github.com/decolua/9router/releases/tag/v0.5.20) uses model suffixes. Studio reads `thinking_levels` and sends the selected suffix only on the request. The stored model ID stays unchanged. Direct [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens) uses catalog metadata for required reasoning, supported efforts and token budgets. Studio offers 1,024 to 8,192 token presets where supported and reserves room for the visible reply. A hidden response field does not disable reasoning. Discord planning can use its own route and thinking setting. The speech and planning paths ignore separate reasoning fields.
 
 **Auto** sends no override. **On** preselects the reported default strength, then Medium if available, then the lowest reported strength. Toggle-only models use plain On. Some routes only expose strength levels. Check the choices again after **Fetch models** if the upstream provider changes. Gateway policy, model defaults and timeouts can affect the actual result. An accepted request alone does not establish how many tokens a model used internally.

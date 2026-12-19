@@ -61,3 +61,13 @@ test('supplement respects scope, speaker, existing candidates, batch overflow an
     {scope:'g:other'},{people:[]}])assert.deepEqual(run({...batch,...change}),[]);
   assert.equal(run({...batch,new_transcripts:Array.from({length:16},(_,i)=>({...row,id:6+i}))}).length,12);
 });
+
+test('a same-speaker correction suppresses stale literal fallback only within this batch',()=>{
+  const text='Meine Lieblingsfarbe ist blau.', quote='Nee, ich meinte eigentlich grün.';
+  const batch={scope:'g:a',people:[{id:'a'}],new_transcripts:[{id:1,speaker:'a',text},{id:2,speaker:'a',text:quote}]};
+  for(const subject of ['a','b']){
+    const proposal={overflow:false,candidates:[{subject,transcript_id:2,predicate:'favorite_color',value:'grün',quote}]};
+    supplement(batch,proposal);
+    assert.deepEqual(proposal.candidates.map(c=>c.value),subject==='a'?['grün']:['grün','blau']);
+  }
+});

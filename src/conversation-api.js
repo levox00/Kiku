@@ -3,6 +3,7 @@ import {join} from 'node:path';
 
 const providers = {
   '9router': {label:'9Router', base:'http://127.0.0.1:20128/v1'},
+  opencode: {label:'OpenCode'},
   openrouter: {label:'OpenRouter', base:'https://openrouter.ai/api/v1'},
 };
 export const API_DIALOG = 'conversation-api';
@@ -10,7 +11,7 @@ const valid = id => typeof id === 'string' && /^[a-z0-9_~][a-z0-9_~.\/:+@-]{0,19
 const rank = id => /^tokenrouter\/.*deepseek.*[-:]free$/i.test(id) ? 0
   : /[-:]free$/i.test(id) ? 1 : 2;
 const failed = error => ({ok:false,error});
-const label = id => providers[id].label;
+export const providerLabel = id => providers[id]?.label ?? 'Unknown provider';
 
 const strengths=['minimal','low','medium','high','xhigh','max'];
 const budgets=[1024,2048,4096,8192];
@@ -22,6 +23,7 @@ const prefKey=(provider,model)=>provider+':'+model;
 // The model list is untrusted. Neither route names nor arbitrary provider
 // parameters are assembled from free-form capability strings.
 function thinkingOptions(provider,row) {
+  if(provider==='opencode')return row.thinking;
   const local=provider==='9router';
   const info=row.reasoning;
   const levels=local ? row.thinking_levels : info?.supported_efforts;
@@ -65,11 +67,12 @@ export class ConversationApi {
   #catalogs = new Map();
   #preferences = new Map();
   #requests = new Map();
-  constructor({dataDir, routerKey='', openRouterKey='', fetchImpl=fetch, locked=false}) {
+  constructor({dataDir, routerKey='', openRouterKey='', fetchImpl=fetch, locked=false, openCode}) {
     this.file=join(dataDir,'conversation-api.json');
     this.dataDir=dataDir;
     this.#keys={'9router':routerKey,openrouter:openRouterKey};
     this.fetch=fetchImpl;
+    this.openCode=openCode;
     this.locked=locked;
     this.active=null;
     try {
@@ -97,7 +100,7 @@ export class ConversationApi {
   }
   view() {
     const a=this.active;
-    return {active:a?{...a,thinking:a.thinking??(freeDeepSeek(a.provider,a.model)?'off':'auto')}:null,locked:this.locked};
+    return {...(this.openCode && {openCodeAvailable:this.openCode.available}),active:a?{...a,thinking:a.thinking??(freeDeepSeek(a.provider,a.model)?'off':'auto')}:null,locked:this.locked};
   }
   latencyModels(provider,query,free) {
     const ids=this.#catalogs.get(provider);
@@ -122,6 +125,10 @@ export class ConversationApi {
     const {provider,model,thinking}=pick;
     if(!Object.hasOwn(providers,provider)||!valid(model)||(thinking!==undefined&&!knownMode(provider,thinking)))
       throw Error('Invalid model selection. Choose the model again.');
+    if(provider==='opencode'){
+      if(!this.openCode?.supports(model))throw Error('OpenCode installation unavailable. Fetch models and select again.');
+      return this.openCode.route(model,thinking);
+    }
     const apiKey=this.#keys[provider];
     if (provider==='openrouter' && !apiKey) throw Error('Add an OpenRouter key in Settings → API keys.');
     return {url:providers[provider].base+'/chat/completions',model,apiKey,
@@ -134,14 +141,20 @@ export class ConversationApi {
     this.#requests.set(provider,request);
     this.#catalogs.delete(provider);
     try {
-      const res=await this.fetch(providers[provider].base+'/models',{
-        headers:key?{authorization:'Bearer '+key}:{},redirect:'error',signal:AbortSignal.timeout(12000),
-      });
-      if ([401,403].includes(res.status)) return failed(provider==='9router'
-        ? '9Router requires a gateway key. Set KIKU_9ROUTER_API_KEY and restart Studio.'
-        : 'Check your OpenRouter key in Settings → API keys.');
-      if(!res.ok)return failed(label(provider)+' returned HTTP '+res.status+'. Retry Fetch models.');
-      const {data}=await res.json();
+      let data;
+      if(provider==='opencode'){
+        if(!this.openCode)return failed('OpenCode is unavailable in this host.');
+        data=await this.openCode.catalog();
+      }else{
+        const res=await this.fetch(providers[provider].base+'/models',{
+          headers:key?{authorization:'Bearer '+key}:{},redirect:'error',signal:AbortSignal.timeout(12000),
+        });
+        if ([401,403].includes(res.status)) return failed(provider==='9router'
+          ? '9Router requires a gateway key. Set KIKU_9ROUTER_API_KEY and restart Studio.'
+          : 'Check your OpenRouter key in Settings → API keys.');
+        if(!res.ok)return failed(providerLabel(provider)+' returned HTTP '+res.status+'. Retry Fetch models.');
+        ({data}=await res.json());
+      }
       if (this.#requests.get(provider)!==request) return failed('This model list has expired. Use the latest fetch.');
       const filtered=(Array.isArray(data)?data:[]).filter(m=>valid(m?.id) && !/:batch$/i.test(m.id) &&
         !Object.values(this.#keys).includes(m.id) &&
@@ -160,6 +173,9 @@ export class ConversationApi {
       }
       return {ok:true,...this.view(),models:ids,thinking};
     }catch{
+      if(provider==='opencode')return {...failed(this.openCode?.available
+        ? 'Could not load OpenCode models. Check that your CLI supports the v2 API and has a connected text provider.'
+        : 'OpenCode not found. Install OpenCode, OpenCode Dev or OpenCode Rune and fetch again.'),...this.view()};
       return failed(provider==='9router'?'Start 9Router on localhost:20128 and connect TokenRouter, then fetch again.'
         :'Could not fetch OpenRouter models. Check the connection and retry.');
     }
@@ -217,8 +233,9 @@ export class ConversationApi {
   roster(roster) {
     if (!this.active) return roster;
     const {provider,model}=this.active;
-    const issue=provider==='openrouter' && !this.#keys.openrouter?'Add an OpenRouter key in Settings → API keys.':'';
-    const name=label(provider)+' · '+model;
+    const issue=provider==='opencode' && !this.openCode?.supports(model)?'OpenCode installation unavailable. Fetch models and select again.':
+      provider==='openrouter' && !this.#keys.openrouter?'Add an OpenRouter key in Settings → API keys.':'';
+    const name=providerLabel(provider)+' · '+model;
     const models=roster.models.map(m=>m.role==='dialog'?{...m,active:false}:m);
     models.push({id:API_DIALOG,label:name,short:name,role:'dialog',component:true,backend:'API',
       deviceLabel:'API',pipelines:['cascade'],active:true,installed:true,loaded:false,manualSelection:true,

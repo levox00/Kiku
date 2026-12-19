@@ -698,3 +698,28 @@ test('noise bursts, empty finals and silence never interrupt, sustained speech a
   emit('transcription.completed','e','Eine Frage.');
   assert.deepEqual(finals,['Stopp!','Eine Frage.']);
 });
+
+test('Parakeet suppresses false foreign-language finals and early interruption from the same hum',async t=>{
+  const spawn=fakeSpawn(),starts=[],finals=[],captions=[];
+  const h=hub(null,spawn,{model:'parakeet-tdt-0.6b-v3:q8_0',onInterruption:id=>starts.push(id),
+    onCaption:r=>captions.push(r),onFinal:r=>finals.push(r.text)});
+  t.after(()=>h.close());
+  h.tap('20',Buffer.alloc(960));
+  const emit=(type,id,more={})=>spawn.children[0].stdout.write(line({type,item_id:id,...more}));
+  for(const [i,text] of ['ありがとう','你好','สวัสดี','Uh'].entries()){
+    const start=20+i*640;
+    emit('speech_started',String(i),{audio_start_ms:start});
+    for(let n=0;n<31;n++){
+      const frame=Buffer.alloc(960);
+      for(let j=0;j<480;j++)frame.writeInt16LE(Math.round(6000*Math.sin((480*n+j)*2*Math.PI*180/24000)),j*2);
+      h.tap('20',frame);
+    }
+    h.tap('20',Buffer.alloc(960));
+    emit('transcription.completed',String(i),{audio_start_ms:start,audio_end_ms:start+600,text});
+  }
+  assert.deepEqual(starts,[]);
+  assert.deepEqual(finals,[]);
+  assert.equal(captions.filter(r=>r.emptyFinal).length,4);
+  emit('transcription.completed','unknown',{text:'こんにちは'});
+  assert.deepEqual(finals,['こんにちは']);
+});

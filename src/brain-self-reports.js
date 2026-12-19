@@ -30,7 +30,20 @@ export function supplement(batch,proposal) {
     }
     for(const [kind,predicate,pattern] of rules){
       const value=pattern.exec(text)?.[1];
-      if(value){add(kind,predicate,value);break;}
+      if(value){
+        // A later correction accepted by the model must not be undone by
+        // this literal fallback. Never transfer evidence across speakers.
+        const corrected=proposal.candidates.some(c=>{
+          if(c.subject!==speaker || c.predicate!==predicate || c.transcript_id<=id ||
+             typeof c.value!=='string' || !c.value.trim())return false;
+          const source=batch.new_transcripts.find(t=>t.id===c.transcript_id && t.speaker===speaker);
+          if(!source || typeof c.quote!=='string' || source.text!==c.quote || !c.quote.toLowerCase().includes(c.value.toLowerCase()))return false;
+          return /^(?:nee|nein|korrektur|ich meinte|no|actually|i meant|correction)\b/iu.test(c.quote) ||
+            (predicate!=='hobby' && pattern.test(c.quote));
+        });
+        if(!corrected)add(kind,predicate,value);
+        break;
+      }
     }
   }
 }

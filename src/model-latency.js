@@ -8,7 +8,7 @@ const ms = start => Math.max(1,Math.round(performance.now()-start));
 
 async function measure(route,request,signal) {
   const started=performance.now();
-  const response=await request(route.url,{
+  const response=await (route.request ?? request)(route.url,{
     method:'POST', redirect:'error', signal,
     headers:{'content-type':'application/json',...(route.apiKey && {authorization:'Bearer '+route.apiKey})},
     body:JSON.stringify({model:route.model,messages:[{role:'user',content:prompt}],stream:true,max_tokens:32,
@@ -99,7 +99,7 @@ export class ModelLatency {
           const signal=AbortSignal.any([timeout,job.controller.signal]);
           let result;
           try{result=await measure(route,this.api.fetch,signal);}
-          catch{result={error:timeout.aborted?'Timeout':'Request failed'};}
+          catch(e){result={error:timeout.aborted?'Timeout':Number.isInteger(e?.status)?'HTTP '+e.status:'Request failed'};}
           if(job.running)job.rows.push({model,...result});
         }
       };

@@ -271,3 +271,24 @@ test('a matching approved expression wins over unrelated semantic hits and prese
   const result=await lookup({scope:'g:a',users:['a'],query:'Was heißt Waffel?',limit:1});
   assert.deepEqual(result.memories,[{value:'Waffel = Feierabend',subject:'a',predicate:'slang'}]);
 });
+
+test('approved partners retain their role in semantic search and direct questions without E5',async()=>{
+  for(const enabled of [false,true]){
+    const client={
+      snapshot:async ({scope,users})=>{
+        assert.equal(scope,'g:a');assert.deepEqual(users,['a']);
+        return {nodes:[
+          {kind:'memory',status:'review',subject:'a',predicate:'partner',label:'Private'},
+          {kind:'memory',status:'active',subject:'b',predicate:'partner',label:'Other'},
+          {kind:'memory',status:'active',subject:'a',predicate:'partner',label:'Robin'},
+        ]};
+      },
+      retrieve:async()=>({memories:[]}),
+    };
+    const embedding={enabled,readyForSearch:true,select:async()=>[{index:1,score:.9}]};
+    const get=createBrainRetrieval(client,embedding);
+    const args={scope:'g:a',users:['a'],query:'Mit wem bin ich zusammen?',limit:1};
+    assert.deepEqual((await get(args)).memories,[{subject:'a',predicate:'partner',value:'Robin'}]);
+    if(enabled)assert.equal((await get({...args,query:'Robin'})).memories[0].predicate,'partner');
+  }
+});

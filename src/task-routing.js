@@ -1,3 +1,4 @@
+import {providerLabel} from './conversation-api.js';
 import { expressionPrompt } from './brain-expressions.js';
 import { supplement } from './brain-self-reports.js';
 import {existsSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
@@ -75,7 +76,7 @@ export class TaskRouting {
     const local=provider==='local';
     const spec=local && this.textModels.spec(model);
     const label=local ? spec?.label||'Unavailable local model' :
-      (provider==='9router'?'9Router':'OpenRouter')+' · '+model;
+      providerLabel(provider)+' · '+model;
     let issue='';
     if(local) {
       if(!spec || !this.textModels.installed(spec))issue='Install the selected model or choose another.';

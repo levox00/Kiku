@@ -117,7 +117,7 @@ Open [Discord integrations](DISCORD.md) for channel selection, AI replies, opt-i
 
 **Test latency** runs the current provider's filtered list, including matches beyond the visible rows. Check the count and possible charges. Use **Stop test** to cancel. Studio shows the fastest valid total time, first text and individual failures. Select a result and apply it to the desired tasks separately. [Measurement details](../../docs/STUDIO.md#api-models).
 
-Open **Models → By task** and pick a task before opening **API models** to preselect that task. From the overview all switches start off. Choose 9Router or OpenRouter, search the catalog, and review the draft under **Selected**. **Thinking** shows the controls reported for the selected route. Choose **Auto**, **Off** where available, or **On** to reveal **Strength**. See the [setup and data sharing guide](../../docs/STUDIO.md#api-models).
+Open **Models → By task** and pick a task before opening **API models** to preselect that task. From the overview all switches start off. Choose 9Router, OpenRouter or [OpenCode](../../docs/STUDIO.md#opencode), search the catalog, and review the draft under **Selected**. **Thinking** shows the controls reported for the selected route. Choose **Auto**, **Off** where available, or **On** to reveal **Strength**. See the [setup and data sharing guide](../../docs/STUDIO.md#api-models).
 
 ### Persona prompt
 

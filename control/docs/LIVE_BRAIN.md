@@ -153,3 +153,6 @@ Taken verbatim from the brief; each line is a checkbox in [ROADMAP.md](ROADMAP.m
 - [ ] Local inference and voice communication are not needlessly impacted.
 - [ ] All end-to-end tests passed.
 - [ ] Visible update within 100 ms of a successful save (measure and document the real latency).
+## Reply recovery and partner questions
+
+After repeated dialogue failures Studio can keep one new eligible utterance during the 15-second pause. Recovery rechecks the call, audience, speaker stream and memory scope. A newer eligible utterance replaces the pending one. Ending the call or saying “Kiku, stop” discards it. No failed request is resubmitted and no transcript is ingested twice. In a private call a direct partner question in German or English can retrieve an approved partner entry for that speaker even when E5 is off. Semantic results keep their predicate so the dialogue model can distinguish a partner from the speaker.

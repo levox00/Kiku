@@ -9,6 +9,7 @@ import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import { safeChildEnv } from './safe-child-env.js';
 import { CaptureTimeline } from './asr-timeline.js';
+import { SpeechEvidence } from './speech-evidence.js';
 import { PARAKEET_BACKEND, ParakeetPool } from './parakeet.js';
 import { StreamingVad } from './streaming-vad.js';
 import { NEMOTRON_BACKEND, NEMOTRON_GAP_LIMIT_MS, nemotronArgs, observeNemotronAudio } from './nemotron.js';
@@ -31,6 +32,7 @@ function confirmInterruption(sp, pcm, mono, onInterruption) {
     return;
   }
   hint.last = mono;
+  hint.evidence?.push(pcm);
   for (let offset=0; offset+1<pcm.length; offset+=2) {
     const sample=pcm.readInt16LE(offset);
     hint.energy += sample*sample;
@@ -40,7 +42,7 @@ function confirmInterruption(sp, pcm, mono, onInterruption) {
       hint.quiet = 0;
     } else if ((hint.quiet += 20) >= 100) hint.voiced = 0;
     hint.samples = hint.energy = 0;
-    if (hint.voiced >= 200) {
+    if (hint.voiced >= 200 && !hint.evidence?.noiseOnly()) {
       sp.interruptHint = null;
       try { onInterruption(sp.userId, hint.key); } catch {}
       return;
@@ -204,6 +206,9 @@ export class AsrHub {
     return sp;
   }
   start(sp, cohere = null) {
+    const parakeet = this.backend===PARAKEET_BACKEND ||
+      (!cohere && this.backend==='speech.cpp' && /parakeet/i.test(this.model));
+    sp.evidence = parakeet ? new SpeechEvidence() : null;
     if (this.backend === PARAKEET_BACKEND) {
       try {
         sp.chunkBytes = 80 * BYTES_PER_MS;
@@ -336,6 +341,7 @@ export class AsrHub {
   }
   sendAudio(sp, size) {
     const data = this.take(sp, size);
+    sp.evidence?.push(data);
     if (sp.parakeet) sp.parakeet.write(sp, data);
     else sp.child.stdin.write(data);
     sp.sent += data.length;
@@ -482,11 +488,11 @@ export class AsrHub {
       else segment.text = (text || segment.text).slice(-ASR_MAX_TRANSCRIPT);
     }
     const final = msg.final === true || msg.is_final === true || typeof msg.completed === 'string' || /completed|final/.test(type) || (!!text && /committed|stopped/.test(type));
-    if (!final && text) {
+    if (!final && text && !sp.evidence?.reject(segment.text,segment.startMs,sp.sent/BYTES_PER_MS)) {
       try { this.onCaption?.({userId:sp.userId,streamId:sp.streamId,name:sp.name,itemKey:key,text:segment.text}); } catch {}
     }
     if (final) {
-      if (sp.cohere || sp.nemotron || sp.audio) {
+      if (sp.cohere || sp.nemotron || sp.audio || sp.evidence) {
         if (Number.isFinite(msg.audio_start_ms)) segment.startMs=msg.audio_start_ms;
         if (Number.isFinite(msg.audio_end_ms)) segment.endMs=msg.audio_end_ms;
       }
@@ -515,7 +521,7 @@ export class AsrHub {
       sp.interruptHint.key = key;
       return;
     }
-    sp.interruptHint = {key, start:now, last:now, samples:0, energy:0, voiced:0, quiet:0};
+    sp.interruptHint = {key, evidence:sp.evidence ? new SpeechEvidence(45) : null, start:now, last:now, samples:0, energy:0, voiced:0, quiet:0};
   }
   flush(sp, key = '__legacy__') {
     const segment = sp.utterances.get(key);
@@ -523,7 +529,7 @@ export class AsrHub {
     if (sp.interruptHint?.key === key || sp.interruptHint?.key === undefined) sp.interruptHint = null;
     if (!segment) return;
     const cleaned = segment.text.replace(/\s+/g, ' ').trim().slice(0, ASR_MAX_TRANSCRIPT);
-    const said = /^(?:[\[(](?:noise|barking|dog bark(?:ing)?|hundegebell|bellen|geräusch|silence|music)[\])]|[.?!…\s]+)$/iu.test(cleaned) ? '' : cleaned;
+    const said = sp.evidence?.reject(cleaned,segment.startMs,segment.endMs) || /^(?:[\[(](?:noise|barking|dog bark(?:ing)?|hundegebell|bellen|geräusch|silence|music)[\])]|[.?!…\s]+)$/iu.test(cleaned) ? '' : cleaned;
     const cohere = sp.cohere;
     const wasAwaited = cohere?.awaitedItem === key;
     if (!said && !wasAwaited) {

@@ -30,6 +30,19 @@ export function createBrainRetrieval(client,embedding){
   return async (args,{savedClock=false,savedFacts=false,recentSpeech=[],signal}={})=>{
     signal?.throwIfAborted();
     const request=signal?{...args,signal}:args;
+    // A natural question about a partner rarely contains the partner's
+    // actual name. Resolve it in the authorized snapshot even without E5.
+    const partnerQuestion = /\b(?:mit wem bin ich zusammen|wer ist mein(?:e)? partner(?:in)?|wie hei(?:ßt|sst) mein(?:e)? partner(?:in)?|who am i (?:dating|with)|who(?: is|'s) my (?:partner|spouse))\b/iu.test(args.query);
+    if(partnerQuestion && args.users?.length===1 && args.scope && args.limit!==0){
+      try{
+        const snapshot=await client.snapshot({scope:args.scope,users:args.users,...(signal?{signal}:{})});
+        signal?.throwIfAborted();
+        const matches=candidates(snapshot).filter(n=>n.subject===args.users[0] &&
+          ['partner','partner_name','romantic_partner','spouse'].includes(n.predicate));
+        if(matches.length)return {memories:matches.slice(0,args.limit??10).map(({subject,predicate,label})=>
+          ({subject,predicate,value:label}))};
+      }catch{signal?.throwIfAborted();}
+    }
     if(embedding.enabled&&args.users?.length){
       if(!embedding.readyForSearch){
         // Serve the scoped keyword lookup while the embedding worker starts.
@@ -60,7 +73,7 @@ export function createBrainRetrieval(client,embedding){
               const {label,subject,predicate}=nodes[index];
               const score=hits.get(index)?.score;
               return {value:label,...(score!=null?{score}:{}),...(subject?{subject}:{}),
-                ...(['slang','inside_joke'].includes(predicate)?{predicate}:{})};
+                ...(typeof predicate==='string' && /^[a-z][a-z0-9_]{0,63}$/i.test(predicate)?{predicate}:{})};
             });
             let directReply;
             if((savedClock||savedFacts)&&args.users.length===1&&snapshot.has_more===false&&eligible.length<=50){
