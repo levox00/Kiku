@@ -105,7 +105,7 @@ To free up GPU memory for other tasks, save a [Fish Audio, ElevenLabs or OpenRou
 
 Open **Models → [Compare setups](docs/STUDIO.md#compare-setups)** to compare up to three local setups and see how much GPU memory each would need. **Use next call** saves all three Cascade choices together.
 
-In a private Nerve call, Kiku can [continue after a short “mhm”](control/docs/PIPELINES.md#short-listener-responses) without generating another reply.
+During a spoken explanation Kiku can [pause and continue from the next audio frame](control/docs/PIPELINES.md#short-listener-responses) after a brief “mhm”, “I see” or “ah, okay”. This works with Parakeet in private and group calls, and with native Nemotron in private calls. Questions and corrections still take the floor.
 
 [Research plan for a single full-duplex model (German)](docs/KIKU-FULL-DUPLEX-PLAN.md) · Proposed design for voice, Studio controls, Discord and Brain.
 

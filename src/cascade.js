@@ -11,8 +11,8 @@ import { GestureFilter, gesturePrompt } from './avatar-drive.js';
 // Design rules from docs/ARCHITECTURE.md:
 // - Nothing here runs on the audio path. The ASR hub calls onTranscript
 //   fire-and-forget; every failure is caught and only disables the cascade.
-// - Speech starts silence output immediately. Only a verified short listener
-//   response during private native streaming can resume an in-flight turn.
+// - A confirmed speech start can pause playout while a short, matching
+//   recognizer result establishes whether to resume or replace the reply.
 // - Every queue is bounded and drops the oldest entry under pressure.
 // - One turn at a time globally (single voice output), FIFO per speaker.
 import { pcmWav } from './speech-worker.js';
@@ -36,10 +36,17 @@ const RESUMED_COHERE_QUIET_MS = 900;
 const MAX_LISTENING_PAUSE_MS = 1600;
 const LISTENER_SOUND = /^(?:m{1,2}[ -]?hm{1,2}|uh[ -]?huh)[.!]?$/iu;
 
+// Deliberately exclude yes/no, bare "okay", question marks and any extra
+// words. "Ah okay, but ..." must interrupt even when its opening sounds casual.
+const acknowledgement = /^(?:ach ?so|a+ha|(?:ah|oh)[, ]+ok(?:ay)?|verstehe|i see|oh i see)[.!…]?$/iu;
+const briefLaugh = /^(?:ha[.!…]?|\[(?:laughter|laughs|lachen)\]|\((?:laughter|laughs|lachen)\))$/iu;
+const laughter = text => briefLaugh.test(text) || laughOnly(text);
+const listenerReaction = text => LISTENER_SOUND.test(text) || acknowledgement.test(text) || laughter(text);
+
 function shortListenerSound(text, key) {
   // Use native sample offsets, not packet receive time. Do not treat answers
   // like "yes" or "ja", questions, or the start of a correction as assent.
-  if (!LISTENER_SOUND.test(text) || typeof key !== 'string' || !/^\d{1,15}:\d{1,15}$/.test(key)) return false;
+  if (!listenerReaction(text) || typeof key !== 'string' || !/^\d{1,15}:\d{1,15}$/.test(key)) return false;
   const [start, end] = key.split(':').map(Number);
   return end > start && end - start <= 650;
 }
@@ -478,6 +485,7 @@ export class Cascade {
     this.sessionId = '';
     this.clearPausedReply();
     this.cancel('call ended');
+    this.playoutTail = null;
     this.latestTiming = this.replyNotice = null;
     this.cancelDialogDraft();
     this.cancelDialogPrefill();
@@ -508,32 +516,43 @@ export class Cascade {
       (t.firstPlayoutAt===null ? !!this.active || now-t.finishedAt<800 : now-t.firstPlayoutAt<1600);
   }
 
-  onSpeechStart(userId = '') {
+  onSpeechStart(userId = '', event) {
     const id = String(userId);
     // A group remark might be meant for a different listener. Let the
     // address filter decide before aborting an as-yet inaudible API reply.
+    if (this.listeningPause) { this.cancel('overlapping speech'); return; }
     if (this.slowGroupReply()) return;
     if (this.group && this.active?.timing?.firstTtsAt === null && this.active.hostedReply) return;
-    if (this.pauseForListener(id)) return;
+    if (this.pauseForListener(id,event)) return;
     this.cancelDialogDraft();
     this.rememberUnheardFragment(id);
     if (this.active || this.enabled) this.cancel(`speech from ${id.slice(0, 20)}`);
     this.prepareHistoryDuringSpeech(id);
   }
 
-  pauseForListener(id) {
-    const turn = this.active;
-    if (!this.pausePlayback || !this.onBargeIn || this.listeningPause || !turn?.segment.nativeStream ||
-        !turn.segment.streamId || !Number.isSafeInteger(turn.segment.seq) ||
-        turn.timing.firstPlayoutAt === null || turn.failed || turn.controller.signal.aborted ||
-        !this.sessionId || this.group || this.ownerId !== id || turn.segment.userId !== id ||
-        turn.audienceKey !== id || !turn.scope || turn.reply.includes('?') ||
+  // While text is pending a confirmed sound can mute playback, but it
+  // cannot decide whether to discard the reply. A finalized, matching item
+  // is the only way to resume. Never keep raw input in the buffered tail.
+  pauseForListener(id, event) {
+    const turn = this.active ?? (event && this.playoutTail);
+    if (!this.pausePlayback || !this.onBargeIn || this.listeningPause || !turn ||
+        turn.timing !== this.latestTiming || turn.timing.phase === 'interrupted' ||
+        turn.failed || turn.controller?.signal.aborted || !this.sessionId || !turn.scope ||
         !this.enabled || !this.sameAudience(turn)) return false;
+    const tail = turn !== this.active;
+    if (event) {
+      if (event.userId !== id || !event.streamId || !this.audienceList().some(p=>p.id===id) ||
+          (!this.group && (id !== this.ownerId || id !== turn.segment.userId)) ||
+          (turn.segment.userId === id && turn.segment.streamId !== event.streamId)) return false;
+    } else if (!turn.segment.nativeStream || !turn.segment.streamId || !Number.isSafeInteger(turn.segment.seq) ||
+        turn.timing.firstPlayoutAt === null || this.group || this.ownerId !== id ||
+        turn.segment.userId !== id || turn.audienceKey !== id || turn.reply.includes('?')) return false;
     try {
       const identity = this.draftIdentity();
-      const resume = this.pausePlayback();
+      const resume = this.pausePlayback(event && {userId:id, streamId:event.streamId, tail});
       if (typeof resume !== 'function') return false;
-      const hold = this.listeningPause = {turn, identity, resume, started:this.now(), ...Promise.withResolvers()};
+      const hold = this.listeningPause = {turn, userId:id, event, tail, identity, resume,
+        started:this.now(), ...Promise.withResolvers()};
       hold.timer = setTimeout(() => {
         if (this.listeningPause === hold) this.cancel('listener timeout');
       }, MAX_LISTENING_PAUSE_MS);
@@ -550,19 +569,38 @@ export class Cascade {
     hold.resolve();
   }
 
+  onDiscarded(parakeet) {
+    // Rejected audio has no transcript, sequence number, tool or memory event.
+    const hold=this.listeningPause;
+    if (!parakeet?.event || hold?.event !== parakeet.event) return;
+    if (!this.resumeForListener({parakeet},hold.userId,'')) this.cancel('unverified interruption');
+  }
+
   resumeForListener(segment, userId, text) {
-    const {turn, identity, resume, started} = this.listeningPause;
+    const {turn, identity, resume, started, event, tail} = this.listeningPause;
     const previous = turn.segment;
     try {
-      if (this.active !== turn || turn.failed || turn.controller.signal.aborted ||
+      if ((tail ? this.active || this.playoutTail !== turn : this.active !== turn) ||
+          turn.timing !== this.latestTiming || turn.failed || turn.controller?.signal.aborted ||
           this.now() - started > MAX_LISTENING_PAUSE_MS || !this.enabled ||
-          !segment.nativeStream || segment.followingSpeech || previous.userId !== userId ||
+          segment.followingSpeech || !this.sameAudience(turn) ||
+          turn.scope !== String(this.scopeFor(previous.userId) ?? '') ||
+          identity !== this.draftIdentity() || (previous.isCurrent && !previous.isCurrent()) ||
+          (segment.isCurrent && !segment.isCurrent())) return false;
+      if (event) {
+        if (segment.parakeet?.event !== event || !segment.parakeet.short || event.userId !== userId) return false;
+        // A verbal acknowledgement is feedback only on an audible statement.
+        // An answer to a question or a correction always gets a new turn.
+        if (text && event.streamId !== segment.streamId) return false;
+        const question=tail ? turn.question : turn.reply.includes('?');
+        if (text && !laughter(text) && (turn.timing.firstPlayoutAt === null ||
+            question || !listenerReaction(text))) return false;
+      } else if (!segment.nativeStream || previous.userId !== userId ||
           previous.streamId !== segment.streamId || segment.seq !== (turn.listenerSeq ?? previous.seq) + 1 ||
-          !shortListenerSound(text, segment.asrDraftKey) || turn.reply.includes('?') ||
-          !this.sameAudience(turn) || turn.scope !== String(this.scopeFor(userId) ?? '') ||
-          identity !== this.draftIdentity() || !resume()) return false;
+          !shortListenerSound(text, segment.asrDraftKey) || turn.reply.includes('?')) return false;
+      if (!resume()) return false;
     } catch { return false; }
-    turn.listenerSeq = segment.seq;
+    if (!event) turn.listenerSeq = segment.seq;
     this.finishListeningPause();
     return true;
   }
@@ -632,6 +670,7 @@ export class Cascade {
 
   cancel(reason = 'cancelled') {
     this.finishListeningPause();
+    this.playoutTail = null;
     const turn = this.active;
     if (!turn) {
       // Generation can finish while the output queue still has audible frames.
@@ -721,14 +760,23 @@ export class Cascade {
     const transcriptAt = this.now();
     const userId = String(segment.userId ?? segment.user_id ?? '');
     const text = clean(segment.text ?? segment.transcript);
+    // A very short final can beat the 200 ms interruption detector.
+    if (!this.listeningPause && segment.parakeet?.short && segment.parakeet.event &&
+        listenerReaction(text) && this.latestTiming?.firstPlayoutAt != null) {
+      this.pauseForListener(userId,segment.parakeet.event);
+    }
+    const heldByCaller = this.listeningPause?.userId === userId;
     if (this.listeningPause) {
       if (this.resumeForListener(segment, userId, text)) {
-        this.ingest(segment, text);
+        if (!laughter(text)) this.ingest(segment, text);
+        segment.trace?.('listen-only');
         return {queued:false, resumed:true};
       }
+      this.rememberUnheardFragment(userId);
       this.cancel('barge-in');
     }
-    if(this.sessionId.startsWith('discord:') && laughOnly(text)){
+    if ((this.sessionId.startsWith('discord:') && laughOnly(text)) ||
+        (segment.parakeet?.short && laughter(text) && this.active)) {
       this.cancelDialogDraft();
       segment.trace?.('listen-only');
       return {queued:false,reason:'listening'};
@@ -753,7 +801,7 @@ export class Cascade {
       const bot=(this.assistantName(userId)||'Kiku').toLowerCase();
       const addressed=normalized.startsWith(bot+' ');
       const action=addressed?normalized.slice(bot.length+1):normalized;
-      if((addressed || (!segment.listenOnly && (!this.group || slow))) && /^(?:bitte |please )?(?:stopp?|halt|cancel|abbrechen|sei still|hör auf|be quiet|stop talking)(?: bitte| please)?$/u.test(action)){
+      if((addressed || (!segment.listenOnly && (!this.group || slow || heldByCaller))) && /^(?:bitte |please )?(?:stopp?|halt|cancel|abbrechen|sei still|hör auf|be quiet|stop talking)(?: bitte| please)?$/u.test(action)){
         this.cancelAll();
         return {queued:false,reason:'stopped'};
       }
@@ -835,6 +883,7 @@ export class Cascade {
     timing.turnId = turn.id;
     timing.recovering=timing.turnStartAt-this.groupInterruptedAt<2500;
     this.groupInterruptedAt=-Infinity;
+    this.playoutTail = null;
     this.latestTiming = timing;
     this.active = turn;
     const run = this.runTurn(turn, value)
@@ -854,6 +903,13 @@ export class Cascade {
         this.running.delete(run);
         if (this.active === turn) {
           this.active = null;
+          // A complete TTS result can still have frames in the live queue.
+          // LiveCalls verifies the queue is nonempty before pausing this tail.
+          if (!turn.failed && !turn.controller.signal.aborted && turn.playoutMarkerRegistered && !turn.callQuestion) {
+            const {userId,streamId}=turn.segment;
+            this.playoutTail={timing,segment:{userId,streamId},scope:turn.scope,
+              audienceKey:turn.audienceKey,question:turn.reply.includes('?')};
+          }
           const next=turn.followUp;
           if(next && !turn.controller.signal.aborted && this.enabled && !this.dead &&
               this.now()-next.transcriptAt<12000 && this.sameAudience(turn) &&

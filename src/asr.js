@@ -44,7 +44,8 @@ function confirmInterruption(sp, pcm, mono, onInterruption) {
     hint.samples = hint.energy = 0;
     if (hint.voiced >= 200 && !hint.evidence?.noiseOnly()) {
       sp.interruptHint = null;
-      try { onInterruption(sp.userId, hint.key); } catch {}
+      if (hint.event) hint.event.confirmed = true;
+      try { onInterruption(sp.userId, hint.key, hint.event); } catch {}
       return;
     }
   }
@@ -59,9 +60,9 @@ function candidateKey(start, end) {
 }
 
 export class AsrHub {
-  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', language = 'en', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCaption = null, onCandidate = null, onSpeechStart = null, onInterruption = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
+  constructor({ exe, reduxExe = join(process.cwd(),'vendor','transcribe-redux','kiku-redux-asr.exe'), model = 'parakeet-tdt-0.6b-v3:q8_0', device = 'cpu', language = 'en', vad = 'silero-vad', earlyVad = null, fastEndpoint = false, captureTurnAudio = () => false, continuationVadFor = null, cohereFor = null, store, scopeFor = () => '', enabled = () => false, onFinal = null, onCaption = null, onCandidate = null, onSpeechStart = null, onInterruption = null, onDiscarded = null, spawnImpl = spawn, log = console.log, ringMs = ASR_RING_MS, chunkMs, flushAfterMs = 120, maxSpeakers = 8, idleTimeoutMs = 120000, stopTimeoutMs = 3000 } = {}) {
     this.language = language;
-    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCaption, onCandidate, onSpeechStart, onInterruption, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
+    Object.assign(this, { exe, reduxExe, backend:'speech.cpp', model, device, vad, earlyVad, fastEndpoint, captureTurnAudio, continuationVadFor, cohereFor, store, scopeFor, setting: enabled, onFinal, onCaption, onCandidate, onSpeechStart, onInterruption, onDiscarded, spawnImpl, log, ringBytes: ringMs * BYTES_PER_MS, chunkMs, flushAfterMs, maxSpeakers, idleTimeoutMs, stopTimeoutMs });
     this.speakers = new Map();
     this.closed = false;
     this.paused = false;
@@ -517,11 +518,25 @@ export class AsrHub {
       return;
     }
     const now = performance.now();
+    // The early detector and the recognizer can report the same onset.
+    // Bind both to one object, even if the early hint was already confirmed.
+    let event;
+    if (sp.evidence) {
+      const item = sp.utterances.get(key);
+      const early = sp.earlyInterruption;
+      const match = item && early && now - early.at < 900;
+      event = item?.interruption ?? (match ? early : {userId:sp.userId,streamId:sp.streamId,at:now});
+      sp.earlyInterruption = item ? null : event;
+      if (item) {
+        item.interruption = event;
+        if (event.confirmed) return;
+      }
+    }
     if (sp.interruptHint && sp.interruptHint.key === undefined && key !== undefined) {
       sp.interruptHint.key = key;
       return;
     }
-    sp.interruptHint = {key, evidence:sp.evidence ? new SpeechEvidence(45) : null, start:now, last:now, samples:0, energy:0, voiced:0, quiet:0};
+    sp.interruptHint = {key, event, evidence:sp.evidence ? new SpeechEvidence(45) : null, start:now, last:now, samples:0, energy:0, voiced:0, quiet:0};
   }
   flush(sp, key = '__legacy__') {
     const segment = sp.utterances.get(key);
@@ -532,7 +547,20 @@ export class AsrHub {
     const said = sp.evidence?.reject(cleaned,segment.startMs,segment.endMs) || /^(?:[\[(](?:noise|barking|dog bark(?:ing)?|hundegebell|bellen|geräusch|silence|music)[\])]|[.?!…\s]+)$/iu.test(cleaned) ? '' : cleaned;
     const cohere = sp.cohere;
     const wasAwaited = cohere?.awaitedItem === key;
+    // Use sample offsets and active frames, never network or decoder time,
+    // to distinguish a short interjection from sustained speech with pauses.
+    let parakeet;
+    if (sp.evidence) {
+      const {startMs:start,endMs:end}=segment;
+      const bounded=Number.isFinite(start) && Number.isFinite(end) && start>=0 &&
+        end>start && end-start<=1400 && end<=sp.sent/BYTES_PER_MS && !sp.dropped;
+      const voiced=bounded ? sp.evidence.voiced(start,end).length*20 : 0;
+      parakeet={event:segment.interruption,short:bounded && voiced>0 && voiced<=900 && !sp.utterances.size};
+    }
     if (!said && !wasAwaited) {
+      if (parakeet?.event) {
+        try { this.onDiscarded?.(parakeet); } catch {}
+      }
       try { this.onCaption?.({userId:sp.userId,streamId:sp.streamId,itemKey:key,emptyFinal:true}); } catch {}
       return;
     }
@@ -574,6 +602,7 @@ export class AsrHub {
         timeQuality:times?.quality ?? 'finalized_only', audioEndToTranscriptMs,
         streamId:sp.streamId, itemKey:key, continuationProfile:sp.continuationProfile,
         ...(key!=='__legacy__' ? {moderationId:`${sp.streamId}:${key}`} : {}),
+        ...(parakeet ? {parakeet} : {}),
         ...(cohere ? {asrItemId:key,asrAudioDurationMs,followingSpeech} : {}),
         ...(cohere?.draft || sp.nemotron ? {asrDraftKey:candidateKey(segment.startMs,segment.endMs)} : {}),
         ...(sp.nemotron ? {nativeStream:true} : {}),

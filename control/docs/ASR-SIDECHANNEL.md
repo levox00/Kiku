@@ -282,4 +282,6 @@ Open questions for the user:
 
 ## Parakeet noise checks
 
+For [short listener responses](PIPELINES.md#short-listener-responses), Studio ties each confirmed onset to its recognizer item and microphone stream. A matching rejected final can release the exact paused queue without creating an empty transcript. A late rejected final from a different item cannot resume playback. Kiku keeps the existing 1.6-second deadline and discards an unconfirmed pause.
+
 Studio checks the early interruption hint and the recognizer result separately. Each Parakeet stream keeps a bounded history of 20 ms features aligned with the audio sent to that worker. The early check uses only newly captured samples. Stable low-frequency tones, sustained noise bursts and stationary ringing can fail the acoustic check. Isolated short hesitation transcripts are filtered separately. A rejected final clears the partial caption without passing a turn to dialogue, moderation, tools or memory. An unavailable or expired time range is insufficient to reject a word on acoustic grounds. This heuristic does not identify a language. It can miss variable coughs or discard sustained vocal sounds.

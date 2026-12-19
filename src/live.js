@@ -154,7 +154,7 @@ export class LiveCalls {
     // Reject the old stream before any tool, trace, memory or dialogue hook.
     if(segment.streamId && this.asr?.speakers && (!session || session.closed ||
       this.asr.speakers.get(segment.userId)?.streamId!==segment.streamId)){
-      if (this.cascade?.listeningPause?.turn.segment.userId===segment.userId)
+      if (this.cascade?.listeningPause?.userId===segment.userId)
         this.cascade.cancel('listener stream changed');
       return;
     }
@@ -246,17 +246,19 @@ export class LiveCalls {
   }
   // The audio clock keeps producing silence while the caller has the floor.
   // A replaced microphone, queue, session or permission cannot release audio.
-  pauseCascadeOutput(){
+  pauseCascadeOutput(event){
     const s=this.lease.current;
-    if(!s||s.closed||s.setupPending||s.group||s.pipeline!=='cascade')return null;
-    const mic=s.mics.get(s.owner),speaker=this.asr?.speakers?.get(s.owner),output=s.output;
-    if(!mic||!speaker||!this.asr.enabled||!this.canListen(s.owner))return null;
+    if(!s||s.closed||s.setupPending||s.modelPaused||(!event&&s.group)||s.pipeline!=='cascade')return null;
+    const id=event?.userId??s.owner;
+    const mic=s.mics.get(id),speaker=this.asr?.speakers?.get(id),output=s.output;
+    if(!mic||!speaker||speaker.dead||!this.asr.enabled||!this.canListen(id)||
+       (event && (event.streamId!==speaker.streamId || (event.tail && !output?.buffer.length))))return null;
     const streamId=speaker.streamId;
     const resume=output?.pause?.();
     if(!resume)return null;
-    return ()=>this.lease.current===s&&!s.closed&&s.output===output&&s.mics.get(s.owner)===mic&&
-      this.asr.enabled&&this.asr.speakers.get(s.owner)===speaker&&speaker.streamId===streamId&&
-      this.canListen(s.owner)&&resume();
+    return ()=>this.lease.current===s&&!s.closed&&!s.modelPaused&&s.output===output&&s.mics.get(id)===mic&&
+      this.asr.enabled&&!speaker.dead&&this.asr.speakers.get(id)===speaker&&speaker.streamId===streamId&&
+      this.canListen(id)&&resume();
   }
   // Barge-in: drop frames that are already buffered for playback.
   clearCascadeOutput(){

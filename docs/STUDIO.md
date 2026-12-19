@@ -216,10 +216,7 @@ Other recognizers can still run the usual Cascade. Brain has its own
 [setup](../control/docs/MODELS.md#kiku-nerve-and-upgrades).
 [How the prototype was timed](BENCHMARKS.md#nerve-pause-prediction)
 
-During a private Nerve call, a short “mhm” or “uh-huh” can let Kiku
-continue an audible reply from the next frame. A correction like “mhm,
-but I meant the other one” interrupts it. This requires a final transcript
-from native Nemotron. [When playback resumes](../control/docs/PIPELINES.md#short-listener-responses)
+Kiku can continue a spoken explanation after a brief “mhm”, “I see” or “ah, okay”. With Parakeet, this works in local and Discord calls, including groups. Native Nemotron supports it in private calls. A correction like “mhm, but I meant the other one” still interrupts. [When playback resumes](../control/docs/PIPELINES.md#short-listener-responses)
 
 In **Voices**, use the built-in Voice Design, save a new description or
 select **Reference audio** and import an authorized 1–30 second clip up to 20 MiB.
@@ -555,7 +552,7 @@ In Discord Cascade calls, each speaker has a separate Discord subscription, deco
 
 [Group replies](../control/docs/AUTONOMY.md#conversation) considers actual playback, recent speakers and names. The same rules apply to local and remote Cascade dialogue models. In channel debugging, `address-bot`, `address-followup` and `address-room` indicate possible responses. `address-other`, `address-listen` and `address-unclear` indicate listening. `brain-private` means the current listeners lack access to a private memory. Kiku keeps the full audience check.
 
-With Parakeet, the speech indicator can light up before a reply is interrupted. After a detector onset, Studio waits for about 200 ms of audible input on that microphone. A short recognized word still reaches the normal turn handler. A pending group API response can survive an aside that the group filter marks as listening only. This reduces interruptions from short sounds. Sustained noise and sounds recognized as words can still interrupt.
+With Parakeet, the speech indicator can light up before a reply is interrupted. After a detector onset, Studio waits for about 200 ms of audible input on that microphone. Playback can pause while Kiku waits for a final transcript. A short recognized answer like “yes” still reaches the normal turn handler. A pending group API response can survive an aside that the group filter marks as listening only. This reduces interruptions from short sounds. Sustained noise and sounds recognized as words can still interrupt.
 
 If Brain builder reports **HTTP 429**, the provider has limited requests. Check quota and retry availability or choose another provider between calls. No automatic provider change occurs. Consented transcripts and reviewed memories are separate. A failed batch can be pending or suspended after repeated failures. Private hosted batches identify one speaker only. A mention of another person cannot create a verified relationship across profiles.
 

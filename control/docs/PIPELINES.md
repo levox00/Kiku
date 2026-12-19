@@ -18,11 +18,16 @@ Audio capture continues during playback. A bounded two-chunk output buffer allow
 
 ### Short listener responses
 
-In a private, one-person Cascade call with native Nemotron, Kiku silences playback when the caller starts speaking. If a reply is still being generated and has already reached playout, Kiku can pause the existing queue. A final “mhm”, “mm-hmm” or “uh-huh” lasting up to 650 ms can resume it at the next frame. Partial transcripts cannot restart playback. Kiku skips a second dialogue response and Brain lookup for that sound. Existing consent rules for transcript storage still apply.
+In Cascade, a listener can briefly acknowledge an explanation without requesting a second answer. Examples include “mhm”, “uh-huh”, “I see”, “ah, okay”, “ach so” and “verstehe”. Kiku can also recognize brief laughter. The check matches a whole utterance and runs locally. No classifier request is sent to a provider.
 
-A correction such as “mhm, but I meant the other one” interrupts the reply. A reply containing a question mark, a group session, changed permissions, a different listener or a missing final prevents resumption. Kiku discards a paused reply after 1.6 seconds without confirmation. These limits apply only while someone interrupts playback. They add no wait to a normal turn.
+- **Parakeet** can pause the playback queue in a private or group call, including the last buffered frames. The original turn can survive a rejected noise burst while a model is still generating. A confirmed onset pauses playback after about 200 ms of audible input. Shorter finals can arrive before that threshold. Kiku checks at most 900 ms of active audio within a 1.4-second region, allowing for recognizer padding.
+- **Native Nemotron** can resume an active, audible explanation in a private call when the final segment lasts up to 650 ms. Partial transcripts cannot restart playback.
 
-The checks use simulated English and German transcripts, a controlled synthesis stream and the live playback queue. Real microphone recognition and Discord playback timing have not been measured for this behavior.
+For verbal feedback, Kiku must already be speaking and its reply must contain no question mark. Bare “yes”, “no” or “okay”, a question and a correction like “I see, but wait” continue through normal turn handling. An addressed “Kiku, stop” clears the reply. Usual Discord addressing, moderation, tool and transcript consent rules still apply. The pause protects conversation playback and generation. Tool requests have their own interruption rules.
+
+A changed audience, microphone, permission or voice, a second confirmed interruption or a missing final prevents resumption. A pause expires after 1.6 seconds. This adds no delay to turns without interruptions.
+
+The Windows Studio host was exercised with synthesized German clips, Parakeet Ultra, local Piper playback and a fixed test reply. “Ah, okay”, “Verstehe” and a short laugh continued the original reply. “Ach so” was transcribed as a name in one sample and still interrupted. Group checks used simulated speakers and the actual playback queue. No live Discord call or physical microphone was used.
 
 The [component replay](../../docs/BENCHMARKS.md#studio-component-replay) used synthetic speech and a test memory. It measured local audio delivery. The [live Brain guide](LIVE_BRAIN.md) describes the separate memory service.
 

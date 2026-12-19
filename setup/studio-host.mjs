@@ -395,7 +395,7 @@ const cascade=new Cascade({
   play:(pcm,meta)=>live?.playCascade?.(pcm,meta),
   finishPlayback:()=>live?.finishCascadeOutput(),
   onBargeIn:()=>live?.clearCascadeOutput?.(),
-  pausePlayback:()=>live?.pauseCascadeOutput?.(),
+  pausePlayback:opts=>live?.pauseCascadeOutput?.(opts),
   log:console.log,
 });
 // The dialog adapter retained its own copy. Workers do not need API credentials.
@@ -411,9 +411,10 @@ const asrHub=new AsrHub({exe:speechExe,language:()=>power.languageMode,continuat
   onSpeechStart:(userId,itemKey)=>{
     captions.input({userId,itemKey,streamId:asrHub.speakers.get(userId)?.streamId},true);
   },
-  onInterruption:userId=>{
+  onDiscarded:event=>cascade.onDiscarded(event),
+  onInterruption:(userId,_key,event)=>{
     if(!live?.lease.current?.local){integrations.autonomy.interrupt();integrations.tools.interrupt();integrationDialog.interrupt();}
-    cascade.onSpeechStart(userId);
+    cascade.onSpeechStart(userId,event);
   },log:console.log});
 const duplexBrainContext=async({guildId:g,ownerId,participants})=>{
   const users=participants.map(p=>String(p.id));
