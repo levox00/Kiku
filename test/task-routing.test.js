@@ -315,7 +315,7 @@ test('a successful empty extraction recovers only explicit new self-reports for 
     .map((text,i)=>({text,speaker:'owner',id:i+2}));
   const reply=await extract();
   const {candidates}=JSON.parse(reply.choices[0].message.content);
-  assert.deepEqual(candidates.map(c=>c.value),['Alex','grün','painting']);
+  assert.deepEqual(candidates.map(c=>c.value),['grün','painting']);
   for(const c of candidates){
     assert.equal(c.quote,batch.new_transcripts[c.transcript_id-2].text);
     assert.equal(c.subject,'owner');

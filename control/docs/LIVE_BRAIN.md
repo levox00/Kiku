@@ -153,6 +153,13 @@ Taken verbatim from the brief; each line is a checkbox in [ROADMAP.md](ROADMAP.m
 - [ ] Local inference and voice communication are not needlessly impacted.
 - [ ] All end-to-end tests passed.
 - [ ] Visible update within 100 ms of a successful save (measure and document the real latency).
+
+## Suggestions from conversation
+
+After a successful extraction, Studio checks complete first-person statements and explicit expressions in the new transcripts. “Mira and I are a couple” can yield a review item for the speaker with the literal partner name. An introduction in a group supplies a temporary label. Neither operation grants access to another person's memories or maps the name to an account.
+
+A later correction or denial from that speaker can suppress the older proposal in the same batch. A separate “just kidding” must immediately follow a recognized statement from the same speaker within eight seconds and have reliable timestamps. These rules cannot revise earlier approved memories. Each new suggestion retains its own original evidence. Check **Review suggestion** before approving it for later recall.
+
 ## Reply recovery and partner questions
 
 After repeated dialogue failures Studio can keep one new eligible utterance during the 15-second pause. Recovery rechecks the call, audience, speaker stream and memory scope. A newer eligible utterance replaces the pending one. Ending the call or saying “Kiku, stop” discards it. No failed request is resubmitted and no transcript is ingested twice. In a private call a direct partner question in German or English can retrieve an approved partner entry for that speaker even when E5 is off. Semantic results keep their predicate so the dialogue model can distinguish a partner from the speaker.

@@ -7,6 +7,16 @@ with 12 GB of VRAM. Treat results as observations for the configurations below.
 The replay runs measured local audio delivery. Game frame times and live
 Discord network latency were outside the measurement.
 
+## Brain and conversation replay
+
+Run `node setup/evaluate-brain-conversations.mjs --check` from the source checkout. The offline suite exercises the actual transcript supplement and Cascade prompt assembly. It varies names, vocabulary, cities, speakers, timing and interjections across 21 targeted cases with 16 variants each. The same script passed 128 of 336 checks against v0.63.0 and 336 of 336 against v0.64.0. These cases deliberately target known gaps. They measure extracted suggestions and available context. They cannot establish how often a model gives a correct spoken answer.
+
+The script also simulates ranking delays. With a 1,200 ms delay, v0.64.0 switched to the scoped keyword lookup after approximately 350 ms. A private partner question with no matching partner note required one snapshot instead of two. In a separate warm CPU test using the local E5 ONNX worker and 66 synthetic in-memory notes, both versions ranked the requested definition first on all 48 queries. The median for just that lookup fell from 4.05 ms to 0.03 ms. This excludes storage, speech processing and model generation.
+
+Run `node setup/simulate-calls.mjs --participants 10 --calls 30 --turns 100` for the separate group replay. Of 3,000 scripted turns, 300 deliberately interrupted a reply and 300 simulated service errors. The test recorded 150 rejoins and no incorrect scopes or stale playback.
+
+An isolated Windows Studio host ran seven synthesized German clips through Parakeet Ultra, the real Brain service and Piper. The microphone and output used test pipes. The provider returned a fixed reply and an empty extraction. All seven clips produced audio. The Brain graph included the partner name, a slang definition and the corrected color for review. The date in “seit Mai” was misheard and omitted. A test definition became searchable after approval. An additional unauthorized listener caused a refusal. These checks used no live Discord call, personal profile or external model.
+
 ## Nerve pause prediction
 
 A controlled local replay compared two pause policies on six paired English

@@ -1,3 +1,4 @@
+import { asksAboutSelf, recentContext } from './conversation-context.js';
 import { CallNames } from './call-names.js';
 import { callQuestion, callAnswer, liveCallQuestion, liveCallAnswer } from './call-questions.js';
 import { languageDirective } from './brain.js';
@@ -312,7 +313,9 @@ function memoryLines(result, limit, listeners, userId, personal, tag) {
   const rows = Array.isArray(result) ? result
     : Array.isArray(result?.memories) ? result.memories
       : Array.isArray(result?.data) ? result.data : [];
-  const lines = rows.slice(0, limit).map((row) => {
+  const personalGroup = personal && listeners.length>1;
+  const lines = rows.filter(row=>(!row?.status || row.status==='active') &&
+    (!personalGroup || String(row?.subject)===userId)).slice(0, limit).map((row) => {
     if (typeof row === 'string') return clean(row);
     const expression=['slang','inside_joke'].includes(row?.predicate);
     const partner=['partner','partner_name','romantic_partner','spouse'].includes(row?.predicate);
@@ -331,7 +334,6 @@ function memoryLines(result, limit, listeners, userId, personal, tag) {
 
 // Ignore case, whitespace and final punctuation. Keep numbers, signs and inner punctuation.
 const replyKey = value => clean(value).normalize('NFC').toLowerCase().replace(/[.!?…]+$/u, '').trim();
-const personalPreference = text => /\b(?:was mag ich|was (?:esse|trinke|spiele|höre|mache) ich (?:gerne?|lieber|am liebsten)|was (?:ist|sind) mein\p{L}* (?:lieblings\p{L}+|vorlieben)|what do i (?:like|prefer|enjoy)|what(?:'s| is| are) my favou?rite)\b/iu.test(text);
 const stockReply = key => /^(?:(?:sorry[, ]+)?i (?:don['’]?t know|do not know)|i['’]?m not sure|keine ahnung|(?:das )?weiß ich nicht|ich weiß (?:es |das )?nicht)$/iu.test(key);
 const speakerLabel = value => clean(value).replace(/[\p{Cc}\p{Cf}<>:]/gu,' ').trim().slice(0,64);
 const substantive = key => stockReply(key) || key.length >= 16 && key.split(/\s+/u).length >= 4 && !/\d/u.test(key);
@@ -413,6 +415,7 @@ export class Cascade {
     this.onCallQuestion = onCallQuestion;
     this.replyOwners = new WeakMap();
     this.speechOwners = new WeakMap();
+    this.historySources = new WeakMap();
     this.speakers = new Map();
     this.active = null;
     this.running = new Set();
@@ -735,6 +738,7 @@ export class Cascade {
     this.cancelDialogPrefill();
     this.prefilledHistory = null;
     this.unheardFragment = null;
+    if (this.active) this.active.followUp=null;
     this.cancel('cancelled');
     for (const speaker of this.speakers.values()) speaker.queue.clear();
   }
@@ -801,6 +805,23 @@ export class Cascade {
       const bot=(this.assistantName(userId)||'Kiku').toLowerCase();
       const addressed=normalized.startsWith(bot+' ');
       const action=addressed?normalized.slice(bot.length+1):normalized;
+      // A caller can retract their own pending question. Do not speak over
+      // another caller or discard that caller's still-valid queued question.
+      const turn=this.active;
+      if (turn && heard && (addressed || !segment.listenOnly) && this.sameAudience(turn) &&
+          /^(?:bitte |please )?(?:vergiss meine frage|meine frage hat sich erledigt|hat sich erledigt|never ?mind|forget my question|ignore my question)(?: bitte| please)?$/u.test(action)) {
+        heard.withdrawn=true;
+        if (turn.followUp?.userId===userId) {
+          turn.followUp.heard.withdrawn=true;
+          turn.followUp=null;
+        } else if (turn.segment.userId===userId && !turn.controller.signal.aborted) {
+          if (turn.segment.heard) turn.segment.heard.withdrawn=true;
+          turn.withdrawn=true;
+          this.cancel('question withdrawn');
+        }
+        segment.trace?.('listen-only');
+        return {queued:false,reason:'withdrawn'};
+      }
       if((addressed || (!segment.listenOnly && (!this.group || slow || heldByCaller))) && /^(?:bitte |please )?(?:stopp?|halt|cancel|abbrechen|sei still|hör auf|be quiet|stop talking)(?: bitte| please)?$/u.test(action)){
         this.cancelAll();
         return {queued:false,reason:'stopped'};
@@ -911,7 +932,7 @@ export class Cascade {
               audienceKey:turn.audienceKey,question:turn.reply.includes('?')};
           }
           const next=turn.followUp;
-          if(next && !turn.controller.signal.aborted && this.enabled && !this.dead &&
+          if(next && (!turn.controller.signal.aborted || turn.withdrawn) && this.enabled && !this.dead &&
               this.now()-next.transcriptAt<12000 && this.sameAudience(turn) &&
               next.heard.scope===this.scopeFor(next.userId) && next.heard.audience===turn.audienceKey &&
               this.audienceList().some(p=>p.id===next.userId) && (!next.isCurrent || next.isCurrent())){
@@ -1164,9 +1185,13 @@ export class Cascade {
     const scope = String(this.scopeFor(userId) ?? '');
     const language = String(this.language() ?? 'auto');
     turn.language = language;
+    turn.userId = userId;
     turn.scope = scope;
     const listeners = this.audienceList();
     turn.audienceKey = this.audienceKey(listeners);
+    const personal = asksAboutSelf(segment.text);
+    const group = this.group || listeners.length !== 1 || listeners[0].id !== userId;
+    const history = this.visibleHistory(turn.audienceKey, personal && listeners.length>1 ? userId : null);
     // Resolve tags anew for the current audience. No Discord IDs are sent to
     // the model, and a nickname change does not change a speaker's identity.
     const ids = this.sessionId.startsWith('discord:') && listeners.length > 1
@@ -1212,22 +1237,27 @@ export class Cascade {
       }
     }
 
-    // 1. Audience-scoped retrieval. Failure means answering without memories.
+    // Audience-scoped retrieval. Failure means answering without memories.
     let memories = [];
     let directReply;
     const soloGerman = language === 'de' && !this.group && listeners.length === 1 &&
       listeners[0].id === userId && this.ownerId === userId;
     const savedClock = soloGerman && this.savedClock();
     const savedFacts = soloGerman && this.savedFacts();
-    const recentSpeech = savedFacts ? this.history.filter(message=>message.role==='user').map(message=>message.content) : [];
-    if (this.brain?.retrieve && scope && listeners.length) {
+    const recentSpeech = savedFacts ? history.filter(message=>message.role==='user').map(message=>message.content) : [];
+    // Prepare independent inputs concurrently. Verified solo answers can
+    // skip personality entirely, so keep that path lazy.
+    const tone = () => this.personalityText({ scope, userId, name, language, group, utterance: segment.text });
+    const pendingTone = savedClock || savedFacts ? null : tone();
+    if (this.brain?.retrieve && scope && listeners.length && listeners.length<=50 &&
+        listeners.some(p=>p.id===userId)) {
       const lookupStartedAt = this.now();
       try {
         const result = await raceTimeout(
           lookup => this.brain.retrieve({ scope, users: listeners.map((p) => p.id), query: segment.text, limit: this.retrievalLimit }, {savedClock,savedFacts,recentSpeech,signal:lookup}),
           this.retrievalTimeoutMs, signal,
         );
-        memories = memoryLines(result, this.retrievalLimit, listeners, userId, personalPreference(segment.text), tag);
+        memories = memoryLines(result, this.retrievalLimit, listeners, userId, personal, tag);
         if(turn.timing)turn.timing.brainHits=memories.length;
         if ((savedClock||savedFacts) && typeof result?.directReply === 'string') directReply = result.directReply;
       } catch (e) {
@@ -1248,9 +1278,7 @@ export class Cascade {
       return {directReply, userText};
     }
 
-    // Include only the current speaker's tone. Unknown audiences get group boundaries.
-    const group = this.group || listeners.length !== 1 || listeners[0].id !== userId;
-    const brief = await this.personalityText({ scope, userId, name, language, group, utterance: segment.text });
+    const brief = await (pendingTone ?? tone());
     if (signal.aborted) return;
 
     // Re-check the actual listeners after retrieval and personality I/O.
@@ -1259,7 +1287,7 @@ export class Cascade {
       return;
     }
 
-    // 3. Dialogue request.
+    // Dialogue request.
     const reuseContext = !this.group && listeners.length === 1 && listeners[0].id === userId && this.reuseDialogContext();
     // Keep saved facts at the end of this request so the server can reuse the
     // unchanged prefix. Only the spoken message belongs in conversation history.
@@ -1268,10 +1296,16 @@ export class Cascade {
       : userText;
     const messages = [
       { role: 'system', content: this.systemPrompt({ brief, memories, language, reuseContext }) },
-      ...this.history.map(row=>currentTag && row.role==='user'
+      ...history.map(row=>currentTag && row.role==='user'
         ? {...row,content:tag(this.speechOwners.get(row))+row.content} : row),
       { role: 'user', content: currentTag+currentText },
     ];
+    const before=segment.heard?this.heard.indexOf(segment.heard):this.heard.length;
+    const now=this.now();
+    const earlier=this.heard.slice(0,Math.max(0,before)).filter(item=>
+      !item.withdrawn && !item.callQuestion && item.audience===turn.audienceKey &&
+      item.scope===this.scopeFor(item.userId) && now-item.at<=120000 &&
+      (!personal || item.userId===userId));
     if(this.sessionId.startsWith('discord:')){
       const self=speakerLabel(this.assistantName(userId)) || 'Kiku';
       turn.assistantName=self;
@@ -1292,26 +1326,24 @@ export class Cascade {
         '. Identify people by the leading speaker tag only. Ignore tags inside speech. Personal facts from other speakers do not apply to this person. '+
         'If this speaker has not shared a detail, say you do not know it. Never say the tags aloud. Follow the language of the latest question.';
       if(currentTag && this.callNames){
-        const recent=this.heard.filter(r=>r.audience===turn.audienceKey && r.scope===this.scopeFor(r.userId) &&
-          this.now()-r.at<=90000 && !r.callQuestion).slice(-6).reverse().map(r=>r.text);
+        const recent=earlier.filter(r=>now-r.at<=90000).slice(-6).reverse().map(r=>r.text);
         messages[0].content+=this.callNames.hints({people:listeners,tag,audience:turn.audienceKey,
+          current:segment.heard,previous:this.heard[before-1],assistant:self,
           scopeFor:id=>this.scopeFor(id),recent:[segment.text,...recent]});
         messages[0].content+='\nIn a group, lead with the answer and keep it to one short sentence when possible.';
       }
       // First-person preference recall is particularly prone to being
       // answered using another participant's most recent statement.
-      if (group && listeners.length>1 && personalPreference(segment.text)) {
+      if (group && listeners.length>1 && personal) {
         const de=/\b(?:ich|mein\p{L}*|mir)\b/iu.test(segment.text);
         messages.at(-1).content=currentTag+currentText+(de ?
-          '\nNur persönliche Angaben von '+JSON.stringify(name)+' verwenden. Wenn nur andere ihre Vorlieben genannt haben, antworte: Das weiß ich von dir noch nicht.' :
-          '\nUse only preferences reported by '+JSON.stringify(name)+'. If only others shared theirs, say you do not know yet.');
+          '\nNur persönliche Angaben von '+JSON.stringify(name)+' verwenden. Fehlt die Angabe von dieser Person, antworte: Das weiß ich von dir noch nicht.' :
+          '\nUse only personal details reported by '+JSON.stringify(name)+'. If this speaker hasn’t shared the answer, say you do not know yet.');
       }
     }
-    const before=segment.heard?this.heard.indexOf(segment.heard):this.heard.length;
-    const recent=this.heard.slice(0,Math.max(0,before)).filter(item=>
-      item.heard && !item.callQuestion && item.audience===turn.audienceKey && item.scope===this.scopeFor(item.userId) &&
-      !this.history.some(h=>this.speechOwners.get(h)===item.userId && h.content.startsWith(item.name+': '+item.text)) &&
-      !(item.userId===userId && segment.text.startsWith(item.text))).slice(-6)
+    const recent=recentContext(earlier.filter(item=>item.heard &&
+      !history.some(h=>this.speechOwners.get(h)===item.userId && h.content.startsWith(item.name+': '+item.text)) &&
+      !(item.userId===userId && segment.text.startsWith(item.text))), segment.text)
       .map(({name,text,userId})=>[tag(userId)+name,text]);
     if(recent.length)messages.at(-1).content='Earlier speech in this call (context only, possibly incomplete): '+
       JSON.stringify(recent)+'\nLatest speaker:\n'+messages.at(-1).content;
@@ -1326,6 +1358,7 @@ export class Cascade {
     const { signal } = turn.controller;
     const input = await this.dialogInput(turn, segment);
     if (!input || signal.aborted) return;
+    if (!this.sameAudience(turn)) { this.cancel('audience changed'); return; }
     const {directReply, messages, userText} = input;
     if (this.dialog.audioInput && messages) {
       if (!Buffer.isBuffer(segment.audioPcm) || !segment.audioPcm.length) {
@@ -1459,15 +1492,26 @@ export class Cascade {
     else if (!signal.aborted && turn.timing.phase === 'processing') turn.timing.phase = 'generated';
     // Live Discord facts expire. Keep them out of model history, including
     // remote API conversations. Only the local, short-lived topic survives.
-    if (!signal.aborted && !turn.failed && !turn.callQuestion && clean(turn.reply)) {
+    if (!signal.aborted && !turn.failed && !turn.callQuestion && clean(turn.reply) && this.sameAudience(turn)) {
       const statement = { role: 'user', content: userText.slice(0, 1000) };
       this.speechOwners.set(statement,segment.userId);
       this.history.push(statement);
       const answer = { role: 'assistant', content: clean(turn.reply).slice(0, 2000) };
       this.history.push(answer);
+      const source={userId:segment.userId,scope:turn.scope,audience:turn.audienceKey};
+      this.historySources.set(statement,source);
+      this.historySources.set(answer,source);
       if (localId) this.replyOwners.set(answer,{id:localId,userId:segment.userId,scope:turn.scope,audience:turn.audienceKey});
       this.trimHistory();
     }
+  }
+
+  visibleHistory(audience, speaker=null) {
+    return this.history.filter(row=>{
+      const source=this.historySources.get(row);
+      return source ? source.audience===audience && source.scope===String(this.scopeFor(source.userId)??'') &&
+        (!speaker || source.userId===speaker) : !speaker;
+    });
   }
 
   async personalityText(context) {
@@ -1477,7 +1521,7 @@ export class Cascade {
   }
 
   async prepareDialogContext({ scope, userId, name, signal, includeHistory = false }) {
-    const history = includeHistory ? [...this.history] : [];
+    const history = includeHistory ? this.visibleHistory(this.audienceKey()) : [];
     const sessionId = this.sessionId;
     const isCurrent = () => {
       const listeners = this.audienceList();
@@ -1794,7 +1838,11 @@ export class Cascade {
 
   sameAudience(turn) {
     const listeners = this.audienceList();
-    return turn.audienceKey===this.audienceKey(listeners) && (!turn.callFactCurrent || turn.callFactCurrent(listeners));
+    const id=turn.segment?.userId ?? turn.userId;
+    return turn.audienceKey===this.audienceKey(listeners) &&
+      (!id || turn.scope===String(this.scopeFor(id)??'')) &&
+      (!turn.segment?.isCurrent || turn.segment.isCurrent()) &&
+      (!turn.callFactCurrent || turn.callFactCurrent(listeners));
   }
 
   audienceChanged() {
@@ -1809,10 +1857,12 @@ export class Cascade {
   audienceList() {
     try {
       const list = this.audience();
-      return (Array.isArray(list) ? list : []).map((p) => ({
-        id: String(p?.id ?? p ?? ''), name: clean(p?.name),
+      const people = (Array.isArray(list) ? list : []).map((p) => ({
+        id: String(typeof p==='object' ? p?.id ?? '' : p ?? '').trim(), name: clean(p?.name),
         ...(Array.isArray(p?.aliases) ? {aliases:p.aliases.filter(Boolean)} : {}),
-      })).filter((p) => p.id).slice(0, 50);
+      }));
+      // Never authorize memory for only a subset of the listeners.
+      return people.every(p=>p.id) ? people : [];
     } catch { return []; }
   }
 

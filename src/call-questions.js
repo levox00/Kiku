@@ -1,3 +1,5 @@
+import {correctedSubject} from './call-names.js';
+
 // Narrow, self-contained checks about the live call. Do not treat arbitrary
 // second-person questions as an invitation to join a group conversation.
 const normalize = text => String(text).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim();
@@ -71,6 +73,12 @@ export function liveCallQuestion(text, assistant = '', previousGame = false) {
     return {kind:'game', language:de?'de':'en', target};
   }
   if (previousGame) {
+    const corrected = correctedSubject(game);
+    // Keep ordinary replies ("I mean we could play later") in the dialogue.
+    if (corrected && /^[\p{L}][\p{L}\p{M}0-9]{0,31}(?: [\p{L}][\p{L}\p{M}0-9]{0,31})?$/u.test(corrected) &&
+        !/^(?:du|you|ihr|wir|we|man|morgen|gestern|heute|später|yesterday|tomorrow|later)\b/u.test(corrected)) {
+      return {kind:'game', language:/\b(?:i mean|i meant|not)\b/u.test(game)?'en':'de', target:corrected, correction:true};
+    }
     const follow = /^(und|and|what about|how about|was ist mit) (.+)$/u.exec(game);
     if (follow && !/^(?:du|you|ihr|wir|we|was|wie|warum|what|how|why|then|dann|jetzt)\b/u.test(follow[2])) {
       return {kind:'game', language:['und','was ist mit'].includes(follow[1])?'de':'en', target:follow[2], follow:true};
@@ -112,7 +120,7 @@ export function liveCallAnswer({query, language, userId, listeners, assistant, c
   const pronoun = /^(?:er|sie|he|she|they|him|her|ihm|ihr)$/u.test(target);
   const matches = listeners.filter(person=>{
     if (personal) return person===self;
-    if (pronoun) return person.id===previousTarget;
+    if (pronoun) return !query.correction && person!==self && person.id===previousTarget;
     // Allow a unique spoken first name as well as a complete display name.
     // Never choose between two participants sharing that name.
     const first = normalize(person.name).split(' ')[0];

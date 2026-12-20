@@ -127,8 +127,9 @@ test('personal preference prompts distinguish the current speaker from listen-on
   f.c.beginSession({sessionId:'discord:test',group:true,ownerId:'a'});
   f.c.onTranscript({userId:'b',text:'I like orange.',listenOnly:true});
   await f.send('What is my favorite color?');
-  assert.match(f.requests[0].messages.at(-1).content,/Mira.*orange.*preferences reported by "Sam"/s);
-  assert.doesNotMatch(f.c.history.at(-2).content,/preferences reported/);
+  assert.match(f.requests[0].messages.at(-1).content,/personal details reported by "Sam"/);
+  assert.doesNotMatch(JSON.stringify(f.requests[0].messages),/orange/);
+  assert.doesNotMatch(f.c.history.at(-2).content,/personal details reported/);
   await f.send('Was trinke ich am liebsten?');
   assert.match(f.requests[1].messages.at(-1).content,/Angaben von "Sam"/);
 });

@@ -115,7 +115,9 @@ During a spoken explanation Kiku can [pause and continue from the next audio fra
 
 With **Listen to everyone** on, Kiku automatically processes eligible participants’ microphones in Discord group calls. Tell everyone before starting. Parakeet keeps a separate audio stream for each speaker. [Group replies](control/docs/AUTONOMY.md#conversation) uses names and recent spoken replies to decide when Kiku should answer a question addressed to “you”. Guests can opt out with `/leave` and return with `/join`. **Voice memory is on by default** for new Discord profiles and previously unconfigured guests. Brain stores eligible transcripts separately per speaker. Each participant can use `/callstatus memory:false` to stop future storage or `/callstatus memory:true` to resume on this server. [Learn how call profiles work](docs/STUDIO.md#group-call-profiles).
 
-In busy Discord groups, a slow API reply gets a short chance to speak. **Next queued** means Kiku kept the newest follow-up. Say “Kiku, stop” to cancel. A spoken introduction can clarify a nickname for this audience. Conflicting names stay ambiguous.
+In busy Discord groups, a slow API reply gets a short chance to speak. **Next queued** means Kiku kept the newest follow-up. Say “Kiku, stop” to cancel. While an answer is pending, “Kiku, forget my question” withdraws your own question and leaves another caller’s queued question in place.
+
+Kiku can bring a relevant remark back into a conversation after several interruptions. For questions like “Where do I live?”, it keeps each speaker’s statements separate even if two people have the same display name. A spoken introduction can clarify a nickname for this audience. Conflicting names stay ambiguous. [Conversation checks and limitations](docs/BENCHMARKS.md#brain-and-conversation-replay)
 
 To investigate missed or repeated replies, open **Settings → Debug**. [Channel debugging](docs/STUDIO.md#channel-debugging) is off by default. It records local text and playback events for participating speakers in Discord Cascade calls.
 
@@ -126,6 +128,8 @@ Brain shows when it checks saved speech, finds no new facts or has a suggestion 
 Live captions appear under each speaker’s name. They fade away after speech ends. Expand transcript history to revisit a line. When Brain confirms a new memory, a thread follows the speaker’s branch and slows as it reaches the memory. The new point appears as the thread reaches it. [How live captions work](control/docs/UI.md#live-captions) · [Watch the 18-second Studio demo](https://github.com/levox00/Kiku/releases/download/v0.50.2/Kiku-Brain-Flow.mp4)
 
 [![Synthetic group call in Brain with speech detected and the memory check in progress](docs/media/kiku-brain-live.png)](docs/media/kiku-brain-live.png)
+
+Say “Mira and I are a couple” and Brain can suggest Mira as the name you mentioned. That suggestion cannot link a Discord account. An immediate correction from the same speaker can cancel an outdated suggestion in the current batch. Older approved memories stay unchanged.
 
 Explain a phrase naturally, for example “Around here, Waffel means the end of the workday.” Open **Brain → Kiku → Vocabulary → Slang** for expressions or **Brain → speaker → Communication → Inside jokes** for personal references. Select a pending item, click **Review suggestion**, check the original line and choose **Approve memory** to allow recall within its authorized audience. [See the vocabulary example](docs/STUDIO.md#slang-and-inside-jokes).
 

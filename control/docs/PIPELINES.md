@@ -16,6 +16,14 @@ Native Nemotron accepts a single microphone. Use Parakeet v3 for multiple speake
 
 Audio capture continues during playback. A bounded two-chunk output buffer allows synthesis to overlap playback. An interruption normally discards buffered output. A dialogue or synthesis failure ends the affected turn. After three consecutive failures in one component, Cascade pauses for 15 seconds. A successful turn clears the corresponding failure count.
 
+### Group context and corrections
+
+Cascade can start tone preparation while looking up memories. When a verified solo answer is possible, tone preparation waits so the direct answer can skip it. The optional E5 ranking step has 350 ms within the existing 2.5-second Brain budget. An exact definition can bypass ranking. Access refusals end the lookup. A group with more than 50 listeners cannot use voice memory retrieval.
+
+Up to six additional lines of speech can supplement dialogue history. Cascade looks back through at most 24 utterances and 120 seconds for these lines. A matching topic and a nearby correction by the same person can displace two unrelated remarks. Personal questions use the caller's own attributed context. For German and English follow-ups, a clear reference to a single participant in the preceding statement can supply a tentative hint for 20 seconds. The hint cannot authorize a tool, identify a Discord account or create a memory.
+
+When a slow Discord answer has a queued follow-up, “Kiku, forget my question” can withdraw the speaker's own pending turn. A queued question from someone else still needs to pass the normal freshness and audience checks. The command does not erase transcripts. [Replay results](../../docs/BENCHMARKS.md#brain-and-conversation-replay)
+
 ### Short listener responses
 
 In Cascade, a listener can briefly acknowledge an explanation without requesting a second answer. Examples include “mhm”, “uh-huh”, “I see”, “ah, okay”, “ach so” and “verstehe”. Kiku can also recognize brief laughter. The check matches a whole utterance and runs locally. No classifier request is sent to a provider.

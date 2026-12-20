@@ -1505,3 +1505,98 @@ test('a stopped call, stop command or stale microphone invalidates a paused ques
     cascade.close();
   }
 });
+
+test('only the caller can withdraw a pending Discord question, preserving the other turn',async()=>{
+  for (const by of ['20','21','22']) {
+    let now=100;
+    const gate=deferred();
+    const fetch=dialogFetch(async(_,i)=>{if(!i)await gate.promise;return reply(i?'New answer.':'First answer.');});
+    const {cascade,played}=setup({now:()=>now,audience:()=>['20','21','22'].map(id=>({id,name:'Alex'})),
+      dialog:{fetchImpl:fetch,apiRoute:()=>({model:'demo',url:'https://test.invalid'})}});
+    cascade.beginSession({sessionId:'discord:group',group:true,ownerId:'20'});
+    cascade.onTranscript({userId:'20',text:'Question about trees.'});
+    await waitFor(()=>fetch.requests.length===1);
+    now+=3700;
+    assert.equal(cascade.onTranscript({userId:'21',text:'Question about stars.'}).waiting,true);
+    const cancel=cascade.onTranscript({userId:by,text:by==='20'?'Kiku, vergiss meine Frage.':'Never mind.'});
+    assert.equal(cancel.reason,'withdrawn');
+    assert.equal(fetch.requests[0].signal.aborted,by==='20');
+    gate.resolve();
+    await cascade.drain();
+    assert.equal(fetch.requests.length,by==='21'?1:2);
+    assert.ok(played.length);
+    if(by==='20')assert.doesNotMatch(JSON.stringify(fetch.requests[1].body.messages),/trees|vergiss meine Frage/);
+    if(by!=='21')assert.match(fetch.requests[1].body.messages.at(-1).content,/stars/);
+  }
+});
+
+test('history and saved details respect speaker identity, even with identical display names',async()=>{
+  const fetch=dialogFetch(()=>reply('The other answer.'));
+  const brain=fakeBrain(()=>[{subject:'21',value:'Green'},'unknown owner',{subject:'20',value:'Blue'}]);
+  const {cascade}=setup({brain,audience:()=>['20','21'].map(id=>({id,name:'Alex'})),dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'discord:chat',group:true,ownerId:'20'});
+  cascade.onTranscript({userId:'21',text:'My favorite color is green.'});
+  await cascade.drain();
+  cascade.onTranscript({userId:'20',text:'What is my favorite color?'});
+  await cascade.drain();
+  const messages=JSON.stringify(fetch.requests[1].body.messages);
+  assert.doesNotMatch(messages,/green|unknown owner|The other answer/i);
+  assert.match(messages,/Blue/);
+  cascade.onTranscript({userId:'20',text:'What did we discuss?'});
+  await cascade.drain();
+  assert.match(JSON.stringify(fetch.requests[2].body.messages),/My favorite color is green/);
+});
+
+test('matching details and a brief correction survive a busy room without increasing the speech limit',async()=>{
+  const fetch=dialogFetch(()=>reply('Alles klar.'));
+  const {cascade}=setup({audience:()=>['20','21'].map(id=>({id,name:'Alex'})),dialog:{fetchImpl:fetch}});
+  cascade.beginSession({sessionId:'discord:chat',group:true,ownerId:'20'});
+  const hear=(userId,text)=>cascade.onTranscript({userId,text,listenOnly:true});
+  hear('20','Meine Lieblingsfarbe ist blau.');
+  hear('21','Stimmt das?');
+  hear('20','Nee, ich meinte grün.');
+  for(let n=0;n<9;n++)hear('20','Wir warten '+n+' Sekunden.');
+  cascade.onTranscript({userId:'20',text:'Was ist meine Lieblingsfarbe?'});
+  await cascade.drain();
+  const content=fetch.requests[0].body.messages.at(-1).content;
+  assert.match(content,/blau.*grün.*warten 8/);
+  assert.doesNotMatch(content,/warten 4|Stimmt das/);
+});
+
+test('no partial room lookup or outgoing audio after a permission change',async()=>{
+  for (const invalid of ['large','empty','scope','current']) {
+    const people=Array.from({length:invalid==='large'?51:2},(_,i)=>({id:String(i+20),name:'Guest'}));
+    if(invalid==='empty') people[1].id='';
+    let scope='g',current=true;
+    const brain=fakeBrain();
+    const fetch=dialogFetch(()=>{
+      if(invalid==='scope')scope='other';
+      if(invalid==='current')current=false;
+      return reply('A private answer.');
+    });
+    const {cascade,played}=setup({brain,audience:()=>people,scopeFor:id=>scope+':'+id,dialog:{fetchImpl:fetch}});
+    cascade.beginSession({sessionId:'discord:chat',group:true,ownerId:'20'});
+    cascade.onTranscript({userId:'20',text:'What do you recall?',isCurrent:()=>current});
+    await cascade.drain();
+    if(invalid==='large'||invalid==='empty')assert.equal(brain.calls.length,0);
+    else {
+      assert.equal(fetch.requests.length,1);
+      assert.equal(played.length,0);
+      assert.deepEqual(cascade.history,[]);
+    }
+  }
+});
+
+test('tone and scoped retrieval can overlap without waiting for either to finish',async()=>{
+  const gate=deferred();
+  let started=false;
+  const brain=fakeBrain(async()=>{await gate.promise;return [];});
+  const {cascade}=setup({brain,personality:()=>{started=true;return 'Hi.';}});
+  cascade.beginSession({sessionId:'discord:chat',group:true,ownerId:'20'});
+  cascade.onTranscript({userId:'20',text:'Why is the sky blue?'});
+  await waitFor(()=>brain.calls.length);
+  const overlapped=started;
+  gate.resolve();
+  await cascade.drain();
+  assert.equal(overlapped,true);
+});

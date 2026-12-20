@@ -54,7 +54,12 @@ const isId = (v) => /^[\w:.-]{1,180}$/.test(clean(v));
 
 // Tolerant of either server convention: a comma list and repeated params.
 function audienceFields(users) {
-  const list = (Array.isArray(users) ? users : []).map(clean).filter(Boolean).slice(0, 50);
+  // The service must authorize every listener. Never silently omit a listener
+  // from a large room or discard a missing or malformed ID.
+  const list = Array.isArray(users) ? Array.from(users, clean) : null;
+  if (!list || list.length > 50 || !list.every(isId)) {
+    throw new BrainError('brain_bad_argument', 'A valid audience of at most 50 listeners is required.');
+  }
   return list.length ? { users: list.join(','), user: list } : {};
 }
 
@@ -118,21 +123,21 @@ export class BrainClient {
   status(opts) { return this.request('GET', '/status', opts); }
   scopes(opts) { return this.request('GET', '/scopes', opts); }
   pending({ scope, ...opts } = {}) { return this.request('GET', '/pending', { ...opts, query: { scope } }); }
-  snapshot({ scope, users = [], limit = 500, cursor, ...opts } = {}) {
+  async snapshot({ scope, users = [], limit = 500, cursor, ...opts } = {}) {
     return this.request('GET', '/snapshot', { ...opts, query: { scope, ...audienceFields(users), limit: Math.max(1,Math.min(2000,Number(limit)||500)), cursor } });
   }
-  events({ after = 0, scope, users = [], limit = 200, ...opts } = {}) {
+  async events({ after = 0, scope, users = [], limit = 200, ...opts } = {}) {
     return this.request('GET', '/events', { ...opts, query: { after: Math.max(0, Number(after) || 0), scope, ...audienceFields(users), limit } });
   }
-  person(id, { scope, users = [], ...opts } = {}) {
+  async person(id, { scope, users = [], ...opts } = {}) {
     if (!isId(id)) return Promise.reject(new BrainError('brain_bad_argument', 'A valid person id is required.', { endpoint: '/person' }));
     return this.request('GET', `/person/${encodeURIComponent(clean(id))}`, { ...opts, query: { scope, ...audienceFields(users) } });
   }
-  memory(id, { scope, users = [], ...opts } = {}) {
+  async memory(id, { scope, users = [], ...opts } = {}) {
     if (!isId(id)) return Promise.reject(new BrainError('brain_bad_argument', 'A valid memory id is required.', { endpoint: '/memory' }));
     return this.request('GET', `/memory/${encodeURIComponent(clean(id))}`, { ...opts, query: { scope, ...audienceFields(users) } });
   }
-  search({ scope, users = [], query = '', limit = 10, ...opts } = {}) {
+  async search({ scope, users = [], query = '', limit = 10, ...opts } = {}) {
     return this.request('GET', '/search', { ...opts, query: { scope, ...audienceFields(users), q: query, limit: Math.max(1, Math.min(50, Number(limit) || 10)) } });
   }
 

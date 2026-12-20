@@ -37,10 +37,15 @@ test('speaker tags follow identities across nicknames and reordered listeners, t
   await say(b,'Where do I live?');
   const prompt=requests.at(-1),last=prompt.at(-1).content;
   assert.match(prompt[0].content,/current speaker is \[P2\]/i);
-  assert.match(prompt[1].content,/^\[P1\] Alex: I live in Bern/);
+  assert.doesNotMatch(JSON.stringify(prompt),/Bern/);
   assert.match(last,/\[P2\] Alex.*I live in Bonn/);
   assert.match(last,/\[P2\] Alex: Where do I live/);
   for(const p of people)assert.ok(!JSON.stringify(prompt).includes(p.id));
+  // A general group question can still refer to both speakers' statements.
+  await say(b,'Which cities did we mention?');
+  const group=requests.at(-1);
+  assert.match(group[1].content,/^\[P1\] Alex: I live in Bern/);
+  assert.match(group.at(-1).content,/\[P2\] Alex.*I live in Bonn/);
   c.audienceChanged();
   await say(a,'What did I say?');
   assert.doesNotMatch(JSON.stringify(requests.at(-1)),/Bern|Bonn/);
